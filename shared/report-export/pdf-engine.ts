@@ -4,6 +4,7 @@ import { fontasyFromUnicode } from '@/utils/fontasy-himali/fromUnicode';
 import type {
   ReportAssetLoader,
   ReportCellAlign,
+  ReportColumnTotalsRow,
   ReportExportColumn,
   ReportExportTemplate,
   ReportSummaryBox,
@@ -335,15 +336,18 @@ function drawFirstPageBanner<TRow>(
     const innerWidth = pageWidth - MARGIN_X * 2;
     const colsPerRow = 3;
     const cellW = innerWidth / colsPerRow;
-    const cellH = 16;
     for (let i = 0; i < header.metaPairs.length; i += colsPerRow) {
       const slice = header.metaPairs.slice(i, i + colsPerRow);
-      slice.forEach((pair, colIndex) => {
-        const text = `${pair.label}: ${pair.value || '—'}`;
-        const lines = wrapSingleLine(text, cellW - 8, 8, fonts, false);
+      const wrappedCells = slice.map((pair) => {
+        const text = pair.label ? `${pair.label}: ${pair.value || '—'}` : (pair.value || '—');
+        return wrapCellValue(text, cellW - 8, 8, fonts, false);
+      });
+      const maxLines = Math.max(1, ...wrappedCells.map((lines) => lines.length));
+      const cellH = Math.max(16, maxLines * 10 + 6);
+      wrappedCells.forEach((lines, colIndex) => {
         drawAlignedCell(
           page,
-          [lines[0] ?? text],
+          lines,
           MARGIN_X + colIndex * cellW,
           top,
           cellW,
@@ -479,6 +483,91 @@ function drawSummaryFooter(
   return top + boxHeight;
 }
 
+interface PreparedTotalsRow {
+  height: number;
+  draw: (targetPage: PDFPage, targetTop: number) => void;
+}
+
+function prepareColumnTotalsRow<TRow>(
+  columns: ReportExportColumn<TRow>[],
+  widths: number[],
+  totals: ReportColumnTotalsRow,
+  fonts: ReportFonts,
+): PreparedTotalsRow {
+  const fontSize = 7.6;
+  const lineHeight = 10;
+  const matchedIndices = columns
+    .map((col, idx) => (Object.prototype.hasOwnProperty.call(totals.cells, col.id) ? idx : -1))
+    .filter((idx) => idx >= 0);
+  const firstTotalIdx = matchedIndices.length > 0 ? matchedIndices[0] : columns.length;
+
+  const labelSpanWidth = widths.slice(0, firstTotalIdx).reduce((acc, w) => acc + w, 0);
+  const labelLines = firstTotalIdx > 0
+    ? wrapCellValue(totals.label, labelSpanWidth - 7, fontSize, fonts, true)
+    : [];
+
+  const trailingLines = columns.slice(firstTotalIdx).map((col, offset) => {
+    const colIdx = firstTotalIdx + offset;
+    const cell = totals.cells[col.id];
+    if (!cell) return [''];
+    return wrapCellValue(cell.pdfValue, widths[colIdx] - 7, fontSize, fonts, true);
+  });
+
+  const maxLines = Math.max(
+    1,
+    labelLines.length,
+    ...trailingLines.map((lines) => lines.length),
+  );
+  const rowHeight = Math.max(20, maxLines * lineHeight + 8);
+
+  return {
+    height: rowHeight,
+    draw: (targetPage, targetTop) => {
+      let x = MARGIN_X;
+      if (firstTotalIdx > 0) {
+        drawAlignedCell(
+          targetPage,
+          labelLines,
+          x,
+          targetTop,
+          labelSpanWidth,
+          rowHeight,
+          fontSize,
+          lineHeight,
+          fonts,
+          totals.labelAlign ?? 'right',
+          true,
+          true,
+          HEADER_FILL,
+        );
+        x += labelSpanWidth;
+      }
+
+      for (let colIdx = firstTotalIdx; colIdx < columns.length; colIdx += 1) {
+        const col = columns[colIdx];
+        const cell = totals.cells[col.id];
+        const lines = trailingLines[colIdx - firstTotalIdx] ?? [''];
+        drawAlignedCell(
+          targetPage,
+          lines,
+          x,
+          targetTop,
+          widths[colIdx],
+          rowHeight,
+          fontSize,
+          lineHeight,
+          fonts,
+          cell?.align ?? col.align ?? 'right',
+          true,
+          true,
+          HEADER_FILL,
+        );
+        x += widths[colIdx];
+      }
+    },
+  };
+}
+
 export async function generateReportPdfBytes<TRow>(
   template: ReportExportTemplate<TRow>,
   rows: TRow[],
@@ -554,6 +643,18 @@ export async function generateReportPdfBytes<TRow>(
       });
       top += rowHeight;
     }
+  }
+
+  const totals = template.totalsRow?.(rows) ?? null;
+  if (totals) {
+    const preparedTotals = prepareColumnTotalsRow(template.columns, widths, totals, fonts);
+    if (top + preparedTotals.height > maxBottomY) {
+      page = pdf.addPage([pageWidth, pageHeight]);
+      top = drawContinuationHeader(page, template, fonts);
+      top = drawTableHeader(page, top, template.columns, widths, groups, fonts);
+    }
+    preparedTotals.draw(page, top);
+    top += preparedTotals.height;
   }
 
   const summaryBoxes = template.summaryFooter?.(rows) ?? [];

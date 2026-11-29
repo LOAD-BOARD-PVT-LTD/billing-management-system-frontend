@@ -45,14 +45,14 @@ export function calculateMembers(
   for (const receipt of receipts) {
     const id = vehicleId(receipt);
     if (!id) continue;
-    const fiscalYearId = receipt.bill.content.fiscalYearId;
-    const allInYear = vehiclesByYear.get(fiscalYearId) ?? new Set<string>();
+    const fiscalYear = receipt.bill.content.fiscalYear;
+    const allInYear = vehiclesByYear.get(fiscalYear) ?? new Set<string>();
     allInYear.add(id);
-    vehiclesByYear.set(fiscalYearId, allInYear);
+    vehiclesByYear.set(fiscalYear, allInYear);
     if (receipt.status === 'PAID') {
-      const paidInYear = paidVehiclesByYear.get(fiscalYearId) ?? new Set<string>();
+      const paidInYear = paidVehiclesByYear.get(fiscalYear) ?? new Set<string>();
       paidInYear.add(id);
-      paidVehiclesByYear.set(fiscalYearId, paidInYear);
+      paidVehiclesByYear.set(fiscalYear, paidInYear);
     }
     const current = latestByVehicle.get(id);
     if (!current || dateValue(receipt) > dateValue(current)) latestByVehicle.set(id, receipt);
@@ -157,7 +157,7 @@ export function calculateMembers(
       vehicleType: content.vehicle.vehicleType,
       branchName: content.branch.name,
       branchCode: content.branch.BranchCode,
-      fiscalYearId: content.fiscalYearId,
+      fiscalYear: content.fiscalYear,
       fiscalYearName: receipt.fiscalYear || content.fiscalYearName,
       billingDate: content.billingDate,
       periodStart: content.periodStart,

@@ -82,18 +82,19 @@ function resourceId(value: unknown): string | null {
   return null;
 }
 
-function normalizeFeeHead(value: unknown, fallbackId?: unknown, fallbackFiscalYearId?: unknown): FeeHead | null {
+function normalizeFeeHead(value: unknown, fallbackId?: unknown, fallbackFiscalYear?: unknown): FeeHead | null {
   const record = asRecord(parseSerializedJson(value));
   const id = idString(record?.id ?? fallbackId);
   if (!id) return null;
-  const rawFiscalYearId = idString(
-    record?.fiscalYearId
-    ?? record?.fiscal_year_id
-    ?? record?.fiscalYear
-    ?? fallbackFiscalYearId,
+  const rawFiscalYear = idString(
+    record?.fiscalYear
+    ?? record?.fiscal_year
+    ?? record?.['fiscalYearId']
+    ?? record?.['fiscal_year_id']
+    ?? fallbackFiscalYear,
   );
-  const fiscalYearId = rawFiscalYearId
-    ? canonicalizeFiscalYearLabel(rawFiscalYearId) ?? rawFiscalYearId
+  const fiscalYear = rawFiscalYear
+    ? canonicalizeFiscalYearLabel(rawFiscalYear) ?? rawFiscalYear
     : null;
   return {
     id,
@@ -101,7 +102,7 @@ function normalizeFeeHead(value: unknown, fallbackId?: unknown, fallbackFiscalYe
     displayOrder: Number.isInteger(record?.displayOrder ?? record?.display_order)
       ? Number(record?.displayOrder ?? record?.display_order)
       : undefined,
-    fiscalYearId,
+    fiscalYear,
     name: typeof record?.name === 'string' ? record.name : id,
     status: record?.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
   };
@@ -134,8 +135,8 @@ function normalizeRule(candidate: unknown, rootId?: unknown): BillingRule | null
   const record = asRecord(candidate);
   if (!record) return null;
 
-  const rawFiscalYearFallback = record.fiscalYearId ?? record.fiscal_year_id;
-  const fiscalYear = normalizeFiscalYear(record.fiscalYear, rawFiscalYearFallback);
+  const rawLegacyFiscalYear = record['fiscalYearId'] ?? record['fiscal_year_id'] ?? record.fiscal_year;
+  const fiscalYear = normalizeFiscalYear(record.fiscalYear, rawLegacyFiscalYear);
   const feeHead = normalizeFeeHead(
     record.feeHead ?? record.fee_head,
     record.feeHeadId ?? record.fee_head_id,
@@ -181,7 +182,7 @@ function normalizeRule(candidate: unknown, rootId?: unknown): BillingRule | null
   return {
     id,
     feeHeadId: feeHead.id,
-    fiscalYearId: fiscalYear.id,
+    fiscalYear: fiscalYear.id,
     billingEntityId: entityId,
     scope,
     vehicleCategoryId,
@@ -241,10 +242,10 @@ function toConfig(value: unknown, rootId?: unknown): BillingRuleConfig {
       .map((item) => normalizeFiscalYear(item))
       .filter((item): item is FiscalYear => item !== null) : [];
     const ruleFeeHeads = rules
-      .map((rule) => normalizeFeeHead(undefined, rule.feeHeadId, rule.fiscalYearId))
+      .map((rule) => normalizeFeeHead(undefined, rule.feeHeadId, rule.fiscalYear))
       .filter((item): item is FeeHead => item !== null);
     const ruleFiscalYears = rules
-      .map((rule) => normalizeFiscalYear(undefined, rule.fiscalYearId))
+      .map((rule) => normalizeFiscalYear(undefined, rule.fiscalYear))
       .filter((item): item is FiscalYear => item !== null);
     return {
       version: typeof inner.version === 'number' ? inner.version : 1,
@@ -256,7 +257,10 @@ function toConfig(value: unknown, rootId?: unknown): BillingRuleConfig {
 
   const rule = normalizeRule(inner, rootId ?? root.id);
   if (!rule) return EMPTY_BILLING_RULE_CONFIG;
-  const fiscalYear = normalizeFiscalYear(inner.fiscalYear, inner.fiscalYearId ?? inner.fiscal_year_id);
+  const fiscalYear = normalizeFiscalYear(
+    inner.fiscalYear,
+    inner['fiscalYearId'] ?? inner['fiscal_year_id'] ?? inner.fiscal_year
+  );
   const feeHead = normalizeFeeHead(
     inner.feeHead ?? inner.fee_head,
     inner.feeHeadId ?? inner.fee_head_id,
@@ -366,16 +370,19 @@ function resourceIdValue(value: string): string | number {
 
 function toResourceContent(config: BillingRuleConfig, rule: BillingRule): ResourceRecord {
   const feeHead = config.feeHeads.find((item) => item.id === rule.feeHeadId);
+  const fiscalYear = canonicalizeFiscalYearLabel(rule.fiscalYear) ?? rule.fiscalYear;
+  const validity = getValidityForFrequency(rule.frequency, rule.validity);
+  const period = getPeriodForFrequency(rule.frequency, validity);
   return {
     resourceType: 'BILLING_RULE',
     feeHead: { id: resourceIdValue(rule.feeHeadId), name: feeHead?.name ?? rule.feeHeadId },
-    fiscalYearId: resourceIdValue(rule.fiscalYearId),
+    fiscalYear: resourceIdValue(fiscalYear),
     billingEntityId: rule.billingEntityId === null ? null : resourceIdValue(rule.billingEntityId),
     scope: rule.scope,
     vehicleCategoryId: rule.vehicleCategoryId === null ? null : resourceIdValue(rule.vehicleCategoryId),
     frequency: rule.frequency,
-    period: rule.period,
-    validity: rule.validity,
+    period,
+    validity,
     amount: rule.amount,
     status: rule.status,
     ...(rule.effectiveDate ? { effectiveDate: rule.effectiveDate } : {}),
@@ -384,12 +391,15 @@ function toResourceContent(config: BillingRuleConfig, rule: BillingRule): Resour
 }
 
 function toFeeHeadResourceContent(feeHead: FeeHead): ResourceRecord {
+  const fiscalYear = feeHead.fiscalYear
+    ? (canonicalizeFiscalYearLabel(feeHead.fiscalYear) ?? feeHead.fiscalYear)
+    : null;
   return {
     resourceType: 'FEE_HEAD',
     name: feeHead.name,
     code: feeHead.code ?? '',
     ...(feeHead.displayOrder !== undefined ? { displayOrder: feeHead.displayOrder } : {}),
-    fiscalYearId: feeHead.fiscalYearId ? resourceIdValue(feeHead.fiscalYearId) : null,
+    fiscalYear: fiscalYear ? resourceIdValue(fiscalYear) : null,
     status: feeHead.status,
   };
 }
@@ -439,7 +449,7 @@ function fallbackDocument(config: BillingRuleConfig, rule: BillingRule, id: stri
     config: {
       version: config.version,
       feeHeads: config.feeHeads.filter((item) => item.id === rule.feeHeadId),
-      fiscalYears: config.fiscalYears.filter((item) => item.id === rule.fiscalYearId),
+      fiscalYears: config.fiscalYears.filter((item) => item.id === rule.fiscalYear),
       rules: [savedRule],
     },
   };

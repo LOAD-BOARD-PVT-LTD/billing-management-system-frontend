@@ -25,6 +25,8 @@ import { useToast } from '@/components/ui/use-toast';
 import {
   buildSmsPhoneMetadata,
   createVehicleResource,
+  ensureVehicleResourceId,
+  findVehicleResource,
   updateVehicleResource,
   type VehicleResourceDocument,
 } from '@/features/billing/api/vehicle-resource.api';
@@ -97,7 +99,7 @@ export function BillingWorkspace() {
   const [itemOverrides, setItemOverrides] = useState<Record<string, Partial<BillingLine>>>({});
   const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(() => new Set());
   const [suppressedLinkedItemIds, setSuppressedLinkedItemIds] = useState<Set<string>>(() => new Set());
-  const [selectedFiscalYearId, setSelectedFiscalYearId] = useState('');
+  const [selectedFiscalYear, setSelectedFiscalYear] = useState('');
   const [billingMonths, setBillingMonths] = useState(1);
   const [discount, setDiscount] = useState(0);
   const [billingDetails, setBillingDetails] = useState<BillDetails | null>(null);
@@ -177,8 +179,8 @@ export function BillingWorkspace() {
     [billingRules.config.fiscalYears],
   );
   const defaultFiscalYear = availableFiscalYears.find((year) => year.isDefault) ?? availableFiscalYears[0];
-  const fiscalYearId = availableFiscalYears.some((year) => year.id === selectedFiscalYearId)
-    ? selectedFiscalYearId
+  const fiscalYear = availableFiscalYears.some((year) => year.id === selectedFiscalYear)
+    ? selectedFiscalYear
     : defaultFiscalYear?.id ?? '';
   const currentUserRecord = useMemo(
     () => users.find((user) => user.email.toLocaleLowerCase() === authUser?.email.toLocaleLowerCase()),
@@ -224,17 +226,17 @@ export function BillingWorkspace() {
     const sourceRule = billingRules.config.rules.find((rule) => rule.id === id);
     if (!sourceRule) return;
     const linkedFeeHeadIds = new Set(linkedFeeRuleSettings.settings?.rules
-      .filter((rule) => rule.active && rule.fiscalYearId === fiscalYearId && rule.sourceFeeHeadId === sourceRule.feeHeadId)
+      .filter((rule) => rule.active && rule.fiscalYear === fiscalYear && rule.sourceFeeHeadId === sourceRule.feeHeadId)
       .map((rule) => rule.linkedFeeHeadId) ?? []);
     const linkedRuleIds = new Set(billingRules.config.rules
-      .filter((rule) => rule.fiscalYearId === fiscalYearId && linkedFeeHeadIds.has(rule.feeHeadId))
+      .filter((rule) => rule.fiscalYear === fiscalYear && linkedFeeHeadIds.has(rule.feeHeadId))
       .map((rule) => rule.id));
     setSuppressedLinkedItemIds((current) => {
       const next = new Set(current);
       linkedRuleIds.forEach((linkedRuleId) => next.delete(linkedRuleId));
       return next;
     });
-  }, [billingRules.config.rules, fiscalYearId, linkedFeeRuleSettings.settings?.rules]);
+  }, [billingRules.config.rules, fiscalYear, linkedFeeRuleSettings.settings?.rules]);
 
   const addManualItem = useCallback(() => {
     setManualItems((current) => [
@@ -301,13 +303,45 @@ export function BillingWorkspace() {
     setMissingVehicleResourceId(vehicleId);
   }, []);
 
-  const restoreVehicleResourceIfMissing = async (vehicle: BillingVehicle) => {
-    if (missingVehicleResourceId !== vehicle.tqmsVehicleId) return;
-    await createVehicleResource(vehicle);
+  const restoreVehicleResourceIfMissing = async (vehicle: BillingVehicle): Promise<string | undefined> => {
+    if (missingVehicleResourceId !== vehicle.tqmsVehicleId) return undefined;
+    const createdId = await createVehicleResource(vehicle);
+    const resolvedId = createdId
+      ?? (await findVehicleResource(vehicle.tqmsVehicleId, vehicle.vehicleNumber))?.id
+      ?? undefined;
     setMissingVehicleResourceId((current) => (
       current === vehicle.tqmsVehicleId ? null : current
     ));
+    if (resolvedId) {
+      setSelectedVehicle((current) => (
+        current && current.tqmsVehicleId === vehicle.tqmsVehicleId
+          ? { ...current, vehicleResourceId: resolvedId }
+          : current
+      ));
+    }
     await invalidateVehicleReconciliationCaches(queryClient);
+    return resolvedId;
+  };
+
+  const resolveBillingVehicleResourceId = async (vehicle: BillingVehicle): Promise<string | undefined> => {
+    const restoredId = await restoreVehicleResourceIfMissing(vehicle);
+    const directId = restoredId
+      || vehicle.vehicleResourceId?.trim()
+      || (pendingVehicleCacheSync?.tqmsVehicle.tqmsVehicleId === vehicle.tqmsVehicleId
+        ? pendingVehicleCacheSync.billingResource.id.trim()
+        : '');
+    if (directId) return directId;
+
+    const ensuredId = await ensureVehicleResourceId(vehicle);
+    if (ensuredId) {
+      setSelectedVehicle((current) => (
+        current && current.tqmsVehicleId === vehicle.tqmsVehicleId
+          ? { ...current, vehicleResourceId: ensuredId }
+          : current
+      ));
+      await invalidateVehicleReconciliationCaches(queryClient);
+    }
+    return ensuredId;
   };
 
   const syncPendingVehicleCacheIfNeeded = async (vehicle: BillingVehicle) => {
@@ -507,9 +541,12 @@ export function BillingWorkspace() {
         return;
       }
 
-      await restoreVehicleResourceIfMissing(pendingInput.vehicle);
-      await syncPendingVehicleCacheIfNeeded(pendingInput.vehicle);
-      const bill = await createBill.create(pendingInput);
+      const vehicleResourceId = await resolveBillingVehicleResourceId(pendingInput.vehicle);
+      const billInput: MembershipBillInput = vehicleResourceId
+        ? { ...pendingInput, vehicle: { ...pendingInput.vehicle, vehicleResourceId } }
+        : pendingInput;
+      await syncPendingVehicleCacheIfNeeded(billInput.vehicle);
+      const bill = await createBill.create(billInput);
       setSavedBill(bill);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'भिल जाँच गर्दा समस्या आयो।';
@@ -529,9 +566,12 @@ export function BillingWorkspace() {
     setIsCheckingDuplicates(true);
     try {
       if (!await verifyVehicleCanBeBilled(pendingSubmit.vehicle)) return;
-      await restoreVehicleResourceIfMissing(pendingSubmit.vehicle);
-      await syncPendingVehicleCacheIfNeeded(pendingSubmit.vehicle);
-      const bill = await createBill.create(pendingSubmit);
+      const vehicleResourceId = await resolveBillingVehicleResourceId(pendingSubmit.vehicle);
+      const billInput: MembershipBillInput = vehicleResourceId
+        ? { ...pendingSubmit, vehicle: { ...pendingSubmit.vehicle, vehicleResourceId } }
+        : pendingSubmit;
+      await syncPendingVehicleCacheIfNeeded(billInput.vehicle);
+      const bill = await createBill.create(billInput);
       setSavedBill(bill);
       setDuplicateMatches([]);
       setPendingSubmit(null);
@@ -690,7 +730,7 @@ export function BillingWorkspace() {
             {(mappedCategoryId) => {
               const feeHeads = sortFeeHeadsByDisplayOrder(billingRules.config.feeHeads.filter((feeHead) => (
                 feeHead.status === 'ACTIVE'
-                && (feeHead.fiscalYearId === null || feeHead.fiscalYearId === fiscalYearId)
+                && (feeHead.fiscalYear === null || feeHead.fiscalYear === fiscalYear)
               )));
               const rules = getVehicleApplicableBillingRules(
                 billingRules.config.rules,
@@ -698,7 +738,7 @@ export function BillingWorkspace() {
               ).filter((rule) => (
                 rule.status === 'ACTIVE'
                 && billingRules.config.feeHeads.some((feeHead) => feeHead.id === rule.feeHeadId && feeHead.status === 'ACTIVE')
-                && rule.fiscalYearId === fiscalYearId
+                && rule.fiscalYear === fiscalYear
                 && (rule.scope !== 'COMMON'
                   || rule.amount !== 0
                   || billingDetails?.allowManualReceiptAmountOverride === true)
@@ -716,12 +756,12 @@ export function BillingWorkspace() {
               const coveredFeeHeadIds = getCoveredLinkedFeeHeadIds(
                 existingBills,
                 selectedVehicle.tqmsVehicleId,
-                fiscalYearId,
+                fiscalYear,
               );
               const { selectedRuleIds: selectedLinkedItemIds, autoLinkedRuleIds: autoLinkedItemIds } =
                 resolveLinkedBillingRuleIds({
                   settings: linkedFeeRuleSettings.settings,
-                  fiscalYearId,
+                  fiscalYear,
                   rules,
                   selectedRuleIds: selectedItemIds,
                   coveredFeeHeadIds,
@@ -800,12 +840,12 @@ export function BillingWorkspace() {
                     key={selectedVehicle.id}
                     vehicle={selectedVehicle}
                     fiscalYears={availableFiscalYears}
-                    selectedFiscalYearId={fiscalYearId}
+                    selectedFiscalYear={fiscalYear}
                     isLoadingBillingRules={billingRules.isLoading}
                     billingRulesError={billingRules.error}
                     billingMonths={billingMonths}
                     periodEndStrategy={periodEndStrategy}
-                    onFiscalYearChange={setSelectedFiscalYearId}
+                    onFiscalYearChange={setSelectedFiscalYear}
                     onReloadBillingRules={billingRules.load}
                     onBillingDetailsChange={handleBillingDetailsChange}
                     assignedBranchId={assignedBranchId}

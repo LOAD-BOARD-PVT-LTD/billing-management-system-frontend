@@ -40,12 +40,12 @@ export function BillingRuleDetailsDialog({
   vehicleCategoryName,
 }: BillingRuleDetailsDialogProps) {
   const feeHead = feeHeads.find((item) => item.id === rule?.feeHeadId);
-  const fiscalYear = fiscalYears.find((item) => item.id === rule?.fiscalYearId);
+  const fiscalYear = fiscalYears.find((item) => item.id === rule?.fiscalYear);
   const billingEntity = billingEntities.find((item) => item.id === rule?.billingEntityId);
   const details = [
     ['नियम ID', rule?.id ?? '—'],
     ['शुल्क शीर्षक', feeHead?.name ?? rule?.feeHeadId ?? '—'],
-    ['आर्थिक वर्ष', fiscalYear?.name ?? rule?.fiscalYearId ?? '—'],
+    ['आर्थिक वर्ष', fiscalYear?.name ?? rule?.fiscalYear ?? '—'],
     ['दायरा', rule?.scope === 'VEHICLE_TYPE' ? 'सवारी प्रकार' : 'साझा नियम'],
     ['सवारी श्रेणी', rule?.scope === 'COMMON' ? 'लागू हुँदैन' : vehicleCategoryName ?? rule?.vehicleCategoryId ?? '—'],
     ['लागु मिति', formatEffectiveDate(rule?.effectiveDate)],

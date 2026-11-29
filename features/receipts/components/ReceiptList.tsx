@@ -16,6 +16,7 @@ import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { cancelReceipt, correctReceipt, type ReceiptCorrection } from '@/features/receipts/api/bill-resource.api';
+import { sendPaidReceiptSms } from '@/features/receipts/api/receipt-sms.api';
 import { useDownloadReceipt } from '@/features/receipts/hooks/use-download-receipt';
 import { usePrintReceipt } from '@/features/receipts/hooks/use-print-receipt';
 import { useReceiptCancelWindow } from '@/features/settings/hooks/useReceiptCancelWindow';
@@ -24,7 +25,7 @@ import { createReceiptsExportTemplate } from '@/features/receipts/utils/receipt-
 import { exportReportExcel } from '@/shared/report-export';
 import { getReceiptBillIdSortValue } from '@/lib/receipts/receipt-bill-sort';
 
-const PAGE_SIZE = 10;
+const DEFAULT_PAGE_SIZE = 10;
 
 function sortValue(receipt: ReceiptRecord, column: string): string | number {
 	switch (column) {
@@ -61,6 +62,7 @@ export function ReceiptList() {
 	const fiscalYears = Array.from(new Set(records.map((receipt) => receipt.fiscalYear).filter(Boolean)));
 	const [fiscalYear, setFiscalYear] = useState('all');
 	const [page, setPage] = useState(1);
+	const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 	const [sortColumn, setSortColumn] = useState('receiptNumber');
 	const [sortDirection, setSortDirection] = useState<ReceiptSortDirection>('desc');
 	const [copyCount, setCopyCount] = useState(1);
@@ -85,9 +87,9 @@ export function ReceiptList() {
 			return (typeof left === 'number' && typeof right === 'number' ? left - right : String(left).localeCompare(String(right), 'ne')) * direction;
 		});
 	}, [filteredRecords, sortColumn, sortDirection]);
-	const pageCount = Math.max(1, Math.ceil(sortedRecords.length / PAGE_SIZE));
+	const pageCount = Math.max(1, Math.ceil(sortedRecords.length / pageSize));
 	const currentPage = Math.min(page, pageCount);
-	const pageRecords = sortedRecords.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+	const pageRecords = sortedRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 	const updateReceiptFilter = <K extends keyof typeof filters>(key: K, value: (typeof filters)[K]) => {
 		updateFilter(key, value);
 		if (key === 'branch') {
@@ -101,6 +103,26 @@ export function ReceiptList() {
 		setSortDirection(direction);
 	};
 	const downloadReceipt = (receipt: ReceiptRecord) => downloadReceiptFile(receipt);
+	const sendReceiptSms = async (receipt: ReceiptRecord) => {
+		try {
+			const phone = await sendPaidReceiptSms({
+				billingType: receipt.billingType,
+				status: receipt.status,
+				vehicleId: receipt.bill.content.vehicle.id,
+				vehicleNumber: receipt.vehicleNumber,
+			});
+			toast({
+				title: 'सन्देश पठाइयो',
+				description: `${receipt.vehicleNumber} को सक्रिय SMS नम्बर ${phone} मा भुक्तानी प्राप्त सन्देश queue गरिएको छ।`,
+			});
+		} catch (cause) {
+			toast({
+				title: 'सन्देश पठाउन सकिएन',
+				description: cause instanceof Error ? cause.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+				variant: 'destructive',
+			});
+		}
+	};
 	const cancelReceiptRecord = async (receipt: ReceiptRecord, reason: string) => {
 		try {
 			if (!canCancel(receipt)) {
@@ -193,13 +215,25 @@ export function ReceiptList() {
 					onPrint={printSelectedReceipt}
 					printingReceiptId={printingReceiptId}
 					onDownload={downloadReceipt}
+					onSendSms={sendReceiptSms}
 					onCancel={cancelReceiptRecord}
 					onCorrect={correctReceiptRecord}
 					canCancel={canCancel}
 					cancelUnavailableReason={cancelUnavailableReason}
 					isLoading={isLoading}
 				/>
-				<DataTablePagination page={currentPage} pageSize={PAGE_SIZE} total={sortedRecords.length} onPageChange={setPage} className="mt-3" />
+				<DataTablePagination
+					page={currentPage}
+					pageSize={pageSize}
+					total={sortedRecords.length}
+					onPageChange={setPage}
+					onPageSizeChange={(size) => {
+						setPageSize(size);
+						setPage(1);
+					}}
+					labels={{ ariaLabel: 'रसिद सूची पृष्ठहरू' }}
+					className="mt-3"
+				/>
 			</section>
 
 		</section>

@@ -34,7 +34,7 @@ describe('6. UI, Accessibility, and Resilience', () => {
         billingType: 'MEMBERSHIP',
         vehicle: { id: '1', vehicleNumber: '', vehicleType: '', ownerName: '', phone: '', address: '' },
         branch: { id: '1', name: '', BranchCode: '', address: '', phone: '', contactPerson: '' },
-        fiscalYearId: '1',
+        fiscalYear: '1',
         fiscalYearName: '2081/82',
         billingDate: '2081-01-01',
         periodStart: '',
@@ -193,7 +193,7 @@ describe('6. UI, Accessibility, and Resilience', () => {
 
   describe('Form Validation, Focus Management, and Error Clearing', () => {
     function validateRuleForm(rule: {
-      fiscalYearId: string;
+      fiscalYear: string;
       scope: 'COMMON' | 'VEHICLE_TYPE';
       feeHeadId: string;
       amount: string;
@@ -202,7 +202,7 @@ describe('6. UI, Accessibility, and Resilience', () => {
       meetingReference: string;
     }): { errors: Record<string, string>; firstInvalidField: string | null } {
       const errors: Record<string, string> = {};
-      if (!rule.fiscalYearId) errors.fiscalYearId = 'Fiscal year is required';
+      if (!rule.fiscalYear) errors.fiscalYear = 'Fiscal year is required';
       if (!rule.feeHeadId) errors.feeHeadId = 'Fee head is required';
       const parsedAmount = Number(rule.amount);
       if (!rule.amount.trim()) errors.amount = 'Amount is required';
@@ -213,7 +213,7 @@ describe('6. UI, Accessibility, and Resilience', () => {
       if (rule.scope === 'COMMON' && !rule.effectiveDate) errors.effectiveDate = 'Effective date is required';
       if (rule.scope === 'COMMON' && !rule.meetingReference.trim()) errors.meetingReference = 'Meeting reference is required';
 
-      const fieldOrder = ['fiscalYearId', 'feeHeadId', 'amount', 'billingEntityId', 'effectiveDate', 'meetingReference'];
+      const fieldOrder = ['fiscalYear', 'feeHeadId', 'amount', 'billingEntityId', 'effectiveDate', 'meetingReference'];
       const firstInvalidField = fieldOrder.find((field) => errors[field]) ?? null;
 
       return { errors, firstInvalidField };
@@ -221,7 +221,7 @@ describe('6. UI, Accessibility, and Resilience', () => {
 
     test('prioritizes first invalid field in logical keyboard order', () => {
       const { errors, firstInvalidField } = validateRuleForm({
-        fiscalYearId: '',
+        fiscalYear: '',
         scope: 'COMMON',
         feeHeadId: '',
         amount: '',
@@ -230,8 +230,8 @@ describe('6. UI, Accessibility, and Resilience', () => {
         meetingReference: '',
       });
 
-      assert.equal(firstInvalidField, 'fiscalYearId');
-      assert.ok(errors.fiscalYearId);
+      assert.equal(firstInvalidField, 'fiscalYear');
+      assert.ok(errors.fiscalYear);
       assert.ok(errors.feeHeadId);
       assert.ok(errors.amount);
       assert.ok(errors.billingEntityId);
@@ -241,7 +241,7 @@ describe('6. UI, Accessibility, and Resilience', () => {
 
     test('identifies next invalid field when earlier field is corrected', () => {
       const { firstInvalidField } = validateRuleForm({
-        fiscalYearId: 'FY1',
+        fiscalYear: 'FY1',
         feeHeadId: 'FH1',
         amount: '',
         billingEntityId: 'ENT1',
@@ -255,7 +255,7 @@ describe('6. UI, Accessibility, and Resilience', () => {
 
     test('enforces positive amount for VEHICLE_TYPE rule and allows 0 for COMMON rule', () => {
       const commonZero = validateRuleForm({
-        fiscalYearId: 'FY1',
+        fiscalYear: 'FY1',
         feeHeadId: 'FH1',
         amount: '0',
         billingEntityId: 'ENT1',
@@ -266,7 +266,7 @@ describe('6. UI, Accessibility, and Resilience', () => {
       assert.equal(commonZero.errors.amount, undefined);
 
       const vehicleTypeZero = validateRuleForm({
-        fiscalYearId: 'FY1',
+        fiscalYear: 'FY1',
         feeHeadId: 'FH1',
         amount: '0',
         billingEntityId: 'ENT1',

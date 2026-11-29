@@ -12,6 +12,7 @@ import {
 	formatBikramSambatDate,
 	parseBikramSambatDate,
 } from '@/utils/nepali-calender-dates/nepali-date';
+import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 import {
 	resolveReceiptAutoPeriodToDateBs,
 	type ReceiptPeriodEndStrategy,
@@ -48,7 +49,7 @@ function parseGregorianDate(value: string): Date | undefined {
 type VehicleBillingProps = {
 	vehicle: BillingVehicle;
 	fiscalYears: FiscalYear[];
-	selectedFiscalYearId: string;
+	selectedFiscalYear: string;
 	isLoadingBillingRules: boolean;
 	billingRulesError: string | null;
 	billingMonths: number;
@@ -62,7 +63,7 @@ type VehicleBillingProps = {
 export const VehicleBilling = memo(function VehicleBilling({
 	vehicle,
 	fiscalYears,
-	selectedFiscalYearId,
+	selectedFiscalYear,
 	isLoadingBillingRules,
 	billingRulesError,
 	billingMonths,
@@ -77,8 +78,8 @@ export const VehicleBilling = memo(function VehicleBilling({
 	const [periodEnd, setPeriodEnd] = useState<Date | undefined>(() => parseDate(vehicle.periodEnd) ?? new Date());
 	const [periodEndManuallyEdited, setPeriodEndManuallyEdited] = useState(false);
 	const [selectedBranchId, setSelectedBranchId] = useState('');
-	const fiscalYearValue = selectedFiscalYearId;
-	const selectedFiscalYear = fiscalYears.find((fiscalYear) => fiscalYear.id === fiscalYearValue);
+	const fiscalYearValue = selectedFiscalYear;
+	const activeFiscalYear = fiscalYears.find((fiscalYear) => fiscalYear.id === fiscalYearValue);
 	const { records: branches, isLoading: isLoadingBranches, loadError: branchError, reload: reloadBranches } = useBranches();
 	const activeBranches = useMemo(
 		() => branches.filter((branch) => branch.status === 'ACTIVE'),
@@ -97,8 +98,8 @@ export const VehicleBilling = memo(function VehicleBilling({
 
 	useEffect(() => {
 		if (!periodStart || !periodEndStrategy || periodEndManuallyEdited) return;
-		if (periodEndStrategy === 'FISCAL_YEAR_END' && selectedFiscalYear?.endDate) {
-			const fiscalYearEnd = parseGregorianDate(selectedFiscalYear.endDate);
+		if (periodEndStrategy === 'FISCAL_YEAR_END' && activeFiscalYear?.endDate) {
+			const fiscalYearEnd = parseGregorianDate(activeFiscalYear.endDate);
 			if (fiscalYearEnd) {
 				setPeriodEnd((current) => (
 					current?.getTime() === fiscalYearEnd.getTime() ? current : fiscalYearEnd
@@ -114,7 +115,7 @@ export const VehicleBilling = memo(function VehicleBilling({
 			advanceMatchStartDay: periodEndStrategy === 'MATCH_START_DAY',
 			periodToDateManuallyEdited: periodEndManuallyEdited,
 			currentPeriodToBs: periodEnd ? formatBikramSambatDate(periodEnd) : '',
-			selectedFiscalYear: selectedFiscalYear?.code ?? selectedFiscalYear?.name,
+			selectedFiscalYear: activeFiscalYear?.code ?? activeFiscalYear?.name,
 		});
 		const periodToDate = parseBikramSambatDate(periodToBs);
 		if (periodToDate) {
@@ -123,7 +124,7 @@ export const VehicleBilling = memo(function VehicleBilling({
 				current?.getTime() === nextPeriodEnd.getTime() ? current : nextPeriodEnd
 			));
 		}
-	}, [billingMonths, periodEnd, periodEndManuallyEdited, periodEndStrategy, periodStart, selectedFiscalYear?.code, selectedFiscalYear?.endDate, selectedFiscalYear?.name]);
+	}, [billingMonths, periodEnd, periodEndManuallyEdited, periodEndStrategy, periodStart, activeFiscalYear?.code, activeFiscalYear?.endDate, activeFiscalYear?.name]);
 
 	useEffect(() => {
 		onBillingDetailsChange({
@@ -134,8 +135,8 @@ export const VehicleBilling = memo(function VehicleBilling({
 			branchPhone: selectedBranch?.phone ?? '',
 			branchContactPerson: selectedBranch?.contactPerson ?? '',
 			allowManualReceiptAmountOverride: selectedBranch?.allowManualReceiptAmountOverride ?? false,
-			fiscalYearId: selectedFiscalYear?.id ?? '',
-			fiscalYearName: selectedFiscalYear?.name ?? '',
+			fiscalYear: activeFiscalYear?.name ?? activeFiscalYear?.id ?? '',
+			fiscalYearName: activeFiscalYear?.name ?? '',
 			billingDate: toDateValue(billingDate),
 			periodStart: toDateValue(periodStart),
 			periodEnd: toDateValue(periodEnd),
@@ -153,8 +154,8 @@ export const VehicleBilling = memo(function VehicleBilling({
 		selectedBranch?.phone,
 		selectedBranch?.contactPerson,
 		selectedBranch?.allowManualReceiptAmountOverride,
-		selectedFiscalYear?.id,
-		selectedFiscalYear?.name,
+		activeFiscalYear?.id,
+		activeFiscalYear?.name,
 	]);
 
 	return (
@@ -199,8 +200,8 @@ export const VehicleBilling = memo(function VehicleBilling({
 								? <span className="flex items-center gap-2"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />वित्तीय वर्ष लोड हुँदैछ...</span>
 								: (
 									<SelectValue placeholder="वित्तीय वर्ष छान्नुहोस्">
-										{selectedFiscalYear && (
-											<span>{selectedFiscalYear.name}</span>
+										{activeFiscalYear && (
+											<span>{formatFiscalYearForDisplay(activeFiscalYear.name)}</span>
 										)}
 									</SelectValue>
 								)}
@@ -208,7 +209,7 @@ export const VehicleBilling = memo(function VehicleBilling({
 						<SelectContent>
 							{fiscalYears.map((fiscalYear) => (
 								<SelectItem key={fiscalYear.id} value={fiscalYear.id}>
-									{fiscalYear.name}
+									{formatFiscalYearForDisplay(fiscalYear.name)}
 								</SelectItem>
 							))}
 						</SelectContent>

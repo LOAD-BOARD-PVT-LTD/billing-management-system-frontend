@@ -384,6 +384,7 @@ export function vehicleResourceToBillingVehicle(
 
 	return {
 		id: resource.id,
+		vehicleResourceId: resource.id,
 		tqmsVehicleId: vehicleId,
 		tqmsVehicleTypeId: String(
 			inner.VehicleTypeId ?? inner.VehicleTypeID ?? inner.TQMSVehicleTypeId ?? '',
@@ -461,6 +462,7 @@ export async function reconcileVehicleLookup(
 			...cachedBillingVehicle,
 			...match.cacheVehicle,
 			id: cacheId,
+			vehicleResourceId: cacheId,
 			smsPhone: cachedBillingVehicle.smsPhone
 				|| match.cacheVehicle.smsPhone
 				|| options?.fallbackSmsPhone
@@ -505,6 +507,7 @@ export async function reconcileVehicleLookup(
 			billingVehicle = {
 				...persistedVehicle,
 				id: billingResource.id,
+				vehicleResourceId: billingResource.id,
 				smsPhone: persistedVehicle.smsPhone
 					|| billingVehicle.smsPhone
 					|| options?.fallbackSmsPhone
@@ -521,6 +524,7 @@ export async function reconcileVehicleLookup(
 			billingVehicle: {
 				...tqmsVehicle,
 				id: billingResource.id,
+				vehicleResourceId: billingResource.id,
 				smsPhone: billingVehicle.smsPhone || tqmsVehicle.smsPhone,
 			},
 			tqmsVehicle,

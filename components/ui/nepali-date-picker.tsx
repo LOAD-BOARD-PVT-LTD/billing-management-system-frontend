@@ -71,20 +71,20 @@ export function NepaliDatePicker({
           variant="outline"
           disabled={isDisabled}
           className={cn(
-            'h-10 w-full rounded-lg justify-start px-3 py-2 text-left text-sm font-normal',
+            'h-10 w-full rounded-lg justify-start gap-1.5 px-3 py-2 text-left text-sm font-normal',
             '!border-border !bg-background text-foreground',
             'hover:!border-border hover:!bg-card',
             !selectedDate && 'text-muted-foreground',
             className,
           )}
         >
-          <CalendarIcon className="mr-2 h-4 w-4 shrink-0" />
+          <CalendarIcon className="h-3.5 w-3.5 shrink-0" />
           {selectedDate ? (
-            <span className={showNepaliCalendar ? undefined : 'leading-none'}>
+            <span className={cn('truncate', !showNepaliCalendar && 'leading-none')}>
               {formatBsDisplayDate(selectedDate)}
             </span>
           ) : (
-            <span>{placeholder}</span>
+            <span className="truncate">{placeholder}</span>
           )}
         </Button>
       </PopoverTrigger>

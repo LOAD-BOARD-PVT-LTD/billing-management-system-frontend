@@ -14,6 +14,11 @@ import {
 import type { IncomeReportFilters as IncomeReportFilterValues } from '@/features/reports/types/income-report';
 import { toNepaliDigits } from '@/utils/numbers';
 
+export const INCOME_BILL_TYPE_OPTIONS: readonly ReportFilterOption[] = [
+  { value: 'MEMBERSHIP', label: 'सदस्यता बिलिङ' },
+  { value: 'GENERAL', label: 'सामान्य बिलिङ' },
+];
+
 type IncomeReportFiltersProps = {
   filters: IncomeReportFilterValues;
   fiscalYears: string[];
@@ -40,25 +45,32 @@ export function IncomeReportFilters({
   const fiscalYearOptions = fiscalYears.map((value) => ({ value, label: toNepaliDigits(value) }));
 
   return (
-    <section aria-label="आम्दानी रिपोर्ट फिल्टर" className="rounded-xl border border-border/80 bg-card p-4 shadow-sm sm:p-5">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 className="text-base font-semibold">रिपोर्ट फिल्टर</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">शाखा र मितिअनुसार आम्दानी विवरण छान्नुहोस्।</p>
+    <section aria-label="आम्दानी रिपोर्ट फिल्टर" className="rounded-xl border border-border/80 bg-card p-3 shadow-sm sm:p-3.5">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <h2 className="text-sm font-semibold">रिपोर्ट फिल्टर</h2>
+          <p className="text-[11px] text-muted-foreground">शाखा र मितिअनुसार आम्दानी विवरण छान्नुहोस्।</p>
         </div>
-        {isFiltered ? (
-          <Button type="button" size="sm" variant="ghost" onClick={onClear} className="gap-1.5 text-muted-foreground">
-            <FilterX className="h-4 w-4" aria-hidden="true" /> फिल्टर हटाउनुहोस्
-          </Button>
-        ) : null}
+        <div className="flex items-center gap-1.5">
+          {isFiltered ? (
+            <Button type="button" size="sm" variant="ghost" onClick={onClear} className="h-7 gap-1 px-2 text-xs text-muted-foreground">
+              <FilterX className="h-3.5 w-3.5" aria-hidden="true" /> फिल्टर हटाउनुहोस्
+            </Button>
+          ) : null}
+          {onGenerate ? (
+            <Button type="button" size="sm" onClick={onGenerate} className="h-7 gap-1.5 px-2.5 text-xs">
+              रिपोर्ट तयार गर्नुहोस्
+            </Button>
+          ) : null}
+        </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
+      <div className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-8">
         <div className="min-w-0 space-y-1.5">
-          <label className="text-xs font-medium text-foreground" htmlFor="income-fiscal-year">वित्तीय वर्ष</label>
+          <label className="block text-xs font-medium leading-snug text-foreground" htmlFor="income-fiscal-year">वित्तीय वर्ष</label>
           <FiscalYearSelect
             id="income-fiscal-year"
-            className="[&>label]:hidden"
+            className="[&>label]:hidden h-9 px-2.5 py-1.5 text-xs"
             value={filters.fiscalYear}
             onChange={(value) => onUpdate('fiscalYear', value)}
             optionsOverride={fiscalYearOptions}
@@ -67,41 +79,33 @@ export function IncomeReportFilters({
         </div>
         <ReportFilterSelect id="income-branch" label="शाखा" value={filters.branch} options={branches.map((value) => ({ value, label: value }))} onChange={(value) => onUpdate('branch', value)} />
         <ReportFilterSelect id="income-user" label="प्रयोगकर्ता" value={filters.user} options={users.map((value) => ({ value, label: value }))} onChange={(value) => onUpdate('user', value)} />
-        <div className="min-w-0 space-y-1.5">
-          <label htmlFor="income-bill-type" className="text-xs font-medium text-foreground">बिलिङ प्रकार</label>
-          <Select value="unavailable" disabled>
-            <SelectTrigger id="income-bill-type" className="h-10"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="unavailable">API मा उपलब्ध छैन</SelectItem></SelectContent>
-          </Select>
-        </div>
+        <ReportFilterSelect
+          id="income-bill-type"
+          label="बिलिङ प्रकार"
+          value={filters.billType}
+          allLabel="सबै बिलिङ"
+          options={INCOME_BILL_TYPE_OPTIONS}
+          onChange={(value) => onUpdate('billType', value)}
+        />
         <ReportFilterSelect id="income-fee-head" label="आम्दानी शीर्षक" value={filters.feeHead} options={feeHeads} onChange={(value) => onUpdate('feeHead', value)} />
-        <fieldset className="min-w-0 space-y-1.5">
-          <legend className="text-xs font-medium text-foreground">बाट मिति</legend>
-          <NepaliDatePicker value={toReportDateValue(filters.dateFrom)} onChange={(date) => onUpdate('dateFrom', fromReportDateValue(date))} placeholder="मिति छान्नुहोस्" />
-        </fieldset>
-        <fieldset className="min-w-0 space-y-1.5">
-          <legend className="text-xs font-medium text-foreground">सम्म मिति</legend>
-          <NepaliDatePicker value={toReportDateValue(filters.dateTo)} onChange={(date) => onUpdate('dateTo', fromReportDateValue(date))} placeholder="मिति छान्नुहोस्" />
-        </fieldset>
-      </div>
-
-      <div className="mt-4 flex flex-col gap-2 border-t border-border/70 pt-3 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-xs text-muted-foreground">बिलिङ प्रकार छुट्याउने field हालको BillResource मा छैन।</p>
-        <div className="flex items-center gap-2 sm:min-w-60">
-          <label htmlFor="income-date-basis" className="whitespace-nowrap text-xs font-medium">मिति आधार</label>
+        <div className="min-w-0 space-y-1.5">
+          <label htmlFor="income-date-from" className="block text-xs font-medium leading-snug text-foreground">बाट मिति</label>
+          <NepaliDatePicker id="income-date-from" className="h-9 px-2.5 py-1.5 text-xs" value={toReportDateValue(filters.dateFrom)} onChange={(date) => onUpdate('dateFrom', fromReportDateValue(date))} placeholder="मिति छान्नुहोस्" />
+        </div>
+        <div className="min-w-0 space-y-1.5">
+          <label htmlFor="income-date-to" className="block text-xs font-medium leading-snug text-foreground">सम्म मिति</label>
+          <NepaliDatePicker id="income-date-to" className="h-9 px-2.5 py-1.5 text-xs" value={toReportDateValue(filters.dateTo)} onChange={(date) => onUpdate('dateTo', fromReportDateValue(date))} placeholder="मिति छान्नुहोस्" />
+        </div>
+        <div className="min-w-0 space-y-1.5">
+          <label htmlFor="income-date-basis" className="block text-xs font-medium leading-snug text-foreground">मिति आधार</label>
           <Select value={filters.dateBasis} onValueChange={(value) => onUpdate('dateBasis', value)}>
-            <SelectTrigger id="income-date-basis" className="h-9"><SelectValue /></SelectTrigger>
+            <SelectTrigger id="income-date-basis" className="h-9 bg-background px-2.5 py-1.5 text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="paymentDate">भुक्तानी मिति</SelectItem>
               <SelectItem value="billingDate">मान्य अवधि</SelectItem>
             </SelectContent>
           </Select>
         </div>
-        {onGenerate ? (
-          <Button type="button" size="sm" onClick={onGenerate} className="gap-2 sm:ml-auto">
-            रिपोर्ट तयार गर्नुहोस्
-          </Button>
-        ) : null}
       </div>
     </section>
   );

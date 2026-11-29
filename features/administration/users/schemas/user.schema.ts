@@ -68,7 +68,12 @@ const userContentSchema = z.object({
   role: z.string().trim().min(1),
   status: z.string().trim().optional().nullable(),
   branchId: z.union([z.number(), z.string()]).nullable().optional(),
-});
+  lastLoginAt: z.string().trim().optional().nullable(),
+  last_login_at: z.string().trim().optional().nullable(),
+  lastLogin: z.string().trim().optional().nullable(),
+  last_login: z.string().trim().optional().nullable(),
+  lastLoggedInAt: z.string().trim().optional().nullable(),
+}).passthrough();
 
 const userResourceSchema = z.object({
   id: z.union([z.number(), z.string().trim().min(1)]),
@@ -76,6 +81,29 @@ const userResourceSchema = z.object({
   inner_content: z.preprocess(parseJson, userContentSchema),
   external_content: z.unknown().nullable().optional(),
 });
+
+function extractLastLoginAt(inner: z.infer<typeof userContentSchema>, external: unknown): string | null {
+  const candidates: unknown[] = [
+    inner.lastLoginAt,
+    inner.last_login_at,
+    inner.lastLogin,
+    inner.last_login,
+    inner.lastLoggedInAt,
+  ];
+  const extObj = parseJson(external);
+  if (extObj && typeof extObj === 'object' && !Array.isArray(extObj)) {
+    const extRecord = extObj as Record<string, unknown>;
+    candidates.push(
+      extRecord.lastLoginAt,
+      extRecord.last_login_at,
+      extRecord.lastLogin,
+      extRecord.last_login,
+      extRecord.lastLoggedInAt,
+    );
+  }
+  const found = candidates.find((item): item is string => typeof item === 'string' && item.trim().length > 0);
+  return found ? found.trim() : null;
+}
 
 export function parseUser(value: unknown): UserRecord {
   const result = userResourceSchema.safeParse(parseJson(value));
@@ -96,6 +124,7 @@ export function parseUser(value: unknown): UserRecord {
     branchId: result.data.inner_content.branchId === undefined || result.data.inner_content.branchId === null
       ? null
       : String(result.data.inner_content.branchId),
+    lastLoginAt: extractLastLoginAt(result.data.inner_content, result.data.external_content),
   };
 }
 

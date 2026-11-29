@@ -2,6 +2,10 @@ import { memo } from 'react';
 import { ExternalLink, LoaderCircle, Truck } from 'lucide-react';
 import { useTqmsVehicleDetails } from '@/features/billing/hooks/useTqmsVehicleDetails';
 import type { BillingVehicle } from '@/features/billing/model/types';
+import {
+	formatTqmsDateToBs,
+	formatTqmsPeriodToBs,
+} from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import { getOptionalTqmsUrl } from '@/lib/config/tqms';
 
 function SummaryValue({
@@ -45,18 +49,19 @@ export const VehicleSummary = memo(function VehicleSummary({ vehicle }: { vehicl
 	const vehicleDetailsUrl = vehicle.tqmsVehicleId
 		? getOptionalTqmsUrl(`/admin/vehicle/view/${encodeURIComponent(vehicle.tqmsVehicleId)}`)
 		: null;
-	const formatDate = (bs?: string | number | null, ad?: string | number | null) => {
-		for (const value of [bs, ad]) {
-			if (value !== null && value !== undefined && String(value).trim() !== '') return String(value);
-		}
-		return '-';
-	};
-	const period = (
+	const formatBsDate = (bs?: string | number | null, ad?: string | number | null) => (
+		formatTqmsDateToBs(bs, ad, { fallback: '-' })
+	);
+	const formatBsPeriod = (
 		startBs?: string | number | null,
 		startAd?: string | number | null,
 		endBs?: string | number | null,
 		endAd?: string | number | null,
-	) => `${formatDate(startBs, startAd)} / ${formatDate(endBs, endAd)}`;
+	) => formatTqmsPeriodToBs(startBs, startAd, endBs, endAd, {
+		style: 'range',
+		separator: ' - ',
+		fallback: '-',
+	});
 
 	return (
 		<aside className="overflow-hidden rounded-lg border border-border/80 bg-card shadow-sm">
@@ -84,36 +89,37 @@ export const VehicleSummary = memo(function VehicleSummary({ vehicle }: { vehicl
 				<SummaryValue
 					label="बीमा कम्पनी"
 					value={insurance?.Company?.trim() || '-'}
-					href={vehicleDetailsUrl ? `${vehicleDetailsUrl}#insurancedetails` : undefined}
+					href={vehicleDetailsUrl ? `${vehicleDetailsUrl}#insurancedetails` : (insurance?.DownloadUrl || undefined)}
 					detailsLabel="विवरण हेर्नुहोस्"
 				/>
 				<SummaryValue
 					label="बीमा अवधि (बाट/सम्म)"
-					value={period(insurance?.StartBs, insurance?.StartAd, insurance?.ExpiryBs, insurance?.ExpiryAd)}
-					href={vehicleDetailsUrl ? `${vehicleDetailsUrl}#insurancedetails` : undefined}
+					value={formatBsPeriod(insurance?.StartBs, insurance?.StartAd, insurance?.ExpiryBs, insurance?.ExpiryAd)}
+					href={vehicleDetailsUrl ? `${vehicleDetailsUrl}#insurancedetails` : (insurance?.DownloadUrl || undefined)}
 					detailsLabel="विवरण हेर्नुहोस्"
 				/>
 				<SummaryValue
 					label="रुट"
 					value={routePermit?.Route?.trim() || '-'}
-					href={vehicleDetailsUrl ? `${vehicleDetailsUrl}#routepermitdetails` : undefined}
+					href={vehicleDetailsUrl ? `${vehicleDetailsUrl}#routepermitdetails` : (routePermit?.DownloadUrl || undefined)}
 					detailsLabel="विवरण हेर्नुहोस्"
 				/>
 				<SummaryValue
 					label="रुट परमिट मिति"
-					value={formatDate(routePermit?.ExpiryBs, routePermit?.ExpiryAd)}
-					href={vehicleDetailsUrl ? `${vehicleDetailsUrl}#routepermitdetails` : undefined}
+					value={formatBsDate(routePermit?.ExpiryBs, routePermit?.ExpiryAd)}
+					href={vehicleDetailsUrl ? `${vehicleDetailsUrl}#routepermitdetails` : (routePermit?.DownloadUrl || undefined)}
 					detailsLabel="विवरण हेर्नुहोस्"
 				/>
 				<SummaryValue
 					label="चेक पास अवधि (बाट/सम्म)"
-					value={period(checkPass?.StartBs, checkPass?.StartAd, checkPass?.ExpiryBs, checkPass?.ExpiryAd)}
-					href={vehicleDetailsUrl ? `${vehicleDetailsUrl}#checkpassdetails` : undefined}
+					value={formatBsPeriod(checkPass?.StartBs, checkPass?.StartAd, checkPass?.ExpiryBs, checkPass?.ExpiryAd)}
+					href={vehicleDetailsUrl ? `${vehicleDetailsUrl}#checkpassdetails` : (checkPass?.DownloadUrl || undefined)}
 					detailsLabel="विवरण हेर्नुहोस्"
 				/>
 				<SummaryValue
 					label="ब्लुबुक अवधि (बाट/सम्म)"
-					value={period(bluebook?.StartBs, bluebook?.StartAd, bluebook?.ExpiryBs, bluebook?.ExpiryAd)}
+					value={formatBsPeriod(bluebook?.StartBs, bluebook?.StartAd, bluebook?.ExpiryBs, bluebook?.ExpiryAd)}
+					href={bluebook?.DownloadUrl || undefined}
 					detailsLabel="विवरण हेर्नुहोस्"
 				/>
 			</dl>

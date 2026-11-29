@@ -11,7 +11,12 @@ import type { BillingRuleConfig } from '@/features/billing-rules/model/types';
 import { assertUniqueFeeHeadNames, findDuplicateFeeHead } from '@/features/billing-rules/utils/fee-head-name-validation';
 import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
 import { billingRuleSchema, validateBillingRuleRecord } from '@/features/billing-rules/schemas/billingRuleSchema';
-import { getPeriodForFrequency, getPeriodLabel, validityOptionsByFrequency } from '@/features/billing-rules/utils/rule-period-policy';
+import {
+  getPeriodForFrequency,
+  getPeriodLabel,
+  getValidityForFrequency,
+  validityOptionsByFrequency,
+} from '@/features/billing-rules/utils/rule-period-policy';
 import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 
 describe('1. Billing Rule Configuration', () => {
@@ -31,8 +36,8 @@ describe('1. Billing Rule Configuration', () => {
     test('rejects duplicate names even when fee-head IDs differ', () => {
       assert.throws(
         () => assertUniqueFeeHeadNames([
-          { id: 'fee-1', code: 'FEE-1', fiscalYearId: 'fy-1', name: 'Road Tax', status: 'ACTIVE' },
-          { id: 'fee-2', code: 'FEE-2', fiscalYearId: 'fy-1', name: 'Road Tax', status: 'ACTIVE' },
+          { id: 'fee-1', code: 'FEE-1', fiscalYear: 'fy-1', name: 'Road Tax', status: 'ACTIVE' },
+          { id: 'fee-2', code: 'FEE-2', fiscalYear: 'fy-1', name: 'Road Tax', status: 'ACTIVE' },
         ]),
         /पहिले नै छ/u,
       );
@@ -41,9 +46,9 @@ describe('1. Billing Rule Configuration', () => {
     describe('Fee head display order', () => {
       test('sorts by saved display order and preserves legacy order for unnumbered heads', () => {
         const feeHeads = [
-          { id: 'fee-1', fiscalYearId: 'fy-1', name: 'First', status: 'ACTIVE' as const },
-          { id: 'fee-2', fiscalYearId: 'fy-1', name: 'Second', status: 'ACTIVE' as const, displayOrder: 2 },
-          { id: 'fee-3', fiscalYearId: 'fy-1', name: 'Third', status: 'ACTIVE' as const, displayOrder: 0 },
+          { id: 'fee-1', fiscalYear: 'fy-1', name: 'First', status: 'ACTIVE' as const },
+          { id: 'fee-2', fiscalYear: 'fy-1', name: 'Second', status: 'ACTIVE' as const, displayOrder: 2 },
+          { id: 'fee-3', fiscalYear: 'fy-1', name: 'Third', status: 'ACTIVE' as const, displayOrder: 0 },
         ];
 
         assert.deepEqual(
@@ -56,18 +61,25 @@ describe('1. Billing Rule Configuration', () => {
     describe('Billing rule frequency policy', () => {
       test('provides only validity choices matching the rule frequency and derives its period', () => {
         assert.deepEqual(
-          validityOptionsByFrequency.ONE_TIME.map((option) => option.value),
-          ['SAME_DAY', 'END_OF_FISCAL_YEAR'],
+          validityOptionsByFrequency.ONE_TIME,
+          [
+            { value: 'SAME_DAY', label: 'उही दिन' },
+            { value: 'END_OF_FISCAL_YEAR', label: 'आर्थिक वर्ष अन्त्य' },
+          ],
         );
         assert.deepEqual(
-          validityOptionsByFrequency.PERIODIC.map((option) => option.value),
-          ['SAME_DAY', 'END_OF_MONTH', 'END_OF_FISCAL_YEAR'],
+          validityOptionsByFrequency.PERIODIC,
+          [
+            { value: 'SAME_DAY', label: 'उही दिन' },
+            { value: 'END_OF_MONTH', label: 'महिना अन्त्य' },
+          ],
         );
+        assert.equal(getValidityForFrequency('PERIODIC', 'END_OF_FISCAL_YEAR'), 'SAME_DAY');
+        assert.equal(getValidityForFrequency('ONE_TIME', 'END_OF_MONTH'), 'SAME_DAY');
         assert.equal(getPeriodForFrequency('ONE_TIME', 'SAME_DAY'), null);
         assert.equal(getPeriodForFrequency('ONE_TIME', 'END_OF_FISCAL_YEAR'), 'FISCAL_YEAR');
         assert.equal(getPeriodForFrequency('PERIODIC', 'SAME_DAY'), 'MONTH');
         assert.equal(getPeriodForFrequency('PERIODIC', 'END_OF_MONTH'), 'MONTH');
-        assert.equal(getPeriodForFrequency('PERIODIC', 'END_OF_FISCAL_YEAR'), 'FISCAL_YEAR');
         assert.equal(getPeriodLabel(null), 'लागू हुँदैन');
       });
 
@@ -75,7 +87,7 @@ describe('1. Billing Rule Configuration', () => {
         const baseRule = {
           id: 'rule-1',
           feeHeadId: 'fee-1',
-          fiscalYearId: 'year-1',
+          fiscalYear: 'year-1',
           billingEntityId: 'entity-1',
           scope: 'COMMON' as const,
           vehicleCategoryId: null,
@@ -87,6 +99,10 @@ describe('1. Billing Rule Configuration', () => {
         };
 
         assert.equal(billingRuleSchema.safeParse(baseRule).success, true);
+        assert.equal(billingRuleSchema.safeParse({
+          ...baseRule,
+          validity: 'SAME_DAY',
+        }).success, true);
         assert.equal(billingRuleSchema.safeParse({
           ...baseRule,
           scope: 'VEHICLE_TYPE',
@@ -111,7 +127,7 @@ describe('1. Billing Rule Configuration', () => {
           ...baseRule,
           period: 'FISCAL_YEAR',
           validity: 'END_OF_FISCAL_YEAR',
-        }).success, true);
+        }).success, false);
         assert.equal(billingRuleSchema.safeParse({
           ...baseRule,
           frequency: 'ONE_TIME',
@@ -127,6 +143,12 @@ describe('1. Billing Rule Configuration', () => {
         assert.equal(billingRuleSchema.safeParse({
           ...baseRule,
           frequency: 'ONE_TIME',
+          period: 'MONTH',
+          validity: 'END_OF_MONTH',
+        }).success, false);
+        assert.equal(billingRuleSchema.safeParse({
+          ...baseRule,
+          frequency: 'ONE_TIME',
           period: null,
           validity: 'END_OF_FISCAL_YEAR',
         }).success, false);
@@ -136,8 +158,8 @@ describe('1. Billing Rule Configuration', () => {
     test('rejects names with case or repeated-whitespace differences in the same fiscal year', () => {
       assert.throws(
         () => assertUniqueFeeHeadNames([
-          { id: 'fee-1', fiscalYearId: 'fy-1', name: 'Road   Tax', status: 'INACTIVE' },
-          { id: 'fee-2', fiscalYearId: 'fy-1', name: ' road tax ', status: 'ACTIVE' },
+          { id: 'fee-1', fiscalYear: 'fy-1', name: 'Road   Tax', status: 'INACTIVE' },
+          { id: 'fee-2', fiscalYear: 'fy-1', name: ' road tax ', status: 'ACTIVE' },
         ]),
         /पहिले नै छ/u,
       );
@@ -145,27 +167,27 @@ describe('1. Billing Rule Configuration', () => {
 
     test('allows the same fee-head name in different fiscal years', () => {
       assert.doesNotThrow(() => assertUniqueFeeHeadNames([
-        { id: 'fee-1', fiscalYearId: 'fy-1', name: 'Road Tax', status: 'ACTIVE' },
-        { id: 'fee-2', fiscalYearId: 'fy-2', name: ' road   tax ', status: 'ACTIVE' },
+        { id: 'fee-1', fiscalYear: 'fy-1', name: 'Road Tax', status: 'ACTIVE' },
+        { id: 'fee-2', fiscalYear: 'fy-2', name: ' road   tax ', status: 'ACTIVE' },
       ]));
     });
 
     test('allows updating an existing fee head without treating itself as a duplicate', () => {
       assert.doesNotThrow(() => assertUniqueFeeHeadNames([
-        { id: 'fee-1', fiscalYearId: 'fy-1', name: 'Updated name', status: 'ACTIVE' },
-        { id: 'fee-2', fiscalYearId: 'fy-1', name: 'Another fee', status: 'ACTIVE' },
+        { id: 'fee-1', fiscalYear: 'fy-1', name: 'Updated name', status: 'ACTIVE' },
+        { id: 'fee-2', fiscalYear: 'fy-1', name: 'Another fee', status: 'ACTIVE' },
       ]));
     });
 
     test('allows creating a fee head in a new fiscal year even if legacy duplicates exist in an older fiscal year', () => {
       const previousFeeHeads = [
-        { id: 'legacy-1', fiscalYearId: '2082/83', name: 'बिलम्ब बापत', status: 'ACTIVE' as const },
-        { id: 'legacy-2', fiscalYearId: '2082/83', name: 'बिलम्ब बापत', status: 'INACTIVE' as const },
+        { id: 'legacy-1', fiscalYear: '2082/83', name: 'बिलम्ब बापत', status: 'ACTIVE' as const },
+        { id: 'legacy-2', fiscalYear: '2082/83', name: 'बिलम्ब बापत', status: 'INACTIVE' as const },
       ];
       assert.doesNotThrow(() => assertUniqueFeeHeadNames(
         [
           ...previousFeeHeads,
-          { id: 'new-1', fiscalYearId: '2083/84', name: 'बिलम्ब बापत', status: 'ACTIVE' },
+          { id: 'new-1', fiscalYear: '2083/84', name: 'बिलम्ब बापत', status: 'ACTIVE' },
         ],
         previousFeeHeads,
       ));
@@ -173,8 +195,8 @@ describe('1. Billing Rule Configuration', () => {
         () => assertUniqueFeeHeadNames(
           [
             ...previousFeeHeads,
-            { id: 'new-1', fiscalYearId: '2083/84', name: 'बिलम्ब बापत', status: 'ACTIVE' },
-            { id: 'new-2', fiscalYearId: '2083/84', name: 'बिलम्ब बापत', status: 'ACTIVE' },
+            { id: 'new-1', fiscalYear: '2083/84', name: 'बिलम्ब बापत', status: 'ACTIVE' },
+            { id: 'new-2', fiscalYear: '2083/84', name: 'बिलम्ब बापत', status: 'ACTIVE' },
           ],
           previousFeeHeads,
         ),
@@ -195,8 +217,8 @@ describe('1. Billing Rule Configuration', () => {
       const config: BillingRuleConfig = {
         ...emptyConfig,
         feeHeads: [
-          { id: 'fee-1', fiscalYearId: 'fy-1', name: 'Road Tax', status: 'ACTIVE' },
-          { id: 'fee-2', fiscalYearId: 'fy-1', name: 'road tax', status: 'ACTIVE' },
+          { id: 'fee-1', fiscalYear: 'fy-1', name: 'Road Tax', status: 'ACTIVE' },
+          { id: 'fee-2', fiscalYear: 'fy-1', name: 'road tax', status: 'ACTIVE' },
         ],
       };
 
@@ -214,14 +236,14 @@ describe('1. Billing Rule Configuration', () => {
       const config: BillingRuleConfig = {
         version: 1,
         feeHeads: [
-          { id: 'fee-1', fiscalYearId: 'year-1', name: 'Road Tax', status: 'ACTIVE' },
+          { id: 'fee-1', fiscalYear: 'year-1', name: 'Road Tax', status: 'ACTIVE' },
         ],
         fiscalYears: [],
         rules: [
           {
             id: 'common-rule',
             feeHeadId: 'fee-1',
-            fiscalYearId: 'year-1',
+            fiscalYear: 'year-1',
             billingEntityId: 'entity-1',
             scope: 'COMMON',
             vehicleCategoryId: null,
@@ -234,7 +256,7 @@ describe('1. Billing Rule Configuration', () => {
           {
             id: 'vehicle-rule',
             feeHeadId: 'fee-1',
-            fiscalYearId: 'year-1',
+            fiscalYear: 'year-1',
             billingEntityId: 'entity-2',
             scope: 'VEHICLE_TYPE',
             vehicleCategoryId: 'vehicle-1',
@@ -257,16 +279,16 @@ describe('1. Billing Rule Configuration', () => {
     test('rejects duplicate fee head names across canonicalized Nepali/English fiscal years and invisible characters', () => {
       assert.throws(
         () => assertUniqueFeeHeadNames([
-          { id: 'fee-1', fiscalYearId: '2083/84', name: 'धरौटी सापट', status: 'ACTIVE' },
-          { id: 'fee-2', fiscalYearId: '२०८३/८४', name: 'धरौटी\u200B  सापट ', status: 'ACTIVE' },
+          { id: 'fee-1', fiscalYear: '2083/84', name: 'धरौटी सापट', status: 'ACTIVE' },
+          { id: 'fee-2', fiscalYear: '२०८३/८४', name: 'धरौटी\u200B  सापट ', status: 'ACTIVE' },
         ]),
         /पहिले नै छ/u,
       );
 
       assert.throws(
         () => assertUniqueFeeHeadNames([
-          { id: 'fee-1', fiscalYearId: '2083-84', name: 'नवीकरण शुल्क', status: 'ACTIVE' },
-          { id: 'fee-2', fiscalYearId: '2083/2084', name: 'नवीकरण शुल्क', status: 'ACTIVE' },
+          { id: 'fee-1', fiscalYear: '2083-84', name: 'नवीकरण शुल्क', status: 'ACTIVE' },
+          { id: 'fee-2', fiscalYear: '2083/2084', name: 'नवीकरण शुल्क', status: 'ACTIVE' },
         ]),
         /पहिले नै छ/u,
       );
@@ -274,29 +296,29 @@ describe('1. Billing Rule Configuration', () => {
 
     test('findDuplicateFeeHead detects same-fiscal-year duplicates while ignoring self and other fiscal years', () => {
       const existing = [
-        { id: 'fh-1', fiscalYearId: '2083/84', name: 'धरौटी सापट', status: 'ACTIVE' as const },
-        { id: 'fh-2', fiscalYearId: '2082/83', name: 'सदस्यता शुल्क', status: 'ACTIVE' as const },
+        { id: 'fh-1', fiscalYear: '2083/84', name: 'धरौटी सापट', status: 'ACTIVE' as const },
+        { id: 'fh-2', fiscalYear: '2082/83', name: 'सदस्यता शुल्क', status: 'ACTIVE' as const },
       ];
 
       assert.equal(
-        findDuplicateFeeHead(existing, { id: 'new-1', fiscalYearId: '२०८३/८४', name: ' धरौटी   सापट ' })?.id,
+        findDuplicateFeeHead(existing, { id: 'new-1', fiscalYear: '२०८३/८४', name: ' धरौटी   सापट ' })?.id,
         'fh-1',
       );
       assert.equal(
-        findDuplicateFeeHead(existing, { id: 'fh-1', fiscalYearId: '2083/84', name: 'धरौटी सापट' }),
+        findDuplicateFeeHead(existing, { id: 'fh-1', fiscalYear: '2083/84', name: 'धरौटी सापट' }),
         undefined,
       );
       assert.equal(
-        findDuplicateFeeHead(existing, { id: 'new-2', fiscalYearId: '2083/84', name: 'सदस्यता शुल्क' }),
+        findDuplicateFeeHead(existing, { id: 'new-2', fiscalYear: '2083/84', name: 'सदस्यता शुल्क' }),
         undefined,
       );
     });
 
     test('rejects reactivating an INACTIVE legacy duplicate while still allowing deactivation of a duplicate', () => {
       const previousFeeHeads = [
-        { id: 'legacy-1', fiscalYearId: '2083/84', name: 'धरौटी सापट', status: 'ACTIVE' as const },
-        { id: 'legacy-2', fiscalYearId: '2083/84', name: 'धरौटी सापट', status: 'INACTIVE' as const },
-        { id: 'legacy-3', fiscalYearId: '2083/84', name: 'धरौटी सापट', status: 'ACTIVE' as const },
+        { id: 'legacy-1', fiscalYear: '2083/84', name: 'धरौटी सापट', status: 'ACTIVE' as const },
+        { id: 'legacy-2', fiscalYear: '2083/84', name: 'धरौटी सापट', status: 'INACTIVE' as const },
+        { id: 'legacy-3', fiscalYear: '2083/84', name: 'धरौटी सापट', status: 'ACTIVE' as const },
       ];
 
       assert.doesNotThrow(() => assertUniqueFeeHeadNames(
@@ -451,9 +473,29 @@ describe('1. Billing Rule Configuration', () => {
       assert.equal(doc.config.rules[0].amount, 0);
     });
 
-    test('preserves yearly periodic rule period and validity', () => {
-      const doc = mapBillingRuleResource({
+    test('preserves ONE_TIME fiscal-year validity and auto-normalizes legacy PERIODIC END_OF_FISCAL_YEAR rules', () => {
+      const oneTimeDoc = mapBillingRuleResource({
         id: 207,
+        resource_name: 'BillingRuleResource',
+        inner_content: {
+          resourceType: 'BILLING_RULE',
+          scope: 'VEHICLE_TYPE',
+          vehicleCategoryId: 5,
+          frequency: 'ONE_TIME',
+          period: 'FISCAL_YEAR',
+          validity: 'END_OF_FISCAL_YEAR',
+          amount: 1200,
+          status: 'ACTIVE',
+          feeHead: { id: 10, name: 'Annual Route Fee' },
+          fiscalYear: { id: 2, name: '2081/82' },
+        },
+      });
+
+      assert.equal(oneTimeDoc.config.rules[0].period, 'FISCAL_YEAR');
+      assert.equal(oneTimeDoc.config.rules[0].validity, 'END_OF_FISCAL_YEAR');
+
+      const periodicLegacyDoc = mapBillingRuleResource({
+        id: 208,
         resource_name: 'BillingRuleResource',
         inner_content: {
           resourceType: 'BILLING_RULE',
@@ -469,8 +511,8 @@ describe('1. Billing Rule Configuration', () => {
         },
       });
 
-      assert.equal(doc.config.rules[0].period, 'FISCAL_YEAR');
-      assert.equal(doc.config.rules[0].validity, 'END_OF_FISCAL_YEAR');
+      assert.equal(periodicLegacyDoc.config.rules[0].period, 'MONTH');
+      assert.equal(periodicLegacyDoc.config.rules[0].validity, 'SAME_DAY');
     });
 
     test('rejects VEHICLE_TYPE rule if vehicleCategoryId is missing', () => {
@@ -566,6 +608,7 @@ describe('1. Billing Rule Configuration', () => {
       assert.equal(feeHeadDoc.config.feeHeads.length, 1);
       assert.equal(feeHeadDoc.config.feeHeads[0].id, '301');
       assert.equal(feeHeadDoc.config.feeHeads[0].name, 'Annual Sangh Membership');
+      assert.equal(feeHeadDoc.config.feeHeads[0].fiscalYear, '5');
       assert.equal(feeHeadDoc.config.feeHeads[0].displayOrder, 4);
 
       const fiscalYearDoc = mapBillingRuleResource({
@@ -672,8 +715,8 @@ describe('1. Billing Rule Configuration', () => {
         } as T;
       };
       const feeHeads = [
-        { id: 'fee-1', name: 'First', code: 'F1', fiscalYearId: 'year-1', status: 'ACTIVE' as const, displayOrder: 0 },
-        { id: 'fee-2', name: 'Second', code: 'F2', fiscalYearId: 'year-1', status: 'ACTIVE' as const, displayOrder: 1 },
+        { id: 'fee-1', name: 'First', code: 'F1', fiscalYear: 'year-1', status: 'ACTIVE' as const, displayOrder: 0 },
+        { id: 'fee-2', name: 'Second', code: 'F2', fiscalYear: 'year-1', status: 'ACTIVE' as const, displayOrder: 1 },
       ];
       const previousConfig: BillingRuleConfig = {
         version: 1,
@@ -736,7 +779,7 @@ describe('1. Billing Rule Configuration', () => {
       const config: BillingRuleConfig = {
         version: 1,
         feeHeads: [
-          { id: 'fh-1', name: 'New Fee', code: 'NF', fiscalYearId: null, status: 'ACTIVE' },
+          { id: 'fh-1', name: 'New Fee', code: 'NF', fiscalYear: null, status: 'ACTIVE' },
         ],
         fiscalYears: [],
         rules: [],
@@ -751,7 +794,7 @@ describe('1. Billing Rule Configuration', () => {
       const config: BillingRuleConfig = {
         version: 1,
         feeHeads: [
-          { id: 'fh-1', name: 'Fee A', code: 'FA', fiscalYearId: 'year-1', status: 'ACTIVE' },
+          { id: 'fh-1', name: 'Fee A', code: 'FA', fiscalYear: 'year-1', status: 'ACTIVE' },
         ],
         fiscalYears: [
           { id: 'year-1', name: '2080/81', status: 'ACTIVE', isDefault: true, startDate: '', endDate: '' },
@@ -761,7 +804,7 @@ describe('1. Billing Rule Configuration', () => {
           {
             id: 'rule-1',
             feeHeadId: 'fh-1',
-            fiscalYearId: 'year-2',
+            fiscalYear: 'year-2',
             billingEntityId: null,
             scope: 'COMMON',
             vehicleCategoryId: null,
@@ -782,7 +825,8 @@ describe('1. Billing Rule Configuration', () => {
 
     test('allows matching canonical fiscal year labels when the API returns a numeric fee-head fiscal year', async () => {
       apiClient.post = async <T>(path: string, payload?: unknown): Promise<T> => {
-        const record = payload as { inner_content: { resourceType: string; name: string; fiscalYearId: unknown } };
+        const record = payload as { inner_content: { resourceType: string; name: string; fiscalYear: unknown } };
+        assert.equal('fiscalYearId' in record.inner_content, false);
         if (record.inner_content.resourceType === 'FEE_HEAD') {
           return {
             id: 41,
@@ -790,7 +834,7 @@ describe('1. Billing Rule Configuration', () => {
             inner_content: {
               resourceType: 'FEE_HEAD',
               name: record.inner_content.name,
-              fiscalYearId: 5,
+              fiscalYear: 5,
               status: 'ACTIVE',
             },
           } as T;
@@ -805,7 +849,7 @@ describe('1. Billing Rule Configuration', () => {
       const config: BillingRuleConfig = {
         version: 1,
         feeHeads: [
-          { id: 'fh-new', name: 'बिलम्ब बापत', code: 'LATE', fiscalYearId: '2083/84', status: 'ACTIVE' },
+          { id: 'fh-new', name: 'बिलम्ब बापत', code: 'LATE', fiscalYear: '2083/84', status: 'ACTIVE' },
         ],
         fiscalYears: [
           { id: '2083/84', code: '2083/84', name: '2083/84', status: 'ACTIVE', isDefault: true, startDate: '', endDate: '' },
@@ -814,7 +858,7 @@ describe('1. Billing Rule Configuration', () => {
           {
             id: 'rule-new',
             feeHeadId: 'fh-new',
-            fiscalYearId: '2083/84',
+            fiscalYear: '2083/84',
             billingEntityId: 'entity-1',
             scope: 'COMMON',
             vehicleCategoryId: null,
@@ -828,8 +872,8 @@ describe('1. Billing Rule Configuration', () => {
       };
 
       const saved = await billingRulesApi.save(config, { version: 1, feeHeads: [], fiscalYears: config.fiscalYears, rules: [] });
-      assert.equal(saved.config.feeHeads[0].fiscalYearId, '2083/84');
-      assert.equal(saved.config.rules[0].fiscalYearId, '2083/84');
+      assert.equal(saved.config.feeHeads[0].fiscalYear, '2083/84');
+      assert.equal(saved.config.rules[0].fiscalYear, '2083/84');
     });
 
     test('deletes removed rules without deleting unrelated resources', async () => {
@@ -841,13 +885,13 @@ describe('1. Billing Rule Configuration', () => {
 
       const previousConfig: BillingRuleConfig = {
         version: 1,
-        feeHeads: [{ id: 'fh-1', name: 'Fee 1', code: 'F1', fiscalYearId: 'y-1', status: 'ACTIVE' }],
+        feeHeads: [{ id: 'fh-1', name: 'Fee 1', code: 'F1', fiscalYear: 'y-1', status: 'ACTIVE' }],
         fiscalYears: [{ id: 'y-1', name: '2081/82', status: 'ACTIVE', isDefault: true, startDate: '', endDate: '' }],
         rules: [
           {
             id: 'rule-keep',
             feeHeadId: 'fh-1',
-            fiscalYearId: 'y-1',
+            fiscalYear: 'y-1',
             billingEntityId: null,
             scope: 'COMMON',
             vehicleCategoryId: null,
@@ -860,7 +904,7 @@ describe('1. Billing Rule Configuration', () => {
           {
             id: 'rule-delete',
             feeHeadId: 'fh-1',
-            fiscalYearId: 'y-1',
+            fiscalYear: 'y-1',
             billingEntityId: null,
             scope: 'COMMON',
             vehicleCategoryId: null,
@@ -894,14 +938,15 @@ describe('1. Billing Rule Configuration', () => {
       apiClient.post = async <T>(_path: string, payload?: unknown): Promise<T> => {
         postCount += 1;
         await deferredFirstPost;
-        const record = payload as { inner_content: { name: string; fiscalYearId: string } };
+        const record = payload as { inner_content: { name: string; fiscalYear: string } };
+        assert.equal('fiscalYearId' in record.inner_content, false);
         return {
           id: 901,
           resource_name: 'BillingRuleResource',
           inner_content: {
             resourceType: 'FEE_HEAD',
             name: record.inner_content.name,
-            fiscalYearId: record.inner_content.fiscalYearId,
+            fiscalYear: record.inner_content.fiscalYear,
             status: 'ACTIVE',
           },
         } as T;
@@ -919,14 +964,14 @@ describe('1. Billing Rule Configuration', () => {
       const firstSave = billingRulesApi.save({
         ...previousConfig,
         feeHeads: [
-          { id: 'uuid-click-1', code: '', fiscalYearId: '2083/84', name: 'सदस्यता नवीकरण', status: 'ACTIVE' },
+          { id: 'uuid-click-1', code: '', fiscalYear: '2083/84', name: 'सदस्यता नवीकरण', status: 'ACTIVE' },
         ],
       }, previousConfig);
 
       const secondSave = billingRulesApi.save({
         ...previousConfig,
         feeHeads: [
-          { id: 'uuid-click-2', code: '', fiscalYearId: '2083/84', name: '  सदस्यता   नवीकरण ', status: 'ACTIVE' },
+          { id: 'uuid-click-2', code: '', fiscalYear: '2083/84', name: '  सदस्यता   नवीकरण ', status: 'ACTIVE' },
         ],
       }, previousConfig);
 
@@ -945,7 +990,7 @@ describe('1. Billing Rule Configuration', () => {
 
       assert.ok(dialogSource.includes('isSubmittingRef'), 'FeeHeadDialog should use a synchronous ref guard');
       assert.ok(dialogSource.includes('const busy = isSaving || isSubmitting;'), 'FeeHeadDialog should disable inputs and Save while busy');
-      assert.ok(dialogSource.includes('disabled={busy || !value.name.trim() || !value.fiscalYearId || Boolean(duplicateFeeHead)}'), 'Save button should stay disabled while saving or duplicate');
+      assert.ok(dialogSource.includes('disabled={busy || !value.name.trim() || !value.fiscalYear || Boolean(duplicateFeeHead)}'), 'Save button should stay disabled while saving or duplicate');
       assert.ok(managerSource.includes('isSaving={isSaving}'), 'FeeHeadManager should forward isSaving to FeeHeadDialog');
       assert.ok(managerSource.includes('isSubmittingFeeHeadRef'), 'FeeHeadManager should guard rapid repeated submissions');
     });
@@ -968,9 +1013,9 @@ describe('1. Billing Rule Configuration', () => {
         }),
       });
       assert.equal(ruleDoc.config.rules.length, 1);
-      assert.equal(ruleDoc.config.rules[0].fiscalYearId, '2082/83');
+      assert.equal(ruleDoc.config.rules[0].fiscalYear, '2082/83');
       assert.equal(ruleDoc.config.rules[0].period, null);
-      assert.equal(ruleDoc.config.feeHeads[0].fiscalYearId, '2082/83');
+      assert.equal(ruleDoc.config.feeHeads[0].fiscalYear, '2082/83');
 
       const feeHeadDoc = mapBillingRuleResource({
         id: 702,
@@ -982,7 +1027,7 @@ describe('1. Billing Rule Configuration', () => {
           status: 'ACTIVE',
         },
       });
-      assert.equal(feeHeadDoc.config.feeHeads[0].fiscalYearId, '2082/83');
+      assert.equal(feeHeadDoc.config.feeHeads[0].fiscalYear, '2082/83');
     });
 
     test('resolves legacy UUID fiscalYearIds via SettingResource cross-references and effectiveDate, and preserves unmapped IDs', async () => {
@@ -1114,12 +1159,12 @@ describe('1. Billing Rule Configuration', () => {
       const feeHead3 = doc.config.feeHeads.find((fh) => fh.id === '3');
       const feeHead21 = doc.config.feeHeads.find((fh) => fh.id === '21');
 
-      assert.equal(rule5?.fiscalYearId, '2082/83');
-      assert.equal(rule6?.fiscalYearId, '2082/83');
-      assert.equal(rule7?.fiscalYearId, '2082/83');
-      assert.equal(rule8?.fiscalYearId, 'legacy-unmapped-uuid');
-      assert.equal(feeHead3?.fiscalYearId, '2082/83');
-      assert.equal(feeHead21?.fiscalYearId, '2082/83');
+      assert.equal(rule5?.fiscalYear, '2082/83');
+      assert.equal(rule6?.fiscalYear, '2082/83');
+      assert.equal(rule7?.fiscalYear, '2082/83');
+      assert.equal(rule8?.fiscalYear, 'legacy-unmapped-uuid');
+      assert.equal(feeHead3?.fiscalYear, '2082/83');
+      assert.equal(feeHead21?.fiscalYear, '2082/83');
       assert.ok(doc.config.fiscalYears.some((y) => y.id === '2082/83'));
       assert.ok(doc.config.fiscalYears.some((y) => y.id === 'legacy-unmapped-uuid'));
     });

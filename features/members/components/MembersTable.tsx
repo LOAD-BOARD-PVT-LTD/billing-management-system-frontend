@@ -26,6 +26,7 @@ type MembersTableProps = {
   total: number;
   visibleColumns: MemberColumnId[];
   onPageChange: (page: number) => void;
+  onPageSizeChange?: (pageSize: number) => void;
   onView: (record: MemberListRecord) => void;
   onTagDisplaced: (record: MemberListRecord) => void;
   onRemoveDisplaced: (record: MemberListRecord) => void;
@@ -45,6 +46,7 @@ export function MembersTable({
   total,
   visibleColumns,
   onPageChange,
+  onPageSizeChange,
   onView,
   onTagDisplaced,
   onRemoveDisplaced,
@@ -193,14 +195,9 @@ export function MembersTable({
         pageSize={pageSize}
         total={total}
         onPageChange={onPageChange}
-        formatNumber={toNepaliDigits}
+        onPageSizeChange={onPageSizeChange}
         labels={{
           ariaLabel: 'सदस्य सूची पृष्ठ नेभिगेसन',
-          showing: 'देखाइँदै',
-          of: 'मध्ये',
-          page: 'पृष्ठ',
-          previousPage: 'अघिल्लो पृष्ठ',
-          nextPage: 'अर्को पृष्ठ',
         }}
         className="mt-3"
       />

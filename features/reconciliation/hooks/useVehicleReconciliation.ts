@@ -79,7 +79,7 @@ export function useVehicleReconciliation() {
 
 			try {
 				if ((option === null || option === 'KEEP_BILLING') && !ownerChangeType) {
-					return billingVehicle;
+					return { ...billingVehicle, vehicleResourceId: billingResource.id };
 				}
 
 				if (option === null || option === 'KEEP_BILLING') {
@@ -101,6 +101,7 @@ export function useVehicleReconciliation() {
 					});
 					return {
 						...billingVehicle,
+						vehicleResourceId: billingResource.id,
 						ownerName: tqmsVehicle.ownerName,
 						operatorName: tqmsVehicle.operatorName,
 						phone: tqmsVehicle.phone,
@@ -143,6 +144,7 @@ export function useVehicleReconciliation() {
 							},
 						}),
 						id: billingResource.id,
+						vehicleResourceId: billingResource.id,
 						smsPhone: billingVehicle.smsPhone || tqmsVehicle.smsPhone,
 					};
 				}
@@ -166,6 +168,7 @@ export function useVehicleReconciliation() {
 					return {
 						...tqmsVehicle,
 						id: billingResource.id,
+						vehicleResourceId: billingResource.id,
 						smsPhone: tqmsVehicle.smsPhone || billingVehicle.smsPhone,
 					};
 				}

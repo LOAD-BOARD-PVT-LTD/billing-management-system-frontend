@@ -80,7 +80,7 @@ export const DEFAULT_GROUPED_SETTINGS: GroupedSettingsContent = {
   },
   arrears: {
     paidExpired: { enabled: false, billingRuleId: '' },
-    monthlyPaid: { enabled: false, fiscalYearId: '', billingRuleId: '' },
+    monthlyPaid: { enabled: false, fiscalYear: '', billingRuleId: '' },
   },
   linkedFeeRules: {
     enabled: false,
@@ -208,10 +208,10 @@ function normalizeLinkedFeeRulesList(raw: unknown): LinkedFeeRule[] {
   return raw.flatMap((item): LinkedFeeRule[] => {
     const rule = asSettingRecord(item);
     if (!rule || typeof rule.id !== 'string') return [];
-    const fiscalYearId = typeof rule.fiscalYearId === 'string'
-      ? rule.fiscalYearId
-      : typeof rule.fiscalYear === 'string'
-        ? rule.fiscalYear
+    const fiscalYear = typeof rule.fiscalYear === 'string'
+      ? rule.fiscalYear
+      : typeof rule.fiscalYearId === 'string'
+        ? rule.fiscalYearId
         : '';
     if (
       typeof rule.sourceFeeHeadId !== 'string'
@@ -223,7 +223,7 @@ function normalizeLinkedFeeRulesList(raw: unknown): LinkedFeeRule[] {
     }
     return [{
       id: rule.id,
-      fiscalYearId,
+      fiscalYear,
       sourceFeeHeadId: rule.sourceFeeHeadId,
       linkedFeeHeadId: rule.linkedFeeHeadId,
       active: rule.active,
@@ -290,10 +290,10 @@ function mergeGroupedContent(content: JsonRecord): GroupedSettingsContent {
     }
   }
 
-  const monthlyFiscalYearId = typeof monthlyPaidRaw?.fiscalYearId === 'string'
-    ? monthlyPaidRaw.fiscalYearId
-    : typeof monthlyPaidRaw?.fiscalYear === 'string'
-      ? monthlyPaidRaw.fiscalYear
+  const monthlyFiscalYear = typeof monthlyPaidRaw?.fiscalYear === 'string'
+    ? monthlyPaidRaw.fiscalYear
+    : typeof monthlyPaidRaw?.fiscalYearId === 'string'
+      ? monthlyPaidRaw.fiscalYearId
       : '';
 
   return {
@@ -319,7 +319,7 @@ function mergeGroupedContent(content: JsonRecord): GroupedSettingsContent {
       },
       monthlyPaid: {
         enabled: typeof monthlyPaidRaw?.enabled === 'boolean' ? monthlyPaidRaw.enabled : false,
-        fiscalYearId: monthlyFiscalYearId,
+        fiscalYear: monthlyFiscalYear,
         billingRuleId: typeof monthlyPaidRaw?.billingRuleId === 'string' ? monthlyPaidRaw.billingRuleId : '',
       },
     },
@@ -401,10 +401,10 @@ function buildMigratedSettingsFromLegacyRows(
           },
           monthlyPaid: {
             enabled: monthlyPaid.enabled === true,
-            fiscalYearId: typeof monthlyPaid.fiscalYearId === 'string'
-              ? monthlyPaid.fiscalYearId
-              : typeof monthlyPaid.fiscalYear === 'string'
-                ? monthlyPaid.fiscalYear
+            fiscalYear: typeof monthlyPaid.fiscalYear === 'string'
+              ? monthlyPaid.fiscalYear
+              : typeof monthlyPaid.fiscalYearId === 'string'
+                ? monthlyPaid.fiscalYearId
                 : '',
             billingRuleId: typeof monthlyPaid.billingRuleId === 'string' ? monthlyPaid.billingRuleId : '',
           },
@@ -573,7 +573,7 @@ function serializeGroupedInnerContent(settings: GroupedSettingsContent): JsonRec
       arrears: {
         monthlyPaid: {
           enabled: settings.arrears.monthlyPaid.enabled,
-          fiscalYear: settings.arrears.monthlyPaid.fiscalYearId,
+          fiscalYear: settings.arrears.monthlyPaid.fiscalYear,
           billingRuleId: settings.arrears.monthlyPaid.billingRuleId,
         },
         paidExpired: settings.arrears.paidExpired,
@@ -583,7 +583,7 @@ function serializeGroupedInnerContent(settings: GroupedSettingsContent): JsonRec
         rules: settings.linkedFeeRules.rules.map((rule) => ({
           id: rule.id,
           active: rule.active,
-          fiscalYear: rule.fiscalYearId,
+          fiscalYear: rule.fiscalYear,
           linkedFeeHeadId: rule.linkedFeeHeadId,
           sourceFeeHeadId: rule.sourceFeeHeadId,
           oncePerFiscalYear: rule.oncePerFiscalYear,

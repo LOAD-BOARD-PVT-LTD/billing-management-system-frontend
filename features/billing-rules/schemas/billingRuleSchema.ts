@@ -23,7 +23,7 @@ export const fiscalYearSchema = z.object({
 export const billingRuleSchema = z.object({
   id: z.string().trim().min(1),
   feeHeadId: z.string().trim().min(1, 'शुल्क शीर्षक चयन गर्नुहोस्।'),
-  fiscalYearId: z.string().trim().min(1, 'आर्थिक वर्ष चयन गर्नुहोस्।'),
+  fiscalYear: z.string().trim().min(1, 'आर्थिक वर्ष चयन गर्नुहोस्।'),
   billingEntityId: z.string().trim().min(1).nullable(),
   scope: z.enum(['COMMON', 'VEHICLE_TYPE']),
   vehicleCategoryId: z.string().trim().nullable().optional(),
@@ -37,8 +37,8 @@ export const billingRuleSchema = z.object({
     context.addIssue({
       code: 'custom',
       message: rule.frequency === 'ONE_TIME'
-        ? 'एकपटक शुल्कका लागि सोही दिन वा आर्थिक वर्षको अन्त्य चयन गर्नुहोस्।'
-        : 'आवधिक शुल्कका लागि अर्को महिनाको सोही दिन, महिनाको अन्त्य वा आर्थिक वर्षको अन्त्य चयन गर्नुहोस्।',
+        ? 'एकपटक शुल्कका लागि उही दिन वा आर्थिक वर्ष अन्त्य चयन गर्नुहोस्।'
+        : 'आवधिक शुल्कका लागि उही दिन वा महिना अन्त्य चयन गर्नुहोस्।',
       path: ['validity'],
     });
   }
@@ -63,7 +63,7 @@ export function validateBillingRuleRecord(rule: BillingRule): { isValid: boolean
   const errors: Record<string, string> = {};
 
   if (!rule.feeHeadId) errors.feeHeadId = 'शुल्क शीर्षक आवश्यक छ।';
-  if (!rule.fiscalYearId) errors.fiscalYearId = 'आर्थिक वर्ष आवश्यक छ।';
+  if (!rule.fiscalYear) errors.fiscalYear = 'आर्थिक वर्ष आवश्यक छ।';
   if (!rule.billingEntityId) errors.billingEntityId = 'Billing Entity चयन गर्नुहोस्।';
   if (rule.scope === 'VEHICLE_TYPE' && !rule.vehicleCategoryId) {
     errors.vehicleCategoryId = 'सवारी श्रेणी आवश्यक छ।';
@@ -73,8 +73,8 @@ export function validateBillingRuleRecord(rule: BillingRule): { isValid: boolean
   }
   if (!validityOptionsByFrequency[rule.frequency].some((option) => option.value === rule.validity)) {
     errors.validity = rule.frequency === 'ONE_TIME'
-      ? 'एकपटक शुल्कका लागि सोही दिन वा आर्थिक वर्षको अन्त्य चयन गर्नुहोस्।'
-      : 'आवधिक शुल्कका लागि अर्को महिनाको सोही दिन, महिनाको अन्त्य वा आर्थिक वर्षको अन्त्य चयन गर्नुहोस्।';
+      ? 'एकपटक शुल्कका लागि उही दिन वा आर्थिक वर्ष अन्त्य चयन गर्नुहोस्।'
+      : 'आवधिक शुल्कका लागि उही दिन वा महिना अन्त्य चयन गर्नुहोस्।';
   }
   const normalizedValidity = getValidityForFrequency(rule.frequency, rule.validity);
   if (rule.period !== getPeriodForFrequency(rule.frequency, normalizedValidity)) {
@@ -88,10 +88,10 @@ export function validateBillingRuleRecord(rule: BillingRule): { isValid: boolean
   };
 }
 
-export function duplicateRuleKey(rule: Pick<BillingRule, 'feeHeadId' | 'fiscalYearId' | 'billingEntityId' | 'scope' | 'vehicleCategoryId' | 'frequency' | 'period' | 'validity'>) {
+export function duplicateRuleKey(rule: Pick<BillingRule, 'feeHeadId' | 'fiscalYear' | 'billingEntityId' | 'scope' | 'vehicleCategoryId' | 'frequency' | 'period' | 'validity'>) {
   return [
     rule.feeHeadId,
-    rule.fiscalYearId,
+    rule.fiscalYear,
     rule.billingEntityId ?? 'NO_ENTITY',
     rule.scope,
     rule.vehicleCategoryId ?? 'COMMON',
@@ -117,7 +117,7 @@ export function findCrossScopeFeeHeadRule(rules: BillingRule[], candidate: Billi
     rule.id !== candidate.id
     && rule.status === 'ACTIVE'
     && rule.feeHeadId === candidate.feeHeadId
-    && rule.fiscalYearId === candidate.fiscalYearId
+    && rule.fiscalYear === candidate.fiscalYear
     && rule.scope !== candidate.scope,
   ) ?? null;
 }

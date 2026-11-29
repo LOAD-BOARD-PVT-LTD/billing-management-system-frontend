@@ -11,6 +11,7 @@ import {
   normalizeVehicleTypeList,
   type MahasangVehicleTypeGroup,
 } from '@/features/settings/api/mahasang-report-settings.api';
+import { cn } from '@/utils/cn';
 import { toNepaliDigits } from '@/utils/numbers';
 
 export interface VehicleTypeMultiSelectProps {
@@ -21,6 +22,8 @@ export interface VehicleTypeMultiSelectProps {
   onChange: (next: string[]) => void;
   groups?: readonly MahasangVehicleTypeGroup[];
   defaultVehicleTypes?: readonly string[];
+  triggerClassName?: string;
+  compact?: boolean;
 }
 
 function sameTypeSet(left: readonly string[], right: readonly string[]): boolean {
@@ -41,6 +44,8 @@ export function VehicleTypeMultiSelect({
   onChange,
   groups = [],
   defaultVehicleTypes = [],
+  triggerClassName,
+  compact = false,
 }: VehicleTypeMultiSelectProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -90,7 +95,10 @@ export function VehicleTypeMultiSelect({
 
   return (
     <div className="min-w-0 space-y-1.5">
-      <label htmlFor={id} className="text-xs font-medium text-foreground">
+      <label
+        htmlFor={id}
+        className="block text-xs font-medium leading-snug text-foreground"
+      >
         {label}
       </label>
       <Popover open={open} onOpenChange={setOpen}>
@@ -101,7 +109,11 @@ export function VehicleTypeMultiSelect({
             variant="outline"
             role="combobox"
             aria-expanded={open}
-            className="h-10 w-full justify-between bg-background px-3 font-normal text-foreground"
+            className={cn(
+              'h-10 w-full justify-between bg-background px-3 font-normal text-foreground',
+              compact && 'h-9 px-2.5 py-1.5 text-xs',
+              triggerClassName,
+            )}
           >
             <span className="truncate">{triggerText}</span>
             <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" aria-hidden="true" />

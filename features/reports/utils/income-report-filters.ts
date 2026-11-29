@@ -1,6 +1,20 @@
 import type { UserRecord } from '@/features/administration/users/types/user.types';
-import type { IncomeReportFilters, IncomeReportRow } from '@/features/reports/types/income-report';
+import type {
+  IncomeReportBillType,
+  IncomeReportDateBasis,
+  IncomeReportFilters,
+  IncomeReportRow,
+} from '@/features/reports/types/income-report';
 import { matchesReportUserFilter } from '@/features/reports/utils/report-filter-options';
+import { getNepaliFiscalYear } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
+
+export const CLEARED_DATE_FILTER_PARAM = 'none';
+
+export function normalizeBillTypeFilter(rawValue: string | null | undefined): IncomeReportBillType {
+  const normalized = (rawValue ?? '').trim().toUpperCase();
+  if (normalized === 'MEMBERSHIP' || normalized === 'GENERAL') return normalized;
+  return 'all';
+}
 
 export const INCOME_REPORT_FILTER_KEYS = [
   'fiscalYear',
@@ -14,11 +28,106 @@ export const INCOME_REPORT_FILTER_KEYS = [
   'billingTitle',
 ] as const;
 
+export function getDefaultReportDate(referenceDate: Date = new Date()): string {
+  const year = referenceDate.getFullYear();
+  const month = String(referenceDate.getMonth() + 1).padStart(2, '0');
+  const day = String(referenceDate.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export function isValidDateFilter(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
   const [year, month, day] = value.split('-').map(Number);
   const date = new Date(year, month - 1, day);
   return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
+
+function resolveDateFilterParam(rawValue: string | null, defaultDate: string): string {
+  if (rawValue === null) return defaultDate;
+  if (rawValue === CLEARED_DATE_FILTER_PARAM) return '';
+  return isValidDateFilter(rawValue) ? rawValue : '';
+}
+
+export function readIncomeReportFilters(
+  searchParams: URLSearchParams,
+  referenceDate: Date = new Date(),
+): IncomeReportFilters {
+  const today = getDefaultReportDate(referenceDate);
+  const dateBasis = searchParams.get('dateBasis');
+
+  return {
+    fiscalYear: searchParams.get('fiscalYear') || getNepaliFiscalYear(referenceDate),
+    branch: searchParams.get('branch') || 'all',
+    user: searchParams.get('user') || 'all',
+    billType: normalizeBillTypeFilter(searchParams.get('billType')),
+    feeHead: searchParams.get('billingTitle') || searchParams.get('feeHead') || 'all',
+    dateFrom: resolveDateFilterParam(searchParams.get('dateFrom'), today),
+    dateTo: resolveDateFilterParam(searchParams.get('dateTo'), today),
+    dateBasis: dateBasis === 'billingDate' ? 'billingDate' : 'paymentDate',
+  };
+}
+
+export function buildUpdatedIncomeReportSearchParams(
+  currentParams: URLSearchParams,
+  key: keyof IncomeReportFilters,
+  value: string | IncomeReportDateBasis,
+  referenceDate: Date = new Date(),
+): URLSearchParams {
+  const next = new URLSearchParams(currentParams.toString());
+  const normalizedValue = value.trim();
+
+  if (key === 'fiscalYear') {
+    next.delete('feeHead');
+    next.delete('billingTitle');
+  }
+  if (key === 'branch') {
+    next.delete('user');
+  }
+  if (key === 'billType') {
+    const normalizedBillType = normalizeBillTypeFilter(normalizedValue);
+    if (normalizedBillType === 'all') next.delete('billType');
+    else next.set('billType', normalizedBillType);
+    return next;
+  }
+
+  if (key === 'dateFrom' || key === 'dateTo') {
+    const defaultDate = getDefaultReportDate(referenceDate);
+    if (!normalizedValue) {
+      next.set(key, CLEARED_DATE_FILTER_PARAM);
+    } else if (normalizedValue === defaultDate) {
+      next.delete(key);
+    } else {
+      next.set(key, normalizedValue);
+    }
+    return next;
+  }
+
+  const defaultValue = key === 'dateBasis'
+    ? 'paymentDate'
+    : key === 'fiscalYear'
+      ? getNepaliFiscalYear(referenceDate)
+      : 'all';
+  if (normalizedValue === defaultValue || !normalizedValue) next.delete(key);
+  else next.set(key, normalizedValue);
+  return next;
+}
+
+export function isIncomeReportFiltered(
+  searchParams: URLSearchParams,
+  referenceDate: Date = new Date(),
+): boolean {
+  const today = getDefaultReportDate(referenceDate);
+  const defaultFiscalYear = getNepaliFiscalYear(referenceDate);
+
+  return INCOME_REPORT_FILTER_KEYS.some((key) => {
+    const value = searchParams.get(key);
+    if (!value) return false;
+    if (key === 'dateFrom' || key === 'dateTo') return value !== today;
+    if (key === 'dateBasis') return value !== 'paymentDate';
+    if (key === 'fiscalYear') return value !== defaultFiscalYear;
+    if (key === 'billType') return normalizeBillTypeFilter(value) !== 'all';
+    return value !== 'all';
+  });
 }
 
 export function hasValidIncomeReportDateRange(filters: IncomeReportFilters): boolean {
@@ -39,6 +148,7 @@ export function filterIncomeReportRows(
     return (filters.fiscalYear === 'all' || row.fiscalYear === filters.fiscalYear)
       && (filters.branch === 'all' || row.branchName === filters.branch)
       && matchesReportUserFilter(row.userName, filters.user, systemUsers)
+      && (filters.billType === 'all' || row.billingType === filters.billType)
       && (filters.feeHead === 'all' || row.feeHeadId === filters.feeHead || row.feeTitle === filters.feeHead)
       && (!filters.dateFrom || date >= filters.dateFrom)
       && (!filters.dateTo || date <= filters.dateTo);

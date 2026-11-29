@@ -32,12 +32,12 @@ export function ArrearsRuleSettingsControl({ section }: ArrearsRuleSettingsContr
   const availableFiscalYears = ruleConfig.fiscalYears.length > 0
     ? ruleConfig.fiscalYears
     : fiscalYearQuery.fiscalYears;
-  const fiscalYearId = section === 'monthlyPaid' && current && 'fiscalYearId' in current
-    ? current.fiscalYearId
+  const fiscalYear = section === 'monthlyPaid' && current && 'fiscalYear' in current
+    ? current.fiscalYear
     : '';
   const availableRules = ruleConfig.rules.filter((rule) => (
     rule.status === 'ACTIVE'
-    && (section === 'paidExpired' || (rule.fiscalYearId === fiscalYearId && rule.frequency === 'PERIODIC' && rule.period === 'MONTH'))
+    && (section === 'paidExpired' || (rule.fiscalYear === fiscalYear && rule.frequency === 'PERIODIC' && rule.period === 'MONTH'))
   ));
   const feeHeadNames = new Map(ruleConfig.feeHeads.map((feeHead) => [feeHead.id, feeHead.name]));
 
@@ -124,8 +124,8 @@ export function ArrearsRuleSettingsControl({ section }: ArrearsRuleSettingsContr
             <div className="space-y-1.5">
               <label htmlFor="arrears-fiscal-year" className="text-xs font-medium">आर्थिक वर्ष</label>
               <Select
-                value={fiscalYearId}
-                onValueChange={(value) => updateSettings({ fiscalYearId: value, billingRuleId: '' })}
+                value={fiscalYear}
+                onValueChange={(value) => updateSettings({ fiscalYear: value, billingRuleId: '' })}
                 disabled={settingQuery.isSaving}
               >
                 <SelectTrigger id="arrears-fiscal-year" aria-label="मासिक भुक्तानीको आर्थिक वर्ष">
@@ -143,7 +143,7 @@ export function ArrearsRuleSettingsControl({ section }: ArrearsRuleSettingsContr
             <Select
               value={ruleId}
               onValueChange={(value) => updateSettings({ billingRuleId: value })}
-              disabled={settingQuery.isSaving || (section === 'monthlyPaid' && !fiscalYearId)}
+              disabled={settingQuery.isSaving || (section === 'monthlyPaid' && !fiscalYear)}
             >
               <SelectTrigger id={`arrears-rule-${section}`} aria-label={`${title} का लागि बिलिङ नियम`}>
                 <SelectValue placeholder="बिलिङ नियम छान्नुहोस्" />

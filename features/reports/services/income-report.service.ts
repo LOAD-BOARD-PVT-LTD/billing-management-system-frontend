@@ -12,6 +12,7 @@ export function mapIncomeReportRows(receipts: ReceiptRecord[]): IncomeReportRow[
     return items.map((item, index) => ({
       id: `${receipt.id}-${index}`,
       receiptId: receipt.id,
+      billingType: receipt.billingType,
       receiptNumber: receipt.receiptNumber,
       paymentDate,
       billingDate: receipt.billingDate,

@@ -1,5 +1,7 @@
+import { resolveTqmsVehicleOwners } from '@/features/billing/utils/resolve-tqms-vehicle-owners';
 import type { MemberListRecord } from '@/features/members/model/member';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
+import { getReceiptVehicleOwners, type ReceiptVehicleOwners } from '@/features/receipts/utils/receipt-owners';
 import type { MemberTransactionRow } from '@/features/reports/types/summary-reports';
 import type { TqmsRegistryVehicle } from '@/features/vehicle/tqms/model/tqms-member-registry';
 import { normalizeReportKey } from '@/features/reports/utils/report-format';
@@ -22,7 +24,122 @@ function firstValue(...values: Array<string | null | undefined>): string {
 }
 
 function normalizeSearchValue(value: string): string {
-  return normalizeReportKey(toEnglishDigits(value)).replace(/[^\p{L}\p{N}]/gu, '');
+  return normalizeReportKey(toEnglishDigits(value)).replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+}
+
+export interface MemberTransactionOwnerSources {
+  receiptOwnerName?: string | null;
+  receiptOperatorName?: string | null;
+  memberVehicleDhaniName?: string | null;
+  memberVehicleSanchalakName?: string | null;
+  tqmsOwners?: unknown;
+  candidateOwnerName?: string | null;
+}
+
+const PLACEHOLDER_PROFILE_VALUES = new Set(['-', '—', 'मालिकको विवरण उपलब्ध छैन']);
+
+function cleanProfileText(value: unknown): string {
+  const normalized = typeof value === 'string' || typeof value === 'number'
+    ? String(value).trim()
+    : '';
+  return PLACEHOLDER_PROFILE_VALUES.has(normalized) ? '' : normalized;
+}
+
+export function resolveMemberTransactionOwners(
+  sources: MemberTransactionOwnerSources,
+): ReceiptVehicleOwners {
+  const receiptOwners = getReceiptVehicleOwners(
+    cleanProfileText(sources.receiptOwnerName),
+    cleanProfileText(sources.receiptOperatorName),
+  );
+  if (receiptOwners.hasMultipleOwners) return receiptOwners;
+
+  const memberVehicleOwners = getReceiptVehicleOwners(
+    cleanProfileText(sources.memberVehicleDhaniName),
+    cleanProfileText(sources.memberVehicleSanchalakName),
+  );
+  if (memberVehicleOwners.hasMultipleOwners) return memberVehicleOwners;
+
+  const tqmsResolved = resolveTqmsVehicleOwners(sources.tqmsOwners);
+  const tqmsOwners = getReceiptVehicleOwners(
+    cleanProfileText(tqmsResolved.ownerName),
+    cleanProfileText(tqmsResolved.operatorName),
+  );
+  if (tqmsOwners.hasMultipleOwners) return tqmsOwners;
+
+  const fallbackDhani = firstValue(
+    memberVehicleOwners.dhaniName,
+    receiptOwners.dhaniName,
+    tqmsOwners.dhaniName,
+    cleanProfileText(sources.candidateOwnerName),
+  );
+  return getReceiptVehicleOwners(fallbackDhani, '');
+}
+
+export interface MemberTransactionProfileLine {
+  label: string;
+  value: string;
+}
+
+export interface MemberTransactionProfileEntry {
+  key: string;
+  lines: MemberTransactionProfileLine[];
+}
+
+export interface MemberTransactionProfileInput {
+  vehicleNumber?: string | null;
+  ownerName?: string | null;
+  operatorName?: string | null;
+  phone?: string | null;
+  insuranceNumber?: string | null;
+  address?: string | null;
+  insuranceDate?: string | null;
+  printDate?: string | null;
+  vehicleType?: string | null;
+  checkpassDate?: string | null;
+  bluebookDate?: string | null;
+  insuranceCompany?: string | null;
+}
+
+function profileFieldValue(value: string | null | undefined): string {
+  return cleanProfileText(value) || '—';
+}
+
+export function buildMemberTransactionProfileEntries(
+  input: MemberTransactionProfileInput,
+): MemberTransactionProfileEntry[] {
+  const owners = getReceiptVehicleOwners(
+    cleanProfileText(input.ownerName),
+    cleanProfileText(input.operatorName),
+  );
+  const ownerLines: MemberTransactionProfileLine[] = owners.hasMultipleOwners
+    ? [
+      { label: 'संचालक', value: owners.sanchalakName },
+      { label: 'धनीको नाम', value: owners.dhaniName },
+    ]
+    : [{ label: 'धनीको नाम', value: owners.dhaniName || '—' }];
+
+  return [
+    { key: 'vehicleNumber', lines: [{ label: 'सवारी नं.', value: profileFieldValue(input.vehicleNumber) }] },
+    { key: 'owner', lines: ownerLines },
+    { key: 'phone', lines: [{ label: 'सम्पर्क नं.', value: profileFieldValue(input.phone) }] },
+    { key: 'insuranceNumber', lines: [{ label: 'बीमा नं.', value: profileFieldValue(input.insuranceNumber) }] },
+    { key: 'address', lines: [{ label: 'ठेगाना', value: profileFieldValue(input.address) }] },
+    { key: 'insuranceDate', lines: [{ label: 'बीमा मिति', value: profileFieldValue(input.insuranceDate) }] },
+    { key: 'printDate', lines: [{ label: 'प्रिन्ट मिति', value: profileFieldValue(input.printDate) }] },
+    { key: 'vehicleType', lines: [{ label: 'सवारी प्रकार', value: profileFieldValue(input.vehicleType) }] },
+    { key: 'checkpassDate', lines: [{ label: 'चेकपास मिति', value: profileFieldValue(input.checkpassDate) }] },
+    { key: 'bluebookDate', lines: [{ label: 'ब्लुबुक मिति', value: profileFieldValue(input.bluebookDate) }] },
+    { key: 'insuranceCompany', lines: [{ label: 'बीमा कम्पनी', value: profileFieldValue(input.insuranceCompany) }] },
+  ];
+}
+
+export function buildMemberTransactionProfile(input: MemberTransactionProfileInput): Array<[string, string]> {
+  return buildMemberTransactionProfileEntries(input).map((entry) => (
+    entry.lines.length === 1
+      ? [entry.lines[0].label, entry.lines[0].value]
+      : ['', entry.lines.map((line) => `${line.label}: ${line.value}`).join('\n')]
+  ));
 }
 
 export function buildMemberTransactionCandidates(

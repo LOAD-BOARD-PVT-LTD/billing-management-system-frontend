@@ -39,13 +39,13 @@ function receipt(
   ruleId: string,
   billingDate: string,
   periodEnd: string,
-  fiscalYearId = 'fy-1',
+  fiscalYear = 'fy-1',
 ): ReceiptRecord {
   return {
     id,
     billingType: 'MEMBERSHIP',
     receiptNumber: `R-${id}`,
-    fiscalYear: fiscalYearId,
+    fiscalYear,
     vehicleNumber,
     finalDigits: '1234',
     customerName: 'धनी',
@@ -75,8 +75,8 @@ function receipt(
           address: '',
         },
         branch: { id: 'branch-1', name: 'शाखा', BranchCode: '01', address: '', phone: '', contactPerson: '' },
-        fiscalYearId,
-        fiscalYearName: fiscalYearId,
+        fiscalYear,
+        fiscalYearName: fiscalYear,
         billingDate,
         periodStart: '',
         periodEnd,
@@ -99,7 +99,7 @@ describe('arrears and expiry list rows', () => {
       vehicles: [vehicle('tqms-1', 'BA 1 KHA 1234'), vehicle('tqms-2', 'BA 2 KHA 5678')],
       receipts: [receipt('1', 'billing-1', 'BA-1-KHA-1234', 'rule-1', '2026-01-01', '')],
       paidExpiredRuleId: '',
-      monthlyFiscalYearId: '',
+      monthlyFiscalYear: '',
       monthlyRuleId: '',
     });
 
@@ -119,7 +119,7 @@ describe('arrears and expiry list rows', () => {
         receipt('3', 'v-1', 'BA-1-KHA-1234', 'selected-rule', '2026-02-01', '2099-12-31'),
       ],
       paidExpiredRuleId: 'selected-rule',
-      monthlyFiscalYearId: '',
+      monthlyFiscalYear: '',
       monthlyRuleId: '',
     });
 
@@ -135,7 +135,7 @@ describe('arrears and expiry list rows', () => {
         receipt('2', 'v-2', 'BA-2-KHA-5678', 'monthly-rule', '2026-01-02', '', 'fy-2'),
       ],
       paidExpiredRuleId: '',
-      monthlyFiscalYearId: 'fy-1',
+      monthlyFiscalYear: 'fy-1',
       monthlyRuleId: 'monthly-rule',
     });
 

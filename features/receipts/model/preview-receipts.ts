@@ -35,7 +35,7 @@ function previewReceipt(input: {
         phone: '',
         contactPerson: input.userName,
       },
-      fiscalYearId: '2083/84',
+      fiscalYear: '2083/84',
       fiscalYearName: '२०८३/८४',
       billingDate: input.paymentDate,
       periodStart: input.paymentDate,

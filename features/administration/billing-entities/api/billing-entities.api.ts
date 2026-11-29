@@ -1,7 +1,30 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
-import { parseBillingEntity, parseBillingEntityList, toBillingEntityRequest } from '../schemas/billing-entity.schema';
+import {
+  DUPLICATE_BILLING_ENTITY_NAME_ERROR,
+  findDuplicateBillingEntityByName,
+  normalizeBillingEntityName,
+  parseBillingEntity,
+  parseBillingEntityList,
+  toBillingEntityRequest,
+} from '../schemas/billing-entity.schema';
 import type { BillingEntityFields, BillingEntityRecord } from '../types/billing-entity.types';
+
+function isMissingBillingEntitiesError(error: unknown): boolean {
+  return error instanceof Error
+    && /Request failed \(404\).*No resources found/iu.test(error.message);
+}
+
+async function fetchExistingBillingEntitiesForCheck(): Promise<BillingEntityRecord[]> {
+  try {
+    return await fetchBillingEntities();
+  } catch (error) {
+    if (isMissingBillingEntitiesError(error)) {
+      return [];
+    }
+    throw error;
+  }
+}
 
 export async function fetchBillingEntities(): Promise<BillingEntityRecord[]> {
   const payload = await apiClient.get<unknown>(endpoints.resources.billingEntity.list());
@@ -9,6 +32,11 @@ export async function fetchBillingEntities(): Promise<BillingEntityRecord[]> {
 }
 
 export async function createBillingEntity(fields: BillingEntityFields): Promise<BillingEntityRecord> {
+  const existing = await fetchExistingBillingEntitiesForCheck();
+  if (findDuplicateBillingEntityByName(fields.entity, existing)) {
+    throw new Error(DUPLICATE_BILLING_ENTITY_NAME_ERROR);
+  }
+
   const payload = await apiClient.post<unknown>(
     endpoints.resources.billingEntity.create(),
     toBillingEntityRequest(fields),
@@ -17,6 +45,15 @@ export async function createBillingEntity(fields: BillingEntityFields): Promise<
 }
 
 export async function updateBillingEntity(id: string, fields: BillingEntityFields): Promise<void> {
+  const existing = await fetchExistingBillingEntitiesForCheck();
+  const current = existing.find((item) => item.id === id);
+  const isNameChanging = !current
+    || normalizeBillingEntityName(current.entity) !== normalizeBillingEntityName(fields.entity);
+
+  if (isNameChanging && findDuplicateBillingEntityByName(fields.entity, existing, id)) {
+    throw new Error(DUPLICATE_BILLING_ENTITY_NAME_ERROR);
+  }
+
   await apiClient.put<void>(
     endpoints.resources.billingEntity.update(id),
     toBillingEntityRequest(fields, id),

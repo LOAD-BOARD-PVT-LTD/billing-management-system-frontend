@@ -14,7 +14,7 @@ type FiscalYearOption = { id: string; name: string; code?: string };
 
 type MembersToolbarProps = {
   fiscalYears: FiscalYearOption[];
-  fiscalYearId: string;
+  fiscalYear: string;
   fiscalYearName: string;
   totalCount: number;
   visibleCount: number;
@@ -31,7 +31,7 @@ type MembersToolbarProps = {
 
 export function MembersToolbar({
   fiscalYears,
-  fiscalYearId,
+  fiscalYear,
   fiscalYearName,
   totalCount,
   visibleCount,
@@ -64,7 +64,7 @@ export function MembersToolbar({
             aria-label="सदस्य खोज्नुहोस्"
           />
         </div>
-        <Select value={fiscalYearId} onValueChange={onFiscalYearChange}>
+        <Select value={fiscalYear} onValueChange={onFiscalYearChange}>
           <SelectTrigger className="w-full sm:w-40" aria-label="आर्थिक वर्ष छान्नुहोस्">
             <SelectValue placeholder="आर्थिक वर्ष" />
           </SelectTrigger>

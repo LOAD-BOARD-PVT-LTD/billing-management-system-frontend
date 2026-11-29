@@ -30,7 +30,8 @@ import type { IncomeReportFilters as IncomeReportFilterValues, IncomeReportRow }
 import type { SortDirection } from '@/components/data-tables/DataTableColumnHeader';
 import { formatCurrency, toNepaliDigits } from '@/utils/numbers';
 
-const PAGE_SIZE = 15;
+const DEFAULT_PAGE_SIZE = 15;
+const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 
 function sortValue(row: IncomeReportRow, column: IncomeReportSortKey): string | number {
   const value = row[column];
@@ -75,6 +76,7 @@ export function IncomeReportPage() {
   const { visibleColumns, applyColumns } = useIncomeReportColumns();
   const { toast } = useToast();
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [includeHeaderDetails, setIncludeHeaderDetails] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [sortColumn, setSortColumn] = useState<IncomeReportSortKey>('paymentDate');
@@ -107,13 +109,13 @@ export function IncomeReportPage() {
     });
   }, [receiptRows, sortColumn, sortDirection]);
 
-  const pageCount = Math.max(1, Math.ceil(sortedRows.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(sortedRows.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const pageRows = useMemo(() => {
     return sortedRows
-      .slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
-      .map((row, index) => ({ ...row, displayNumber: (currentPage - 1) * PAGE_SIZE + index + 1 }));
-  }, [sortedRows, currentPage]);
+      .slice((currentPage - 1) * pageSize, currentPage * pageSize)
+      .map((row, index) => ({ ...row, displayNumber: (currentPage - 1) * pageSize + index + 1 }));
+  }, [sortedRows, currentPage, pageSize]);
 
   const { fiscalYears, branches, users, feeHeads } = useMemo(() => ({
     fiscalYears: buildReportFiscalYearOptions({
@@ -238,7 +240,7 @@ export function IncomeReportPage() {
         </div>
       ) : null}
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      {/* <div className="grid gap-3 sm:grid-cols-2">
         <SummaryCard
           label="कुल आम्दानी / सङ्कलन"
           value={isLoading || error ? '—' : `रु ${formatCurrency(totalIncome)}`}
@@ -251,7 +253,7 @@ export function IncomeReportPage() {
           description="भुक्तानी भएका छुट्टाछुट्टै रसिद"
           accent="bg-emerald-500"
         />
-      </div>
+      </div> */}
 
       <section className="rounded-xl border border-border/80 bg-card p-4 shadow-sm sm:p-5" aria-label="आम्दानी विवरण तालिका">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -271,9 +273,15 @@ export function IncomeReportPage() {
         />
         <DataTablePagination
           page={currentPage}
-          pageSize={PAGE_SIZE}
+          pageSize={pageSize}
           total={sortedRows.length}
           onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+          pageSizeOptions={PAGE_SIZE_OPTIONS}
+          labels={{ ariaLabel: 'आम्दानी रिपोर्ट पृष्ठहरू' }}
           className="mt-4"
         />
       </section>

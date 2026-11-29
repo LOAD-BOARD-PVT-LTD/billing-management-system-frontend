@@ -6,7 +6,7 @@ type LinkedFeeReceipt = {
 	bill: {
 		content: {
 			vehicle: { id: string };
-			fiscalYearId: string;
+			fiscalYear: string;
 			fiscalYearName?: string;
 			items: readonly { feeHeadId: string }[];
 		};
@@ -16,15 +16,15 @@ type LinkedFeeReceipt = {
 export function getCoveredLinkedFeeHeadIds(
 	receipts: readonly LinkedFeeReceipt[],
 	vehicleId: string,
-	fiscalYearId: string,
+	fiscalYear: string,
 ): Set<string> {
 	return new Set(receipts
 		.filter((receipt) => (
 			receipt.status === 'PAID'
 			&& receipt.bill.content.vehicle.id === vehicleId
 			&& (
-				receipt.bill.content.fiscalYearId === fiscalYearId
-				|| receipt.bill.content.fiscalYearName === fiscalYearId
+				receipt.bill.content.fiscalYear === fiscalYear
+				|| receipt.bill.content.fiscalYearName === fiscalYear
 			)
 		))
 		.flatMap((receipt) => receipt.bill.content.items.map((item) => item.feeHeadId)));
@@ -32,7 +32,7 @@ export function getCoveredLinkedFeeHeadIds(
 
 export function resolveLinkedBillingRuleIds(params: {
 	settings: LinkedFeeRulesSettings | null;
-	fiscalYearId: string;
+	fiscalYear: string;
 	rules: readonly BillingRule[];
 	selectedRuleIds: ReadonlySet<string>;
 	coveredFeeHeadIds: ReadonlySet<string>;
@@ -61,7 +61,7 @@ export function resolveLinkedBillingRuleIds(params: {
 
 		for (const linkedRule of params.settings.rules) {
 			if (!linkedRule.active
-				|| linkedRule.fiscalYearId !== params.fiscalYearId
+				|| linkedRule.fiscalYear !== params.fiscalYear
 				|| linkedRule.sourceFeeHeadId !== sourceFeeHeadId
 				|| (linkedRule.oncePerFiscalYear && params.coveredFeeHeadIds.has(linkedRule.linkedFeeHeadId))) {
 				continue;

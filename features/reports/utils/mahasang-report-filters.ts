@@ -31,7 +31,7 @@ function normalizeOptionText(value: string | null | undefined): string {
 export function buildMahasangFilterOptions(params: {
   receipts: readonly ReceiptRecord[];
   systemBranches?: readonly (Pick<BranchRecord, 'name'> & { id?: string })[];
-  billingRuleFeeHeads?: readonly { id: string; title?: string; name?: string; fiscalYearId?: string | null }[];
+  billingRuleFeeHeads?: readonly { id: string; title?: string; name?: string; fiscalYear?: string | null }[];
   fiscalYears?: readonly Pick<FiscalYear, 'id' | 'name' | 'code'>[];
   selectedFiscalYear?: string;
   authUser?: Pick<User, 'id' | 'email' | 'name' | 'role'> | null;

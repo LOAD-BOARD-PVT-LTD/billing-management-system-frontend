@@ -17,6 +17,7 @@ export interface ArrearsListRow {
   ownerName: string;
   operatorName: string;
   phone: string;
+  branch: string;
   receiptNumber: string;
   billingDate: string;
   expiryDate: string;
@@ -29,7 +30,7 @@ interface ArrearsListOptions {
   vehicles: MemberVehicleDetails[];
   receipts: ReceiptRecord[];
   paidExpiredRuleId: string;
-  monthlyFiscalYearId: string;
+  monthlyFiscalYear: string;
   monthlyRuleId: string;
   branchFilter?: string;
 }
@@ -102,6 +103,7 @@ function rowFromReceipt(
     ownerName: vehicle?.sawariDhaniName || content.vehicle.ownerName,
     operatorName: vehicle?.sanchalakName || content.vehicle.operatorName || '',
     phone: vehicle?.phone || content.vehicle.phone,
+    branch: vehicle?.branch || content.branch.name,
     receiptNumber: receipt.receiptNumber,
     billingDate: content.billingDate || receipt.billingDate,
     expiryDate: content.periodEnd || receipt.validUntil,
@@ -152,6 +154,7 @@ export function getArrearsListRows(options: ArrearsListOptions): ArrearsListRow[
         ownerName: vehicle.sawariDhaniName,
         operatorName: vehicle.sanchalakName,
         phone: vehicle.phone,
+        branch: vehicle.branch,
         receiptNumber: '',
         billingDate: '',
         expiryDate: '',
@@ -173,12 +176,12 @@ export function getArrearsListRows(options: ArrearsListOptions): ArrearsListRow[
   }
 
   if (view === 'monthlyPaid') {
-    if (!options.monthlyFiscalYearId || !options.monthlyRuleId) return [];
+    if (!options.monthlyFiscalYear || !options.monthlyRuleId) return [];
     return latestByVehicle(membershipReceipts.filter((receipt) => (
       (
-        receipt.bill.content.fiscalYearId === options.monthlyFiscalYearId
-        || receipt.bill.content.fiscalYearName === options.monthlyFiscalYearId
-        || receipt.fiscalYear === options.monthlyFiscalYearId
+        receipt.bill.content.fiscalYear === options.monthlyFiscalYear
+        || receipt.bill.content.fiscalYearName === options.monthlyFiscalYear
+        || receipt.fiscalYear === options.monthlyFiscalYear
       )
       && receipt.bill.content.items.some((item) => item.ruleId === options.monthlyRuleId)
     ))).map(toRow);
@@ -193,6 +196,7 @@ export function getArrearsListRows(options: ArrearsListOptions): ArrearsListRow[
     ownerName: vehicle.sawariDhaniName,
     operatorName: vehicle.sanchalakName,
     phone: vehicle.phone,
+    branch: vehicle.branch,
     receiptNumber: '',
     billingDate: '',
     expiryDate: vehicle.compliance[view].expiryBs || vehicle.compliance[view].expiryAd,

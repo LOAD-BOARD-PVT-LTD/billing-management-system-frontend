@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Download, Filter, RefreshCw, Search } from 'lucide-react';
+import { Download, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { organizationConfig } from '@/constants/organization';
 import { exportReportExcel, type ReportExportTemplate } from '@/shared/report-export';
@@ -10,8 +10,6 @@ import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
 import {
   Select,
   SelectContent,
@@ -32,14 +30,24 @@ import { useMemberVehicles } from '@/features/members/hooks/use-member-vehicles'
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 import { useArrearsRuleSettings } from '@/features/vehicle/compliance/hooks/useArrearsRuleSettings';
+import { VehicleComplianceFilters } from '@/features/vehicle/compliance/components/VehicleComplianceFilters';
 import { getArrearsListRows, type ArrearsListRow, type ArrearsView } from '@/features/vehicle/compliance/utils/arrears-list';
+import {
+  DEFAULT_ARREARS_FILTERS,
+  matchesUnpaidAge,
+  normalizeComplianceDate,
+  type ArrearsFiltersState,
+  type ComplianceStatusFilter,
+} from '@/features/vehicle/compliance/utils/arrears-filters';
+import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
+import { formatTqmsDateToBs } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import {
   bikramSambatToGregorian,
   parseBikramSambatDate,
 } from '@/utils/nepali-calender-dates/nepali-date';
 import { toNepaliDigits } from '@/utils/numbers';
 
-const PAGE_SIZE = 25;
+const DEFAULT_PAGE_SIZE = 25;
 const DOCUMENT_OPTIONS = [
   { value: 'insurance', label: 'बीमा' },
   { value: 'bluebook', label: 'ब्लुबुक' },
@@ -55,22 +63,7 @@ const VIEW_OPTIONS: { value: ArrearsView; label: string }[] = [
   ...DOCUMENT_OPTIONS,
 ];
 
-const STATUS_OPTIONS = [
-  { value: 'all', label: 'सबै मिति' },
-  { value: 'expired', label: 'म्याद सकिएको' },
-  { value: 'valid', label: 'वैध' },
-  { value: 'unknown', label: 'मिति उपलब्ध छैन' },
-] as const;
-
-const PHONE_OPTIONS = [
-  { value: 'all', label: 'सबै फोन अवस्था' },
-  { value: 'hasPhone', label: 'फोन नम्बर भएको' },
-  { value: 'noPhone', label: 'फोन नम्बर नभएको' },
-] as const;
-
-type StatusFilter = (typeof STATUS_OPTIONS)[number]['value'];
-type DocumentStatus = Exclude<StatusFilter, 'all'>;
-type PhoneFilter = (typeof PHONE_OPTIONS)[number]['value'];
+type DocumentStatus = Exclude<ComplianceStatusFilter, 'all'>;
 
 const DOCUMENT_LABELS: Record<Extract<ArrearsView, 'insurance' | 'bluebook' | 'routePermit' | 'checkPass'>, string> = {
   insurance: 'बीमा',
@@ -119,20 +112,6 @@ function toWesternDigits(value: string): string {
   return value.replace(/[०-९]/g, (digit) => String('०१२३४५६७८९'.indexOf(digit)));
 }
 
-function dateFromLocalValue(value: string): Date | undefined {
-  if (!value) return undefined;
-  const [year, month, day] = value.split('-').map(Number);
-  return new Date(year, month - 1, day);
-}
-
-function toLocalDateValue(date: Date | undefined): string {
-  if (!date) return '';
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 function documentStatus(period: VehicleDocumentPeriod): DocumentStatus {
   const expiry = expiryDate(period);
   if (!expiry) return 'unknown';
@@ -151,19 +130,18 @@ function documentPeriod(
 }
 
 function formatExpiry(value: string): string {
-  return value ? toNepaliDigits(value.replaceAll('-', '/')) : '—';
+  return formatTqmsDateToBs(value, value, { fallback: value ? toNepaliDigits(value.replaceAll('-', '/')) : '—' });
 }
 
 function ExpiryCell({ period }: { period: VehicleDocumentPeriod }) {
   const status = documentStatus(period);
-  const date = period.expiryBs || period.expiryAd;
-  const dateLabel = period.expiryBs ? 'वि.सं.' : 'ई.सं.';
+  const bsDate = formatTqmsDateToBs(period.expiryBs, period.expiryAd, { fallback: '' });
   const statusVariant = status === 'expired' ? 'destructive' : status === 'valid' ? 'secondary' : 'outline';
 
   return (
     <div className="flex min-w-24 flex-col items-start gap-1">
       <span className="whitespace-nowrap text-xs tabular-nums">
-        {date ? `${dateLabel} ${formatExpiry(date)}` : 'मिति छैन'}
+        {bsDate ? `वि.सं. ${bsDate}` : 'मिति छैन'}
       </span>
       <Badge variant={statusVariant} className="h-5 px-1.5 text-[10px]">
         {STATUS_LABELS[status]}
@@ -202,14 +180,10 @@ export function VehicleCompliancePage() {
   const { vehicles, branchFilter, isLoading, isRefreshing, lastSyncedAt, error, reload } = useMemberVehicles();
   const receiptsQuery = useReceipts();
   const arrearsSettingsQuery = useArrearsRuleSettings();
-  const [search, setSearch] = useState('');
   const [viewType, setViewType] = useState<ArrearsView>('membership');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [phoneFilter, setPhoneFilter] = useState<PhoneFilter>('all');
-  const [vehicleType, setVehicleType] = useState('all');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [filters, setFilters] = useState(DEFAULT_ARREARS_FILTERS);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
   const scopedVehicles = vehicles;
   const isDocumentView = ['insurance', 'bluebook', 'routePermit', 'checkPass'].includes(viewType);
@@ -220,13 +194,20 @@ export function VehicleCompliancePage() {
       .sort((left, right) => left.localeCompare(right, 'ne')),
     [scopedVehicles],
   );
+  const branches = useMemo(
+    () => [...new Set(scopedVehicles.flatMap((vehicle) => vehicle.branch
+      .split(/[,;]/u)
+      .map((branch) => branch.trim())
+      .filter(Boolean)))].sort((left, right) => left.localeCompare(right, 'ne')),
+    [scopedVehicles],
+  );
 
   const listRows = useMemo(() => getArrearsListRows({
     view: viewType,
     vehicles: scopedVehicles,
     receipts: receiptsQuery.records,
     paidExpiredRuleId: arrearsSettingsQuery.settings?.paidExpired.billingRuleId ?? '',
-    monthlyFiscalYearId: arrearsSettingsQuery.settings?.monthlyPaid.fiscalYearId ?? '',
+    monthlyFiscalYear: arrearsSettingsQuery.settings?.monthlyPaid.fiscalYear ?? '',
     monthlyRuleId: arrearsSettingsQuery.settings?.monthlyPaid.billingRuleId ?? '',
     branchFilter,
   }), [
@@ -237,7 +218,7 @@ export function VehicleCompliancePage() {
     viewType,
   ]);
   const filteredRows = useMemo(() => {
-    const term = search.trim().toLocaleLowerCase();
+    const term = filters.search.trim().toLocaleLowerCase();
     return listRows
       .filter((row) => !term || [
         row.vehicleNumber,
@@ -247,41 +228,45 @@ export function VehicleCompliancePage() {
         row.phone,
         row.receiptNumber,
       ].join(' ').toLocaleLowerCase().includes(term))
-      .filter((row) => vehicleType === 'all' || row.vehicleType === vehicleType)
-      .filter((row) => phoneFilter === 'all' || (phoneFilter === 'hasPhone' ? Boolean(row.phone.trim()) : !row.phone.trim()))
+      .filter((row) => filters.vehicleType === 'all' || row.vehicleType === filters.vehicleType)
+      .filter((row) => filters.phoneFilter === 'all' || (filters.phoneFilter === 'hasPhone' ? Boolean(row.phone.trim()) : !row.phone.trim()))
+      .filter((row) => filters.branch === 'all' || matchesTqmsSanghBranch(row.branch, filters.branch))
       .filter((row) => {
-        if (isDocumentView || (!dateFrom && !dateTo)) return true;
-        const date = row.billingDate.slice(0, 10);
-        return Boolean(date) && (!dateFrom || date >= dateFrom) && (!dateTo || date <= dateTo);
+        if (isDocumentView || (!filters.dateFrom && !filters.dateTo)) return true;
+        const date = normalizeComplianceDate(row.billingDate);
+        return Boolean(date) && (!filters.dateFrom || date >= filters.dateFrom) && (!filters.dateTo || date <= filters.dateTo);
       })
+      .filter((row) => isDocumentView || matchesUnpaidAge(row.expiryDate, filters.unpaidAge))
       .filter((row) => {
-        if (!isDocumentView || statusFilter === 'all') return true;
+        if (!isDocumentView || filters.statusFilter === 'all') return true;
         const period = row.vehicle && documentKey ? documentPeriod(row.vehicle, documentKey) : null;
-        return period ? documentStatus(period) === statusFilter : statusFilter === 'unknown';
+        return period ? documentStatus(period) === filters.statusFilter : filters.statusFilter === 'unknown';
       })
       .sort((left, right) => left.vehicleNumber.localeCompare(right.vehicleNumber, 'ne'));
-  }, [dateFrom, dateTo, documentKey, isDocumentView, listRows, phoneFilter, search, statusFilter, vehicleType]);
+  }, [documentKey, filters, isDocumentView, listRows]);
 
-  const pageCount = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const pageRows = filteredRows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const pageRows = filteredRows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const clearFilters = () => {
-    setSearch('');
+    setFilters(DEFAULT_ARREARS_FILTERS);
     setViewType('membership');
-    setStatusFilter('all');
-    setPhoneFilter('all');
-    setVehicleType('all');
-    setDateFrom('');
-    setDateTo('');
     setPage(1);
   };
-  const hasFilters = Boolean(search.trim())
+  const hasFilters = Boolean(filters.search.trim())
     || viewType !== 'membership'
-    || statusFilter !== 'all'
-    || phoneFilter !== 'all'
-    || vehicleType !== 'all'
-    || Boolean(dateFrom || dateTo);
+    || filters.statusFilter !== 'all'
+    || filters.phoneFilter !== 'all'
+    || filters.vehicleType !== 'all'
+    || filters.datePreset !== 'all'
+    || Boolean(filters.dateFrom || filters.dateTo)
+    || filters.branch !== 'all'
+    || filters.unpaidAge !== 'all';
+  const updateFilter = <K extends keyof ArrearsFiltersState>(key: K, value: ArrearsFiltersState[K]) => {
+    setFilters((current) => ({ ...current, [key]: value }));
+    setPage(1);
+  };
   const isLoadingList = isLoading || receiptsQuery.isLoading || arrearsSettingsQuery.isLoading;
   const combinedError = error || receiptsQuery.error || arrearsSettingsQuery.error;
   const listRuleDisabled = (viewType === 'paidExpired' && !arrearsSettingsQuery.settings?.paidExpired.enabled)
@@ -341,108 +326,15 @@ export function VehicleCompliancePage() {
         </div>
       </header>
 
-      <Card className="space-y-3 rounded-lg border-border/80 p-3 shadow-sm sm:p-4">
-        <h2 className="flex items-center gap-2 font-semibold">
-          <Filter aria-hidden="true" className="size-4 text-muted-foreground" />
-          फिल्टर गर्नुहोस्
-        </h2>
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          <div className="relative min-w-56 flex-[2]">
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-            />
-            <Input
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setPage(1);
-              }}
-              placeholder="सवारी, धनी वा फोन खोज्नुहोस्"
-              aria-label="सवारी, धनी वा फोन खोज्नुहोस्"
-              className="h-9 pl-8"
-            />
-          </div>
-          <Select
-            value={vehicleType}
-            onValueChange={(value) => {
-              setVehicleType(value);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger className="h-9 min-w-40 flex-1">
-              <SelectValue placeholder="सवारी प्रकार" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">सबै सवारी प्रकार</SelectItem>
-              {vehicleTypes.map((type) => <SelectItem key={type} value={type}>{type}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <Select
-            value={phoneFilter}
-            onValueChange={(value) => {
-              setPhoneFilter(value as PhoneFilter);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger className="h-9 min-w-40 flex-1">
-              <SelectValue placeholder="फोन अवस्था" />
-            </SelectTrigger>
-            <SelectContent>
-              {PHONE_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {!isDocumentView ? (
-            <>
-              <NepaliDatePicker
-                id="compliance-payment-date-from"
-                value={dateFromLocalValue(dateFrom)}
-                onChange={(date) => {
-                  setDateFrom(toLocalDateValue(date));
-                  setPage(1);
-                }}
-                placeholder="भुक्तानी मिति सुरु"
-                className="h-9 min-w-36 flex-1"
-              />
-              <NepaliDatePicker
-                id="compliance-payment-date-to"
-                value={dateFromLocalValue(dateTo)}
-                onChange={(date) => {
-                  setDateTo(toLocalDateValue(date));
-                  setPage(1);
-                }}
-                placeholder="भुक्तानी मिति अन्त्य"
-                className="h-9 min-w-36 flex-1"
-              />
-            </>
-          ) : null}
-          {isDocumentView ? (
-            <Select
-              value={statusFilter}
-              onValueChange={(value) => {
-                setStatusFilter(value as StatusFilter);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger className="h-9 min-w-36 flex-1">
-                <SelectValue placeholder="म्याद स्थिति" />
-              </SelectTrigger>
-              <SelectContent>
-                {STATUS_OPTIONS.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : null}
-          {hasFilters ? (
-            <Button type="button" variant="outline" size="sm" className="h-9 shrink-0" onClick={clearFilters}>
-              फिल्टर हटाउनुहोस्
-            </Button>
-          ) : null}
-        </div>
-      </Card>
+      <VehicleComplianceFilters
+        filters={filters}
+        vehicleTypes={vehicleTypes}
+        branches={branches}
+        isDocumentView={isDocumentView}
+        hasFilters={hasFilters}
+        onUpdate={updateFilter}
+        onClear={clearFilters}
+      />
 
       <Card className="space-y-3 overflow-hidden rounded-lg border-border/80 p-3 shadow-sm sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -496,7 +388,7 @@ export function VehicleCompliancePage() {
                 {pageRows.map((row, index) => (
                   <TableRow key={row.key} className="align-middle">
                     <TableCell className="py-2 text-center text-xs text-muted-foreground tabular-nums">
-                      {toNepaliDigits((currentPage - 1) * PAGE_SIZE + index + 1)}
+                      {toNepaliDigits((currentPage - 1) * pageSize + index + 1)}
                     </TableCell>
                     <TableCell className="py-2 font-medium">{row.vehicleNumber || '—'}</TableCell>
                     <TableCell className="py-2">{row.vehicleType || '—'}</TableCell>
@@ -535,17 +427,15 @@ export function VehicleCompliancePage() {
         {!isLoadingList && !combinedError && !listRuleDisabled ? (
           <DataTablePagination
             page={currentPage}
-            pageSize={PAGE_SIZE}
+            pageSize={pageSize}
             total={filteredRows.length}
             onPageChange={setPage}
-            formatNumber={toNepaliDigits}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
             labels={{
               ariaLabel: 'सवारी सूची पृष्ठ',
-              showing: 'देखाइएको',
-              of: 'मध्ये',
-              page: 'पृष्ठ',
-              previousPage: 'अघिल्लो पृष्ठ',
-              nextPage: 'अर्को पृष्ठ',
             }}
           />
         ) : null}

@@ -192,10 +192,10 @@ describe('Grouped SettingResource, Migration, Multi-Active Fiscal Year, and Vehi
       },
       nextYear: null,
     });
-    assert.equal(doc.settings.arrears.monthlyPaid.fiscalYearId, '2082/83');
+    assert.equal(doc.settings.arrears.monthlyPaid.fiscalYear, '2082/83');
     assert.equal(doc.settings.arrears.monthlyPaid.billingRuleId, '5');
     assert.equal(doc.settings.linkedFeeRules.enabled, true);
-    assert.equal(doc.settings.linkedFeeRules.rules[0].fiscalYearId, '2082/83');
+    assert.equal(doc.settings.linkedFeeRules.rules[0].fiscalYear, '2082/83');
     assert.deepEqual(doc.settings.vat, { enabled: true, rate: 13, billingEntityIds: ['1'] });
   });
 
@@ -220,7 +220,7 @@ describe('Grouped SettingResource, Migration, Multi-Active Fiscal Year, and Vehi
     await saveArrearsRuleSettings(
       {
         paidExpired: { enabled: true, billingRuleId: '5' },
-        monthlyPaid: { enabled: true, fiscalYearId: '2083/84', billingRuleId: '5' },
+        monthlyPaid: { enabled: true, fiscalYear: '2083/84', billingRuleId: '5' },
       },
       { resourceId: '1', settings: DEFAULT_GROUPED_SETTINGS.arrears },
     );

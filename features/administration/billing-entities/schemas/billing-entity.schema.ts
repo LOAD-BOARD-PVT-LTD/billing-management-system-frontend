@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { toEnglishDigits } from '@/utils/numbers';
 import type { BillingEntityFields, BillingEntityRecord } from '../types/billing-entity.types';
 
 const billingEntityFieldsSchema = z.object({
@@ -127,7 +128,37 @@ export function parseBillingEntityList(value: unknown): BillingEntityRecord[] {
   return getResourceList(value).map(parseBillingEntity);
 }
 
-export function validateBillingEntity(fields: BillingEntityFields): string | null {
+export const DUPLICATE_BILLING_ENTITY_NAME_ERROR =
+  'An entity with this name already exists. Please use a different entity name.';
+
+export function normalizeBillingEntityName(name: string): string {
+  return toEnglishDigits(name).trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+}
+
+export function findDuplicateBillingEntityByName(
+  entityName: string,
+  existingEntities: readonly Pick<BillingEntityRecord, 'id' | 'entity'>[],
+  excludeId?: string,
+): Pick<BillingEntityRecord, 'id' | 'entity'> | null {
+  const normalizedTarget = normalizeBillingEntityName(entityName);
+  if (!normalizedTarget) return null;
+
+  return (
+    existingEntities.find(
+      (record) =>
+        (!excludeId || record.id !== excludeId)
+        && normalizeBillingEntityName(record.entity) === normalizedTarget,
+    ) ?? null
+  );
+}
+
+export function validateBillingEntity(
+  fields: BillingEntityFields,
+  options?: {
+    existingEntities?: readonly Pick<BillingEntityRecord, 'id' | 'entity'>[];
+    excludeId?: string;
+  },
+): string | null {
   const result = billingEntityFormSchema.safeParse({
     Entity: fields.entity,
     'Registration Number': fields.registrationNumber,
@@ -142,5 +173,13 @@ export function validateBillingEntity(fields: BillingEntityFields): string | nul
     Default: fields.isDefault,
   });
 
-  return result.success ? null : result.error.issues[0]?.message ?? 'Check the billing entity details.';
+  if (!result.success) {
+    return result.error.issues[0]?.message ?? 'Check the billing entity details.';
+  }
+
+  if (options?.existingEntities && findDuplicateBillingEntityByName(fields.entity, options.existingEntities, options.excludeId)) {
+    return DUPLICATE_BILLING_ENTITY_NAME_ERROR;
+  }
+
+  return null;
 }

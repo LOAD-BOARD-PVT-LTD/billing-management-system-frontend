@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, FileDown, RefreshCw, Search } from 'lucide-react';
 import { DataTable, type DataTableColumn } from '@/components/data-tables/DataTable';
+import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { ErrorState } from '@/components/feedback/ErrorState';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { organizationConfig } from '@/constants/organization';
 import { useTqmsMemberRegistry } from '@/features/vehicle/tqms/hooks/useTqmsMemberRegistry';
 import type { TqmsRegistryVehicle } from '@/features/vehicle/tqms/model/tqms-member-registry';
@@ -63,45 +63,6 @@ function downloadCsv(rows: TqmsRegistryVehicle[]) {
     summaryFooter: (list) => [{ label: `जम्मा सवारी: ${toNepaliDigits(list.length)} वटा` }],
   };
   exportReportExcel(template, rows);
-}
-
-function RegistryPagination({
-  page,
-  pageSize,
-  total,
-  onPageChange,
-  onPageSizeChange,
-}: {
-  page: number;
-  pageSize: number;
-  total: number;
-  onPageChange: (page: number) => void;
-  onPageSizeChange: (pageSize: number) => void;
-}) {
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
-  const currentPage = Math.min(page, pageCount);
-  const firstRecord = total === 0 ? 0 : (currentPage - 1) * pageSize + 1;
-  const lastRecord = Math.min(currentPage * pageSize, total);
-
-  return (
-    <div className="flex flex-col gap-3 border-t border-border/70 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <label htmlFor="tqms-page-size">प्रति पेज रेकर्ड</label>
-        <Select value={String(pageSize)} onValueChange={(value) => onPageSizeChange(Number(value))}>
-          <SelectTrigger id="tqms-page-size" className="h-9 w-20 bg-background"><SelectValue /></SelectTrigger>
-          <SelectContent>{PAGE_SIZE_OPTIONS.map((size) => <SelectItem key={size} value={String(size)}>{toNepaliDigits(size)}</SelectItem>)}</SelectContent>
-        </Select>
-        <span className="ml-2">{toNepaliDigits(firstRecord)}–{toNepaliDigits(lastRecord)} / {toNepaliDigits(total)}</span>
-      </div>
-      <nav className="flex flex-wrap items-center justify-end gap-1.5" aria-label="सदस्य सूची पृष्ठहरू">
-        <span className="mr-1 text-xs text-muted-foreground">पृष्ठ {toNepaliDigits(currentPage)} / {toNepaliDigits(pageCount)}</span>
-        <Button type="button" variant="outline" size="sm" className="h-9 gap-1 px-2.5" disabled={currentPage <= 1} onClick={() => onPageChange(1)}><span aria-hidden="true">«</span><span className="hidden sm:inline">पहिलो</span></Button>
-        <Button type="button" variant="outline" size="sm" className="h-9 gap-1 px-2.5" disabled={currentPage <= 1} onClick={() => onPageChange(currentPage - 1)}><span aria-hidden="true">‹</span><span className="hidden sm:inline">अघिल्लो</span></Button>
-        <Button type="button" variant="outline" size="sm" className="h-9 gap-1 px-2.5" disabled={currentPage >= pageCount} onClick={() => onPageChange(currentPage + 1)}><span className="hidden sm:inline">अर्को</span><span aria-hidden="true">›</span></Button>
-        <Button type="button" variant="outline" size="sm" className="h-9 gap-1 px-2.5" disabled={currentPage >= pageCount} onClick={() => onPageChange(pageCount)}><span className="hidden sm:inline">अन्तिम</span><span aria-hidden="true">»</span></Button>
-      </nav>
-    </div>
-  );
 }
 
 export function TqmsMemberRegistryPage() {
@@ -366,12 +327,15 @@ export function TqmsMemberRegistryPage() {
             }}
             className="min-w-[850px]"
           />
-          <RegistryPagination
+          <DataTablePagination
             page={currentPage}
             pageSize={pageSize}
             total={filteredVehicles.length}
             onPageChange={setPage}
             onPageSizeChange={changePageSize}
+            pageSizeOptions={PAGE_SIZE_OPTIONS}
+            pageSizeSelectId="tqms-page-size"
+            labels={{ ariaLabel: 'सदस्य सूची पृष्ठहरू' }}
           />
         </Card>
       ) : null}

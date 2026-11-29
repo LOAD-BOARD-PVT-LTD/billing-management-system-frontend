@@ -48,9 +48,9 @@ export function FeeHeadDialog({
     findDuplicateFeeHead(existingFeeHeads, {
       id: value.id,
       name: value.name,
-      fiscalYearId: value.fiscalYearId,
+      fiscalYear: value.fiscalYear,
     })
-  ), [existingFeeHeads, value.fiscalYearId, value.id, value.name]);
+  ), [existingFeeHeads, value.fiscalYear, value.id, value.name]);
 
   const duplicateError = duplicateFeeHead
     ? `"${value.name.trim()}" नामको शुल्क शीर्षक यो आर्थिक वर्षमा पहिले नै छ।`
@@ -59,7 +59,7 @@ export function FeeHeadDialog({
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmedName = value.name.trim();
-    if (isSubmittingRef.current || busy || !trimmedName || !value.fiscalYearId || duplicateFeeHead) {
+    if (isSubmittingRef.current || busy || !trimmedName || !value.fiscalYear || duplicateFeeHead) {
       return;
     }
     isSubmittingRef.current = true;
@@ -109,8 +109,8 @@ export function FeeHeadDialog({
           <div className="space-y-2">
             <Label htmlFor="fee-head-fiscal-year">आर्थिक वर्ष</Label>
             <Select
-              value={value.fiscalYearId ?? '__unassigned__'}
-              onValueChange={(fiscalYearId) => setValue((current) => ({ ...current, fiscalYearId: fiscalYearId === '__unassigned__' ? null : fiscalYearId }))}
+              value={value.fiscalYear ?? '__unassigned__'}
+              onValueChange={(fiscalYear) => setValue((current) => ({ ...current, fiscalYear: fiscalYear === '__unassigned__' ? null : fiscalYear }))}
               disabled={fiscalYearLocked || busy}
             >
               <SelectTrigger id="fee-head-fiscal-year"><SelectValue placeholder="आर्थिक वर्ष छान्नुहोस्" /></SelectTrigger>
@@ -126,7 +126,7 @@ export function FeeHeadDialog({
             <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || !value.name.trim() || !value.fiscalYearId || Boolean(duplicateFeeHead)}>
+            <Button type="submit" disabled={busy || !value.name.trim() || !value.fiscalYear || Boolean(duplicateFeeHead)}>
               {busy ? 'सुरक्षित हुँदैछ...' : 'Save'}
             </Button>
           </DialogFooter>

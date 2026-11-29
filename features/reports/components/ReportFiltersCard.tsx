@@ -44,9 +44,9 @@ export function ReportFilterSelect({
 }) {
   return (
     <div className="min-w-0 space-y-1.5">
-      <label htmlFor={id} className="text-xs font-medium text-foreground">{label}</label>
+      <label htmlFor={id} className="block text-xs font-medium leading-snug text-foreground">{label}</label>
       <Select value={value || 'all'} onValueChange={onChange}>
-        <SelectTrigger id={id} className="h-10 bg-background"><SelectValue /></SelectTrigger>
+        <SelectTrigger id={id} className="h-9 bg-background px-2.5 py-1.5 text-xs"><SelectValue /></SelectTrigger>
         <SelectContent>
           <SelectItem value="all">{allLabel}</SelectItem>
           {options.map((option) => (
@@ -102,27 +102,35 @@ export function ReportFiltersCard({
   const fiscalYearOptions = fiscalYears.map((value) => ({ value, label: toNepaliDigits(value) }));
   const showVehicleTypeMultiSelect = Array.isArray(vehicleTypes);
   const showUsersSelect = Array.isArray(users) && !showVehicleTypeMultiSelect;
+  const hasFourthField = showVehicleTypeMultiSelect || showUsersSelect;
 
   return (
-    <section aria-label={ariaLabel} className="rounded-xl border border-border/80 bg-card p-4 shadow-sm sm:p-5">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 className="text-base font-semibold">{title}</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
+    <section aria-label={ariaLabel} className="rounded-xl border border-border/80 bg-card p-3 shadow-sm sm:p-3.5">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <h2 className="text-sm font-semibold">{title}</h2>
+          <p className="text-[11px] text-muted-foreground">{description}</p>
         </div>
-        {isFiltered ? (
-          <Button type="button" size="sm" variant="ghost" onClick={onClear} className="gap-1.5 text-muted-foreground">
-            <FilterX className="h-4 w-4" aria-hidden="true" /> फिल्टर हटाउनुहोस्
-          </Button>
-        ) : null}
+        <div className="flex items-center gap-1.5">
+          {isFiltered ? (
+            <Button type="button" size="sm" variant="ghost" onClick={onClear} className="h-7 gap-1 px-2 text-xs text-muted-foreground">
+              <FilterX className="h-3.5 w-3.5" aria-hidden="true" /> फिल्टर हटाउनुहोस्
+            </Button>
+          ) : null}
+          {onGenerate ? (
+            <Button type="button" size="sm" onClick={onGenerate} className="h-7 gap-1.5 px-2.5 text-xs">
+              रिपोर्ट तयार गर्नुहोस्
+            </Button>
+          ) : null}
+        </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className={`grid grid-cols-1 items-end gap-2.5 sm:grid-cols-2 md:grid-cols-4 ${hasFourthField ? 'lg:grid-cols-7' : 'lg:grid-cols-6'}`}>
         <div className="min-w-0 space-y-1.5">
-          <label className="text-xs font-medium text-foreground" htmlFor={`${idPrefix}-fiscal-year`}>वित्तीय वर्ष</label>
+          <label className="block text-xs font-medium leading-snug text-foreground" htmlFor={`${idPrefix}-fiscal-year`}>वित्तीय वर्ष</label>
           <FiscalYearSelect
             id={`${idPrefix}-fiscal-year`}
-            className="[&>label]:hidden"
+            className="[&>label]:hidden h-9 px-2.5 py-1.5 text-xs"
             value={filters.fiscalYear}
             onChange={(value) => onUpdate('fiscalYear', value)}
             optionsOverride={fiscalYearOptions}
@@ -156,6 +164,7 @@ export function ReportFiltersCard({
             onChange={(next) => onVehicleTypesChange?.(next)}
             groups={vehicleTypeGroups}
             defaultVehicleTypes={defaultVehicleTypes}
+            compact
           />
         ) : showUsersSelect ? (
           <ReportFilterSelect
@@ -167,47 +176,46 @@ export function ReportFiltersCard({
             onChange={(value) => onUpdate('user', value)}
           />
         ) : null}
-      </div>
 
-      <div className="mt-4 grid gap-3 border-t border-border/70 pt-3 sm:grid-cols-2 lg:grid-cols-3">
-        <fieldset className="min-w-0 space-y-1.5">
-          <legend className="text-xs font-medium text-foreground">बाट मिति</legend>
+        <div className="min-w-0 space-y-1.5">
+          <label htmlFor={`${idPrefix}-date-from`} className="block text-xs font-medium leading-snug text-foreground">बाट मिति</label>
           <NepaliDatePicker
+            id={`${idPrefix}-date-from`}
+            className="h-9 px-2.5 py-1.5 text-xs"
             value={toReportDateValue(filters.dateFrom)}
             onChange={(date) => onUpdate('dateFrom', fromReportDateValue(date))}
             placeholder="मिति छान्नुहोस्"
           />
-        </fieldset>
+        </div>
 
-        <fieldset className="min-w-0 space-y-1.5">
-          <legend className="text-xs font-medium text-foreground">सम्म मिति</legend>
+        <div className="min-w-0 space-y-1.5">
+          <label htmlFor={`${idPrefix}-date-to`} className="block text-xs font-medium leading-snug text-foreground">सम्म मिति</label>
           <NepaliDatePicker
+            id={`${idPrefix}-date-to`}
+            className="h-9 px-2.5 py-1.5 text-xs"
             value={toReportDateValue(filters.dateTo)}
             onChange={(date) => onUpdate('dateTo', fromReportDateValue(date))}
             placeholder="मिति छान्नुहोस्"
           />
-        </fieldset>
+        </div>
 
         <div className="min-w-0 space-y-1.5">
-          <label htmlFor={`${idPrefix}-date-basis`} className="text-xs font-medium text-foreground">मिति आधार</label>
+          <label htmlFor={`${idPrefix}-date-basis`} className="block text-xs font-medium leading-snug text-foreground">मिति आधार</label>
           <Select value={filters.dateBasis} onValueChange={(value) => onUpdate('dateBasis', value)}>
-            <SelectTrigger id={`${idPrefix}-date-basis`} className="h-10 bg-background"><SelectValue /></SelectTrigger>
+            <SelectTrigger
+              id={`${idPrefix}-date-basis`}
+              title="भुक्तानी मिति वा मान्य अवधि अनुसार रिपोर्ट छान्नुहोस्।"
+              className="h-9 bg-background px-2.5 py-1.5 text-xs"
+            >
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
               <SelectItem value="paymentDate">भुक्तानी मिति</SelectItem>
               <SelectItem value="billingDate">मान्य अवधि</SelectItem>
             </SelectContent>
           </Select>
-          <p className="text-[11px] text-muted-foreground">भुक्तानी मिति वा मान्य अवधि अनुसार रिपोर्ट छान्नुहोस्।</p>
         </div>
       </div>
-
-      {onGenerate ? (
-        <div className="mt-4 flex justify-end border-t border-border/70 pt-3">
-          <Button type="button" size="sm" onClick={onGenerate} className="gap-2">
-            रिपोर्ट तयार गर्नुहोस्
-          </Button>
-        </div>
-      ) : null}
     </section>
   );
 }

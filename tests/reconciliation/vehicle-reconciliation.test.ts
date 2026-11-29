@@ -153,7 +153,7 @@ function createMockReceipt(vehicleId: string, vehicleNumber: string): ReceiptRec
 					phone: '',
 					contactPerson: '',
 				},
-				fiscalYearId: 'fy-1',
+				fiscalYear: 'fy-1',
 				fiscalYearName: '2083/84',
 				billingDate: '2083-01-01',
 				periodStart: '2083-01-01',
@@ -434,6 +434,7 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 			assert.deepEqual(callSequence, ['POST:tqms/search']);
 			assert.equal(result.type, 'MATCHED');
 			assert.equal(result.billingVehicle.id, '6490');
+			assert.equal(result.billingVehicle.vehicleResourceId, '6490');
 		});
 
 		test('returns RECONCILIATION_REQUIRED when cached details and TQMS details differ', async () => {
@@ -590,18 +591,19 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 			assert.equal(result.tqmsVehicle.ownerName, 'Current TQMS Owner');
 		});
 
-		test('creates a VehicleResource from the selected TQMS vehicle snapshot', async () => {
+		test('creates a VehicleResource from the selected TQMS vehicle snapshot and returns created ID', async () => {
 			let requestPath = '';
 			let requestBody: unknown;
 			apiClient.post = async <T>(path: string, body: unknown): Promise<T> => {
 				requestPath = path;
 				requestBody = body;
-				return {} as T;
+				return { id: 8123 } as T;
 			};
 
 			const vehicle = createMockBillingVehicle();
-			await createVehicleResource(vehicle);
+			const createdId = await createVehicleResource(vehicle);
 
+			assert.equal(createdId, '8123');
 			assert.equal(requestPath, 'create/VehicleResource');
 			assert.deepEqual(requestBody, {
 				resource_name: 'VehicleResource',
@@ -647,6 +649,7 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 			if (result.type === 'MATCHED') {
 				assert.equal(result.needsCacheSync, true);
 				assert.equal(result.billingVehicle.id, 'cache-1001');
+				assert.equal(result.billingVehicle.vehicleResourceId, 'cache-1001');
 				assert.equal(result.billingVehicle.vehicleType, 'Bus');
 				assert.equal(result.billingVehicle.ownerName, 'Current TQMS Owner');
 			}

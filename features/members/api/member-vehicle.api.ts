@@ -1,6 +1,7 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
 import { selectLatestVehicleResource } from '@/features/billing/api/vehicle-resource.api';
+import { resolveCanonicalBsDate } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -62,11 +63,13 @@ function text(value: unknown): string {
 
 function period(value: unknown): VehicleDocumentPeriod {
   const record = asRecord(value);
+  const startAd = text(record?.StartAd ?? record?.startAd);
+  const expiryAd = text(record?.ExpiryAd ?? record?.expiryAd);
   return {
-    startBs: text(record?.StartBs ?? record?.startBs),
-    startAd: text(record?.StartAd ?? record?.startAd),
-    expiryBs: text(record?.ExpiryBs ?? record?.expiryBs),
-    expiryAd: text(record?.ExpiryAd ?? record?.expiryAd),
+    startBs: resolveCanonicalBsDate(text(record?.StartBs ?? record?.startBs), startAd),
+    startAd,
+    expiryBs: resolveCanonicalBsDate(text(record?.ExpiryBs ?? record?.expiryBs), expiryAd),
+    expiryAd,
   };
 }
 

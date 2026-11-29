@@ -29,7 +29,7 @@ import { useToast } from '@/components/ui/use-toast';
 import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 import { toNepaliDigits } from '@/utils/numbers';
 
-const PAGE_SIZE = 10;
+const DEFAULT_PAGE_SIZE = 10;
 
 export function MembersPage() {
   const { toast } = useToast();
@@ -80,19 +80,20 @@ export function MembersPage() {
     ?? sortedFiscalYears.find((year) => year.status === 'ACTIVE')
     ?? sortedFiscalYears[0];
   const [fiscalYearOverride, setFiscalYearOverride] = useState('');
-  const fiscalYearId = fiscalYearOverride || defaultFiscalYear?.id || '';
-  const selectedFiscalYear = sortedFiscalYears.find((year) => year.id === fiscalYearId);
+  const fiscalYear = fiscalYearOverride || defaultFiscalYear?.id || '';
+  const selectedFiscalYear = sortedFiscalYears.find((year) => year.id === fiscalYear);
   const [tab, setTab] = useState<MemberTab>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [detail, setDetail] = useState<MemberListRecord | null>(null);
   const [tagTarget, setTagTarget] = useState<MemberListRecord | null>(null);
   const [blacklistTarget, setBlacklistTarget] = useState<MemberListRecord | null>(null);
   const [removeTarget, setRemoveTarget] = useState<MemberListRecord | null>(null);
 
   const calculation = useMemo(
-    () => calculateMembers(receipts, fiscalYears, fiscalYearId, memberResources, blacklistedVehicles, memberVehicles),
-    [receipts, fiscalYears, fiscalYearId, memberResources, blacklistedVehicles, memberVehicles],
+    () => calculateMembers(receipts, fiscalYears, fiscalYear, memberResources, blacklistedVehicles, memberVehicles),
+    [receipts, fiscalYears, fiscalYear, memberResources, blacklistedVehicles, memberVehicles],
   );
   const vehicleDetailsById = useMemo(
     () => new Map(memberVehicles.map((vehicle) => [vehicle.vehicleId, vehicle])),
@@ -163,9 +164,9 @@ export function MembersPage() {
       ].join(' ').toLocaleLowerCase().includes(normalizedSearch))
       .sort((left, right) => left.ownerName.localeCompare(right.ownerName, 'ne'));
   }, [memberRecords, search, tab]);
-  const pageCount = Math.max(1, Math.ceil(filteredRecords.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const pageRecords = filteredRecords.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const pageRecords = filteredRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const reload = () => Promise.all([
     reloadReceipts(),
     reloadFiscalYears(),
@@ -254,7 +255,7 @@ export function MembersPage() {
       <Card className="overflow-hidden rounded-xl shadow-sm hover:shadow-sm">
         <MembersToolbar
           fiscalYears={sortedFiscalYears}
-          fiscalYearId={fiscalYearId}
+          fiscalYear={fiscalYear}
           fiscalYearName={selectedFiscalYear ? formatFiscalYearForDisplay(selectedFiscalYear.code ?? selectedFiscalYear.name) : 'आर्थिक वर्ष'}
           totalCount={calculation.counts.total}
           visibleCount={filteredRecords.length}
@@ -275,10 +276,14 @@ export function MembersPage() {
           displacedTaggingEnabled={displacedTaggingEnabled}
           error={combinedError}
           page={currentPage}
-          pageSize={PAGE_SIZE}
+          pageSize={pageSize}
           total={filteredRecords.length}
           visibleColumns={visibleColumns}
           onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
           onView={setDetail}
           onTagDisplaced={setTagTarget}
           onRemoveDisplaced={setRemoveTarget}

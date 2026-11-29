@@ -23,6 +23,10 @@ export interface AmdaniExportRow {
   periodEnd: string;
 }
 
+function roundCurrency(amount: number): number {
+  return Math.round((Number.isFinite(amount) ? amount : 0) * 100) / 100;
+}
+
 function formatFixedNepaliAmount(amount: number): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   return toNepaliDigits(safe.toFixed(2));
@@ -137,7 +141,7 @@ export function createAmdaniReportTemplate(options: {
       {
         id: 'ownerName',
         label: 'सवारी धनीको नाम',
-        width: 112,
+        width: 102,
         align: 'left',
         pdfValue: (row) => buildOwnerLines(row),
         excelValue: (row) => buildOwnerLines(row).join('\n'),
@@ -152,7 +156,7 @@ export function createAmdaniReportTemplate(options: {
       {
         id: 'remarks',
         label: 'विवरण',
-        width: 68,
+        width: 60,
         align: 'left',
         pdfValue: (row) => row.remarks,
       },
@@ -167,7 +171,7 @@ export function createAmdaniReportTemplate(options: {
         id: 'membershipAmount',
         label: 'सदस्यता',
         group: 'आम्दानी शिर्षक',
-        width: 48,
+        width: 52,
         align: 'right',
         pdfValue: (row) => formatFixedNepaliAmount(row.membershipAmount),
         excelValue: (row) => row.membershipAmount,
@@ -176,7 +180,7 @@ export function createAmdaniReportTemplate(options: {
         id: 'otherAmount',
         label: 'अन्य',
         group: 'आम्दानी शिर्षक',
-        width: 34,
+        width: 44,
         align: 'right',
         pdfValue: (row) => formatFixedNepaliAmount(row.otherAmount),
         excelValue: (row) => row.otherAmount,
@@ -185,7 +189,7 @@ export function createAmdaniReportTemplate(options: {
         id: 'totalAmount',
         label: 'जम्मा रु.',
         group: 'आम्दानी शिर्षक',
-        width: 48,
+        width: 52,
         align: 'right',
         pdfValue: (row) => formatFixedNepaliAmount(row.totalAmount),
         excelValue: (row) => row.totalAmount,
@@ -230,16 +234,32 @@ export function createAmdaniReportTemplate(options: {
         pdfValue: (row) => formatDateDash(row.periodEnd),
       },
     ],
-    summaryFooter: (rows) => {
-      const totalMembership = rows.reduce((sum, row) => sum + row.membershipAmount, 0);
-      const totalOther = rows.reduce((sum, row) => sum + row.otherAmount, 0);
-      const grandTotal = rows.reduce((sum, row) => sum + row.totalAmount, 0);
-      return [
-        { label: `${toNepaliDigits(rows.length)} वटा`, widthWeight: 1.2 },
-        { label: 'सदस्यता', value: formatFixedNepaliAmount(totalMembership), widthWeight: 1.2 },
-        { label: 'अन्य', value: formatFixedNepaliAmount(totalOther), widthWeight: 1 },
-        { label: 'जम्मा रू.', value: formatFixedNepaliAmount(grandTotal), widthWeight: 1.2 },
-      ];
+    totalsRow: (rows) => {
+      if (rows.length === 0) return null;
+      const totalMembership = roundCurrency(rows.reduce((sum, row) => sum + row.membershipAmount, 0));
+      const totalOther = roundCurrency(rows.reduce((sum, row) => sum + row.otherAmount, 0));
+      const grandTotal = roundCurrency(rows.reduce((sum, row) => sum + row.totalAmount, 0));
+      return {
+        label: `जम्मा (${toNepaliDigits(rows.length)} वटा)`,
+        labelAlign: 'right',
+        cells: {
+          membershipAmount: {
+            pdfValue: formatFixedNepaliAmount(totalMembership),
+            excelValue: totalMembership,
+            align: 'right',
+          },
+          otherAmount: {
+            pdfValue: formatFixedNepaliAmount(totalOther),
+            excelValue: totalOther,
+            align: 'right',
+          },
+          totalAmount: {
+            pdfValue: formatFixedNepaliAmount(grandTotal),
+            excelValue: grandTotal,
+            align: 'right',
+          },
+        },
+      };
     },
     emptyMessage: 'छानिएको अवधिमा कुनै आम्दानी विवरण भेटिएन।',
   };

@@ -46,7 +46,7 @@ export function getBillValidationMessages(input: {
   if (vehicle && isBlacklisted) messages.push('यो सवारी कालोसूचीमा छ। यसका लागि बिल बनाउन मिल्दैन।');
   if (!details?.branchId) messages.push('बिलिङ शाखा छान्नुहोस्।');
   if (!details?.branchCode.trim()) messages.push('शाखाको कोड उपलब्ध छैन। बिलिङ शाखाको विवरण जाँच्नुहोस्।');
-  if (!details?.fiscalYearId) messages.push('वित्तीय वर्ष छान्नुहोस्।');
+  if (!details?.fiscalYear) messages.push('वित्तीय वर्ष छान्नुहोस्।');
   if (!details?.billingDate || !details.periodStart || !details.periodEnd) {
     messages.push('भुक्तानी मिति र बिलिङ अवधि पूरा गर्नुहोस्।');
   }

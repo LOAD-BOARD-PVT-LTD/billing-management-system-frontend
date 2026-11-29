@@ -5,8 +5,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { validateBillingEntity } from '../schemas/billing-entity.schema';
-import type { BillingEntityFields } from '../types/billing-entity.types';
+import {
+  DUPLICATE_BILLING_ENTITY_NAME_ERROR,
+  findDuplicateBillingEntityByName,
+  validateBillingEntity,
+} from '../schemas/billing-entity.schema';
+import type { BillingEntityFields, BillingEntityRecord } from '../types/billing-entity.types';
 
 const fields: { key: keyof Omit<BillingEntityFields, 'status' | 'isDefault'>; label: string; required?: boolean }[] = [
   { key: 'entity', label: 'Entity name', required: true },
@@ -21,17 +25,23 @@ const fields: { key: keyof Omit<BillingEntityFields, 'status' | 'isDefault'>; la
 
 export function BillingEntityForm({
   initialValue,
+  existingEntities = [],
+  editingId,
   isSubmitting,
   onSubmit,
   onCancel,
 }: {
   initialValue: BillingEntityFields;
+  existingEntities?: readonly Pick<BillingEntityRecord, 'id' | 'entity'>[];
+  editingId?: string;
   isSubmitting: boolean;
   onSubmit: (fields: BillingEntityFields) => Promise<void>;
   onCancel: () => void;
 }) {
   const [form, setForm] = useState(initialValue);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const duplicateEntity = findDuplicateBillingEntityByName(form.entity, existingEntities, editingId);
 
   const update = <K extends keyof BillingEntityFields>(key: K, value: BillingEntityFields[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -40,7 +50,10 @@ export function BillingEntityForm({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const error = validateBillingEntity(form);
+    const error = validateBillingEntity(form, {
+      existingEntities,
+      excludeId: editingId,
+    });
     if (error) {
       setFormError(error);
       return;
@@ -68,18 +81,27 @@ export function BillingEntityForm({
     <form onSubmit={(event) => void handleSubmit(event)} className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
         <div className="grid gap-4 sm:grid-cols-2">
-          {fields.map(({ key, label, required }) => (
-            <label key={key} className="space-y-1.5 text-sm font-medium text-foreground">
-              <span>{label}{required ? ' *' : ''}</span>
-              <Input
-                type={key === 'email' ? 'email' : 'text'}
-                value={form[key]}
-                required={required}
-                onChange={(event) => update(key, event.target.value)}
-                placeholder={label}
-              />
-            </label>
-          ))}
+          {fields.map(({ key, label, required }) => {
+            const hasDuplicateError = key === 'entity' && Boolean(duplicateEntity);
+            return (
+              <label key={key} className="space-y-1.5 text-sm font-medium text-foreground">
+                <span>{label}{required ? ' *' : ''}</span>
+                <Input
+                  type={key === 'email' ? 'email' : 'text'}
+                  value={form[key]}
+                  required={required}
+                  aria-invalid={hasDuplicateError}
+                  onChange={(event) => update(key, event.target.value)}
+                  placeholder={label}
+                />
+                {hasDuplicateError ? (
+                  <p role="alert" className="text-xs font-normal text-destructive">
+                    {DUPLICATE_BILLING_ENTITY_NAME_ERROR}
+                  </p>
+                ) : null}
+              </label>
+            );
+          })}
           <label className="space-y-1.5 text-sm font-medium text-foreground">
             <span>Status</span>
             <Select
@@ -122,7 +144,9 @@ export function BillingEntityForm({
       </div>
       <div className="flex shrink-0 justify-end gap-2 border-t border-border px-6 py-4">
         <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" loading={isSubmitting}>{initialValue.entity ? 'Save changes' : 'Create entity'}</Button>
+        <Button type="submit" loading={isSubmitting} disabled={isSubmitting || Boolean(duplicateEntity)}>
+          {editingId ? 'Save changes' : 'Create entity'}
+        </Button>
       </div>
     </form>
   );

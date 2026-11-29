@@ -105,8 +105,8 @@ export function TqmsOwnerDirectoryPage() {
   const { vehicles: sanghVehicles, branchFilter, isLoading, isRefreshing, lastSyncedAt, error, reload } = useMemberVehicles();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [expandedOwner, setExpandedOwner] = useState<string | null>(null);
-  const pageSize = 25;
 
   const ownerGroups = useMemo(() => groupVehicles(sanghVehicles), [sanghVehicles]);
   const filteredOwners = useMemo(() => {
@@ -305,14 +305,12 @@ export function TqmsOwnerDirectoryPage() {
             pageSize={pageSize}
             total={filteredOwners.length}
             onPageChange={setPage}
-            formatNumber={toNepaliDigits}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setPage(1);
+            }}
             labels={{
               ariaLabel: 'सवारी धनी सूची पृष्ठ नेभिगेसन',
-              showing: 'देखाइँदै',
-              of: 'मध्ये',
-              page: 'पृष्ठ',
-              previousPage: 'अघिल्लो पृष्ठ',
-              nextPage: 'अर्को पृष्ठ',
             }}
           />
         </Card>

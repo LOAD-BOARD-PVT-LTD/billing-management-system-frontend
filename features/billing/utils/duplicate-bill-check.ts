@@ -55,7 +55,7 @@ function extractContent(record: ExistingBillLike): BillResourceContent | null {
   return null;
 }
 
-function shouldMatchExistingBill(newBill: Pick<BillResourceContent, 'vehicle' | 'branch' | 'fiscalYearId' | 'periodStart' | 'periodEnd'>, existingBill: ExistingBillLike): boolean {
+function shouldMatchExistingBill(newBill: Pick<BillResourceContent, 'vehicle' | 'branch' | 'fiscalYear' | 'periodStart' | 'periodEnd'>, existingBill: ExistingBillLike): boolean {
   const existingContent = extractContent(existingBill);
   if (!existingContent) return false;
 
@@ -65,9 +65,9 @@ function shouldMatchExistingBill(newBill: Pick<BillResourceContent, 'vehicle' | 
   const branchMatch = !normalizeComparableId(newBill.branch?.id)
     || !normalizeComparableId(existingContent.branch?.id)
     || normalizeComparableId(newBill.branch?.id) === normalizeComparableId(existingContent.branch?.id);
-  const fiscalYearMatch = !normalizeComparableId(newBill.fiscalYearId)
-    || !normalizeComparableId(existingContent.fiscalYearId)
-    || normalizeComparableId(newBill.fiscalYearId) === normalizeComparableId(existingContent.fiscalYearId);
+  const fiscalYearMatch = !normalizeComparableId(newBill.fiscalYear)
+    || !normalizeComparableId(existingContent.fiscalYear)
+    || normalizeComparableId(newBill.fiscalYear) === normalizeComparableId(existingContent.fiscalYear);
   const periodMatch = !normalizeDateKey(newBill.periodStart)
     || !normalizeDateKey(existingContent.periodStart)
     || !normalizeDateKey(newBill.periodEnd)
@@ -79,7 +79,7 @@ function shouldMatchExistingBill(newBill: Pick<BillResourceContent, 'vehicle' | 
 }
 
 export function findDuplicateBillItems(
-  newBill: Pick<BillResourceContent, 'vehicle' | 'branch' | 'fiscalYearId' | 'periodStart' | 'periodEnd' | 'items'>,
+  newBill: Pick<BillResourceContent, 'vehicle' | 'branch' | 'fiscalYear' | 'periodStart' | 'periodEnd' | 'items'>,
   existingBills: ExistingBillLike[],
 ): DuplicateBillMatch[] {
   if (!newBill || !Array.isArray(newBill.items)) return [];

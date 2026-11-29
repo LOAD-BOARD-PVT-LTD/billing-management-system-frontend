@@ -22,6 +22,18 @@ export interface ReportSummaryBox {
   widthWeight?: number;
 }
 
+export interface ReportTotalsCell {
+  pdfValue: string;
+  excelValue?: string | number;
+  align?: ReportCellAlign;
+}
+
+export interface ReportColumnTotalsRow {
+  label: string;
+  labelAlign?: ReportCellAlign;
+  cells: Record<string, ReportTotalsCell>;
+}
+
 export interface ReportExportColumn<TRow> {
   id: string;
   label: string;
@@ -40,6 +52,7 @@ export interface ReportExportTemplate<TRow> {
   header: ReportExportHeader;
   includeHeader?: boolean;
   columns: ReportExportColumn<TRow>[];
+  totalsRow?: (rows: TRow[]) => ReportColumnTotalsRow | null;
   summaryFooter?: (rows: TRow[]) => ReportSummaryBox[];
   emptyMessage?: string;
 }

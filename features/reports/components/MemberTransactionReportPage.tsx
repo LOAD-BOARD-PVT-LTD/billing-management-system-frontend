@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo, useState, type FormEvent } from 'react';
-import { Columns3, Download, FileDown, Search } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { Check, Columns3, Download, FileDown, Search, X } from 'lucide-react';
 import type { DataTableColumn } from '@/components/data-tables/DataTable';
 import { DataTable, type DataTableColumn as DataTableColumnType } from '@/components/data-tables/DataTable';
 import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
@@ -16,18 +16,26 @@ import { calculateMembers } from '@/features/members/utils/member-calculations';
 import { useTqmsVehicleDetails } from '@/features/billing/hooks/useTqmsVehicleDetails';
 import { useFiscalYearManagement } from '@/features/settings/hooks/useFiscalYearManagement';
 import { useVehicleBlacklist } from '@/features/vehicle/blacklist/hooks/useVehicleBlacklist';
-import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import type { MemberTransactionRow } from '@/features/reports/types/summary-reports';
-import { buildMemberTransactionCandidates, searchMemberTransactionCandidates } from '@/features/reports/utils/member-transaction-report';
+import {
+  buildMemberTransactionCandidates,
+  buildMemberTransactionProfile,
+  buildMemberTransactionProfileEntries,
+  resolveMemberTransactionOwners,
+  searchMemberTransactionCandidates,
+  type MemberTransactionCandidate,
+} from '@/features/reports/utils/member-transaction-report';
 import { formatReportAmount, formatReportDate, normalizeReportKey } from '@/features/reports/utils/report-format';
 import { createMemberTransactionReportTemplate } from '@/features/reports/templates/report-templates';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
+import { formatTqmsPeriodToBs } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import { useTqmsMemberRegistry } from '@/features/vehicle/tqms/hooks/useTqmsMemberRegistry';
 import { toEnglishDigits, toNepaliDigits } from '@/utils/numbers';
 
-const PAGE_SIZE = 100;
+const DEFAULT_PAGE_SIZE = 100;
+const DEBOUNCE_MS = 250;
 
 const REPORT_COLUMNS = [
   { id: 'date', label: 'मिति', defaultVisible: true },
@@ -46,11 +54,11 @@ function formatComplianceDate(
   expiryBs?: string | number | null,
   expiryAd?: string | number | null,
 ): string {
-  const start = startBs ? toNepaliDigits(String(startBs).replaceAll('-', '/'))
-    : startAd ? formatReportDate(String(startAd)) : '';
-  const expiry = expiryBs ? toNepaliDigits(String(expiryBs).replaceAll('-', '/'))
-    : expiryAd ? formatReportDate(String(expiryAd)) : '';
-  return start && expiry ? `${start} - ${expiry}` : start || expiry || '—';
+  return formatTqmsPeriodToBs(startBs, startAd, expiryBs, expiryAd, {
+    style: 'range',
+    separator: ' - ',
+    fallback: '—',
+  });
 }
 
 function getExtraAmount(row: MemberTransactionRow): number {
@@ -66,16 +74,38 @@ export function MemberTransactionReportPage() {
   const { memberResources, error: memberResourcesError } = useMembers();
   const { records: blacklistedVehicles, error: blacklistError } = useVehicleBlacklist();
   const { vehicles: memberVehicles, error: memberVehiclesError } = useMemberVehicles();
-  const { records: vehicleTypeRecords, loadError: vehicleTypesError } = useVehicleTypes();
   const { toast } = useToast();
   const [search, setSearch] = useState('');
-  const [submittedSearch, setSubmittedSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [selectedCandidateId, setSelectedCandidateId] = useState('');
+  const searchContainerRef = useRef<HTMLDivElement>(null);
   const [visibleColumns, setVisibleColumns] = useState<ReportColumnId[]>(
     REPORT_COLUMNS.filter((column) => column.defaultVisible).map((column) => column.id),
   );
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const header = useReportHeaderDetails('सदस्यता तथा कारोबार रिपोर्ट');
+
+  useEffect(() => {
+    const trimmed = search.trim();
+    const timerId = window.setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setHighlightedIndex(0);
+    }, DEBOUNCE_MS);
+    return () => window.clearTimeout(timerId);
+  }, [search]);
+
+  useEffect(() => {
+    const handlePointerDown = (event: MouseEvent) => {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(event.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, []);
 
   const activeFiscalYearId = fiscalYears.find((year) => year.isDefault)?.id
     ?? fiscalYears.find((year) => year.status === 'ACTIVE')?.id
@@ -89,10 +119,10 @@ export function MemberTransactionReportPage() {
     [records, registryVehicles, memberDetails],
   );
   const matchingCandidates = useMemo(
-    () => searchMemberTransactionCandidates(candidates, submittedSearch),
-    [candidates, submittedSearch],
+    () => searchMemberTransactionCandidates(candidates, debouncedSearch),
+    [candidates, debouncedSearch],
   );
-  const selectedCandidate = matchingCandidates.find((candidate) => candidate.id === selectedCandidateId);
+  const selectedCandidate = candidates.find((candidate) => candidate.id === selectedCandidateId);
   const selectedRows = selectedCandidate?.transactions ?? [];
   const { details: tqmsVehicle, error: tqmsVehicleError } = useTqmsVehicleDetails(selectedCandidate?.vehicleNumber ?? '');
   const selectedVehicle = selectedCandidate
@@ -100,15 +130,6 @@ export function MemberTransactionReportPage() {
       normalizeReportKey(toEnglishDigits(vehicle.vehicleNumber)) === normalizeReportKey(selectedCandidate.vehicleNumber),
     )
     : undefined;
-  const selectedMember = selectedCandidate
-    ? memberDetails.find((member) =>
-      normalizeReportKey(toEnglishDigits(member.vehicleNumber)) === normalizeReportKey(selectedCandidate.vehicleNumber),
-    )
-    : undefined;
-  const vehicleCategory = vehicleTypeRecords.find((record) =>
-    record.vehicleTypes.includes(selectedVehicle?.tqmsVehicleTypeId ?? '')
-      || record.vehicleTypes.includes(selectedVehicle?.tqmsVehicleType ?? selectedCandidate?.vehicleType ?? ''),
-  )?.category ?? '';
   const insurance = tqmsVehicle?.Compliance?.Insurance;
   const checkPass = tqmsVehicle?.Compliance?.CheckPass;
   const bluebook = tqmsVehicle?.Compliance?.Bluebook ?? tqmsVehicle?.Compliance?.BlueBook
@@ -116,31 +137,40 @@ export function MemberTransactionReportPage() {
   const latestReceipt = [...selectedRows].sort((a, b) =>
     b.receipt.paymentDate.localeCompare(a.receipt.paymentDate),
   )[0]?.receipt;
-  const selectedProfile: Array<[string, string]> = selectedCandidate ? [
-    ['सवारी नं.', toEnglishDigits(selectedVehicle?.vehicleNumber || selectedCandidate.vehicleNumber)],
-    ['सदस्य नं.', selectedCandidate.memberNumber],
-    ['धनीको नाम', selectedVehicle?.sawariDhaniName || selectedCandidate.ownerName],
-    ['संचालकको नाम', selectedVehicle?.sanchalakName || ''],
-    ['सम्पर्क नं.', toEnglishDigits(selectedVehicle?.phone || selectedCandidate.phone)],
-    ['ठेगाना', selectedVehicle?.address || selectedCandidate.address],
-    ['सवारी वर्ग', vehicleCategory],
-    ['सवारी प्रकार', selectedVehicle?.tqmsVehicleType || selectedCandidate.vehicleType],
-    ['बीमा नं.', insurance?.PolicyNumber ?? ''],
-    ['बीमा कम्पनी', insurance?.Company ?? ''],
-    ['बीमा मिति', formatComplianceDate(insurance?.StartBs, insurance?.StartAd, insurance?.ExpiryBs, insurance?.ExpiryAd)],
-    ['चेकपास मिति', formatComplianceDate(checkPass?.StartBs, checkPass?.StartAd, checkPass?.ExpiryBs, checkPass?.ExpiryAd)],
-    ['ब्लुबुक मिति', formatComplianceDate(bluebook?.StartBs, bluebook?.StartAd, bluebook?.ExpiryBs, bluebook?.ExpiryAd)],
-    ['जारी मिति', selectedMember?.billingDate ? formatReportDate(selectedMember.billingDate) : ''],
-    ['सुरु मिति', selectedMember?.periodStart ? formatReportDate(selectedMember.periodStart) : ''],
-    ['प्रिन्ट मिति', latestReceipt?.lastPrintedAt ? formatReportDate(latestReceipt.lastPrintedAt) : ''],
-    ['सदस्यता मिति', selectedMember?.expiryDate ? formatReportDate(selectedMember.expiryDate) : ''],
-    ['कारोबार संख्या', toNepaliDigits(selectedRows.length)],
-  ] : [];
-  const pageCount = Math.max(1, Math.ceil(selectedRows.length / PAGE_SIZE));
+  const resolvedOwners = resolveMemberTransactionOwners({
+    receiptOwnerName: latestReceipt?.bill.content.vehicle.ownerName,
+    receiptOperatorName: latestReceipt?.bill.content.vehicle.operatorName,
+    memberVehicleDhaniName: selectedVehicle?.sawariDhaniName,
+    memberVehicleSanchalakName: selectedVehicle?.sanchalakName,
+    tqmsOwners: tqmsVehicle?.Owners ?? tqmsVehicle?.owners,
+    candidateOwnerName: selectedCandidate?.ownerName,
+  });
+  const printDate = latestReceipt?.lastPrintedAt
+    ? formatReportDate(latestReceipt.lastPrintedAt)
+    : formatReportDate(new Date().toISOString().slice(0, 10));
+  const profileInput = selectedCandidate
+    ? {
+      vehicleNumber: toEnglishDigits(selectedVehicle?.vehicleNumber || selectedCandidate.vehicleNumber),
+      ownerName: resolvedOwners.dhaniName,
+      operatorName: resolvedOwners.sanchalakName,
+      phone: toEnglishDigits(selectedVehicle?.phone || selectedCandidate.phone || latestReceipt?.customerPhone || ''),
+      insuranceNumber: insurance?.PolicyNumber ?? '',
+      address: selectedVehicle?.address || selectedCandidate.address || latestReceipt?.bill.content.vehicle.address || '',
+      insuranceDate: formatComplianceDate(insurance?.StartBs, insurance?.StartAd, insurance?.ExpiryBs, insurance?.ExpiryAd),
+      printDate,
+      vehicleType: selectedVehicle?.tqmsVehicleType || selectedCandidate.vehicleType,
+      checkpassDate: formatComplianceDate(checkPass?.StartBs, checkPass?.StartAd, checkPass?.ExpiryBs, checkPass?.ExpiryAd),
+      bluebookDate: formatComplianceDate(bluebook?.StartBs, bluebook?.StartAd, bluebook?.ExpiryBs, bluebook?.ExpiryAd),
+      insuranceCompany: insurance?.Company ?? '',
+    }
+    : null;
+  const selectedProfileEntries = profileInput ? buildMemberTransactionProfileEntries(profileInput) : [];
+  const selectedProfile = profileInput ? buildMemberTransactionProfile(profileInput) : [];
+  const pageCount = Math.max(1, Math.ceil(selectedRows.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const pageRows = selectedRows
-    .slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
-    .map((row, index) => ({ ...row, displayNumber: (currentPage - 1) * PAGE_SIZE + index + 1 }));
+    .slice((currentPage - 1) * pageSize, currentPage * pageSize)
+    .map((row, index) => ({ ...row, displayNumber: (currentPage - 1) * pageSize + index + 1 }));
   const totalPaid = selectedRows.reduce(
     (total, row) => total + (row.receipt.status === 'PAID' ? row.receipt.totalAmount : 0),
     0,
@@ -161,12 +191,68 @@ export function MemberTransactionReportPage() {
     ];
   }, [visibleColumns]);
 
+  const normalizedSearch = search.trim();
+  const isDebouncing = normalizedSearch.length > 0 && normalizedSearch !== debouncedSearch;
+
+  const selectCandidate = (candidate: MemberTransactionCandidate) => {
+    setSelectedCandidateId(candidate.id);
+    setSearch(candidate.vehicleNumber);
+    setDebouncedSearch(candidate.vehicleNumber);
+    setDropdownOpen(false);
+    setPage(1);
+  };
+
+  const handleSearchChange = (value: string) => {
+    setSearch(value);
+    setHighlightedIndex(0);
+    setDropdownOpen(Boolean(value.trim()));
+  };
+
+  const handleClearSearch = () => {
+    setSearch('');
+    setDebouncedSearch('');
+    setDropdownOpen(false);
+    setHighlightedIndex(0);
+  };
+
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const nextSearch = search.trim();
-    setSubmittedSearch(nextSearch);
-    setSelectedCandidateId('');
-    setPage(1);
+    if (!nextSearch) {
+      setDropdownOpen(false);
+      return;
+    }
+    setDebouncedSearch(nextSearch);
+    const immediateMatches = searchMemberTransactionCandidates(candidates, nextSearch);
+    if (immediateMatches.length === 1) {
+      selectCandidate(immediateMatches[0]);
+      return;
+    }
+    if (dropdownOpen && immediateMatches[highlightedIndex]) {
+      selectCandidate(immediateMatches[highlightedIndex]);
+      return;
+    }
+    setDropdownOpen(true);
+  };
+
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') {
+      setDropdownOpen(false);
+      return;
+    }
+    if (!matchingCandidates.length) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setDropdownOpen(true);
+      setHighlightedIndex((prev) => (prev + 1) % matchingCandidates.length);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setDropdownOpen(true);
+      setHighlightedIndex((prev) => (prev - 1 + matchingCandidates.length) % matchingCandidates.length);
+    } else if (event.key === 'Enter' && dropdownOpen && matchingCandidates[highlightedIndex]) {
+      event.preventDefault();
+      selectCandidate(matchingCandidates[highlightedIndex]);
+    }
   };
 
   const buildMemberExport = () => {
@@ -215,17 +301,89 @@ export function MemberTransactionReportPage() {
     <section className="space-y-4 pb-8">
       <section className="space-y-4 rounded-xl border border-border/80 bg-card p-5 shadow-sm sm:p-6">
         <form onSubmit={submitSearch} className="flex flex-col gap-2 sm:flex-row">
-          <div className="relative min-w-0 flex-1">
+          <div ref={searchContainerRef} className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <Input
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => handleSearchChange(event.target.value)}
+              onFocus={() => { if (normalizedSearch) setDropdownOpen(true); }}
+              onKeyDown={handleSearchKeyDown}
               placeholder="सवारी नम्बर, धनीको नाम, फोन नम्बर, वा सदस्य नम्बर खोज्नुहोस्"
               aria-label="सवारी नम्बर, धनीको नाम, फोन नम्बर, वा सदस्य नम्बर खोज्नुहोस्"
-              className="h-10 pl-9"
+              aria-expanded={dropdownOpen && Boolean(normalizedSearch)}
+              aria-autocomplete="list"
+              className={`h-10 pl-9 ${search ? 'pr-9' : ''}`}
             />
+            {search ? (
+              <button
+                type="button"
+                aria-label="खोज हटाउनुहोस्"
+                onClick={handleClearSearch}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            ) : null}
+
+            {dropdownOpen && normalizedSearch ? (
+              <div
+                role="listbox"
+                aria-label="सदस्य खोज नतिजा"
+                className="absolute left-0 right-0 top-full z-30 mt-1 overflow-hidden rounded-lg border border-border bg-popover shadow-lg"
+              >
+                <div className="flex items-center justify-between border-b border-border/70 bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+                  <span>{isDebouncing || isLoading ? 'खोज्दैछ...' : `खोज परिणाम: ${toNepaliDigits(matchingCandidates.length)}`}</span>
+                  <span className="hidden sm:inline">सदस्य छान्नुहोस्</span>
+                </div>
+                {isLoading || isDebouncing ? (
+                  <p role="status" className="px-3 py-4 text-center text-xs text-muted-foreground">कारोबार खोज्दैछ...</p>
+                ) : matchingCandidates.length > 0 ? (
+                  <div className="max-h-72 divide-y divide-border/50 overflow-y-auto">
+                    {matchingCandidates.map((candidate, index) => {
+                      const isSelected = candidate.id === selectedCandidateId;
+                      const isHighlighted = index === highlightedIndex;
+                      return (
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          key={candidate.id}
+                          onMouseDown={(event) => {
+                            event.preventDefault();
+                            selectCandidate(candidate);
+                          }}
+                          onMouseEnter={() => setHighlightedIndex(index)}
+                          className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm transition-colors ${
+                            isHighlighted || isSelected ? 'bg-accent text-accent-foreground' : 'hover:bg-muted/60'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-x-2">
+                              <span className="font-semibold text-foreground">{candidate.vehicleNumber}</span>
+                              {candidate.memberNumber ? (
+                                <span className="text-xs text-muted-foreground">({candidate.memberNumber})</span>
+                              ) : null}
+                            </div>
+                            <p className="truncate text-xs text-muted-foreground">
+                              {candidate.ownerName || '—'}
+                              {candidate.phone ? ` | ${candidate.phone}` : ''}
+                              {candidate.branchName ? ` | ${candidate.branchName}` : ''}
+                            </p>
+                          </div>
+                          {isSelected ? <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" /> : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="px-3 py-4 text-center text-xs text-muted-foreground">
+                    “{debouncedSearch || normalizedSearch}” का लागि सदस्य वा कारोबार भेटिएन।
+                  </p>
+                )}
+              </div>
+            ) : null}
           </div>
-          <Button type="submit" className="h-10 gap-2" disabled={!search.trim() || isLoading}>
+          <Button type="submit" className="h-10 gap-2" disabled={!normalizedSearch || isLoading}>
             <Search className="h-4 w-4" aria-hidden="true" />खोज्नुहोस्
           </Button>
           <Button type="button" variant="outline" className="h-10 gap-2" onClick={exportCsv} disabled={!selectedCandidate || selectedRows.length === 0}>
@@ -235,120 +393,103 @@ export function MemberTransactionReportPage() {
             <FileDown className="h-4 w-4" aria-hidden="true" />PDF निकाल्नुहोस्
           </Button>
         </form>
-        <div className="flex justify-end border-t border-border pt-3">
-          <span className="text-xs text-muted-foreground" aria-live="polite">
-            {isLoading ? 'कारोबार लोड हुँदैछ...' : error ? 'कारोबार उपलब्ध छैन' : ''}
-          </span>
-        </div>
+        {(isLoading || error) ? (
+          <div className="flex justify-end border-t border-border pt-3">
+            <span className="text-xs text-muted-foreground" aria-live="polite">
+              {isLoading ? 'कारोबार लोड हुँदैछ...' : error ? 'कारोबार उपलब्ध छैन' : ''}
+            </span>
+          </div>
+        ) : null}
       </section>
 
       {error ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">कारोबार इतिहास लोड गर्न सकिएन: {error}</p> : null}
-      {(registryError || fiscalYearsError || memberResourcesError || blacklistError || memberVehiclesError || vehicleTypesError) ? (
+      {(registryError || fiscalYearsError || memberResourcesError || blacklistError || memberVehiclesError) ? (
         <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
           थप सदस्य/सवारी विवरण लोड भएन; उपलब्ध कारोबार विवरणबाट खोजी जारी छ।
         </p>
       ) : null}
 
-      {submittedSearch ? (
-        <section className="space-y-3 rounded-xl border border-border/80 bg-card p-4 shadow-sm sm:p-5">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-base font-semibold">सदस्य छान्नुहोस्</h2>
-            <p className="text-xs text-muted-foreground" aria-live="polite">
-              खोज परिणाम: {toNepaliDigits(matchingCandidates.length)}
-            </p>
-          </div>
-          {isLoading ? (
-            <p role="status" className="py-8 text-center text-sm text-muted-foreground">कारोबार खोज्दैछ...</p>
-          ) : matchingCandidates.length ? (
-            <div className="grid gap-2 md:grid-cols-2">
-              {matchingCandidates.map((candidate) => (
-                <button
-                  type="button"
-                  key={candidate.id}
-                  onClick={() => { setSelectedCandidateId(candidate.id); setPage(1); }}
-                  aria-pressed={candidate.id === selectedCandidateId}
-                  className={`rounded-lg border p-3 text-left transition-colors hover:border-primary/50 hover:bg-primary/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${candidate.id === selectedCandidateId ? 'border-primary bg-primary/[0.05]' : 'border-border'}`}
-                >
-                  <span className="block font-semibold text-foreground">{candidate.vehicleNumber}</span>
-                  <span className="mt-0.5 block truncate text-sm text-muted-foreground">
-                    {candidate.ownerName || '—'}{candidate.phone ? ` | ${candidate.phone}` : ''}
-                  </span>
-                </button>
+      <section className="space-y-4 rounded-xl border border-border/80 bg-card p-5 shadow-sm sm:p-6">
+        <div className="text-center">
+          <h1 className="text-xl font-bold tracking-tight text-foreground">{header.details.organizationName || '—'}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{header.details.officeAddress || '—'}</p>
+          <p className="text-sm text-muted-foreground">शाखा: {header.details.branchName || '—'}</p>
+          <h2 className="mt-2 text-lg font-semibold text-foreground">{header.details.reportTitle}</h2>
+          <p className="text-sm text-muted-foreground">{header.details.reportDateRange} | मिति: {header.details.reportDateLine}</p>
+        </div>
+
+        {!selectedCandidate ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            रिपोर्ट हेर्न सवारी नम्बर, धनीको नाम, फोन नम्बर वा सदस्य नम्बर खोज्नुहोस्।
+          </p>
+        ) : (
+          <>
+            <div className="grid gap-x-6 gap-y-2 border-t border-border/60 pt-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+              {selectedProfileEntries.map((entry) => (
+                <div key={entry.key} className="space-y-0.5">
+                  {entry.lines.map((line) => (
+                    <p key={line.label}>
+                      <span className="text-muted-foreground">{line.label}:</span> <strong>{line.value || '—'}</strong>
+                    </p>
+                  ))}
+                </div>
               ))}
             </div>
-          ) : (
-            <p className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
-              “{submittedSearch}” का लागि सदस्य वा कारोबार भेटिएन। सवारी नम्बर, धनीको नाम, फोन नम्बर वा सदस्य नम्बर फेरि जाँच्नुहोस्।
-            </p>
-          )}
-        </section>
-      ) : (
-        <section className="rounded-xl border border-dashed border-border bg-card px-4 py-12 text-center">
-          <Search className="mx-auto mb-3 h-8 w-8 text-muted-foreground/60" aria-hidden="true" />
-          <h2 className="font-semibold text-foreground">सदस्य खोज्नुहोस्</h2>
-          <p className="mt-1 text-sm text-muted-foreground">सदस्यता तथा कारोबार रिपोर्ट हेर्न सवारी नम्बर, धनीको नाम, फोन नम्बर वा सदस्य नम्बर खोज्नुहोस्।</p>
-        </section>
-      )}
-
-      <section className="rounded-xl border border-border/80 bg-card px-5 py-4 text-center shadow-sm sm:px-6">
-        <h1 className="text-xl font-bold tracking-tight text-foreground">{header.details.organizationName || '—'}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">{header.details.officeAddress || '—'}</p>
-        <p className="text-sm text-muted-foreground">शाखा: {header.details.branchName || '—'}</p>
-        <h2 className="mt-2 text-lg font-semibold text-foreground">{header.details.reportTitle}</h2>
-        <p className="text-sm text-muted-foreground">{header.details.reportDateRange} | मिति: {header.details.reportDateLine}</p>
-      </section>
-
-      {selectedCandidate ? (
-        <section className="space-y-4 rounded-xl border border-border/80 bg-card p-4 shadow-sm sm:p-5">
-          <div className="grid gap-x-6 gap-y-2 rounded-lg border border-border/70 p-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
-            {selectedProfile.map(([label, value]) => (
-              <p key={label}><span className="text-muted-foreground">{label}:</span> <strong>{value || '—'}</strong></p>
-            ))}
-          </div>
-          {tqmsVehicleError ? <p role="status" className="text-xs text-amber-700">TQMS का बीमा तथा अनुपालन विवरण लोड भएन: {tqmsVehicleError}</p> : null}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-semibold">कारोबार इतिहास</h3>
-            <div className="flex items-center gap-3 text-sm">
-              <span className="text-muted-foreground">{toNepaliDigits(selectedRows.length)} कारोबार</span>
-              <span className="font-semibold">भुक्तानी भएको जम्मा रु. {formatReportAmount(totalPaid)}</span>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button type="button" variant="outline" size="sm" className="gap-2">
-                    <Columns3 className="h-4 w-4" aria-hidden="true" />Columns
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent align="end" className="w-56 space-y-2">
-                  <p className="text-sm font-semibold">कुन column देखाउने?</p>
-                  {REPORT_COLUMNS.map((column) => (
-                    <label key={column.id} className="flex items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={visibleColumns.includes(column.id)}
-                        onCheckedChange={(checked) => setVisibleColumns((current) => checked === true
-                          ? [...current, column.id]
-                          : current.filter((value) => value !== column.id))}
-                      />
-                      {column.label}
-                    </label>
-                  ))}
-                </PopoverContent>
-              </Popover>
+            {tqmsVehicleError ? <p role="status" className="text-xs text-amber-700">TQMS का बीमा तथा अनुपालन विवरण लोड भएन: {tqmsVehicleError}</p> : null}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-semibold">कारोबार इतिहास</h3>
+              <div className="flex items-center gap-3 text-sm">
+                <span className="text-muted-foreground">{toNepaliDigits(selectedRows.length)} कारोबार</span>
+                <span className="font-semibold">भुक्तानी भएको जम्मा रु. {formatReportAmount(totalPaid)}</span>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button type="button" variant="outline" size="sm" className="gap-2">
+                      <Columns3 className="h-4 w-4" aria-hidden="true" />Columns
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-56 space-y-2">
+                    <p className="text-sm font-semibold">कुन column देखाउने?</p>
+                    {REPORT_COLUMNS.map((column) => (
+                      <label key={column.id} className="flex items-center gap-2 text-sm">
+                        <Checkbox
+                          checked={visibleColumns.includes(column.id)}
+                          onCheckedChange={(checked) => setVisibleColumns((current) => checked === true
+                            ? [...current, column.id]
+                            : current.filter((value) => value !== column.id))}
+                        />
+                        {column.label}
+                      </label>
+                    ))}
+                  </PopoverContent>
+                </Popover>
+              </div>
             </div>
-          </div>
-          <div className="overflow-x-auto rounded-md border border-border/80">
-            <DataTable
-              columns={columns}
-              data={pageRows}
-              getRowId={(row) => row.id}
-              isLoading={isLoading}
-              loadingLabel="सदस्य कारोबार इतिहास लोड हुँदैछ..."
-              emptyState={{ title: 'कारोबार इतिहास भेटिएन', description: 'यस सदस्यका लागि BillResource कारोबार उपलब्ध छैन।' }}
-              className="min-w-[760px]"
+            <div className="overflow-x-auto rounded-md border border-border/80">
+              <DataTable
+                columns={columns}
+                data={pageRows}
+                getRowId={(row) => row.id}
+                isLoading={isLoading}
+                loadingLabel="सदस्य कारोबार इतिहास लोड हुँदैछ..."
+                emptyState={{ title: 'कारोबार इतिहास भेटिएन', description: 'यस सदस्यका लागि BillResource कारोबार उपलब्ध छैन।' }}
+                className="min-w-[760px]"
+              />
+            </div>
+            <p className="text-right text-sm font-semibold">जम्मा मध्ये अतिरिक्त रु. {formatReportAmount(selectedRows.reduce((total, row) => total + getExtraAmount(row), 0))}</p>
+            <DataTablePagination
+              page={currentPage}
+              pageSize={pageSize}
+              total={selectedRows.length}
+              onPageChange={setPage}
+              onPageSizeChange={(size) => {
+                setPageSize(size);
+                setPage(1);
+              }}
+              labels={{ ariaLabel: 'सदस्य कारोबार रिपोर्ट पृष्ठहरू' }}
             />
-          </div>
-          <p className="text-right text-sm font-semibold">जम्मा मध्ये अतिरिक्त रु. {formatReportAmount(selectedRows.reduce((total, row) => total + getExtraAmount(row), 0))}</p>
-          <DataTablePagination page={currentPage} pageSize={PAGE_SIZE} total={selectedRows.length} onPageChange={setPage} />
-        </section>
-      ) : null}
+          </>
+        )}
+      </section>
     </section>
   );
 }

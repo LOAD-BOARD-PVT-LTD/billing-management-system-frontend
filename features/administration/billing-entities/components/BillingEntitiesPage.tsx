@@ -179,6 +179,7 @@ export function BillingEntitiesPage() {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         record={editingRecord}
+        existingEntities={records}
         isSaving={isSaving}
         onSubmit={handleSubmit}
       />

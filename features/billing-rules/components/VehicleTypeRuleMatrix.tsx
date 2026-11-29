@@ -22,7 +22,7 @@ export interface VehicleRuleEntry {
 }
 
 export interface VehicleRuleSubmission {
-  fiscalYearId: string;
+  fiscalYear: string;
   effectiveDate: string;
   meetingReference: string;
   editingVehicleCategoryId?: string;
@@ -35,7 +35,7 @@ interface VehicleTypeRuleMatrixProps {
   initialRules: BillingRule[];
   vehicleCategories: VehicleTypeRecord[];
   billingEntities: BillingEntityRecord[];
-  currentFiscalYearId: string;
+  currentFiscalYear: string;
   isLoadingBillingEntities: boolean;
   billingEntitiesError?: string | null;
   isSaving: boolean;
@@ -94,13 +94,13 @@ function makeColumn(feeHeadId = '', rule?: BillingRule, defaultBillingEntityId =
 function makeInitialColumns(
   config: BillingRuleConfig,
   rules: BillingRule[],
-  fiscalYearId: string,
+  fiscalYear: string,
   defaultBillingEntityId: string,
   vehicleCategoryId?: string,
 ) {
   const yearRules = rules.filter((rule) =>
     rule.scope === 'VEHICLE_TYPE'
-    && rule.fiscalYearId === fiscalYearId
+    && rule.fiscalYear === fiscalYear
     && (!vehicleCategoryId || rule.vehicleCategoryId === vehicleCategoryId),
   );
   const feeHeadIds = vehicleCategoryId
@@ -114,18 +114,18 @@ function makeInitialColumns(
     ));
   }
   const firstFeeHead = config.feeHeads.find((feeHead) =>
-    feeHead.fiscalYearId === fiscalYearId && feeHead.status === 'ACTIVE',
+    feeHead.fiscalYear === fiscalYear && feeHead.status === 'ACTIVE',
   );
   return [makeColumn(firstFeeHead?.id ?? '', undefined, defaultBillingEntityId)];
 }
 
 function makeInitialRows(
   rules: BillingRule[],
-  fiscalYearId: string,
+  fiscalYear: string,
   columns: FeeHeadColumn[],
   vehicleCategoryId?: string,
 ): VehicleRow[] {
-  const yearRules = rules.filter((rule) => rule.scope === 'VEHICLE_TYPE' && rule.fiscalYearId === fiscalYearId);
+  const yearRules = rules.filter((rule) => rule.scope === 'VEHICLE_TYPE' && rule.fiscalYear === fiscalYear);
   const selectedVehicleCategoryId = vehicleCategoryId ?? '';
   return [{
     id: crypto.randomUUID(),
@@ -146,7 +146,7 @@ export function VehicleTypeRuleMatrix({
   initialRules,
   vehicleCategories,
   billingEntities,
-  currentFiscalYearId,
+  currentFiscalYear,
   isLoadingBillingEntities,
   billingEntitiesError,
   isSaving,
@@ -154,8 +154,8 @@ export function VehicleTypeRuleMatrix({
   onCancel,
   onSubmit,
 }: VehicleTypeRuleMatrixProps) {
-  const initialYearId = initialRule?.fiscalYearId ?? currentFiscalYearId;
-  const [fiscalYearId, setFiscalYearId] = useState(initialYearId);
+  const initialYear = initialRule?.fiscalYear ?? currentFiscalYear;
+  const [fiscalYear, setFiscalYear] = useState(initialYear);
   const [effectiveDate, setEffectiveDate] = useState(initialRule?.effectiveDate ?? '');
   const [meetingReference, setMeetingReference] = useState(initialRule?.meetingReference ?? '');
   const [meetingDocument, setMeetingDocument] = useState<File | null>(null);
@@ -163,42 +163,42 @@ export function VehicleTypeRuleMatrix({
   const [columns, setColumns] = useState(() => makeInitialColumns(
     config,
     initialRules,
-    initialYearId,
+    initialYear,
     getDefaultBillingEntityId(billingEntities),
     initialRule?.vehicleCategoryId ?? undefined,
   ));
   const defaultBillingEntityId = getDefaultBillingEntityId(billingEntities);
   const [rows, setRows] = useState(() => makeInitialRows(
     initialRules,
-    initialYearId,
+    initialYear,
     columns,
     initialRule?.vehicleCategoryId ?? undefined,
   ));
   const [formError, setFormError] = useState('');
   const allYearRules = initialRules.filter((rule) =>
     rule.scope === 'VEHICLE_TYPE'
-    && rule.fiscalYearId === fiscalYearId,
+    && rule.fiscalYear === fiscalYear,
   );
   const yearRules = allYearRules.filter((rule) =>
     !initialRule || rule.vehicleCategoryId === initialRule.vehicleCategoryId,
   );
   const yearFeeHeads = config.feeHeads.filter((feeHead) =>
-    feeHead.fiscalYearId === fiscalYearId
+    feeHead.fiscalYear === fiscalYear
     && (feeHead.status === 'ACTIVE' || yearRules.some((rule) => rule.feeHeadId === feeHead.id)),
   );
   const availableFeeHeads = yearFeeHeads;
 
-  const changeFiscalYear = (nextFiscalYearId: string) => {
+  const changeFiscalYear = (nextFiscalYear: string) => {
     const nextColumns = makeInitialColumns(
       config,
       initialRules,
-      nextFiscalYearId,
+      nextFiscalYear,
       getDefaultBillingEntityId(billingEntities),
       initialRule?.vehicleCategoryId ?? undefined,
     );
-    setFiscalYearId(nextFiscalYearId);
+    setFiscalYear(nextFiscalYear);
     setColumns(nextColumns);
-    setRows(makeInitialRows(initialRules, nextFiscalYearId, nextColumns, initialRule?.vehicleCategoryId ?? undefined));
+    setRows(makeInitialRows(initialRules, nextFiscalYear, nextColumns, initialRule?.vehicleCategoryId ?? undefined));
     setMeetingDocument(null);
     setFormError('');
   };
@@ -251,7 +251,7 @@ export function VehicleTypeRuleMatrix({
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFormError('');
-    if (!fiscalYearId) {
+    if (!fiscalYear) {
       setFormError('वित्तीय वर्ष चयन गर्नुहोस्।');
       return;
     }
@@ -315,7 +315,7 @@ export function VehicleTypeRuleMatrix({
           rule: {
             id: existing?.id ?? crypto.randomUUID(),
             feeHeadId: feeHead.id,
-            fiscalYearId,
+            fiscalYear,
             billingEntityId,
             scope: 'VEHICLE_TYPE',
             vehicleCategoryId: row.vehicleCategoryId,
@@ -338,7 +338,7 @@ export function VehicleTypeRuleMatrix({
       return;
     }
     void onSubmit({
-      fiscalYearId,
+      fiscalYear,
       effectiveDate,
       meetingReference: reference,
       ...(initialRule?.vehicleCategoryId ? { editingVehicleCategoryId: initialRule.vehicleCategoryId } : {}),
@@ -356,7 +356,7 @@ export function VehicleTypeRuleMatrix({
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <div className="space-y-1.5">
             <Label htmlFor="vehicle-rule-fiscal-year">वित्तीय वर्ष <span className="text-destructive">*</span></Label>
-            <Select value={fiscalYearId} onValueChange={changeFiscalYear}>
+            <Select value={fiscalYear} onValueChange={changeFiscalYear}>
               <SelectTrigger id="vehicle-rule-fiscal-year" aria-required="true">
                 <SelectValue placeholder="वित्तीय वर्ष छान्नुहोस्" />
               </SelectTrigger>

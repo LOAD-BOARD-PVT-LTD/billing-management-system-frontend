@@ -2,6 +2,7 @@
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
+import { FilePreviewList } from '@/shared/files';
 import { formatCurrency, toNepaliDigits } from '@/utils/numbers';
 import { getReceiptOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 
@@ -44,6 +45,20 @@ export function ReceiptDetails({ receipt, open, onOpenChange }: { receipt: Recei
 				<DialogHeader><DialogTitle>रसिद विवरण</DialogTitle><DialogDescription>{receipt.receiptNumber}</DialogDescription></DialogHeader>
 				<dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">{values.map(([label, value]) => <div key={label} className="min-w-0 border-b border-border/70 pb-2"><dt className="text-[10px] text-muted-foreground">{label}</dt><dd className="mt-1 break-words text-sm font-medium">{value || '—'}</dd></div>)}</dl>
 				<div className="rounded-md bg-muted/40 p-3"><p className="text-xs font-medium">कैफियत</p><p className="mt-1 text-xs text-muted-foreground">{receipt.bill.content.note || 'कैफियत छैन।'}</p></div>
+				{receipt.bill.content.receiptPdf ? (
+					<FilePreviewList
+						files={[receipt.bill.content.receiptPdf]}
+						title="रसिद PDF फाइल"
+						compact
+					/>
+				) : null}
+				{receipt.bill.content.attachments?.length ? (
+					<FilePreviewList
+						files={receipt.bill.content.attachments}
+						title="संलग्न फाइलहरू"
+						compact
+					/>
+				) : null}
 			</DialogContent>
 		</Dialog>
 	);

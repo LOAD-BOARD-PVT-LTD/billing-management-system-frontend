@@ -204,9 +204,9 @@ describe('Insurance Eligibility Settings', () => {
 
   describe('buildInsuranceEligibilityRuleOptions & summarizeInsuranceEligibilitySelection', () => {
     const feeHeads: FeeHead[] = [
-      { id: 'fh-1', fiscalYearId: 'fy-1', name: 'प्रवेश सहयोग', status: 'ACTIVE' },
-      { id: 'fh-2', fiscalYearId: 'fy-1', name: 'स टू हितकोष सहयोग', status: 'ACTIVE' },
-      { id: 'fh-3', fiscalYearId: 'fy-1', name: 'सदस्यता शुल्क', status: 'ACTIVE' },
+      { id: 'fh-1', fiscalYear: 'fy-1', name: 'प्रवेश सहयोग', status: 'ACTIVE' },
+      { id: 'fh-2', fiscalYear: 'fy-1', name: 'स टू हितकोष सहयोग', status: 'ACTIVE' },
+      { id: 'fh-3', fiscalYear: 'fy-1', name: 'सदस्यता शुल्क', status: 'ACTIVE' },
     ];
     const fiscalYears: FiscalYear[] = [
       { id: 'fy-1', name: '2083/84', startDate: '2083-04-01', endDate: '2084-03-31', status: 'ACTIVE', isDefault: true },
@@ -219,7 +219,7 @@ describe('Insurance Eligibility Settings', () => {
       {
         id: 'r-common',
         feeHeadId: 'fh-3',
-        fiscalYearId: 'fy-1',
+        fiscalYear: 'fy-1',
         billingEntityId: 'be-1',
         scope: 'COMMON',
         vehicleCategoryId: null,
@@ -232,7 +232,7 @@ describe('Insurance Eligibility Settings', () => {
       {
         id: 'r-vt-1',
         feeHeadId: 'fh-1',
-        fiscalYearId: 'fy-1',
+        fiscalYear: 'fy-1',
         billingEntityId: 'be-1',
         scope: 'VEHICLE_TYPE',
         vehicleCategoryId: 'cat-1',
@@ -245,7 +245,7 @@ describe('Insurance Eligibility Settings', () => {
       {
         id: 'r-vt-2',
         feeHeadId: 'fh-2',
-        fiscalYearId: 'fy-1',
+        fiscalYear: 'fy-1',
         billingEntityId: 'be-1',
         scope: 'VEHICLE_TYPE',
         vehicleCategoryId: 'cat-2',
@@ -258,7 +258,7 @@ describe('Insurance Eligibility Settings', () => {
       {
         id: 'r-inactive',
         feeHeadId: 'fh-1',
-        fiscalYearId: 'fy-1',
+        fiscalYear: 'fy-1',
         billingEntityId: 'be-1',
         scope: 'VEHICLE_TYPE',
         vehicleCategoryId: 'cat-2',

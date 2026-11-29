@@ -2,6 +2,12 @@ import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
 import type { BillingVehicle } from '@/features/billing/model/types';
 import type { VehiclePhoneUpdateInput } from '@/features/billing/schemas/vehicle-phone-update.schema';
+import { resolveTqmsVehicleOwners } from '@/features/billing/utils/resolve-tqms-vehicle-owners';
+import {
+	buildMetadataWithAttachments,
+	extractResourceAttachments,
+	type StoredFileReference,
+} from '@/shared/files';
 
 export type VehicleResourceDocument = {
 	id: string;
@@ -264,7 +270,24 @@ export async function findVehicleResource(
 	}
 }
 
-export async function createVehicleResource(vehicle: BillingVehicle): Promise<void> {
+function extractCreatedResourceId(value: unknown): string | null {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+	const record = value as Record<string, unknown>;
+	for (const key of ['id', 'Id', 'ID', 'resourceId', 'resource_id', 'ResourceId']) {
+		const id = record[key];
+		if (typeof id === 'string' || typeof id === 'number') {
+			const normalized = String(id).trim();
+			if (normalized) return normalized;
+		}
+	}
+	for (const key of ['data', 'Data', 'result', 'Result', 'resource', 'Resource', 'record', 'Record']) {
+		const nestedId = extractCreatedResourceId(record[key]);
+		if (nestedId) return nestedId;
+	}
+	return null;
+}
+
+export async function createVehicleResource(vehicle: BillingVehicle): Promise<string | null> {
 	if (!vehicle.tqmsVehicleId.trim()) {
 		throw new Error('A TQMS VehicleId is required to create VehicleResource.');
 	}
@@ -275,7 +298,7 @@ export async function createVehicleResource(vehicle: BillingVehicle): Promise<vo
 	const metadata = hasCustomSmsPhone
 		? buildSmsPhoneMetadata(existingMetadata, smsPhone, mainPhone)
 		: undefined;
-	await apiClient.post<unknown>(endpoints.resources.vehicle.create(), {
+	const response = await apiClient.post<unknown>(endpoints.resources.vehicle.create(), {
 		resource_name: 'VehicleResource',
 		inner_content: {
 			...vehicle.resourceContent,
@@ -287,6 +310,24 @@ export async function createVehicleResource(vehicle: BillingVehicle): Promise<vo
 		},
 		external_content: null,
 	});
+	return extractCreatedResourceId(response);
+}
+
+export async function ensureVehicleResourceId(vehicle: BillingVehicle): Promise<string | undefined> {
+	const directId = vehicle.vehicleResourceId?.trim();
+	if (directId) return directId;
+
+	const existing = await findVehicleResource(vehicle.tqmsVehicleId, vehicle.vehicleNumber);
+	const existingId = existing?.id?.trim();
+	if (existingId) return existingId;
+
+	if (!vehicle.tqmsVehicleId.trim()) return undefined;
+
+	const createdId = await createVehicleResource(vehicle);
+	if (createdId?.trim()) return createdId.trim();
+
+	const refetched = await findVehicleResource(vehicle.tqmsVehicleId, vehicle.vehicleNumber);
+	return refetched?.id?.trim() || undefined;
 }
 
 function resourceIdValue(value: string): string | number {
@@ -331,6 +372,45 @@ export function buildSmsPhoneMetadata(
 		smsPhone: nextPhone,
 		tags: [...new Set(nextTags)],
 	};
+}
+
+export async function readActiveVehicleSmsPhone(
+	vehicleId: string,
+	vehicleNumber: string,
+): Promise<string> {
+	const resource = await readVehicleResource(vehicleId, vehicleNumber);
+	const innerMetadata = asRecord(resource.innerContent.metadata);
+	const resourceMetadata = asRecord(resource.resource.metadata);
+	const externalMetadata = asRecord(resource.externalContent.metadata);
+
+	const savedSmsPhone = innerMetadata?.smsPhone
+		?? resourceMetadata?.smsPhone
+		?? externalMetadata?.smsPhone
+		?? resource.externalContent.smsPhone;
+	if ((typeof savedSmsPhone === 'string' || typeof savedSmsPhone === 'number')
+		&& String(savedSmsPhone).trim()) {
+		return String(savedSmsPhone).trim();
+	}
+
+	for (const tags of [
+		innerMetadata?.tags,
+		resourceMetadata?.tags,
+		externalMetadata?.tags,
+		resource.innerContent.tags,
+	]) {
+		if (!Array.isArray(tags)) continue;
+		const taggedPhone = tags
+			.filter((tag): tag is string => typeof tag === 'string')
+			.map((tag) => tag.trim())
+			.find((tag) => tag.toLocaleLowerCase().startsWith('sms:'))
+			?.slice(4)
+			.trim();
+		if (taggedPhone) return taggedPhone;
+	}
+
+	return resolveTqmsVehicleOwners(
+		resource.innerContent.Owners ?? resource.innerContent.owners,
+	).phone;
 }
 
 export async function updateVehicleSmsPhone(
@@ -450,6 +530,56 @@ export async function updateVehicleDisplacement(
 		{
 			...resource.innerContent,
 			metadata: nextMetadata,
+		},
+		resource.externalContent,
+	);
+}
+
+export async function readVehicleAttachments(
+	vehicleId: string,
+	vehicleNumber: string,
+): Promise<StoredFileReference[]> {
+	const resource = await readVehicleResource(vehicleId, vehicleNumber);
+	return extractResourceAttachments(getVehicleMetadata(resource), 'attachments');
+}
+
+export async function updateVehicleAttachments(
+	vehicleId: string,
+	vehicleNumber: string,
+	attachments: readonly StoredFileReference[],
+): Promise<void> {
+	const resource = await readVehicleResource(vehicleId, vehicleNumber);
+	const metadata = getVehicleMetadata(resource);
+	await updateVehicleResource(
+		resource,
+		{
+			...resource.innerContent,
+			metadata: buildMetadataWithAttachments(metadata, attachments, 'attachments'),
+		},
+		resource.externalContent,
+	);
+}
+
+export async function readVehicleInsuranceAttachments(
+	vehicleId: string,
+	vehicleNumber: string,
+): Promise<StoredFileReference[]> {
+	const resource = await readVehicleResource(vehicleId, vehicleNumber);
+	return extractResourceAttachments(getVehicleMetadata(resource), 'insuranceAttachments');
+}
+
+export async function updateVehicleInsuranceAttachments(
+	vehicleId: string,
+	vehicleNumber: string,
+	attachments: readonly StoredFileReference[],
+): Promise<void> {
+	const resource = await readVehicleResource(vehicleId, vehicleNumber);
+	const metadata = getVehicleMetadata(resource);
+	await updateVehicleResource(
+		resource,
+		{
+			...resource.innerContent,
+			metadata: buildMetadataWithAttachments(metadata, attachments, 'insuranceAttachments'),
 		},
 		resource.externalContent,
 	);

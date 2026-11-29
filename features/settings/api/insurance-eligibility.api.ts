@@ -132,7 +132,7 @@ export function buildInsuranceEligibilityRuleOptions(input: {
       const vehicleCategoryName = rule.scope === 'VEHICLE_TYPE' && rule.vehicleCategoryId
         ? categoryNames.get(rule.vehicleCategoryId) ?? rule.vehicleCategoryId
         : null;
-      const fiscalYearName = fiscalYearNames.get(rule.fiscalYearId) ?? rule.fiscalYearId;
+      const fiscalYearName = fiscalYearNames.get(rule.fiscalYear) ?? rule.fiscalYear;
       const label = vehicleCategoryName ? `${feeHeadName} • ${vehicleCategoryName}` : feeHeadName;
       return {
         rule,

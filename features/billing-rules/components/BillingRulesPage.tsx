@@ -27,7 +27,7 @@ import { useTranslations } from '@/utils/translations';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
 import { useRouter } from 'next/navigation';
 
-const PAGE_SIZE = 10;
+const DEFAULT_PAGE_SIZE = 10;
 
 type BillingRulesPageProps = {
   editRuleId?: string;
@@ -67,6 +67,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
   const [sortColumn, setSortColumn] = useState<BillingRuleSortColumn>('feeHead');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc' | null>('asc');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [ruleEditorOpen, setRuleEditorOpen] = useState(false);
   const [createRuleScope, setCreateRuleScope] = useState<Scope>('VEHICLE_TYPE');
   const [viewingRule, setViewingRule] = useState<BillingRule | null>(null);
@@ -89,7 +90,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
   const vehicleCategoryIds = vehicleCategories.map((category) => category.id);
   const activeVehicleCategoryFilter = vehicleCategoryIds.includes(vehicleCategoryFilter) ? vehicleCategoryFilter : 'all';
   const hasSearch = search.trim().length > 0;
-  const contextRules = config.rules.filter((rule) => fiscalYearFilter === 'all' || rule.fiscalYearId === fiscalYearFilter);
+  const contextRules = config.rules.filter((rule) => fiscalYearFilter === 'all' || rule.fiscalYear === fiscalYearFilter);
   const contextVehicleGroups = groupVehicleTypeRules(contextRules.filter((rule) =>
     rule.scope === 'VEHICLE_TYPE' && rule.status === 'ACTIVE',
   ));
@@ -98,7 +99,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
     config.rules
       .filter((rule) => rule.scope === 'VEHICLE_TYPE'
         && rule.status === 'ACTIVE'
-        && (fiscalYearFilter === 'all' || rule.fiscalYearId === fiscalYearFilter))
+        && (fiscalYearFilter === 'all' || rule.fiscalYear === fiscalYearFilter))
       .map((rule) => rule.feeHeadId),
   ));
   const totalRules = contextVehicleGroups.length + contextCommonRules.length;
@@ -112,7 +113,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
   );
   const filteredRules = useMemo(() => filterBillingRules(rulesForDisplay, config, {
     scope,
-    fiscalYearId: fiscalYearFilter,
+    fiscalYear: fiscalYearFilter,
     feeHeadId: scope === 'VEHICLE_TYPE' ? 'all' : feeHeadFilter,
     vehicleCategoryId: scope === 'VEHICLE_TYPE' ? activeVehicleCategoryFilter : 'all',
     billingEntityId: entityFilter,
@@ -140,11 +141,11 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
   }, vehicleCategories), [filteredRules, config, sortColumn, sortDirection, vehicleCategories]);
 
   const vehicleRuleGroups = useMemo(() => groupVehicleTypeRules(sortedRules), [sortedRules]);
-  const pageCount = Math.max(1, Math.ceil((scope === 'VEHICLE_TYPE' ? vehicleRuleGroups.length : sortedRules.length) / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil((scope === 'VEHICLE_TYPE' ? vehicleRuleGroups.length : sortedRules.length) / pageSize));
   const currentPage = Math.min(page, pageCount);
   const pageRules = scope === 'VEHICLE_TYPE'
-    ? vehicleRuleGroups.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).flat()
-    : sortedRules.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+    ? vehicleRuleGroups.slice((currentPage - 1) * pageSize, currentPage * pageSize).flat()
+    : sortedRules.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const pageTotal = scope === 'VEHICLE_TYPE' ? vehicleRuleGroups.length : sortedRules.length;
   const resetFilters = () => {
     setSearch('');
@@ -244,7 +245,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
   };
 
   const handleSaveVehicleRules = async ({
-    fiscalYearId,
+    fiscalYear,
     editingVehicleCategoryId,
     entries,
   }: VehicleRuleSubmission) => {
@@ -267,7 +268,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
     const submittedRuleIds = new Set(entries.map(({ rule }) => rule.id));
     for (const rule of config.rules) {
       if (rule.scope === 'VEHICLE_TYPE'
-        && rule.fiscalYearId === fiscalYearId
+        && rule.fiscalYear === fiscalYear
         && editingVehicleCategoryId
         && rule.vehicleCategoryId === editingVehicleCategoryId
         && !submittedRuleIds.has(rule.id)) {
@@ -505,7 +506,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
               isLoadingBillingEntities={isLoadingBillingEntities}
               billingEntitiesError={billingEntitiesError}
               onReloadBillingEntities={() => void reloadBillingEntities()}
-              currentFiscalYearId={editingRule?.fiscalYearId ?? fiscalYearFilter}
+              currentFiscalYear={editingRule?.fiscalYear ?? fiscalYearFilter}
               currentScope={editingRule?.scope ?? createRuleScope}
               isSaving={isSaving}
               onCancel={closeRuleEditor}
@@ -613,7 +614,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
           vehicleCategoryFilter={activeVehicleCategoryFilter}
           onVehicleCategoryFilterChange={(value) => { setVehicleCategoryFilter(value); setPage(1); }}
           isLoading={isLoading}
-          firstRowNumber={(currentPage - 1) * PAGE_SIZE + 1}
+          firstRowNumber={(currentPage - 1) * pageSize + 1}
           sortColumn={sortColumn}
           sortDirection={sortDirection}
           onSortChange={handleSortChange}
@@ -629,9 +630,14 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
 
         <DataTablePagination
           page={currentPage}
-          pageSize={PAGE_SIZE}
+          pageSize={pageSize}
           total={pageTotal}
           onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+          labels={{ ariaLabel: 'बिलिङ नियम पृष्ठहरू' }}
         />
       </section>
       )}
@@ -639,7 +645,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
       <FeeHeadManager
         feeHeads={config.feeHeads}
         fiscalYears={config.fiscalYears}
-        fiscalYearId={fiscalYearFilter}
+        fiscalYear={fiscalYearFilter}
         rules={config.rules}
         onCreate={addFeeHead}
         onUpdate={updateFeeHead}

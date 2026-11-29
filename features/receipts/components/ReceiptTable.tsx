@@ -16,6 +16,7 @@ interface ReceiptTableProps {
 	onPrint: (receipt: ReceiptRecord) => Promise<void>;
 	printingReceiptId: string | null;
 	onDownload: (receipt: ReceiptRecord) => Promise<void>;
+	onSendSms: (receipt: ReceiptRecord) => Promise<void>;
 	onCancel: (receipt: ReceiptRecord, reason: string) => Promise<void>;
 	onCorrect: (receipt: ReceiptRecord, correction: import('@/features/receipts/api/bill-resource.api').ReceiptCorrection, reason: string) => Promise<void>;
 	canCancel: (receipt: ReceiptRecord) => boolean;
@@ -27,7 +28,7 @@ function heading(label: string, id: string, sortColumn: string, sortDirection: S
 	return <DataTableColumnHeader label={label} sortDirection={sortColumn === id ? sortDirection : null} onSortChange={(direction) => onSort(id, direction)} />;
 }
 
-export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, onSort, onPrint, printingReceiptId, onDownload, onCancel, onCorrect, canCancel, cancelUnavailableReason, isLoading = false }: ReceiptTableProps) {
+export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, onSort, onPrint, printingReceiptId, onDownload, onSendSms, onCancel, onCorrect, canCancel, cancelUnavailableReason, isLoading = false }: ReceiptTableProps) {
 	const allColumns: Record<ReceiptColumnId, DataTableColumn<ReceiptRecord>> = {
 		receiptNumber: {
 			id: 'receiptNumber',
@@ -123,6 +124,7 @@ export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, 
 			onPrint={onPrint}
 			printing={printingReceiptId === receipt.id}
 			onDownload={onDownload}
+			onSendSms={onSendSms}
 			onCancel={onCancel}
 			onCorrect={onCorrect}
 			canCancel={canCancel(receipt)}

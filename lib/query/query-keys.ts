@@ -8,6 +8,7 @@ export const billingKeys = {
   all: ['billing'] as const,
   tqmsVehicleSearch: (vehicleNumber: string, branchName = '') => [...billingKeys.all, 'tqms-vehicle-search', vehicleNumber, branchName] as const,
   tqmsVehicleDetails: (vehicleNumber: string) => [...billingKeys.all, 'tqms-vehicle-details', vehicleNumber] as const,
+  tqmsVehicleDocuments: (vehicleNumber: string) => [...billingKeys.all, 'tqms-vehicle-documents', vehicleNumber] as const,
 };
 
 export const receiptsKeys = {

@@ -62,7 +62,7 @@ export function InsuranceEligibilityControl() {
   const filteredDialogOptions = useMemo(() => {
     const query = ruleSearch.trim().toLocaleLowerCase();
     return ruleOptions.filter((option) => {
-      if (fiscalYearFilter !== 'all' && option.rule.fiscalYearId !== fiscalYearFilter) {
+      if (fiscalYearFilter !== 'all' && option.rule.fiscalYear !== fiscalYearFilter) {
         return false;
       }
       if (!query) return true;

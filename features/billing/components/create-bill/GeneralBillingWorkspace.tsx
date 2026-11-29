@@ -22,6 +22,7 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
 import { BillingTotalsSummary } from '@/features/billing/components/create-bill/BillingTotalsSummary';
+import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
 type ChargeDraft = {
   id: string;
@@ -180,7 +181,7 @@ export function GeneralBillingWorkspace() {
       branchPhone: branch.phone,
       branchContactPerson: branch.contactPerson,
       allowManualReceiptAmountOverride: false,
-      fiscalYearId: selectedFiscalYear.id,
+      fiscalYear: selectedFiscalYear.name,
       fiscalYearName: selectedFiscalYear.name,
       billingDate: billingDateValue,
       periodStart: '',
@@ -307,11 +308,13 @@ export function GeneralBillingWorkspace() {
               disabled={billingRules.isLoading || openBillingFiscalYears.length <= 1}
             >
               <SelectTrigger aria-label="वित्तीय वर्ष छान्नुहोस्">
-                <SelectValue placeholder={billingRules.isLoading ? 'वित्तीय वर्ष लोड हुँदैछ...' : 'वित्तीय वर्ष छान्नुहोस्'} />
+                <SelectValue placeholder={billingRules.isLoading ? 'वित्तीय वर्ष लोड हुँदैछ...' : 'वित्तीय वर्ष छान्नुहोस्'}>
+                  {selectedFiscalYear ? formatFiscalYearForDisplay(selectedFiscalYear.name) : null}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {openBillingFiscalYears.map((year) => (
-                  <SelectItem key={year.id} value={year.id}>{year.name}</SelectItem>
+                  <SelectItem key={year.id} value={year.id}>{formatFiscalYearForDisplay(year.name)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>

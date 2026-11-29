@@ -10,7 +10,7 @@ import {
 
 export interface LinkedFeeRule {
   id: string;
-  fiscalYearId: string;
+  fiscalYear: string;
   sourceFeeHeadId: string;
   linkedFeeHeadId: string;
   active: boolean;
@@ -40,9 +40,14 @@ function parseLegacySettings(value: JsonRecord): LinkedFeeRulesSettings | null {
   }
   const rules = content.rules.map((item): LinkedFeeRule => {
     const rule = asSettingRecord(item);
+    const ruleFiscalYear = typeof rule?.fiscalYear === 'string'
+      ? rule.fiscalYear
+      : typeof rule?.['fiscalYearId'] === 'string'
+        ? rule['fiscalYearId']
+        : null;
     if (!rule
       || typeof rule.id !== 'string'
-      || typeof rule.fiscalYearId !== 'string'
+      || ruleFiscalYear === null
       || typeof rule.sourceFeeHeadId !== 'string'
       || typeof rule.linkedFeeHeadId !== 'string'
       || typeof rule.active !== 'boolean'
@@ -51,7 +56,7 @@ function parseLegacySettings(value: JsonRecord): LinkedFeeRulesSettings | null {
     }
     return {
       id: rule.id,
-      fiscalYearId: rule.fiscalYearId,
+      fiscalYear: ruleFiscalYear,
       sourceFeeHeadId: rule.sourceFeeHeadId,
       linkedFeeHeadId: rule.linkedFeeHeadId,
       active: rule.active,
@@ -64,13 +69,13 @@ function parseLegacySettings(value: JsonRecord): LinkedFeeRulesSettings | null {
 export function validateLinkedFeeRules(settings: LinkedFeeRulesSettings): void {
   const seenPairs = new Set<string>();
   for (const rule of settings.rules) {
-    if (!rule.fiscalYearId || !rule.sourceFeeHeadId || !rule.linkedFeeHeadId) {
+    if (!rule.fiscalYear || !rule.sourceFeeHeadId || !rule.linkedFeeHeadId) {
       throw new Error('प्रत्येक नियममा आर्थिक वर्ष, स्रोत शुल्क र जोडिने शुल्क छान्नुहोस्।');
     }
     if (rule.sourceFeeHeadId === rule.linkedFeeHeadId) {
       throw new Error('स्रोत शुल्क र जोडिने शुल्क एउटै हुन मिल्दैन।');
     }
-    const pairKey = `${rule.fiscalYearId}:${rule.sourceFeeHeadId}:${rule.linkedFeeHeadId}`;
+    const pairKey = `${rule.fiscalYear}:${rule.sourceFeeHeadId}:${rule.linkedFeeHeadId}`;
     if (seenPairs.has(pairKey)) {
       throw new Error('एउटै आर्थिक वर्षमा उस्तै जोडिएको शुल्क नियम दोहोरिएको छ।');
     }

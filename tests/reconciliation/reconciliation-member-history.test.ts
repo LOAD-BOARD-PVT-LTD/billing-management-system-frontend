@@ -91,7 +91,7 @@ function makeReceipt(
 					phone: '',
 					contactPerson: '',
 				},
-				fiscalYearId: 'fy-1',
+				fiscalYear: 'fy-1',
 				fiscalYearName: '2083/84',
 				billingDate: '2083-01-01',
 				periodStart: '2083-01-01',

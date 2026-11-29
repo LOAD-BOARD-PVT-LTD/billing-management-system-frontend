@@ -8,7 +8,7 @@ export interface FeeHead {
   id: string;
   code?: string;
   displayOrder?: number;
-  fiscalYearId: string | null;
+  fiscalYear: string | null;
   name: string;
   status: RuleStatus;
 }
@@ -26,7 +26,7 @@ export interface FiscalYear {
 export interface BillingRule {
   id: string;
   feeHeadId: string;
-  fiscalYearId: string;
+  fiscalYear: string;
   billingEntityId: string | null;
   scope: Scope;
   vehicleCategoryId: string | null;
@@ -50,7 +50,7 @@ export interface BillingRuleConfig {
 
 export interface BillingRuleDraft {
   feeHeadId: string;
-  fiscalYearId: string;
+  fiscalYear: string;
   billingEntityId: string | null;
   scope: Scope;
   vehicleCategoryId: string | null;

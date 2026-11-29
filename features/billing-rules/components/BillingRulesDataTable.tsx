@@ -82,15 +82,15 @@ export function BillingRulesDataTable({
     const configuredVehicleFeeHeadIds = new Set(vehicleTypeFeeHeadIds);
     const visibleFeeHeads = feeHeads.filter((feeHead) =>
       configuredVehicleFeeHeadIds.has(feeHead.id)
-      && (fiscalYearFilter === 'all' || feeHead.fiscalYearId === null || feeHead.fiscalYearId === fiscalYearFilter),
+      && (fiscalYearFilter === 'all' || feeHead.fiscalYear === null || feeHead.fiscalYear === fiscalYearFilter),
     );
     const fiscalYearMap = new Map(fiscalYears.map((year) => [year.id, year.name]));
     const groups = groupVehicleTypeRules(rules).map((groupRules) => ({
-      id: JSON.stringify([groupRules[0].vehicleCategoryId, groupRules[0].fiscalYearId]),
+      id: JSON.stringify([groupRules[0].vehicleCategoryId, groupRules[0].fiscalYear]),
       rules: groupRules,
       vehicleCategoryId: groupRules[0].vehicleCategoryId,
       billingEntityIds: Array.from(new Set(groupRules.map((rule) => rule.billingEntityId).filter((id): id is string => id !== null))),
-      fiscalYearId: groupRules[0].fiscalYearId,
+      fiscalYear: groupRules[0].fiscalYear,
     }));
     const columns: DataTableColumn<(typeof groups)[number]>[] = [
       {
@@ -108,8 +108,8 @@ export function BillingRulesDataTable({
         header: (
           <span className="block min-w-28 whitespace-nowrap">
             {feeHead.name}
-            {fiscalYearFilter === 'all' && fiscalYearMap.get(feeHead.fiscalYearId ?? '')
-              ? <span className="ml-1 font-normal text-muted-foreground">{fiscalYearMap.get(feeHead.fiscalYearId ?? '')}</span>
+            {fiscalYearFilter === 'all' && fiscalYearMap.get(feeHead.fiscalYear ?? '')
+              ? <span className="ml-1 font-normal text-muted-foreground">{fiscalYearMap.get(feeHead.fiscalYear ?? '')}</span>
               : null}
           </span>
         ),

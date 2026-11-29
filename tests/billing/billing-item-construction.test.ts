@@ -9,7 +9,7 @@ test('includes common rules and only vehicle-type rules configured for the selec
     {
       id: 'common',
       feeHeadId: 'fee-common',
-      fiscalYearId: 'year-1',
+      fiscalYear: 'year-1',
       billingEntityId: null,
       scope: 'COMMON',
       vehicleCategoryId: null,
@@ -22,7 +22,7 @@ test('includes common rules and only vehicle-type rules configured for the selec
     {
       id: 'selected-category',
       feeHeadId: 'fee-selected',
-      fiscalYearId: 'year-1',
+      fiscalYear: 'year-1',
       billingEntityId: null,
       scope: 'VEHICLE_TYPE',
       vehicleCategoryId: 'category-1',
@@ -35,7 +35,7 @@ test('includes common rules and only vehicle-type rules configured for the selec
     {
       id: 'other-category',
       feeHeadId: 'fee-other',
-      fiscalYearId: 'year-1',
+      fiscalYear: 'year-1',
       billingEntityId: null,
       scope: 'VEHICLE_TYPE',
       vehicleCategoryId: 'category-2',
@@ -55,13 +55,13 @@ test('includes common rules and only vehicle-type rules configured for the selec
 
 test('builds a zero-amount row for fee heads without an applicable rule, in configured order', () => {
   const feeHeads: FeeHead[] = [
-    { id: 'fee-2', fiscalYearId: 'year-1', name: 'Sirsak Two', status: 'ACTIVE', displayOrder: 1 },
-    { id: 'fee-1', fiscalYearId: 'year-1', name: 'Sirsak One', status: 'ACTIVE', displayOrder: 0 },
+    { id: 'fee-2', fiscalYear: 'year-1', name: 'Sirsak Two', status: 'ACTIVE', displayOrder: 1 },
+    { id: 'fee-1', fiscalYear: 'year-1', name: 'Sirsak One', status: 'ACTIVE', displayOrder: 0 },
   ];
   const rules: BillingRule[] = [{
     id: 'rule-2',
     feeHeadId: 'fee-2',
-    fiscalYearId: 'year-1',
+    fiscalYear: 'year-1',
     billingEntityId: 'entity-1',
     scope: 'VEHICLE_TYPE',
     vehicleCategoryId: 'vehicle-1',

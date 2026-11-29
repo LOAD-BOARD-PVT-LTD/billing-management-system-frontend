@@ -14,6 +14,7 @@ export function useTqmsVehicleDetails(vehicleNumber: string) {
 
 	return {
 		details: query.data ?? null,
+		documents: query.data?.Documents ?? [],
 		isLoading: query.isLoading,
 		error: query.error instanceof Error ? query.error.message : null,
 		reload: () => query.refetch(),

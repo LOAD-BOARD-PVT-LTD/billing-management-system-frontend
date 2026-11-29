@@ -16,7 +16,7 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
 import { formatCurrency, toNepaliDigits } from '@/utils/numbers';
 
-type ReceiptAction = 'print' | 'download' | 'cancel' | 'correct';
+type ReceiptAction = 'print' | 'download' | 'sms' | 'cancel' | 'correct';
 
 const PAYMENT_METHODS = ['नगद', 'बैंक', 'अनलाइन'];
 
@@ -54,6 +54,7 @@ interface ReceiptActionsProps {
 	onPrint: (receipt: ReceiptRecord) => Promise<void>;
 	printing: boolean;
 	onDownload: (receipt: ReceiptRecord) => Promise<void>;
+	onSendSms: (receipt: ReceiptRecord) => Promise<void>;
 	onCancel: (receipt: ReceiptRecord, reason: string) => Promise<void>;
 	onCorrect: (receipt: ReceiptRecord, correction: ReceiptCorrection, reason: string) => Promise<void>;
 	canCancel: boolean;
@@ -101,6 +102,7 @@ export function ReceiptActions({
 	onPrint,
 	printing,
 	onDownload,
+	onSendSms,
 	onCancel,
 	onCorrect,
 	canCancel,
@@ -127,7 +129,7 @@ export function ReceiptActions({
 	});
 	const total = Math.max(0, subtotal - discount + correctionVat.vatAmount);
 
-	const runAction = async (action: 'print' | 'download', callback: () => Promise<void>) => {
+	const runAction = async (action: 'print' | 'download' | 'sms', callback: () => Promise<void>) => {
 		setPending(action);
 		try {
 			await callback();
@@ -198,9 +200,15 @@ export function ReceiptActions({
 						<Pencil className="size-4" aria-hidden="true" />
 					</ActionButton>
 				) : null}
-				<ActionButton label="सन्देश पठाउनुहोस् (API उपलब्ध छैन)" disabled>
-					<MessageSquareText className="size-4" aria-hidden="true" />
-				</ActionButton>
+				{receipt.billingType === 'MEMBERSHIP' ? (
+					<ActionButton
+						label="भुक्तानी प्राप्त SMS पठाउनुहोस्"
+						busy={pending === 'sms'}
+						onClick={() => void runAction('sms', () => onSendSms(receipt))}
+					>
+						<MessageSquareText className="size-4" aria-hidden="true" />
+					</ActionButton>
+				) : null}
 				<ActionButton
 					label={receipt.status !== 'PAID' ? 'भुक्तानी भएको रसिद मात्र रद्द गर्न मिल्छ' : canCancel ? 'रसिद रद्द' : cancelUnavailableReason ?? 'रसिद रद्द गर्न मिल्दैन'}
 					destructive

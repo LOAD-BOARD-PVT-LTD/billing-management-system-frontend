@@ -215,12 +215,6 @@ export function MahasangReportPage() {
         </p>
       ) : null}
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <ReportMetric label="सवारी बिल" value={toNepaliDigits(rows.length)} description="फिल्टर अनुसार समेटिएका बिल" />
-        <ReportMetric label="सदस्यताबाट" value={`रु ${formatReportAmount(totalMembership)}`} description="भुक्तानी भएका सवारी बिलको जम्मा" />
-        <ReportMetric label="अन्य आम्दानी" value={`रु ${formatReportAmount(totalOther)}`} description="सामान्य बिलिङ कारोबार जम्मा" />
-      </div>
-
       <section className="rounded-xl border border-border/80 bg-card p-4 shadow-sm sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div>

@@ -14,9 +14,18 @@ export {
 	parseTqmsVehicleSearchResponse,
 } from '@/features/billing/schemas/tqms-vehicle-search.schema';
 export type { TqmsVehicleSearchMatch } from '@/features/billing/schemas/tqms-vehicle-search.schema';
-export { getTqmsVehicleDetails } from '@/features/vehicle/tqms/api/tqms-vehicle-details.api';
-export { parseTqmsVehicleDetailsResponse } from '@/features/billing/schemas/tqms-vehicle-details.schema';
-export type { TqmsVehicleDetails } from '@/features/billing/schemas/tqms-vehicle-details.schema';
+export {
+	getTqmsVehicleDetails,
+	getTqmsVehicleDocuments,
+} from '@/features/vehicle/tqms/api/tqms-vehicle-details.api';
+export {
+	parseTqmsVehicleDetailsResponse,
+	parseTqmsVehicleDocumentsResponse,
+} from '@/features/billing/schemas/tqms-vehicle-details.schema';
+export type {
+	TqmsVehicleDetails,
+	TqmsVehicleDocument,
+} from '@/features/billing/schemas/tqms-vehicle-details.schema';
 export { vehiclePhoneUpdateSchema } from '@/features/billing/schemas/vehicle-phone-update.schema';
 export type { BillingLine, BillingVehicle } from '@/features/billing/model/types';
 export type { VehiclePhoneUpdateInput } from '@/features/billing/schemas/vehicle-phone-update.schema';

@@ -292,6 +292,10 @@ export function createVehicleCategoryReportTemplate(options: {
   };
 }
 
+function roundCurrency(amount: number): number {
+  return Math.round((Number.isFinite(amount) ? amount : 0) * 100) / 100;
+}
+
 export interface MemberTransactionExportRow {
   paymentDate: string;
   validUntil: string;
@@ -328,14 +332,26 @@ export function createMemberTransactionReportTemplate(options: {
       { id: 'totalAmount', label: 'रकम रु.', width: 78, align: 'right', pdfValue: (r) => formatReportAmount(r.totalAmount), excelValue: (r) => r.totalAmount },
       { id: 'extraAmount', label: 'जम्मा मध्ये अतिरिक्त', width: 88, align: 'right', pdfValue: (r) => formatReportAmount(r.extraAmount), excelValue: (r) => r.extraAmount },
     ],
-    summaryFooter: (rows) => {
-      const total = rows.reduce((sum, r) => sum + r.totalAmount, 0);
-      const extra = rows.reduce((sum, r) => sum + r.extraAmount, 0);
-      return [
-        { label: `जम्मा कारोबार: ${toNepaliDigits(rows.length)} वटा` },
-        { label: 'कुल रकम', value: `रु ${formatReportAmount(total)}` },
-        { label: 'अतिरिक्त रकम', value: `रु ${formatReportAmount(extra)}` },
-      ];
+    totalsRow: (rows) => {
+      if (rows.length === 0) return null;
+      const total = roundCurrency(rows.reduce((sum, r) => sum + r.totalAmount, 0));
+      const extra = roundCurrency(rows.reduce((sum, r) => sum + r.extraAmount, 0));
+      return {
+        label: `जम्मा (${toNepaliDigits(rows.length)} वटा)`,
+        labelAlign: 'right',
+        cells: {
+          totalAmount: {
+            pdfValue: formatReportAmount(total),
+            excelValue: total,
+            align: 'right',
+          },
+          extraAmount: {
+            pdfValue: formatReportAmount(extra),
+            excelValue: extra,
+            align: 'right',
+          },
+        },
+      };
     },
   };
 }

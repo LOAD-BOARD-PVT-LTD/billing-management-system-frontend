@@ -1,12 +1,14 @@
+import type { BillingType } from '@/features/billing/model/bill.types';
 import type { ReceiptStatus } from '@/features/receipts/model/receipt';
 
 export type IncomeReportDateBasis = 'paymentDate' | 'billingDate';
+export type IncomeReportBillType = 'all' | BillingType;
 
 export type IncomeReportFilters = {
   fiscalYear: string;
   branch: string;
   user: string;
-  billType: string;
+  billType: IncomeReportBillType;
   feeHead: string;
   dateFrom: string;
   dateTo: string;
@@ -17,6 +19,7 @@ export type IncomeReportRow = {
   id: string;
   displayNumber?: number;
   receiptId: string;
+  billingType: BillingType;
   receiptNumber: string;
   paymentDate: string;
   billingDate: string;

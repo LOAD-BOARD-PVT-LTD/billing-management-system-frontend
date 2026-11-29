@@ -27,6 +27,7 @@ export function useBranches() {
   return {
     records: query.data ?? EMPTY_BRANCHES,
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
     isSaving: createMutation.isPending || updateMutation.isPending,
     loadError: query.error instanceof Error ? query.error.message : null,
     error: query.error instanceof Error

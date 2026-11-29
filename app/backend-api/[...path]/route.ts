@@ -39,8 +39,10 @@ function backendUrl(path: string[], search: string): URL {
 function responseHeaders(response: IncomingMessage): Headers {
   const headers = new Headers();
   const contentType = response.headers['content-type'];
+  const contentDisposition = response.headers['content-disposition'];
   const cacheControl = response.headers['cache-control'];
   if (contentType) headers.set('content-type', contentType);
+  if (contentDisposition) headers.set('content-disposition', contentDisposition);
   if (cacheControl) headers.set('cache-control', cacheControl);
   return headers;
 }
@@ -59,7 +61,7 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
     ? undefined
     : Buffer.from(await request.arrayBuffer());
   const headers: https.RequestOptions['headers'] = {};
-  for (const name of ['accept', 'authorization', 'content-type'] as const) {
+  for (const name of ['accept', 'authorization', 'content-type', 'x-file-name'] as const) {
     const value = request.headers.get(name);
     if (value) headers[name] = value;
   }

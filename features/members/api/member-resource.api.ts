@@ -1,7 +1,12 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
-import { updateVehicleDisplacement } from '@/features/billing/api/vehicle-resource.api';
+import {
+  readVehicleAttachments,
+  updateVehicleAttachments,
+  updateVehicleDisplacement,
+} from '@/features/billing/api/vehicle-resource.api';
 import type { MemberResourceInput, MemberResourceRecord } from '@/features/members/model/member';
+import { parseStoredFileReferences, type StoredFileReference } from '@/shared/files';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -53,6 +58,7 @@ export function parseMemberResource(value: unknown): MemberResourceRecord {
   const vehicleNumber = text(innerContent?.vehicleNumber ?? innerContent?.VehicleNumber);
   const statusText = text(innerContent?.status ?? innerContent?.Status).toUpperCase();
   const statusBeforeDisplaced = text(innerContent?.statusBeforeDisplaced).toUpperCase();
+  const attachments = parseStoredFileReferences(innerContent?.attachments);
   const tags = Array.isArray(innerContent?.tags) ? innerContent.tags.map(text) : [];
   const isDisplaced = innerContent?.isDisplaced === true
     || statusText === 'DISPLACED'
@@ -76,6 +82,7 @@ export function parseMemberResource(value: unknown): MemberResourceRecord {
     performedBy: text(innerContent.performedBy ?? innerContent.performed_by) || null,
     createdForDisplacement: innerContent.createdForDisplacement === true,
     statusBeforeDisplaced: text(innerContent.statusBeforeDisplaced),
+    ...(attachments.length > 0 ? { attachments } : {}),
     resource,
     innerContent,
   };
@@ -125,4 +132,27 @@ export async function removeMemberDisplaced(
   const vehicleId = record.vehicleId.trim();
   if (!vehicleId) throw new Error('A TQMS vehicle ID is required to remove the displaced tag.');
   await updateVehicleDisplacement(vehicleId, record.vehicleNumber, { isDisplaced: false });
+}
+
+export async function readMemberAttachments(
+  vehicleId: string,
+  vehicleNumber: string,
+): Promise<StoredFileReference[]> {
+  const normalizedVehicleId = vehicleId.trim();
+  if (!normalizedVehicleId && !vehicleNumber.trim()) {
+    throw new Error('A TQMS vehicle ID or vehicle number is required to read member attachments.');
+  }
+  return readVehicleAttachments(normalizedVehicleId, vehicleNumber);
+}
+
+export async function updateMemberAttachments(
+  vehicleId: string,
+  vehicleNumber: string,
+  attachments: readonly StoredFileReference[],
+): Promise<void> {
+  const normalizedVehicleId = vehicleId.trim();
+  if (!normalizedVehicleId && !vehicleNumber.trim()) {
+    throw new Error('A TQMS vehicle ID or vehicle number is required to update member attachments.');
+  }
+  await updateVehicleAttachments(normalizedVehicleId, vehicleNumber, attachments);
 }

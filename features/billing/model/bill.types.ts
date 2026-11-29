@@ -1,4 +1,5 @@
 import type { BillingLine, BillingVehicle } from '@/features/billing/model/types';
+import type { StoredFileReference } from '@/shared/files';
 
 export type BillDetails = {
 	branchId: string;
@@ -8,7 +9,7 @@ export type BillDetails = {
 	branchPhone: string;
 	branchContactPerson: string;
 	allowManualReceiptAmountOverride: boolean;
-	fiscalYearId: string;
+	fiscalYear: string;
 	fiscalYearName: string;
 	billingDate: string;
 	periodStart: string;
@@ -27,6 +28,7 @@ export type BillingType = 'MEMBERSHIP' | 'GENERAL';
 
 export type BillResourceContent = {
 	billingType?: BillingType;
+	vehicleResourceId?: string;
 	createdBy?: {
 		id: string;
 		name: string;
@@ -34,6 +36,7 @@ export type BillResourceContent = {
 	};
 	vehicle: {
 		id: string;
+		vehicleResourceId?: string;
 		vehicleNumber: string;
 		vehicleType: string;
 		ownerName: string;
@@ -52,7 +55,7 @@ export type BillResourceContent = {
 		phone: string;
 		contactPerson: string;
 	};
-	fiscalYearId: string;
+	fiscalYear: string;
 	fiscalYearName: string;
 	billingDate: string;
 	paidAt?: string;
@@ -76,6 +79,8 @@ export type BillResourceContent = {
 	total: number;
 	paymentMethod: string;
 	note: string;
+	attachments?: StoredFileReference[];
+	receiptPdf?: StoredFileReference;
 };
 
 export type BillResourcePayload = Omit<BillResourceContent, 'fiscalYearName' | 'vehicle'> & {
@@ -93,6 +98,7 @@ type CreateBillBase = {
 	vatBillingEntityIds?: string[];
 	paymentMethod: string;
 	note: string;
+	attachments?: StoredFileReference[];
 };
 
 export type MembershipBillInput = CreateBillBase & {

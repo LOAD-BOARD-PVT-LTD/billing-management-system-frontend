@@ -6,7 +6,7 @@ export type BillingRuleSortColumn = 'feeHead' | 'vehicleType' | 'amount' | 'freq
 
 export interface BillingRuleFilters {
   search: string;
-  fiscalYearId: string;
+  fiscalYear: string;
   feeHeadId: string;
   vehicleCategoryId: string;
   billingEntityId: string;
@@ -23,7 +23,7 @@ export interface BillingRuleSort {
 export function groupVehicleTypeRules(rules: BillingRule[]): BillingRule[][] {
   const groups = new Map<string, BillingRule[]>();
   for (const rule of rules) {
-    const key = JSON.stringify([rule.vehicleCategoryId, rule.fiscalYearId]);
+    const key = JSON.stringify([rule.vehicleCategoryId, rule.fiscalYear]);
     const group = groups.get(key);
     if (group) group.push(rule);
     else groups.set(key, [rule]);
@@ -48,7 +48,7 @@ export function filterBillingRules(
 
   return rules.filter((rule) => {
     if (rule.scope !== filters.scope) return false;
-    if (filters.fiscalYearId !== 'all' && rule.fiscalYearId !== filters.fiscalYearId) return false;
+    if (filters.fiscalYear !== 'all' && rule.fiscalYear !== filters.fiscalYear) return false;
     if (filters.feeHeadId !== 'all' && rule.feeHeadId !== filters.feeHeadId) return false;
     if (filters.vehicleCategoryId !== 'all' && rule.vehicleCategoryId !== filters.vehicleCategoryId) return false;
     if (filters.billingEntityId !== 'all' && rule.billingEntityId !== filters.billingEntityId) return false;
@@ -57,7 +57,7 @@ export function filterBillingRules(
     if (!search) return true;
 
     const feeHead = feeHeads.get(rule.feeHeadId);
-    const fiscalYear = fiscalYears.get(rule.fiscalYearId);
+    const fiscalYear = fiscalYears.get(rule.fiscalYear);
     const values = [
       rule.id,
       feeHead?.name,

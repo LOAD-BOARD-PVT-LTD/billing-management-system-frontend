@@ -15,7 +15,7 @@ import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-h
 interface FeeHeadManagerProps {
   feeHeads: FeeHead[];
   fiscalYears: FiscalYear[];
-  fiscalYearId?: string;
+  fiscalYear?: string;
   rules: BillingRule[];
   onCreate: (feeHead: FeeHead) => Promise<unknown> | void;
   onUpdate: (feeHead: FeeHead) => Promise<unknown> | void;
@@ -26,7 +26,7 @@ interface FeeHeadManagerProps {
 export function FeeHeadManager({
   feeHeads,
   fiscalYears,
-  fiscalYearId,
+  fiscalYear,
   rules,
   onCreate,
   onUpdate,
@@ -38,21 +38,21 @@ export function FeeHeadManager({
   const [deactivating, setDeactivating] = useState<FeeHead | null>(null);
   const [isChangingStatus, setIsChangingStatus] = useState(false);
   const isSubmittingFeeHeadRef = useRef(false);
-  const [emptyValue] = useState<FeeHead>(() => ({ id: '', code: '', fiscalYearId: null, name: '', status: 'ACTIVE' }));
+  const [emptyValue] = useState<FeeHead>(() => ({ id: '', code: '', fiscalYear: null, name: '', status: 'ACTIVE' }));
   const { toast } = useToast();
   const fiscalYearNames = new Map(fiscalYears.map((year) => [year.id, year.name]));
   const allOrderedFeeHeads = sortFeeHeadsByDisplayOrder(feeHeads);
-  const orderedFeeHeads = fiscalYearId && fiscalYearId !== 'all'
-    ? allOrderedFeeHeads.filter((feeHead) => feeHead.fiscalYearId === fiscalYearId)
+  const orderedFeeHeads = fiscalYear && fiscalYear !== 'all'
+    ? allOrderedFeeHeads.filter((feeHead) => feeHead.fiscalYear === fiscalYear)
     : allOrderedFeeHeads;
-  const defaultFiscalYearId = fiscalYears.find((year) => year.id === fiscalYearId)?.id
+  const defaultFiscalYear = fiscalYears.find((year) => year.id === fiscalYear)?.id
     ?? fiscalYears.find((year) => year.status === 'ACTIVE' && year.isDefault)?.id
     ?? fiscalYears.find((year) => year.status === 'ACTIVE')?.id
     ?? fiscalYears[0]?.id
     ?? null;
   const dialogInitialValue = useMemo<FeeHead>(
-    () => editing ?? { ...emptyValue, fiscalYearId: defaultFiscalYearId },
-    [defaultFiscalYearId, editing, emptyValue],
+    () => editing ?? { ...emptyValue, fiscalYear: defaultFiscalYear },
+    [defaultFiscalYear, editing, emptyValue],
   );
 
   const moveFeeHead = async (index: number, direction: -1 | 1) => {
@@ -104,7 +104,7 @@ export function FeeHeadManager({
               <span className="min-w-0 font-medium">
                 {feeHead.name}
                 <span className="ml-1 font-normal text-muted-foreground">
-                  ({fiscalYearNames.get(feeHead.fiscalYearId ?? '') ?? 'तोकिएको छैन'})
+                  ({fiscalYearNames.get(feeHead.fiscalYear ?? '') ?? 'तोकिएको छैन'})
                 </span>
                 {feeHead.status === 'INACTIVE' ? (
                   <span className="ml-2 rounded-full bg-muted px-2 py-0.5 font-normal text-muted-foreground">निष्क्रिय</span>

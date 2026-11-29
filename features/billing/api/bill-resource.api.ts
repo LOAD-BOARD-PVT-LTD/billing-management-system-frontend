@@ -1,6 +1,8 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
 import { formatBranchReceiptNumber } from '@/lib/receipts/receipt-number-display';
+import { canonicalizeFiscalYearLabel } from '@/features/billing-rules/api/billingRuleResource';
+import { dedupeFileReferences, toStoredFileReference, type StoredFileReference } from '@/shared/files';
 import type {
 	CreateBillInput,
 	GeneralBillInput,
@@ -55,14 +57,20 @@ export function buildBillResourceContent(input: CreateBillInput): BillResourcePa
 	const operatorName = input.billingType === 'GENERAL'
 		? null
 		: distinctOperatorName(input.vehicle.ownerName, input.vehicle.operatorName);
+	const vehicleResourceId = input.billingType === 'GENERAL'
+		? ''
+		: input.vehicle.vehicleResourceId?.trim() || '';
+	const attachments = input.attachments ? dedupeFileReferences(input.attachments) : [];
 	return {
 		billingType: input.billingType ?? 'MEMBERSHIP',
+		...(vehicleResourceId ? { vehicleResourceId } : {}),
 		...(createdBy ? { createdBy } : {}),
 		...(input.billingType === 'GENERAL'
 			? { customer: input.customer }
 			: {
 				vehicle: {
 					id: input.vehicle.tqmsVehicleId,
+					...(vehicleResourceId ? { vehicleResourceId } : {}),
 					vehicleNumber: input.vehicle.vehicleNumber,
 					vehicleType: input.vehicle.vehicleType,
 					ownerName: input.vehicle.ownerName,
@@ -81,7 +89,8 @@ export function buildBillResourceContent(input: CreateBillInput): BillResourcePa
 			phone: details.branchPhone,
 			contactPerson: details.branchContactPerson,
 		},
-		fiscalYearId: details.fiscalYearId,
+		fiscalYear: canonicalizeFiscalYearLabel(details.fiscalYear || details.fiscalYearName)
+			?? (details.fiscalYear || details.fiscalYearName),
 		billingDate: details.billingDate,
 		paidAt: new Date().toISOString(),
 		periodStart: details.periodStart,
@@ -106,6 +115,7 @@ export function buildBillResourceContent(input: CreateBillInput): BillResourcePa
 		total: Math.max(0, subtotal - discount + vatAmount),
 		paymentMethod,
 		note: note.trim(),
+		...(attachments.length > 0 ? { attachments } : {}),
 	};
 }
 
@@ -136,5 +146,55 @@ export async function createBill(input: CreateBillInput): Promise<SavedBill> {
 		receiptNumber: formatBranchReceiptNumber(content.branch.BranchCode, id),
 		createdAt: new Date().toISOString(),
 		content,
+	};
+}
+
+function resourceIdValue(id: string): string | number {
+	return /^\d+$/u.test(id) ? Number(id) : id;
+}
+
+export async function attachReceiptPdfToBill(
+	bill: SavedBill,
+	receiptPdf: StoredFileReference,
+): Promise<SavedBill> {
+	const billId = bill.id.trim();
+	if (!billId) {
+		throw new Error('Bill ID is required to associate a receipt PDF.');
+	}
+
+	const normalizedPdf = toStoredFileReference(receiptPdf);
+	const {
+		fiscalYearName: _fiscalYearName,
+		vehicle: rawVehicle,
+		...restContent
+	} = bill.content;
+	void _fiscalYearName;
+
+	const isGeneralBill = restContent.billingType === 'GENERAL' && Boolean(restContent.customer);
+	const {
+		fiscalYear: rawFiscalYear,
+		...contentFields
+	} = restContent;
+	const innerContent: BillResourcePayload = {
+		...contentFields,
+		fiscalYear: canonicalizeFiscalYearLabel(rawFiscalYear || bill.content.fiscalYearName)
+			?? (rawFiscalYear || bill.content.fiscalYearName),
+		...(isGeneralBill ? {} : { vehicle: rawVehicle }),
+		receiptPdf: normalizedPdf,
+	};
+
+	await apiClient.put<void>(endpoints.resources.bill.update(billId), {
+		id: resourceIdValue(billId),
+		resource_name: 'BillResource',
+		inner_content: innerContent,
+		external_content: null,
+	});
+
+	return {
+		...bill,
+		content: {
+			...bill.content,
+			receiptPdf: normalizedPdf,
+		},
 	};
 }

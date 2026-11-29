@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { FilterX, RefreshCw } from 'lucide-react';
+import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Button } from '@/components/ui/button';
 import { FiscalYearSelect } from '@/components/common/filters/FiscalYearSelect';
 import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
@@ -20,6 +21,7 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
 import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
 import { formatReportAmount, formatReportDate, normalizeReportKey } from '@/features/reports/utils/report-format';
+import { formatTqmsDateToBs } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import { createVehicleCategoryReportTemplate } from '@/features/reports/templates/report-templates';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import { hasValidIncomeReportDateRange } from '@/features/reports/utils/income-report-filters';
@@ -92,9 +94,11 @@ function getRoutePermit(receipt: ReceiptRecord) {
   const vehicle = asRecord(content?.vehicle);
   const compliance = asRecord(vehicle?.Compliance ?? vehicle?.compliance ?? content?.Compliance);
   const routePermit = asRecord(compliance?.RoutePermit ?? compliance?.routePermit ?? vehicle?.RoutePermit);
+  const expiryBs = textValue(routePermit, 'ExpiryBs', 'expiryBs');
+  const expiryAd = textValue(routePermit, 'ExpiryAd', 'expiryAd', 'expiryDate');
   return {
     route: textValue(routePermit, 'Route', 'route', 'routeName'),
-    expiry: textValue(routePermit, 'ExpiryBs', 'expiryBs', 'ExpiryAd', 'expiryAd', 'expiryDate'),
+    expiry: formatTqmsDateToBs(expiryBs, expiryAd, { fallback: '' }),
   };
 }
 
@@ -134,9 +138,9 @@ function FilterSelect({
 }) {
   return (
     <div className="min-w-0 space-y-1.5">
-      <label htmlFor={id} className="text-xs font-medium text-foreground">{label}</label>
+      <label htmlFor={id} className="block text-xs font-medium leading-snug text-foreground">{label}</label>
       <Select value={value || 'all'} onValueChange={onChange}>
-        <SelectTrigger id={id} className="h-10 bg-background"><SelectValue /></SelectTrigger>
+        <SelectTrigger id={id} className="h-9 bg-background px-2.5 py-1.5 text-xs"><SelectValue /></SelectTrigger>
         <SelectContent>
           <SelectItem value="all">सबै</SelectItem>
           {options.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
@@ -181,80 +185,42 @@ function ReportFilters({
   const categoryOptions = categories.map((value) => ({ value, label: value }));
   const typeOptions = vehicleTypes.map((value) => ({ value, label: value }));
   return (
-    <section aria-label="सवारी वर्गअनुसार रिपोर्ट फिल्टर" className="rounded-xl border border-border/80 bg-card p-4 shadow-sm sm:p-5">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 className="text-base font-semibold">रिपोर्ट फिल्टर</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">सवारी वर्गअनुसार छानेर मासिक आम्दानी रिपोर्ट हेर्नुहोस्।</p>
+    <section aria-label="सवारी वर्गअनुसार रिपोर्ट फिल्टर" className="rounded-xl border border-border/80 bg-card p-3 shadow-sm sm:p-3.5">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <h2 className="text-sm font-semibold">रिपोर्ट फिल्टर</h2>
+          <p className="text-[11px] text-muted-foreground">सवारी वर्गअनुसार छानेर मासिक आम्दानी रिपोर्ट हेर्नुहोस्।</p>
         </div>
-        {isFiltered ? (
-          <Button type="button" size="sm" variant="ghost" onClick={onClear} className="gap-1.5 text-muted-foreground">
-            <FilterX className="h-4 w-4" aria-hidden="true" /> फिल्टर हटाउनुहोस्
+        <div className="flex items-center gap-1.5">
+          {isFiltered ? (
+            <Button type="button" size="sm" variant="ghost" onClick={onClear} className="h-7 gap-1 px-2 text-xs text-muted-foreground">
+              <FilterX className="h-3.5 w-3.5" aria-hidden="true" /> फिल्टर हटाउनुहोस्
+            </Button>
+          ) : null}
+          <Button type="button" size="sm" onClick={onGenerate} className="h-7 gap-1.5 px-2.5 text-xs">
+            <RefreshCw className="size-3.5" aria-hidden="true" /> रिपोर्ट तयार गर्नुहोस्
           </Button>
-        ) : null}
+        </div>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+      <div className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7">
         <div className="min-w-0 space-y-1.5">
-          <label className="text-xs font-medium" htmlFor="vehicle-report-fiscal-year">वित्तीय वर्ष</label>
-          <FiscalYearSelect id="vehicle-report-fiscal-year" className="[&>label]:hidden" value={filters.fiscalYear} onChange={(value) => onUpdate('fiscalYear', value)} optionsOverride={fiscalYearOptions} includeAllOption />
+          <label className="block text-xs font-medium leading-snug text-foreground" htmlFor="vehicle-report-fiscal-year">वित्तीय वर्ष</label>
+          <FiscalYearSelect id="vehicle-report-fiscal-year" className="[&>label]:hidden h-9 px-2.5 py-1.5 text-xs" value={filters.fiscalYear} onChange={(value) => onUpdate('fiscalYear', value)} optionsOverride={fiscalYearOptions} includeAllOption />
         </div>
         <FilterSelect id="vehicle-report-branch" label="शाखा" value={filters.branch} options={branches.map((value) => ({ value, label: value }))} onChange={(value) => onUpdate('branch', value)} />
         <FilterSelect id="vehicle-report-fee-head" label="आम्दानी शीर्षक" value={filters.feeHead} options={feeHeads} onChange={(value) => onUpdate('feeHead', value)} />
         <FilterSelect id="vehicle-report-category" label="वाहन श्रेणी" value={category} options={categoryOptions} onChange={onCategoryChange} />
         <FilterSelect id="vehicle-report-type" label="सवारी साधन प्रकार" value={vehicleType} options={typeOptions} onChange={onVehicleTypeChange} />
-        <fieldset className="min-w-0 space-y-1.5">
-          <legend className="text-xs font-medium">बाट मिति</legend>
-          <NepaliDatePicker value={toDateValue(filters.dateFrom)} onChange={(date) => onUpdate('dateFrom', fromDateValue(date))} placeholder="मिति छान्नुहोस्" />
-        </fieldset>
-        <fieldset className="min-w-0 space-y-1.5">
-          <legend className="text-xs font-medium">सम्म मिति</legend>
-          <NepaliDatePicker value={toDateValue(filters.dateTo)} onChange={(date) => onUpdate('dateTo', fromDateValue(date))} placeholder="मिति छान्नुहोस्" />
-        </fieldset>
-      </div>
-      <div className="mt-4 flex justify-end border-t border-border/70 pt-3">
-        <Button type="button" size="sm" onClick={onGenerate} className="gap-2">
-          <RefreshCw className="size-3.5" aria-hidden="true" /> रिपोर्ट तयार गर्नुहोस्
-        </Button>
+        <div className="min-w-0 space-y-1.5">
+          <label htmlFor="vehicle-report-date-from" className="block text-xs font-medium leading-snug text-foreground">बाट मिति</label>
+          <NepaliDatePicker id="vehicle-report-date-from" className="h-9 px-2.5 py-1.5 text-xs" value={toDateValue(filters.dateFrom)} onChange={(date) => onUpdate('dateFrom', fromDateValue(date))} placeholder="मिति छान्नुहोस्" />
+        </div>
+        <div className="min-w-0 space-y-1.5">
+          <label htmlFor="vehicle-report-date-to" className="block text-xs font-medium leading-snug text-foreground">सम्म मिति</label>
+          <NepaliDatePicker id="vehicle-report-date-to" className="h-9 px-2.5 py-1.5 text-xs" value={toDateValue(filters.dateTo)} onChange={(date) => onUpdate('dateTo', fromDateValue(date))} placeholder="मिति छान्नुहोस्" />
+        </div>
       </div>
     </section>
-  );
-}
-
-function ReportPagination({
-  page,
-  pageSize,
-  total,
-  onPageChange,
-  onPageSizeChange,
-}: {
-  page: number;
-  pageSize: number;
-  total: number;
-  onPageChange: (page: number) => void;
-  onPageSizeChange: (pageSize: number) => void;
-}) {
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
-  const currentPage = Math.min(page, pageCount);
-  const firstRecord = total === 0 ? 0 : (currentPage - 1) * pageSize + 1;
-  const lastRecord = Math.min(currentPage * pageSize, total);
-  return (
-    <div className="flex flex-col gap-3 border-t border-border/70 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <label htmlFor="vehicle-report-page-size">प्रति पेज रेकर्ड</label>
-        <Select value={String(pageSize)} onValueChange={(value) => onPageSizeChange(Number(value))}>
-          <SelectTrigger id="vehicle-report-page-size" className="h-9 w-20 bg-background"><SelectValue /></SelectTrigger>
-          <SelectContent>{PAGE_SIZE_OPTIONS.map((size) => <SelectItem key={size} value={String(size)}>{toNepaliDigits(size)}</SelectItem>)}</SelectContent>
-        </Select>
-        <span className="ml-2">{toNepaliDigits(firstRecord)}–{toNepaliDigits(lastRecord)} / {toNepaliDigits(total)}</span>
-      </div>
-      <nav className="flex flex-wrap items-center justify-end gap-1.5" aria-label="रिपोर्ट पृष्ठहरू">
-        <span className="mr-1 text-xs text-muted-foreground">पृष्ठ {toNepaliDigits(currentPage)} / {toNepaliDigits(pageCount)}</span>
-        <Button type="button" variant="outline" size="sm" className="h-9 gap-1 px-2.5" disabled={currentPage <= 1} onClick={() => onPageChange(1)}><span aria-hidden="true">«</span><span className="hidden sm:inline">पहिलो</span></Button>
-        <Button type="button" variant="outline" size="sm" className="h-9 gap-1 px-2.5" disabled={currentPage <= 1} onClick={() => onPageChange(currentPage - 1)}><span aria-hidden="true">‹</span><span className="hidden sm:inline">अघिल्लो</span></Button>
-        <Button type="button" variant="outline" size="sm" className="h-9 gap-1 px-2.5" disabled={currentPage >= pageCount} onClick={() => onPageChange(currentPage + 1)}><span className="hidden sm:inline">अर्को</span><span aria-hidden="true">›</span></Button>
-        <Button type="button" variant="outline" size="sm" className="h-9 gap-1 px-2.5" disabled={currentPage >= pageCount} onClick={() => onPageChange(pageCount)}><span className="hidden sm:inline">अन्तिम</span><span aria-hidden="true">»</span></Button>
-      </nav>
-    </div>
   );
 }
 
@@ -537,7 +503,7 @@ export function VehicleCategoryReportPage() {
             </TableBody>
           </Table>
         </div>
-        <ReportPagination
+        <DataTablePagination
           page={currentPage}
           pageSize={pageSize}
           total={allFilteredRows.length}
@@ -546,6 +512,9 @@ export function VehicleCategoryReportPage() {
             setPageSize(size);
             setPage(1);
           }}
+          pageSizeOptions={PAGE_SIZE_OPTIONS}
+          pageSizeSelectId="vehicle-report-page-size"
+          labels={{ ariaLabel: 'रिपोर्ट पृष्ठहरू' }}
         />
       </section>
     </section>

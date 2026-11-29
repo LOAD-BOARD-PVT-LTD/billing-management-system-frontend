@@ -66,10 +66,18 @@ export const endpoints = {
   auth: {
     login: 'auth/login',
   },
+  files: {
+    upload: 'files/upload',
+    publicFile: (filename: string) => `/files/${encodeURIComponent(filename)}`,
+    publicUpload: (filename: string) => `/uploads/${encodeURIComponent(filename)}`,
+  },
   tqms: {
     searchVehicles: 'tqms/search',
     vehicleDetails: (vehicleNumber: string) => (
       `tqms/vehicle_details/${encodeURIComponent(vehicleNumber)}`
+    ),
+    vehicleDocuments: (vehicleNumber: string) => (
+      `tqms/vehicle_documents/${encodeURIComponent(vehicleNumber)}`
     ),
     vehicleTypes: 'read_all/VehicleTypes',
     syncVehicleTypes: 'tqms/sync',

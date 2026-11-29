@@ -82,21 +82,21 @@ function buildLegacyFiscalYearIdMap(
   const monthlyPaid = settings.groupedSettings.arrears.monthlyPaid;
   if (monthlyPaid.billingRuleId) {
     const rule = mergedConfig.rules.find((item) => item.id === monthlyPaid.billingRuleId);
-    if (rule) register(rule.fiscalYearId, monthlyPaid.fiscalYearId);
+    if (rule) register(rule.fiscalYear, monthlyPaid.fiscalYear);
   }
 
   const feeHeadsById = new Map(mergedConfig.feeHeads.map((feeHead) => [feeHead.id, feeHead]));
   for (const linkedRule of settings.groupedSettings.linkedFeeRules.rules) {
     for (const fhId of [linkedRule.sourceFeeHeadId, linkedRule.linkedFeeHeadId]) {
       const fh = feeHeadsById.get(fhId);
-      if (fh?.fiscalYearId) register(fh.fiscalYearId, linkedRule.fiscalYearId);
+      if (fh?.fiscalYear) register(fh.fiscalYear, linkedRule.fiscalYear);
     }
   }
 
   for (const rule of mergedConfig.rules) {
-    if (canonicalizeFiscalYearLabel(rule.fiscalYearId) || idMap.has(rule.fiscalYearId)) continue;
+    if (canonicalizeFiscalYearLabel(rule.fiscalYear) || idMap.has(rule.fiscalYear)) continue;
     const derivedLabel = deriveFiscalYearFromDateString(rule.effectiveDate);
-    if (derivedLabel) register(rule.fiscalYearId, derivedLabel);
+    if (derivedLabel) register(rule.fiscalYear, derivedLabel);
   }
 
   return idMap;
@@ -150,30 +150,30 @@ export const billingRulesApi = {
     ]);
     const merged = mergeDocuments(resources);
     const legacyFiscalYearIdMap = buildLegacyFiscalYearIdMap(merged.config, settings);
-    const resolveFiscalYearId = (id: string): string => (
+    const resolveFiscalYear = (id: string): string => (
       canonicalizeFiscalYearLabel(id) ?? legacyFiscalYearIdMap.get(id) ?? id
     );
 
     const feeHeads = merged.config.feeHeads.map((feeHead) => (
-      feeHead.fiscalYearId
-        ? { ...feeHead, fiscalYearId: resolveFiscalYearId(feeHead.fiscalYearId) }
+      feeHead.fiscalYear
+        ? { ...feeHead, fiscalYear: resolveFiscalYear(feeHead.fiscalYear) }
         : feeHead
     ));
     const rules = merged.config.rules.map((rule) => ({
       ...rule,
-      fiscalYearId: resolveFiscalYearId(rule.fiscalYearId),
+      fiscalYear: resolveFiscalYear(rule.fiscalYear),
     }));
 
     const fiscalYearsById = new Map<string, FiscalYear>(
       settings.fiscalYears.map((year) => [year.id, year]),
     );
     const legacyMergedById = new Map(merged.config.fiscalYears.map((year) => [year.id, year]));
-    const referencedFiscalYearIds = new Set<string>([
-      ...rules.map((rule) => rule.fiscalYearId),
-      ...feeHeads.flatMap((feeHead) => (feeHead.fiscalYearId ? [feeHead.fiscalYearId] : [])),
+    const referencedFiscalYears = new Set<string>([
+      ...rules.map((rule) => rule.fiscalYear),
+      ...feeHeads.flatMap((feeHead) => (feeHead.fiscalYear ? [feeHead.fiscalYear] : [])),
     ]);
 
-    for (const fyId of referencedFiscalYearIds) {
+    for (const fyId of referencedFiscalYears) {
       if (fiscalYearsById.has(fyId)) continue;
       const label = canonicalizeFiscalYearLabel(fyId);
       if (label) {
@@ -270,7 +270,7 @@ export const billingRulesApi = {
         feeHeadIdMap.set(feeHead.id, feeHead.id);
         continue;
       }
-      if (!feeHead.fiscalYearId && (!previousFeeHead || previousFeeHead.fiscalYearId !== null)) {
+      if (!feeHead.fiscalYear && (!previousFeeHead || previousFeeHead.fiscalYear !== null)) {
         throw new Error(`"${feeHead.name}" शुल्क शीर्षकको आर्थिक वर्ष छान्नुहोस्।`);
       }
       let document: BillingRuleResourceDocument;
@@ -279,7 +279,7 @@ export const billingRulesApi = {
       } else {
         const identityKey = buildFeeHeadIdentityKey({
           name: feeHead.name,
-          fiscalYearId: resolveFiscalYearIdentity(feeHead.fiscalYearId),
+          fiscalYear: resolveFiscalYearIdentity(feeHead.fiscalYear),
         });
         const existingCreate = inFlightFeeHeadCreates.get(identityKey);
         if (existingCreate) {
@@ -295,7 +295,7 @@ export const billingRulesApi = {
       const savedFeeHead = {
         ...(document.config.feeHeads[0] ?? feeHead),
         displayOrder: document.config.feeHeads[0]?.displayOrder ?? feeHead.displayOrder,
-        fiscalYearId: feeHead.fiscalYearId,
+        fiscalYear: feeHead.fiscalYear,
       };
       savedFeeHeads.push(savedFeeHead);
       feeHeadIdMap.set(feeHead.id, savedFeeHead.id);
@@ -315,8 +315,8 @@ export const billingRulesApi = {
     const savedFeeHeadsById = new Map(savedFeeHeads.map((feeHead) => [feeHead.id, feeHead]));
     for (const rule of savedConfig.rules) {
       const feeHead = savedFeeHeadsById.get(rule.feeHeadId);
-      if (feeHead?.fiscalYearId
-        && resolveFiscalYearIdentity(feeHead.fiscalYearId) !== resolveFiscalYearIdentity(rule.fiscalYearId)) {
+      if (feeHead?.fiscalYear
+        && resolveFiscalYearIdentity(feeHead.fiscalYear) !== resolveFiscalYearIdentity(rule.fiscalYear)) {
         throw new Error(`"${feeHead.name}" शुल्क शीर्षक र बिलिङ नियमको आर्थिक वर्ष मिलेन।`);
       }
     }

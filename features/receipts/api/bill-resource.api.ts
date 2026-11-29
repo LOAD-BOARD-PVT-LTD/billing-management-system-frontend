@@ -2,6 +2,7 @@ import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
 import { receiptsKeys } from '@/lib/query/query-keys';
 import { formatBranchReceiptNumber } from '@/lib/receipts/receipt-number-display';
+import { parseStoredFileReference, parseStoredFileReferences } from '@/shared/files';
 import type { BillResourceContent, SavedBill } from '@/features/billing/model/bill.types';
 import { canonicalizeFiscalYearLabel } from '@/features/billing-rules/api/billingRuleResource';
 import { fetchFiscalYearManagement } from '@/features/settings/api/fiscal-year-management.api';
@@ -55,6 +56,25 @@ function asRecord(value: unknown): JsonRecord | null {
 
 function text(value: unknown): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+}
+
+function readLegacyFiscalYearField(record: JsonRecord): unknown {
+  return record.fiscalYear ?? record.fiscal_year ?? record['fiscalYearId'] ?? record['fiscal_year_id'];
+}
+
+function stripLegacyFiscalYearKeys(content: JsonRecord, fallbackFiscalYear?: string): JsonRecord {
+  const nextContent: JsonRecord = { ...content };
+  const existingFiscalYear = text(nextContent.fiscalYear ?? nextContent.fiscal_year);
+  const legacyFiscalYear = text(nextContent['fiscalYearId'] ?? nextContent['fiscal_year_id']);
+  const resolvedFiscalYear = canonicalizeFiscalYearLabel(existingFiscalYear || legacyFiscalYear || fallbackFiscalYear)
+    ?? (existingFiscalYear || legacyFiscalYear || fallbackFiscalYear || '');
+  delete nextContent['fiscalYearId'];
+  delete nextContent['fiscal_year_id'];
+  delete nextContent.fiscal_year;
+  if (resolvedFiscalYear) {
+    nextContent.fiscalYear = resolvedFiscalYear;
+  }
+  return nextContent;
 }
 
 function number(value: unknown, fallback?: number): number {
@@ -123,15 +143,15 @@ export function parseBillResource(value: unknown): ReceiptRecord {
   const fiscalYearString = !fiscalYearRecord
     ? text(content.fiscalYear ?? content.fiscal_year)
     : '';
-  const rawFiscalYearId = text(
-    content.fiscalYearId
-    ?? content.fiscal_year_id
+  const rawFiscalYear = text(
+    readLegacyFiscalYearField(content)
     ?? fiscalYearRecord?.id
-    ?? fiscalYearString
+    ?? fiscalYearRecord?.code
+    ?? fiscalYearRecord?.name
     ?? content.fiscalYearName
     ?? content.fiscal_year_name,
   );
-  const fiscalYearId = canonicalizeFiscalYearLabel(rawFiscalYearId) ?? rawFiscalYearId;
+  const fiscalYear = canonicalizeFiscalYearLabel(rawFiscalYear) ?? rawFiscalYear;
   const rawFiscalYearName = text(
     fiscalYearRecord?.name
     ?? fiscalYearRecord?.code
@@ -139,7 +159,7 @@ export function parseBillResource(value: unknown): ReceiptRecord {
     ?? content.fiscalYearName
     ?? content.fiscal_year_name,
   );
-  const fiscalYearName = canonicalizeFiscalYearLabel(rawFiscalYearName) ?? (rawFiscalYearName || fiscalYearId);
+  const fiscalYearName = canonicalizeFiscalYearLabel(rawFiscalYearName) ?? (rawFiscalYearName || fiscalYear);
   const billingDate = [
     content.billingDate,
     content.billing_date,
@@ -149,13 +169,14 @@ export function parseBillResource(value: unknown): ReceiptRecord {
     resource.createdAt,
     resource.created_at,
   ].map(dateValue).find(Boolean) ?? '';
-  if (!branch || !fiscalYearId) {
-    throw new Error(`Could not read receipt ${id}: branch or fiscal year ID is missing.`);
+  if (!branch || !fiscalYear) {
+    throw new Error(`Could not read receipt ${id}: branch or fiscal year is missing.`);
   }
   if (!billingDate) {
     throw new Error(`Could not read receipt ${id}: billing date is missing from the bill and resource timestamps.`);
   }
-  const billingType = text(content.billingType).toUpperCase() === 'GENERAL' || (!content.vehicle && customer)
+  const billingType = text(content.billingType ?? content.billing_type).toUpperCase() === 'GENERAL'
+    || (!content.vehicle && customer)
     ? 'GENERAL'
     : 'MEMBERSHIP';
   const rawItems = parseJson(content.items);
@@ -185,10 +206,17 @@ export function parseBillResource(value: unknown): ReceiptRecord {
   const customerName = text(customer?.name) || text(vehicle.ownerName);
   const customerPhone = text(customer?.phone) || text(vehicle.smsPhone) || text(vehicle.phone);
   const customerAddress = text(customer?.address) || text(vehicle.address);
+  const vehicleResourceId = billingType === 'GENERAL'
+    ? ''
+    : text(vehicle.vehicleResourceId ?? vehicle.vehicle_resource_id ?? content.vehicleResourceId ?? content.vehicle_resource_id);
+  const attachments = parseStoredFileReferences(content.attachments);
+  const receiptPdf = parseStoredFileReference(content.receiptPdf);
   const normalizedContent: BillResourceContent = {
     billingType,
+    ...(vehicleResourceId ? { vehicleResourceId } : {}),
     vehicle: {
       id: text(vehicle.id),
+      ...(vehicleResourceId ? { vehicleResourceId } : {}),
       vehicleNumber: text(vehicle.vehicleNumber),
       vehicleType: text(vehicle.vehicleType),
       ownerName: customerName,
@@ -214,7 +242,7 @@ export function parseBillResource(value: unknown): ReceiptRecord {
       phone: text(branch.phone),
       contactPerson: text(branch.contactPerson),
     },
-    fiscalYearId,
+    fiscalYear,
     fiscalYearName,
     billingDate,
     paidAt: text(content.paidAt) || undefined,
@@ -232,6 +260,8 @@ export function parseBillResource(value: unknown): ReceiptRecord {
     total: number(content.total, Math.max(0, subtotal - discount + vatAmount)),
     paymentMethod: text(content.paymentMethod),
     note: text(content.note),
+    ...(attachments.length > 0 ? { attachments } : {}),
+    ...(receiptPdf ? { receiptPdf } : {}),
     ...(createdBy ? {
       createdBy: {
         id: text(createdBy.id),
@@ -354,13 +384,13 @@ export async function recordReceiptPrint(
   const content = asRecord(resourceContent);
   if (!content) throw new Error('रसिदको विवरण उपलब्ध नभएकाले प्रिन्ट अभिलेख राख्न सकिएन।');
   const at = new Date().toISOString();
-  const updatedContent = {
+  const updatedContent = stripLegacyFiscalYearKeys({
     ...content,
     auditHistory: [
       ...auditHistory(content),
       { action: 'PRINTED', copyCount, at },
     ],
-  };
+  });
   await apiClient.put<void>(endpoints.resources.bill.update(id), {
     id: resourceIdValue(id),
     resource_name: 'BillResource',
@@ -375,15 +405,17 @@ export async function cancelReceipt(receipt: ReceiptRecord, reason: string): Pro
   if (!normalizedReason) throw new Error('रसिद रद्द गर्ने कारण लेख्नुहोस्।');
   const content = receipt.resourceContent ?? asRecord(receipt.bill.content);
   if (!content) throw new Error('BillResource content is unavailable.');
+  const { receiptPdf: _staleReceiptPdf, ...contentWithoutReceiptPdf } = content;
+  void _staleReceiptPdf;
   const cancelledAt = new Date().toISOString();
-  await updateReceiptResource(receipt, {
-    ...content,
+  await updateReceiptResource(receipt, stripLegacyFiscalYearKeys({
+    ...contentWithoutReceiptPdf,
     status: 'CANCELLED',
     auditHistory: [
       ...auditHistory(content),
       { action: 'CANCELLED', reason: normalizedReason, at: cancelledAt },
     ],
-  });
+  }, receipt.bill.content.fiscalYear));
 }
 
 export async function correctReceipt(
@@ -417,6 +449,8 @@ export async function correctReceipt(
 
   const content = receipt.resourceContent ?? asRecord(receipt.bill.content);
   if (!content) throw new Error('BillResource content is unavailable.');
+  const { receiptPdf: _staleReceiptPdf, ...contentWithoutReceiptPdf } = content;
+  void _staleReceiptPdf;
   const vehicle = asRecord(content.vehicle);
   if (!vehicle) throw new Error('BillResource मा सवारी विवरण उपलब्ध छैन।');
   const discount = number(content.discount, 0);
@@ -433,8 +467,8 @@ export async function correctReceipt(
     billingEntityIds: vatBillingEntityIds,
   });
   const correctedAt = new Date().toISOString();
-  await updateReceiptResource(receipt, {
-    ...content,
+  await updateReceiptResource(receipt, stripLegacyFiscalYearKeys({
+    ...contentWithoutReceiptPdf,
     vehicle,
     billingDate,
     periodStart,
@@ -451,7 +485,7 @@ export async function correctReceipt(
       ...auditHistory(content),
       { action: 'CORRECTED', reason: normalizedReason, at: correctedAt },
     ],
-  });
+  }, receipt.bill.content.fiscalYear));
 }
 
 export async function fetchReceipts(signal?: AbortSignal): Promise<ReceiptRecord[]> {
@@ -488,18 +522,18 @@ export async function fetchReceipts(signal?: AbortSignal): Promise<ReceiptRecord
     ...fiscalYearSettings.fiscalYears.map((year): [string, string] => [year.id, year.name]),
   ]);
   return receipts.map((receipt) => {
-    const currentId = receipt.bill.content.fiscalYearId;
-    const mappedName = fiscalYearNames.get(currentId);
+    const currentYear = receipt.bill.content.fiscalYear;
+    const mappedName = fiscalYearNames.get(currentYear);
     const canonicalFromName = canonicalizeFiscalYearLabel(receipt.bill.content.fiscalYearName);
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(currentId);
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(currentYear);
     const resolvedFiscalYear = mappedName
       ?? canonicalFromName
       ?? (isUuid ? deriveFiscalYearFromDateString(receipt.billingDate) : null)
       ?? receipt.bill.content.fiscalYearName;
-    const nextFiscalYearId = canonicalizeFiscalYearLabel(currentId)
-      ?? (legacyFiscalYearIdMap.has(currentId) || isUuid
-        ? canonicalizeFiscalYearLabel(resolvedFiscalYear) ?? currentId
-        : currentId);
+    const nextFiscalYear = canonicalizeFiscalYearLabel(currentYear)
+      ?? (legacyFiscalYearIdMap.has(currentYear) || isUuid
+        ? canonicalizeFiscalYearLabel(resolvedFiscalYear) ?? currentYear
+        : currentYear);
     return {
       ...receipt,
       fiscalYear: resolvedFiscalYear,
@@ -507,7 +541,7 @@ export async function fetchReceipts(signal?: AbortSignal): Promise<ReceiptRecord
         ...receipt.bill,
         content: {
           ...receipt.bill.content,
-          fiscalYearId: nextFiscalYearId,
+          fiscalYear: nextFiscalYear,
           fiscalYearName: resolvedFiscalYear,
         },
       },

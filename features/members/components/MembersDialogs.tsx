@@ -18,6 +18,8 @@ import { MemberStatusBadge } from '@/features/members/components/MemberStatusBad
 import { formatDocumentNepaliDate } from '@/shared/document-generation/utils/format-date';
 import { toNepaliDigits } from '@/utils/numbers';
 import { useTqmsVehicleDetails } from '@/features/billing/hooks/useTqmsVehicleDetails';
+import { formatTqmsPeriodToBs } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
+import { FilePreviewList, type PreviewableFile } from '@/shared/files';
 import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
 type MembersDialogsProps = {
@@ -64,6 +66,12 @@ export function MembersDialogs({
   const routePermit = compliance?.RoutePermit;
   const checkPass = compliance?.CheckPass;
   const bluebook = compliance?.Bluebook ?? compliance?.BlueBook ?? vehicleDetails?.Bluebook ?? vehicleDetails?.BlueBook;
+  const documentFiles: PreviewableFile[] = [
+    ...(insurance?.DownloadUrl ? [{ storedName: 'insurance-document', originalName: 'बीमा कागजात', url: insurance.DownloadUrl }] : []),
+    ...(bluebook?.DownloadUrl ? [{ storedName: 'bluebook-document', originalName: 'ब्लुबुक कागजात', url: bluebook.DownloadUrl }] : []),
+    ...(routePermit?.DownloadUrl ? [{ storedName: 'route-permit-document', originalName: 'रुट परमिट कागजात', url: routePermit.DownloadUrl }] : []),
+    ...(checkPass?.DownloadUrl ? [{ storedName: 'check-pass-document', originalName: 'चेक पास कागजात', url: checkPass.DownloadUrl }] : []),
+  ];
 
   return (
     <>
@@ -132,6 +140,11 @@ export function MembersDialogs({
                 <DetailItem label="रुट" value={routePermit?.Route} />
                 <DetailItem label="रुट परमिट मिति" value={dateRange(routePermit?.StartBs, routePermit?.StartAd, routePermit?.ExpiryBs, routePermit?.ExpiryAd)} />
                 <DetailItem label="चेक पास" value={dateRange(checkPass?.StartBs, checkPass?.StartAd, checkPass?.ExpiryBs, checkPass?.ExpiryAd)} />
+                {documentFiles.length > 0 ? (
+                  <div className="col-span-full border-t border-border/60 pt-2">
+                    <FilePreviewList files={documentFiles} title="कागजात पूर्वावलोकन" compact />
+                  </div>
+                ) : null}
               </DetailSection>
 
               <DetailSection title="अन्तिम रसिद विवरण">
@@ -258,11 +271,11 @@ function dateRange(
   endBs: string | number | null | undefined,
   endAd: string | number | null | undefined,
 ): string {
-  const start = startBs ?? startAd;
-  const end = endBs ?? endAd;
-  const startDate = start ? toNepaliDigits(String(start)) : '';
-  const endDate = end ? toNepaliDigits(String(end)) : '';
-  return [startDate, endDate].filter(Boolean).join(' / ') || '—';
+  return formatTqmsPeriodToBs(startBs, startAd, endBs, endAd, {
+    style: 'range',
+    separator: ' / ',
+    fallback: '—',
+  });
 }
 
 function expiryLabel(value: string): string {

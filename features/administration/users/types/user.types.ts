@@ -8,6 +8,7 @@ export type UserRecord = {
   status: string | null;
   branchId: string | null;
   branchName?: string | null;
+  lastLoginAt?: string | null;
 };
 
 export type UserFields = {

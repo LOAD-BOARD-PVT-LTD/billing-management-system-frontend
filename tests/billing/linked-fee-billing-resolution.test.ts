@@ -11,7 +11,7 @@ const rules: BillingRule[] = [
 	{
 		id: 'rule-a',
 		feeHeadId: 'fee-a',
-		fiscalYearId: 'year-1',
+		fiscalYear: 'year-1',
 		billingEntityId: null,
 		scope: 'COMMON',
 		vehicleCategoryId: null,
@@ -24,7 +24,7 @@ const rules: BillingRule[] = [
 	{
 		id: 'rule-b',
 		feeHeadId: 'fee-b',
-		fiscalYearId: 'year-1',
+		fiscalYear: 'year-1',
 		billingEntityId: null,
 		scope: 'COMMON',
 		vehicleCategoryId: null,
@@ -37,7 +37,7 @@ const rules: BillingRule[] = [
 	{
 		id: 'rule-c',
 		feeHeadId: 'fee-c',
-		fiscalYearId: 'year-1',
+		fiscalYear: 'year-1',
 		billingEntityId: null,
 		scope: 'COMMON',
 		vehicleCategoryId: null,
@@ -52,7 +52,7 @@ const rules: BillingRule[] = [
 function resolve(settings: LinkedFeeRulesSettings, coveredFeeHeadIds = new Set<string>()) {
 	return resolveLinkedBillingRuleIds({
 		settings,
-		fiscalYearId: 'year-1',
+		fiscalYear: 'year-1',
 		rules,
 		selectedRuleIds: new Set(['rule-a']),
 		coveredFeeHeadIds,
@@ -64,8 +64,8 @@ test('cascades linked fees even when downstream rules are saved first', () => {
 	const result = resolve({
 		enabled: true,
 		rules: [
-			{ id: 'link-b-c', fiscalYearId: 'year-1', sourceFeeHeadId: 'fee-b', linkedFeeHeadId: 'fee-c', active: true, oncePerFiscalYear: false },
-			{ id: 'link-a-b', fiscalYearId: 'year-1', sourceFeeHeadId: 'fee-a', linkedFeeHeadId: 'fee-b', active: true, oncePerFiscalYear: false },
+			{ id: 'link-b-c', fiscalYear: 'year-1', sourceFeeHeadId: 'fee-b', linkedFeeHeadId: 'fee-c', active: true, oncePerFiscalYear: false },
+			{ id: 'link-a-b', fiscalYear: 'year-1', sourceFeeHeadId: 'fee-a', linkedFeeHeadId: 'fee-b', active: true, oncePerFiscalYear: false },
 		],
 	});
 
@@ -77,8 +77,8 @@ test('does not cascade past a linked fee already covered this fiscal year', () =
 	const result = resolve({
 		enabled: true,
 		rules: [
-			{ id: 'link-a-b', fiscalYearId: 'year-1', sourceFeeHeadId: 'fee-a', linkedFeeHeadId: 'fee-b', active: true, oncePerFiscalYear: true },
-			{ id: 'link-b-c', fiscalYearId: 'year-1', sourceFeeHeadId: 'fee-b', linkedFeeHeadId: 'fee-c', active: true, oncePerFiscalYear: false },
+			{ id: 'link-a-b', fiscalYear: 'year-1', sourceFeeHeadId: 'fee-a', linkedFeeHeadId: 'fee-b', active: true, oncePerFiscalYear: true },
+			{ id: 'link-b-c', fiscalYear: 'year-1', sourceFeeHeadId: 'fee-b', linkedFeeHeadId: 'fee-c', active: true, oncePerFiscalYear: false },
 		],
 	}, new Set(['fee-b']));
 
@@ -93,7 +93,7 @@ test('finds covered fees by the persisted TQMS vehicle ID and the selected fisca
 			bill: {
 				content: {
 					vehicle: { id: 'tqms-vehicle-1' },
-					fiscalYearId: 'year-1',
+					fiscalYear: 'year-1',
 					items: [{ feeHeadId: 'fee-b' }],
 				},
 			},
@@ -103,7 +103,7 @@ test('finds covered fees by the persisted TQMS vehicle ID and the selected fisca
 			bill: {
 				content: {
 					vehicle: { id: 'tqms-vehicle-1' },
-					fiscalYearId: 'year-1',
+					fiscalYear: 'year-1',
 					items: [{ feeHeadId: 'fee-c' }],
 				},
 			},
@@ -113,7 +113,7 @@ test('finds covered fees by the persisted TQMS vehicle ID and the selected fisca
 			bill: {
 				content: {
 					vehicle: { id: 'different-vehicle' },
-					fiscalYearId: 'year-1',
+					fiscalYear: 'year-1',
 					items: [{ feeHeadId: 'fee-c' }],
 				},
 			},
@@ -123,7 +123,7 @@ test('finds covered fees by the persisted TQMS vehicle ID and the selected fisca
 			bill: {
 				content: {
 					vehicle: { id: 'tqms-vehicle-1' },
-					fiscalYearId: 'year-2',
+					fiscalYear: 'year-2',
 					items: [{ feeHeadId: 'fee-c' }],
 				},
 			},

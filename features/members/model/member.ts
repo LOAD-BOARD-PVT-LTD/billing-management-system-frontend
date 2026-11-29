@@ -1,3 +1,5 @@
+import type { StoredFileReference } from '@/shared/files';
+
 export type MemberStatus = 'ACTIVE' | 'NEW' | 'INACTIVE' | 'DISPLACED' | 'BLACKLISTED';
 
 export interface MemberResourceRecord {
@@ -12,6 +14,7 @@ export interface MemberResourceRecord {
   performedBy: string | null;
   createdForDisplacement: boolean;
   statusBeforeDisplaced: string;
+  attachments?: StoredFileReference[];
   resource: Record<string, unknown>;
   innerContent: Record<string, unknown>;
 }
@@ -30,7 +33,7 @@ export interface MemberListRecord {
   vehicleType: string;
   branchName: string;
   branchCode: string;
-  fiscalYearId: string;
+  fiscalYear: string;
   fiscalYearName: string;
   billingDate: string;
   periodStart: string;

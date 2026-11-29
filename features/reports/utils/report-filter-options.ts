@@ -189,7 +189,7 @@ export function buildReportUserOptions(params: {
 }
 
 export function buildReportFeeHeadOptions(params: {
-  billingRuleFeeHeads?: readonly (Pick<FeeHead, 'id'> & { name?: string; title?: string; fiscalYearId?: string | null })[];
+  billingRuleFeeHeads?: readonly (Pick<FeeHead, 'id'> & { name?: string; title?: string; fiscalYear?: string | null })[];
   fiscalYears?: readonly Pick<FiscalYear, 'id' | 'name' | 'code'>[];
   receipts?: readonly ReceiptRecord[];
   selectedFiscalYear?: string;
@@ -217,7 +217,7 @@ export function buildReportFeeHeadOptions(params: {
   const feeHeadByKey = new Map<string, ReportFilterOption>();
 
   for (const head of billingRuleFeeHeads) {
-    if (isFiscalYearScoped && !matchesFiscalYear(head.fiscalYearId)) continue;
+    if (isFiscalYearScoped && !matchesFiscalYear(head.fiscalYear)) continue;
     const id = String(head.id ?? '').trim();
     const title = String(head.title ?? head.name ?? '').trim();
     if (!id && !title) continue;
@@ -233,7 +233,7 @@ export function buildReportFeeHeadOptions(params: {
   for (const receipt of receipts) {
     if (isFiscalYearScoped) {
       const receiptMatches = matchesFiscalYear(receipt.fiscalYear)
-        || matchesFiscalYear(receipt.bill.content.fiscalYearId)
+        || matchesFiscalYear(receipt.bill.content.fiscalYear)
         || matchesFiscalYear(receipt.bill.content.fiscalYearName);
       if (!receiptMatches) continue;
     }

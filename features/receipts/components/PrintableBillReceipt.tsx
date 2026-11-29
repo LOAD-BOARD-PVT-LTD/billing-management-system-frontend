@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Download, Eye, LoaderCircle, Plus, Printer, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Download, ExternalLink, Eye, LoaderCircle, Plus, Printer, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
 import { useOrganization } from '@/contexts/organization-context';
@@ -12,6 +12,7 @@ import { createReceiptPdfBlob } from '@/features/receipts/services/receipt-docum
 import { recordReceiptPrint } from '@/features/receipts/api/bill-resource.api';
 import { receiptsKeys } from '@/lib/query/query-keys';
 import { downloadDocument } from '@/shared/document-generation';
+import { resolvePublicFileUrl } from '@/shared/files';
 
 type PdfState =
   | { status: 'generating' }
@@ -82,6 +83,26 @@ export function PrintableBillReceipt({
 
   const downloadPdf = async () => {
     try {
+      if (!voided && bill.content.receiptPdf) {
+        const publicUrl = resolvePublicFileUrl(bill.content.receiptPdf);
+        if (publicUrl) {
+          try {
+            const response = await fetch(publicUrl);
+            if (response.ok) {
+              const storedBlob = await response.blob();
+              if (storedBlob.size > 0 && (!storedBlob.type || storedBlob.type === 'application/pdf')) {
+                const url = URL.createObjectURL(storedBlob);
+                downloadDocument(url, `receipt-${bill.receiptNumber}`);
+                window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                return;
+              }
+            }
+          } catch {
+            // Fall back to regenerating the PDF client-side if the public file is unavailable.
+          }
+        }
+      }
+
       const blob = await createReceiptPdfBlob(bill, 1, {
         voided,
         branding,
@@ -162,7 +183,20 @@ export function PrintableBillReceipt({
       </div>
 
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
-        <h1 className="mb-2 text-lg font-semibold">रसिद पूर्वावलोकन</h1>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-lg font-semibold">रसिद पूर्वावलोकन</h1>
+          {bill.content.receiptPdf ? (
+            <a
+              href={resolvePublicFileUrl(bill.content.receiptPdf)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+            >
+              <ExternalLink aria-hidden="true" className="size-3.5" />
+              सर्भरमा सुरक्षित PDF
+            </a>
+          ) : null}
+        </div>
         {pdfState.status === 'generating' ? (
           <div role="status" className="grid h-[70vh] place-items-center rounded-md bg-neutral-800 text-white">
             <span className="flex items-center gap-2"><LoaderCircle aria-hidden="true" className="size-5 animate-spin" />PDF तयार हुँदैछ...</span>

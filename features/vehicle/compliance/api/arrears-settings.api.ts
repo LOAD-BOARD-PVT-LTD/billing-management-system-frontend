@@ -15,7 +15,7 @@ export interface ArrearsRuleSettings {
   };
   monthlyPaid: {
     enabled: boolean;
-    fiscalYearId: string;
+    fiscalYear: string;
     billingRuleId: string;
   };
 }
@@ -27,7 +27,7 @@ export interface ArrearsRuleSettingsDocument {
 
 export const DEFAULT_ARREARS_RULE_SETTINGS: ArrearsRuleSettings = {
   paidExpired: { enabled: false, billingRuleId: '' },
-  monthlyPaid: { enabled: false, fiscalYearId: '', billingRuleId: '' },
+  monthlyPaid: { enabled: false, fiscalYear: '', billingRuleId: '' },
 };
 
 function parseLegacySettings(value: JsonRecord): ArrearsRuleSettings | null {
@@ -35,11 +35,16 @@ function parseLegacySettings(value: JsonRecord): ArrearsRuleSettings | null {
   if (content?.key !== 'arrears-list-rules') return null;
   const paidExpired = asSettingRecord(content.paidExpired);
   const monthlyPaid = asSettingRecord(content.monthlyPaid);
+  const monthlyFiscalYear = typeof monthlyPaid?.fiscalYear === 'string'
+    ? monthlyPaid.fiscalYear
+    : typeof monthlyPaid?.['fiscalYearId'] === 'string'
+      ? monthlyPaid['fiscalYearId']
+      : null;
   if (!paidExpired || !monthlyPaid
     || typeof paidExpired.enabled !== 'boolean'
     || typeof paidExpired.billingRuleId !== 'string'
     || typeof monthlyPaid.enabled !== 'boolean'
-    || typeof monthlyPaid.fiscalYearId !== 'string'
+    || monthlyFiscalYear === null
     || typeof monthlyPaid.billingRuleId !== 'string') {
     throw new Error('बक्यौता नियमको सुरक्षित गरिएको विवरण अमान्य छ।');
   }
@@ -50,7 +55,7 @@ function parseLegacySettings(value: JsonRecord): ArrearsRuleSettings | null {
     },
     monthlyPaid: {
       enabled: monthlyPaid.enabled,
-      fiscalYearId: monthlyPaid.fiscalYearId,
+      fiscalYear: monthlyFiscalYear,
       billingRuleId: monthlyPaid.billingRuleId,
     },
   };
@@ -83,7 +88,7 @@ export async function saveArrearsRuleSettings(
   if (settings.paidExpired.enabled && !settings.paidExpired.billingRuleId) {
     throw new Error('तिरेको तर म्याद सकिएको सूचीका लागि बिलिङ नियम छान्नुहोस्।');
   }
-  if (settings.monthlyPaid.enabled && (!settings.monthlyPaid.fiscalYearId || !settings.monthlyPaid.billingRuleId)) {
+  if (settings.monthlyPaid.enabled && (!settings.monthlyPaid.fiscalYear || !settings.monthlyPaid.billingRuleId)) {
     throw new Error('मासिक तिरेको सूचीका लागि आर्थिक वर्ष र बिलिङ नियम छान्नुहोस्।');
   }
 

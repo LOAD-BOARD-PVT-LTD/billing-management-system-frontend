@@ -105,7 +105,7 @@ describe('4. Bill API, Receipts, and Numbering', () => {
           name: 'Kathmandu Branch',
           BranchCode: 'KTM',
         },
-        fiscalYearId: 'FY-8182',
+        fiscalYear: 'FY-8182',
         billingDate: '2081-02-15',
         periodStart: '2081-02-01',
         periodEnd: '2081-02-30',
@@ -142,6 +142,31 @@ describe('4. Bill API, Receipts, and Numbering', () => {
       });
 
       assert.equal(record.bill.content.vehicle.route, 'Bagmati Province (P3), Kathmandu');
+    });
+
+    test('preserves billing vehicleResourceId from vehicle or top-level inner_content', () => {
+      const fromVehicle = parseBillResource({
+        ...validRawResource,
+        inner_content: {
+          ...validRawResource.inner_content,
+          vehicle: {
+            ...validRawResource.inner_content.vehicle,
+            vehicleResourceId: 6490,
+          },
+        },
+      });
+      assert.equal(fromVehicle.bill.content.vehicleResourceId, '6490');
+      assert.equal(fromVehicle.bill.content.vehicle.vehicleResourceId, '6490');
+
+      const fromTopLevel = parseBillResource({
+        ...validRawResource,
+        inner_content: {
+          ...validRawResource.inner_content,
+          vehicle_resource_id: 'vr-700',
+        },
+      });
+      assert.equal(fromTopLevel.bill.content.vehicleResourceId, 'vr-700');
+      assert.equal(fromTopLevel.bill.content.vehicle.vehicleResourceId, 'vr-700');
     });
 
     test('uses the billing SMS override as the receipt contact while preserving the TQMS owner phone', () => {
@@ -192,7 +217,7 @@ describe('4. Bill API, Receipts, and Numbering', () => {
         inner_content: {
           vehicle: { vehicleNumber: '123' },
           branch: { id: 'B1', name: 'Branch', BranchCode: 'BR' },
-          fiscalYearId: 'FY1',
+          fiscalYear: 'FY1',
           items: [{ title: 'Fee', amount: 100 }],
           [dateKey]: dateVal,
         },
@@ -210,7 +235,7 @@ describe('4. Bill API, Receipts, and Numbering', () => {
         inner_content: {
           vehicle: { vehicleNumber: '123' },
           branch: { id: 'B1', name: 'Branch', BranchCode: 'BR' },
-          fiscalYearId: 'FY1',
+          fiscalYear: 'FY1',
           items: [{ title: 'Fee', amount: 100 }],
         },
       };
@@ -306,7 +331,7 @@ describe('4. Bill API, Receipts, and Numbering', () => {
           billingType: 'MEMBERSHIP',
           vehicle: { id: '1', vehicleNumber: '123', vehicleType: '', ownerName: '', phone: '', address: '' },
           branch: { id: '1', name: 'BR', BranchCode: 'BR', address: '', phone: '', contactPerson: '' },
-          fiscalYearId: 'FY1',
+          fiscalYear: 'FY1',
           fiscalYearName: '2081/82',
           billingDate: '2081-01-01',
           periodStart: '',
@@ -368,7 +393,7 @@ describe('4. Bill API, Receipts, and Numbering', () => {
         billingType: 'MEMBERSHIP',
         vehicle: { id: 'V1', vehicleNumber: 'Ba 1 Ja 9999', vehicleType: 'Taxi', ownerName: 'Deepak Thapa', phone: '980', address: 'Ktm' },
         branch: { id: '1', name: 'BR', BranchCode: 'BR', address: '', phone: '', contactPerson: '' },
-        fiscalYearId: 'FY1',
+        fiscalYear: 'FY1',
         fiscalYearName: '2081/82',
         billingDate: '2081-04-01',
         periodStart: '2081-04-01',
@@ -520,7 +545,7 @@ describe('4. Bill API, Receipts, and Numbering', () => {
 
       assert.equal(record.id, '18');
       assert.equal(record.fiscalYear, '2082/83');
-      assert.equal(record.bill.content.fiscalYearId, '2082/83');
+      assert.equal(record.bill.content.fiscalYear, '2082/83');
       assert.equal(record.bill.content.fiscalYearName, '2082/83');
 
       const nepaliDigitsRecord = parseBillResource({
@@ -536,7 +561,7 @@ describe('4. Bill API, Receipts, and Numbering', () => {
         },
       });
       assert.equal(nepaliDigitsRecord.fiscalYear, '2082/83');
-      assert.equal(nepaliDigitsRecord.bill.content.fiscalYearId, '2082/83');
+      assert.equal(nepaliDigitsRecord.bill.content.fiscalYear, '2082/83');
       assert.equal(nepaliDigitsRecord.bill.content.fiscalYearName, '2082/83');
     });
 
@@ -587,12 +612,12 @@ describe('4. Bill API, Receipts, and Numbering', () => {
       const receipts = await fetchReceipts();
       assert.equal(receipts.length, 2);
       assert.equal(receipts[0].fiscalYear, '2082/83');
-      assert.equal(receipts[0].bill.content.fiscalYearId, '2082/83');
+      assert.equal(receipts[0].bill.content.fiscalYear, '2082/83');
       assert.equal(receipts[0].bill.content.fiscalYearName, '2082/83');
 
       // UUID falls back to billingDate (2026-02-10 -> Magh 2082 -> 2082/83)
       assert.equal(receipts[1].fiscalYear, '2082/83');
-      assert.equal(receipts[1].bill.content.fiscalYearId, '2082/83');
+      assert.equal(receipts[1].bill.content.fiscalYear, '2082/83');
       assert.equal(receipts[1].bill.content.fiscalYearName, '2082/83');
     });
   });

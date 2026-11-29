@@ -57,7 +57,7 @@ export function BillingRuleDialog({
             isLoadingBillingEntities={isLoadingBillingEntities}
             billingEntitiesError={billingEntitiesError}
             onReloadBillingEntities={onReloadBillingEntities}
-            currentFiscalYearId={currentFiscalYearId}
+            currentFiscalYear={currentFiscalYearId}
             currentScope={currentScope}
             isSaving={isSaving}
             onCancel={() => onOpenChange(false)}

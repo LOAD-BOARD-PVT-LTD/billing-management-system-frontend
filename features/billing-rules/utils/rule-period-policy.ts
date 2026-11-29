@@ -2,20 +2,17 @@ import type { Frequency, Period, Validity } from '@/features/billing-rules/model
 
 export const validityOptionsByFrequency: Record<Frequency, Array<{ value: Validity; label: string }>> = {
   ONE_TIME: [
-    { value: 'SAME_DAY', label: 'सोही दिन' },
-    { value: 'END_OF_FISCAL_YEAR', label: 'आर्थिक वर्षको अन्त्य' },
+    { value: 'SAME_DAY', label: 'उही दिन' },
+    { value: 'END_OF_FISCAL_YEAR', label: 'आर्थिक वर्ष अन्त्य' },
   ],
   PERIODIC: [
-    { value: 'SAME_DAY', label: 'अर्को महिनाको सोही दिन' },
-    { value: 'END_OF_MONTH', label: 'महिनाको अन्त्य' },
-    { value: 'END_OF_FISCAL_YEAR', label: 'आर्थिक वर्षको अन्त्य' },
+    { value: 'SAME_DAY', label: 'उही दिन' },
+    { value: 'END_OF_MONTH', label: 'महिना अन्त्य' },
   ],
 };
 
 export function getPeriodForFrequency(frequency: Frequency, validity: Validity): Period | null {
-  if (frequency === 'PERIODIC') {
-    return validity === 'END_OF_FISCAL_YEAR' ? 'FISCAL_YEAR' : 'MONTH';
-  }
+  if (frequency === 'PERIODIC') return 'MONTH';
   return validity === 'END_OF_FISCAL_YEAR' ? 'FISCAL_YEAR' : null;
 }
 

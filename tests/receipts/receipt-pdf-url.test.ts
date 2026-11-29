@@ -45,7 +45,7 @@ describe('Receipt on-demand public PDF URL & generator', () => {
           phone: '',
           contactPerson: '',
         },
-        fiscalYearId: '2083/84',
+        fiscalYear: '2083/84',
         fiscalYearName: '2083/84',
         billingDate: '2026-11-23',
         periodStart: '2026-11-23',

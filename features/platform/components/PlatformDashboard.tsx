@@ -6,14 +6,14 @@ import {
   Activity,
   ArrowRight,
   Building2,
-  ChevronLeft,
-  ChevronRight,
   CircleAlert,
   Clock3,
   Layers3,
   Search,
   Users,
 } from 'lucide-react';
+
+import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,8 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { PLATFORM_PREVIEW_NOTICE, PLATFORM_PREVIEW_ORGANIZATIONS, type PreviewOrganization, type PreviewOrganizationStatus } from '@/features/platform/model/preview-data';
 
-const PAGE_SIZE = 5;
+const DEFAULT_PAGE_SIZE = 5;
+const PAGE_SIZE_OPTIONS = [5, 10, 25, 50];
 
 const growthMonths = [
   { label: 'Jan', count: 2 },
@@ -69,6 +70,7 @@ export function PlatformDashboard() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<PreviewOrganizationStatus | 'ALL'>('ALL');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const organizations = PLATFORM_PREVIEW_ORGANIZATIONS;
   const activeOrganizations = organizations.filter((organization) => organization.status === 'ACTIVE').length;
   const totalUsers = organizations.reduce((total, organization) => total + organization.users, 0);
@@ -81,9 +83,9 @@ export function PlatformDashboard() {
       return matchesQuery && (status === 'ALL' || organization.status === status);
     });
   }, [organizations, search, status]);
-  const pageCount = Math.max(1, Math.ceil(filteredOrganizations.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(filteredOrganizations.length / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const pageOrganizations = filteredOrganizations.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const pageOrganizations = filteredOrganizations.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const statusCounts = (['ACTIVE', 'TRIAL', 'SUSPENDED'] as const).map((key) => ({
     key,
     count: organizations.filter((organization) => organization.status === key).length,
@@ -164,13 +166,24 @@ export function PlatformDashboard() {
               </tbody>
             </table>
           </div>
-          <div className="flex items-center justify-between border-t border-border px-4 py-2">
-            <span className="text-[10px] text-muted-foreground">Page {currentPage} of {pageCount}</span>
-            <div className="flex gap-1">
-              <Button type="button" variant="ghost" size="icon-sm" className="h-7 w-7" disabled={currentPage <= 1} aria-label="Previous page" onClick={() => setPage((value) => Math.max(1, value - 1))}><ChevronLeft className="h-4 w-4" /></Button>
-              <Button type="button" variant="ghost" size="icon-sm" className="h-7 w-7" disabled={currentPage >= pageCount} aria-label="Next page" onClick={() => setPage((value) => Math.min(pageCount, value + 1))}><ChevronRight className="h-4 w-4" /></Button>
-            </div>
-          </div>
+          <DataTablePagination
+            page={currentPage}
+            pageSize={pageSize}
+            total={filteredOrganizations.length}
+            onPageChange={setPage}
+            onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
+            pageSizeOptions={PAGE_SIZE_OPTIONS}
+            formatNumber={String}
+            labels={{
+              ariaLabel: 'Organizations pagination',
+              recordsPerPage: 'Records per page',
+              page: 'Page',
+              firstPage: 'First',
+              previousPage: 'Previous',
+              nextPage: 'Next',
+              lastPage: 'Last',
+            }}
+          />
         </Card>
 
         <Card className="rounded-lg border-border/80 shadow-none">

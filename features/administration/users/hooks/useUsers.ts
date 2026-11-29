@@ -27,6 +27,7 @@ export function useUsers() {
   return {
     records: query.data ?? EMPTY_USERS,
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
     isCreating: createMutation.isPending,
     isUpdating: updateMutation.isPending,
     error: query.error instanceof Error

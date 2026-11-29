@@ -11,7 +11,6 @@ import type { VehicleBlacklistRecord, VehicleStatusMetadata } from '@/features/v
 import { useVehicleBlacklist } from '@/features/vehicle/blacklist/hooks/useVehicleBlacklist';
 import { exportVehicleBlacklist } from '@/features/vehicle/blacklist/utils/vehicle-blacklist-export';
 import { useTranslations } from '@/utils/translations';
-import { toNepaliDigits } from '@/utils/numbers';
 import { VehicleBlacklistCreateForm } from './VehicleBlacklistCreateForm';
 import { VehicleBlacklistDialogs } from './VehicleBlacklistDialogs';
 import { VehicleBlacklistHeader } from './VehicleBlacklistHeader';
@@ -19,7 +18,8 @@ import { VehicleBlacklistSummary } from './VehicleBlacklistSummary';
 import { VehicleBlacklistTable } from './VehicleBlacklistTable';
 import { VehicleBlacklistToolbar } from './VehicleBlacklistToolbar';
 
-const PAGE_SIZE = 15;
+const DEFAULT_PAGE_SIZE = 15;
+const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 
 export function VehicleBlacklistPage() {
   const { t } = useTranslations();
@@ -28,6 +28,7 @@ export function VehicleBlacklistPage() {
   const { records, isLoading, isRefreshing, error, reload, createRecord, updateRecord, isSaving } = useVehicleBlacklist();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [detail, setDetail] = useState<VehicleBlacklistRecord | null>(null);
   const [editing, setEditing] = useState<VehicleBlacklistRecord | null>(null);
   const [removing, setRemoving] = useState<VehicleBlacklistRecord | null>(null);
@@ -47,9 +48,9 @@ export function VehicleBlacklistPage() {
       .sort((left, right) => (right.blacklistedAt ?? '').localeCompare(left.blacklistedAt ?? ''));
   }, [records, search]);
 
-  const pageCount = Math.max(1, Math.ceil(filteredRecords.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const pageRecords = filteredRecords.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const pageRecords = filteredRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const handleCreate = async ({
     vehicle,
@@ -135,17 +136,16 @@ export function VehicleBlacklistPage() {
 
       <DataTablePagination
         page={currentPage}
-        pageSize={PAGE_SIZE}
+        pageSize={pageSize}
         total={filteredRecords.length}
         onPageChange={setPage}
-        formatNumber={toNepaliDigits}
+        onPageSizeChange={(size) => {
+          setPageSize(size);
+          setPage(1);
+        }}
+        pageSizeOptions={PAGE_SIZE_OPTIONS}
         labels={{
           ariaLabel: t('vehicleBlacklist.paginationLabel'),
-          showing: t('vehicleBlacklist.showingLabel'),
-          of: t('vehicleBlacklist.ofLabel'),
-          page: t('vehicleBlacklist.pageLabel'),
-          previousPage: t('vehicleBlacklist.previousPage'),
-          nextPage: t('vehicleBlacklist.nextPage'),
         }}
       />
 

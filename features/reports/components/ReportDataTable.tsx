@@ -17,6 +17,7 @@ type ReportDataTableProps<TRow> = {
   emptyDescription: string;
   searchLabel?: string;
   pageSize?: number;
+  pageSizeOptions?: readonly number[];
 };
 
 export function ReportDataTable<TRow>({
@@ -30,19 +31,21 @@ export function ReportDataTable<TRow>({
   emptyDescription,
   searchLabel = 'विवरण खोज्नुहोस्',
   pageSize = 25,
+  pageSizeOptions,
 }: ReportDataTableProps<TRow>) {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [activePageSize, setActivePageSize] = useState(pageSize);
   const filteredRows = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     if (!query) return rows;
     return rows.filter((row) => searchableText(row).toLocaleLowerCase().includes(query));
   }, [rows, search, searchableText]);
-  const pageCount = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / activePageSize));
   const currentPage = Math.min(page, pageCount);
   const pageRows = filteredRows
-    .slice((currentPage - 1) * pageSize, currentPage * pageSize)
-    .map((row, index) => ({ row, reportIndex: (currentPage - 1) * pageSize + index + 1 }));
+    .slice((currentPage - 1) * activePageSize, currentPage * activePageSize)
+    .map((row, index) => ({ row, reportIndex: (currentPage - 1) * activePageSize + index + 1 }));
   const numberedColumns: DataTableColumn<(typeof pageRows)[number]>[] = [
     {
       id: 'report-row-number',
@@ -81,7 +84,18 @@ export function ReportDataTable<TRow>({
           className="min-w-[900px]"
         />
       </div>
-      <DataTablePagination page={currentPage} pageSize={pageSize} total={filteredRows.length} onPageChange={setPage} />
+      <DataTablePagination
+        page={currentPage}
+        pageSize={activePageSize}
+        total={filteredRows.length}
+        onPageChange={setPage}
+        onPageSizeChange={(size) => {
+          setActivePageSize(size);
+          setPage(1);
+        }}
+        pageSizeOptions={pageSizeOptions}
+        labels={{ ariaLabel: 'रिपोर्ट तालिका पृष्ठहरू' }}
+      />
     </div>
   );
 }

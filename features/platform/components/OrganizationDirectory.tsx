@@ -2,7 +2,9 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Building2, ChevronLeft, ChevronRight, CircleAlert, MoreHorizontal, Plus, Search } from 'lucide-react';
+import { Building2, CircleAlert, MoreHorizontal, Plus, Search } from 'lucide-react';
+
+import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
 
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -15,7 +17,8 @@ import { TableActionIconButton } from '@/components/ui/table-action-icon-button'
 import { useToast } from '@/components/ui/use-toast';
 import { PLATFORM_PREVIEW_NOTICE, PLATFORM_PREVIEW_ORGANIZATIONS, type PreviewOrganization, type PreviewOrganizationStatus } from '@/features/platform/model/preview-data';
 
-const PAGE_SIZE = 8;
+const DEFAULT_PAGE_SIZE = 8;
+const PAGE_SIZE_OPTIONS = [8, 25, 50, 100];
 const EMPTY_DRAFT = { name: '', identifier: '', plan: 'Starter', status: 'TRIAL' as PreviewOrganizationStatus };
 
 function statusClass(status: PreviewOrganizationStatus) {
@@ -31,6 +34,7 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
   const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState<'ALL' | PreviewOrganizationStatus>('ALL');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<PreviewOrganization | null>(null);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
@@ -44,9 +48,9 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
       return matchesText && (statusFilter === 'ALL' || organization.status === statusFilter);
     });
   }, [organizations, search, statusFilter]);
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const pageRows = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const pageRows = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const openCreate = () => {
     setEditing(null);
@@ -140,7 +144,24 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
             </tbody>
           </table>
         </div>
-        <div className="flex items-center justify-between border-t border-border px-4 py-2.5"><span className="text-[10px] text-muted-foreground">Page {currentPage} of {pageCount}</span><div className="flex gap-1"><Button type="button" variant="ghost" size="icon-sm" className="h-7 w-7" aria-label="Previous page" disabled={currentPage <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}><ChevronLeft className="h-4 w-4" /></Button><Button type="button" variant="ghost" size="icon-sm" className="h-7 w-7" aria-label="Next page" disabled={currentPage >= pageCount} onClick={() => setPage((value) => Math.min(pageCount, value + 1))}><ChevronRight className="h-4 w-4" /></Button></div></div>
+        <DataTablePagination
+          page={currentPage}
+          pageSize={pageSize}
+          total={filtered.length}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
+          pageSizeOptions={PAGE_SIZE_OPTIONS}
+          formatNumber={String}
+          labels={{
+            ariaLabel: 'Organizations pagination',
+            recordsPerPage: 'Records per page',
+            page: 'Page',
+            firstPage: 'First',
+            previousPage: 'Previous',
+            nextPage: 'Next',
+            lastPage: 'Last',
+          }}
+        />
       </Card>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

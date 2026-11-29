@@ -28,7 +28,7 @@ export interface BillingRuleFormProps {
   isLoadingBillingEntities?: boolean;
   billingEntitiesError?: string | null;
   onReloadBillingEntities?: () => void;
-  currentFiscalYearId?: string;
+  currentFiscalYear?: string;
   currentScope?: Scope;
   isSaving?: boolean;
   onCancel: () => void;
@@ -73,7 +73,7 @@ export function BillingRuleForm({
   isLoadingBillingEntities = false,
   billingEntitiesError,
   onReloadBillingEntities,
-  currentFiscalYearId,
+  currentFiscalYear,
   currentScope = 'COMMON',
   isSaving = false,
   onCancel,
@@ -86,10 +86,10 @@ export function BillingRuleForm({
   const defaultFiscalYear = config.fiscalYears.find((year) => year.status === 'ACTIVE' && year.isDefault)
     ?? config.fiscalYears.find((year) => year.status === 'ACTIVE')
     ?? config.fiscalYears[0];
-  const initialFiscalYearId = currentFiscalYearId && currentFiscalYearId !== 'all'
-    ? currentFiscalYearId
+  const initialFiscalYear = currentFiscalYear && currentFiscalYear !== 'all'
+    ? currentFiscalYear
     : defaultFiscalYear?.id ?? '';
-  const initialFeeHeadId = config.feeHeads.find((feeHead) => feeHead.fiscalYearId === initialFiscalYearId)?.id ?? '';
+  const initialFeeHeadId = config.feeHeads.find((feeHead) => feeHead.fiscalYear === initialFiscalYear)?.id ?? '';
   const defaultBillingEntityId = getDefaultBillingEntityId(billingEntities);
   const [rule, setRule] = useState<BillingRule | null>(() => initialRule
     ? {
@@ -103,7 +103,7 @@ export function BillingRuleForm({
     : {
       id: crypto.randomUUID(),
       feeHeadId: initialFeeHeadId,
-      fiscalYearId: initialFiscalYearId,
+      fiscalYear: initialFiscalYear,
       billingEntityId: defaultBillingEntityId || null,
       scope: currentScope,
       vehicleCategoryId: currentScope === 'VEHICLE_TYPE' ? vehicleCategories[0]?.id ?? null : null,
@@ -162,10 +162,10 @@ export function BillingRuleForm({
     setRule((current) => current ? { ...current, [field]: value } : current);
   };
   const feeHeadsForYear = feeHeads.filter((feeHead) => {
-    const isExistingRuleHead = initialRule?.feeHeadId === feeHead.id && initialRule.fiscalYearId === rule.fiscalYearId;
-    return feeHead.fiscalYearId === rule.fiscalYearId
+    const isExistingRuleHead = initialRule?.feeHeadId === feeHead.id && initialRule.fiscalYear === rule.fiscalYear;
+    return feeHead.fiscalYear === rule.fiscalYear
       && (feeHead.status === 'ACTIVE' || isExistingRuleHead)
-      || (isExistingRuleHead && feeHead.fiscalYearId === null);
+      || (isExistingRuleHead && feeHead.fiscalYear === null);
   });
 
   if (rule.scope === 'VEHICLE_TYPE' && onSubmitVehicleRules) {
@@ -177,7 +177,7 @@ export function BillingRuleForm({
           initialRules={initialRules}
           vehicleCategories={vehicleCategories}
           billingEntities={billingEntities}
-          currentFiscalYearId={rule.fiscalYearId}
+          currentFiscalYear={rule.fiscalYear}
           isLoadingBillingEntities={isLoadingBillingEntities}
           billingEntitiesError={billingEntitiesError}
           isSaving={isSaving}
@@ -197,7 +197,7 @@ export function BillingRuleForm({
       ...row,
       billingEntityId: row.billingEntityId ?? (defaultBillingEntityId || null),
     }));
-    if (!rule.fiscalYearId) errors.fiscalYearId = t('billing.ruleForm.fiscalYearRequired');
+    if (!rule.fiscalYear) errors.fiscalYear = t('billing.ruleForm.fiscalYearRequired');
     if (rule.scope === 'COMMON' && !effectiveDate) errors.effectiveDate = t('billing.ruleForm.effectiveDateRequired');
     const reference = meetingReference.trim();
     if (rule.scope === 'COMMON' && !reference) errors.meetingReference = t('billing.ruleForm.meetingReferenceRequired');
@@ -242,7 +242,7 @@ export function BillingRuleForm({
         const commonRule: BillingRule = {
           id: row.id,
           feeHeadId: row.feeHeadId,
-          fiscalYearId: rule.fiscalYearId,
+          fiscalYear: rule.fiscalYear,
           billingEntityId: row.billingEntityId,
           scope: 'COMMON',
           vehicleCategoryId: null,
@@ -279,10 +279,10 @@ export function BillingRuleForm({
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
       setFormError(t('billing.ruleForm.completeRequired'));
-      const fieldOrder = ['fiscalYearId', 'feeHeadId', 'amount', 'billingEntityId', 'effectiveDate', 'meetingReference'];
+      const fieldOrder = ['fiscalYear', 'feeHeadId', 'amount', 'billingEntityId', 'effectiveDate', 'meetingReference'];
       const firstInvalidField = fieldOrder.find((field) => errors[field]);
       const invalidFieldIds: Record<string, string> = {
-        fiscalYearId: 'common-rule-fiscalYearId',
+        fiscalYear: 'common-rule-fiscalYear',
         feeHeadId: 'common-rule-feeHeadId',
         amount: 'common-rule-amount',
         billingEntityId: 'common-rule-billingEntityId',
@@ -325,13 +325,13 @@ export function BillingRuleForm({
             <Label htmlFor="common-rule-fiscal-year">
               वित्तीय वर्ष {rule.scope === 'COMMON' ? <span className="text-destructive">*</span> : null}
             </Label>
-            <Select value={rule.fiscalYearId} onValueChange={(value) => {
-              clearFieldError('fiscalYearId');
-              const matchingFeeHeads = feeHeads.filter((feeHead) => feeHead.fiscalYearId === value
-                && (feeHead.status === 'ACTIVE' || (initialRule?.feeHeadId === feeHead.id && initialRule.fiscalYearId === value)));
+            <Select value={rule.fiscalYear} onValueChange={(value) => {
+              clearFieldError('fiscalYear');
+              const matchingFeeHeads = feeHeads.filter((feeHead) => feeHead.fiscalYear === value
+                && (feeHead.status === 'ACTIVE' || (initialRule?.feeHeadId === feeHead.id && initialRule.fiscalYear === value)));
               setRule((current) => current ? {
                 ...current,
-                fiscalYearId: value,
+                fiscalYear: value,
                 feeHeadId: matchingFeeHeads.some((feeHead) => feeHead.id === current.feeHeadId)
                   ? current.feeHeadId
                   : matchingFeeHeads[0]?.id ?? '',
@@ -343,7 +343,7 @@ export function BillingRuleForm({
                   : matchingFeeHeads[0]?.id ?? '',
               })));
             }}>
-              <SelectTrigger id="common-rule-fiscalYearId" aria-invalid={Boolean(fieldErrors.fiscalYearId)} aria-describedby={fieldErrors.fiscalYearId ? 'common-rule-fiscalYearId-error' : undefined}>
+              <SelectTrigger id="common-rule-fiscalYear" aria-invalid={Boolean(fieldErrors.fiscalYear)} aria-describedby={fieldErrors.fiscalYear ? 'common-rule-fiscalYear-error' : undefined}>
                 <SelectValue placeholder="वित्तीय वर्ष छान्नुहोस्" />
               </SelectTrigger>
               <SelectContent>
@@ -352,7 +352,7 @@ export function BillingRuleForm({
                 ))}
               </SelectContent>
             </Select>
-            {fieldErrors.fiscalYearId ? <p id="common-rule-fiscalYearId-error" role="alert" className="text-xs text-destructive">{fieldErrors.fiscalYearId}</p> : null}
+            {fieldErrors.fiscalYear ? <p id="common-rule-fiscalYear-error" role="alert" className="text-xs text-destructive">{fieldErrors.fiscalYear}</p> : null}
           </div>
 
           {rule.scope === 'COMMON' ? (

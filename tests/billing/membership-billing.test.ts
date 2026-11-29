@@ -10,6 +10,7 @@ import {
 import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
 import { findDuplicateBillItems } from '@/features/billing/utils/duplicate-bill-check';
 import { buildBillResourceContent } from '@/features/billing/api/bill-resource.api';
+import { ensureVehicleResourceId } from '@/features/billing/api/vehicle-resource.api';
 import { getBillValidationMessages } from '@/features/billing/utils/bill-validation';
 import {
 	buildFeeHeadBillingItems,
@@ -21,8 +22,9 @@ import {
   requiresDhaniOwnerSelection,
 } from '@/features/billing/utils/resolve-tqms-vehicle-owners';
 import { BillingHeader } from '@/features/billing/components/create-bill/BillingHeader';
+import { VehicleBilling } from '@/features/billing/components/create-bill/VehicleBilling';
 import { VehicleOwnerSelectDialog } from '@/features/billing/components/create-bill/VehicleOwnerSelectDialog';
-import type { BillingRule, FeeHead } from '@/features/billing-rules/model/types';
+import type { BillingRule, FeeHead, FiscalYear } from '@/features/billing-rules/model/types';
 import { apiClient } from '@/lib/api/client';
 import { createQueryClient } from '@/lib/query/query-client';
 import type { BillingLine, BillingVehicle } from '@/features/billing/model/types';
@@ -44,7 +46,7 @@ describe('2. Membership Billing Flow & Rules', () => {
     const monthlyRule: BillingRule = {
       id: 'monthly-rule',
       feeHeadId: 'fee-1',
-      fiscalYearId: 'year-1',
+      fiscalYear: 'year-1',
       billingEntityId: null,
       scope: 'COMMON',
       vehicleCategoryId: null,
@@ -62,7 +64,7 @@ describe('2. Membership Billing Flow & Rules', () => {
     };
     const feeHead: FeeHead = {
       id: 'fee-1',
-      fiscalYearId: 'year-1',
+      fiscalYear: 'year-1',
       name: 'Road fee',
       status: 'ACTIVE',
     };
@@ -446,7 +448,7 @@ describe('2. Membership Billing Flow & Rules', () => {
       branchPhone: '01-4123456',
       branchContactPerson: 'Manager',
       allowManualReceiptAmountOverride: false,
-      fiscalYearId: 'FY-8182',
+      fiscalYear: 'FY-8182',
       fiscalYearName: '2081/82',
       billingDate: '2081-05-01',
       periodStart: '2081-05-01',
@@ -626,7 +628,7 @@ describe('2. Membership Billing Flow & Rules', () => {
     const newBill = {
       vehicle: { id: 'V1', vehicleNumber: 'Ba 1 Ja 100', vehicleType: 'Taxi', ownerName: 'Ram', phone: '980', address: 'Ktm' },
       branch: { id: 'B1', name: 'Kathmandu', BranchCode: 'KTM', address: 'Ktm', phone: '01', contactPerson: 'Mgr' },
-      fiscalYearId: 'FY8182',
+      fiscalYear: 'FY8182',
       periodStart: '2081-01-01',
       periodEnd: '2081-01-30',
       items: [
@@ -645,7 +647,7 @@ describe('2. Membership Billing Flow & Rules', () => {
             content: {
               vehicle: { id: 'V1', vehicleNumber: 'Ba 1 Ja 100', vehicleType: 'Taxi', ownerName: 'Ram', phone: '980', address: 'Ktm' },
               branch: { id: 'B1', name: 'Kathmandu', BranchCode: 'KTM', address: 'Ktm', phone: '01', contactPerson: 'Mgr' },
-              fiscalYearId: 'FY8182',
+              fiscalYear: 'FY8182',
               fiscalYearName: '2081/82',
               periodStart: '2081-01-01',
               periodEnd: '2081-01-30',
@@ -680,7 +682,7 @@ describe('2. Membership Billing Flow & Rules', () => {
             content: {
               vehicle: { id: 'V1', vehicleNumber: 'Ba 1 Ja 100', vehicleType: 'Taxi', ownerName: 'Ram', phone: '980', address: 'Ktm' },
               branch: { id: 'B1', name: 'Kathmandu', BranchCode: 'KTM', address: 'Ktm', phone: '01', contactPerson: 'Mgr' },
-              fiscalYearId: 'FY8182',
+              fiscalYear: 'FY8182',
               fiscalYearName: '2081/82',
               periodStart: '2081-02-01',
               periodEnd: '2081-02-30',
@@ -711,7 +713,7 @@ describe('2. Membership Billing Flow & Rules', () => {
             content: {
               vehicle: { id: 'V1', vehicleNumber: 'Ba 1 Ja 100', vehicleType: 'Taxi', ownerName: 'Ram', phone: '980', address: 'Ktm' },
               branch: { id: 'B1', name: 'Kathmandu', BranchCode: 'KTM', address: 'Ktm', phone: '01', contactPerson: 'Mgr' },
-              fiscalYearId: 'FY8182',
+              fiscalYear: 'FY8182',
               fiscalYearName: '2081/82',
               periodStart: '2081-01-01',
               periodEnd: '2081-01-30',
@@ -775,7 +777,7 @@ describe('2. Membership Billing Flow & Rules', () => {
           branchPhone: '056-520000',
           branchContactPerson: 'Shiva',
           allowManualReceiptAmountOverride: false,
-          fiscalYearId: 'FY-8182',
+          fiscalYear: 'FY-8182',
           fiscalYearName: '2081/82',
           billingDate: '2081-04-15',
           periodStart: '2081-04-01',
@@ -814,7 +816,8 @@ describe('2. Membership Billing Flow & Rules', () => {
       assert.equal(payload.vehicle.smsPhone, '9811111111');
       assert.equal(payload.branch.id, 'BR-10');
       assert.equal(payload.branch.BranchCode, 'NAR');
-      assert.equal(payload.fiscalYearId, 'FY-8182');
+      assert.equal(payload.fiscalYear, 'FY-8182');
+      assert.equal('fiscalYearId' in payload, false);
       assert.equal(payload.billingDate, '2081-04-15');
       assert.equal(payload.subtotal, 1500);
       assert.equal(payload.discount, 200);
@@ -865,7 +868,7 @@ describe('2. Membership Billing Flow & Rules', () => {
           branchPhone: '056-520000',
           branchContactPerson: 'Shiva',
           allowManualReceiptAmountOverride: false,
-          fiscalYearId: 'FY-8182',
+          fiscalYear: 'FY-8182',
           fiscalYearName: '2081/82',
           billingDate: '2081-04-15',
           periodStart: '2081-04-01',
@@ -882,6 +885,210 @@ describe('2. Membership Billing Flow & Rules', () => {
       const payload = buildBillResourceContent(input);
       assert.equal(payload.vehicle.ownerName, 'Single Owner');
       assert.equal('operatorName' in payload.vehicle, false);
+    });
+
+    test('includes billing vehicleResourceId in BillResource top-level and vehicle object while keeping vehicle.id as tqmsVehicleId', () => {
+      const baseVehicle: BillingVehicle = {
+        id: '6490',
+        vehicleResourceId: '6490',
+        tqmsVehicleId: '36064',
+        tqmsVehicleTypeId: 'T1',
+        vehicleNumber: 'Ba 3 Kha 5558',
+        vehicleType: 'Truck',
+        ownerName: 'Ram Owner',
+        phone: '9811111111',
+        smsPhone: '9811111111',
+        ownerAddress: 'Bharatpur',
+        branch: 'Narayangarh',
+        fiscalYear: '',
+        billingDate: '',
+        periodStart: '',
+        periodEnd: '',
+        billingMonths: 0,
+        company: '',
+        companyShare: '',
+        rate: '',
+        rateDate: '',
+        previousPeriod: '',
+        remainingPeriod: '',
+        resourceContent: {},
+      };
+      const baseDetails: BillDetails = {
+        branchId: 'BR-10',
+        branchName: 'Narayangarh Branch',
+        branchCode: 'NAR',
+        branchAddress: 'Narayangarh',
+        branchPhone: '056-520000',
+        branchContactPerson: 'Shiva',
+        allowManualReceiptAmountOverride: false,
+        fiscalYear: '2083/84',
+        fiscalYearName: '2083/84',
+        billingDate: '2026-11-27',
+        periodStart: '2026-11-27',
+        periodEnd: '2026-12-26',
+        billingMonths: 1,
+      };
+
+      const withResourceId = buildBillResourceContent({
+        billingType: 'MEMBERSHIP',
+        vehicle: baseVehicle,
+        details: baseDetails,
+        items: [],
+        subtotal: 0,
+        discount: 0,
+        paymentMethod: 'नगद',
+        note: '',
+      });
+      assert.equal(withResourceId.vehicleResourceId, '6490');
+      assert.equal(withResourceId.vehicle.vehicleResourceId, '6490');
+      assert.equal(withResourceId.vehicle.id, '36064');
+
+      const withoutResourceId = buildBillResourceContent({
+        billingType: 'MEMBERSHIP',
+        vehicle: { ...baseVehicle, id: '36064', vehicleResourceId: undefined },
+        details: baseDetails,
+        items: [],
+        subtotal: 0,
+        discount: 0,
+        paymentMethod: 'नगद',
+        note: '',
+      });
+      assert.equal('vehicleResourceId' in withoutResourceId, false);
+      assert.equal('vehicleResourceId' in withoutResourceId.vehicle, false);
+      assert.equal(withoutResourceId.vehicle.id, '36064');
+    });
+
+    test('ensureVehicleResourceId creates a VehicleResource when missing so new bills track vehicleResourceId', async () => {
+      const originalGet = apiClient.get;
+      let createdBody: Record<string, unknown> | null = null;
+      apiClient.get = async <T>(): Promise<T> => ([] as unknown as T);
+      apiClient.post = async <T>(_path: string, body?: unknown): Promise<T> => {
+        createdBody = body as Record<string, unknown>;
+        return { id: 8821 } as T;
+      };
+
+      try {
+        const vehicle: BillingVehicle = {
+          id: '36116',
+          tqmsVehicleId: '36116',
+          tqmsVehicleTypeId: '9',
+          vehicleNumber: 'Province-2-03-001-KA-3772',
+          vehicleType: 'Trailer 14 wheeler 25 Ton',
+          ownerName: 'Nikesh mainali',
+          phone: '9863454545',
+          smsPhone: '9863454545',
+          ownerAddress: 'Madhesh Province (P2), Mahottari, ,',
+          branch: 'Main Branch',
+          fiscalYear: '2083/84',
+          billingDate: '2026-11-29',
+          periodStart: '2026-11-29',
+          periodEnd: '2026-12-15',
+          billingMonths: 0,
+          company: '',
+          companyShare: '',
+          rate: '',
+          rateDate: '',
+          previousPeriod: '',
+          remainingPeriod: '',
+          resourceContent: {},
+        };
+
+        const resolvedId = await ensureVehicleResourceId(vehicle);
+        assert.equal(resolvedId, '8821');
+        assert.equal((createdBody as Record<string, unknown> | null)?.resource_name, 'VehicleResource');
+
+        const payload = buildBillResourceContent({
+          billingType: 'MEMBERSHIP',
+          vehicle: { ...vehicle, vehicleResourceId: resolvedId },
+          details: {
+            branchId: '1',
+            branchName: 'Main Branch',
+            branchCode: 'MAIN',
+            branchAddress: 'Hetauda-4,Parijatpath',
+            branchPhone: '057-522338',
+            branchContactPerson: '',
+            allowManualReceiptAmountOverride: false,
+            fiscalYear: '2083/84',
+            fiscalYearName: '2083/84',
+            billingDate: '2026-11-29',
+            periodStart: '2026-11-29',
+            periodEnd: '2026-12-15',
+            billingMonths: 0,
+          },
+          items: [],
+          subtotal: 100,
+          discount: 0,
+          paymentMethod: 'नगद',
+          note: '',
+        });
+        assert.equal(payload.vehicleResourceId, '8821');
+        assert.equal(payload.vehicle.vehicleResourceId, '8821');
+        assert.equal(payload.vehicle.id, '36116');
+        assert.equal(payload.fiscalYear, '2083/84');
+        assert.equal('fiscalYearId' in payload, false);
+      } finally {
+        apiClient.get = originalGet;
+      }
+    });
+
+    test('renders वित्तीय वर्ष in Nepali numerals inside VehicleBilling workspace selector', () => {
+      const fiscalYears: FiscalYear[] = [
+        {
+          id: 'fy-2083',
+          code: '2083/84',
+          name: '2083/84',
+          startDate: '2026-07-17',
+          endDate: '2027-07-16',
+          status: 'ACTIVE',
+          isDefault: true,
+        },
+      ];
+      const vehicle: BillingVehicle = {
+        id: '36064',
+        tqmsVehicleId: '36064',
+        tqmsVehicleTypeId: '1',
+        vehicleNumber: 'BA-09-KHA-5555',
+        vehicleType: 'Truck',
+        ownerName: 'Dinesh Kumar Shrestha',
+        phone: '9803205738',
+        smsPhone: '9803205738',
+        ownerAddress: 'Hetauda',
+        branch: 'Main Branch',
+        fiscalYear: '2083/84',
+        billingDate: '2026-11-28',
+        periodStart: '2026-11-28',
+        periodEnd: '2027-07-16',
+        billingMonths: 1,
+        company: '',
+        companyShare: '',
+        rate: '',
+        rateDate: '',
+        previousPeriod: '',
+        remainingPeriod: '',
+        resourceContent: {},
+      };
+
+      const html = renderComponentHtml(
+        createElement(
+          QueryClientProvider,
+          { client: createQueryClient() },
+          createElement(VehicleBilling, {
+            vehicle,
+            fiscalYears,
+            selectedFiscalYear: 'fy-2083',
+            isLoadingBillingRules: false,
+            billingRulesError: null,
+            billingMonths: 1,
+            periodEndStrategy: null,
+            onFiscalYearChange: () => {},
+            onReloadBillingRules: () => {},
+            onBillingDetailsChange: () => {},
+          }),
+        ),
+      );
+
+      assertContainsText(html, '२०८३/८४');
+      assertExcludesText(html, '2083/84');
     });
   });
 });

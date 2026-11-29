@@ -34,35 +34,35 @@ function canonicalizeFiscalYearText(value: string): string | null {
 }
 
 export function normalizeFiscalYear(
-  fiscalYearId: string | null | undefined,
-  resolveFiscalYearId?: FiscalYearIdentityResolver,
+  fiscalYear: string | null | undefined,
+  resolveFiscalYearIdentity?: FiscalYearIdentityResolver,
 ): string {
-  if (!fiscalYearId) return '';
-  const resolved = resolveFiscalYearId ? resolveFiscalYearId(fiscalYearId) : fiscalYearId;
+  if (!fiscalYear) return '';
+  const resolved = resolveFiscalYearIdentity ? resolveFiscalYearIdentity(fiscalYear) : fiscalYear;
   const trimmed = resolved.trim();
   if (!trimmed) return '';
   return canonicalizeFiscalYearText(trimmed) ?? trimmed;
 }
 
 export function buildFeeHeadIdentityKey(
-  feeHead: Pick<FeeHead, 'name' | 'fiscalYearId'>,
-  resolveFiscalYearId?: FiscalYearIdentityResolver,
+  feeHead: Pick<FeeHead, 'name' | 'fiscalYear'>,
+  resolveFiscalYearIdentity?: FiscalYearIdentityResolver,
 ): string {
-  return `${normalizeFiscalYear(feeHead.fiscalYearId, resolveFiscalYearId)}\u0000${normalizeFeeHeadName(feeHead.name)}`;
+  return `${normalizeFiscalYear(feeHead.fiscalYear, resolveFiscalYearIdentity)}\u0000${normalizeFeeHeadName(feeHead.name)}`;
 }
 
 export function findDuplicateFeeHead(
   feeHeads: readonly FeeHead[],
-  candidate: Pick<FeeHead, 'id' | 'name' | 'fiscalYearId'>,
-  resolveFiscalYearId?: FiscalYearIdentityResolver,
+  candidate: Pick<FeeHead, 'id' | 'name' | 'fiscalYear'>,
+  resolveFiscalYearIdentity?: FiscalYearIdentityResolver,
 ): FeeHead | undefined {
   const candidateName = normalizeFeeHeadName(candidate.name);
   if (!candidateName) return undefined;
-  const candidateYear = normalizeFiscalYear(candidate.fiscalYearId, resolveFiscalYearId);
+  const candidateYear = normalizeFiscalYear(candidate.fiscalYear, resolveFiscalYearIdentity);
 
   return feeHeads.find((other) => (
     other.id !== candidate.id
-    && normalizeFiscalYear(other.fiscalYearId, resolveFiscalYearId) === candidateYear
+    && normalizeFiscalYear(other.fiscalYear, resolveFiscalYearIdentity) === candidateYear
     && normalizeFeeHeadName(other.name) === candidateName
   ));
 }
@@ -70,13 +70,13 @@ export function findDuplicateFeeHead(
 function isFeeHeadIdentityChanged(
   current: FeeHead,
   previous: FeeHead | undefined,
-  resolveFiscalYearId?: FiscalYearIdentityResolver,
+  resolveFiscalYearIdentity?: FiscalYearIdentityResolver,
 ): boolean {
   if (!previous) return true;
   return (
     normalizeFeeHeadName(current.name) !== normalizeFeeHeadName(previous.name)
-    || normalizeFiscalYear(current.fiscalYearId, resolveFiscalYearId)
-      !== normalizeFiscalYear(previous.fiscalYearId, resolveFiscalYearId)
+    || normalizeFiscalYear(current.fiscalYear, resolveFiscalYearIdentity)
+      !== normalizeFiscalYear(previous.fiscalYear, resolveFiscalYearIdentity)
   );
 }
 

@@ -35,7 +35,8 @@ type FeeHeadReportRow = {
   amounts: Record<string, number>;
 };
 
-const PAGE_SIZE = 15;
+const DEFAULT_PAGE_SIZE = 15;
+const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 
 function resolveFiscalYear(
   fiscalYears: FiscalYear[],
@@ -121,6 +122,7 @@ export function FeeHeadWiseReportPage() {
   const [includeHeader, setIncludeHeader] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const validDateRange = hasValidIncomeReportDateRange(filters);
 
   const rawRows = useMemo(() => mapIncomeReportRows(receiptsQuery.records), [receiptsQuery.records]);
@@ -143,7 +145,7 @@ export function FeeHeadWiseReportPage() {
 
   const selectedFiscalYear = resolveFiscalYear(billingRules.config.fiscalYears, filters.fiscalYear);
   const configuredFeeHeads = useMemo(() => billingRules.config.feeHeads
-    .filter((feeHead) => !selectedFiscalYear || feeHead.fiscalYearId === selectedFiscalYear.id),
+    .filter((feeHead) => !selectedFiscalYear || feeHead.fiscalYear === selectedFiscalYear.id),
   [billingRules.config.feeHeads, selectedFiscalYear]);
   const feeHeadOptions = useMemo(() => buildReportFeeHeadOptions({
     billingRuleFeeHeads: billingRules.config.feeHeads,
@@ -161,7 +163,7 @@ export function FeeHeadWiseReportPage() {
       .filter((receipt) => matchingReceiptIds.has(receipt.id))
       .filter((receipt) => (
         !selectedFiscalYear
-        || receipt.bill.content.fiscalYearId === selectedFiscalYear.id
+        || receipt.bill.content.fiscalYear === selectedFiscalYear.id
         || receipt.bill.content.fiscalYearName === selectedFiscalYear.name
         || receipt.fiscalYear === selectedFiscalYear.name
       ))
@@ -177,10 +179,10 @@ export function FeeHeadWiseReportPage() {
       && (amounts[feeHead.id] ?? 0) !== 0,
     );
   }, [allRows, configuredFeeHeads, filters.feeHead]);
-  const pageCount = Math.max(1, Math.ceil(allRows.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(allRows.length / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const pageRows = allRows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
-    .map((row, index) => ({ ...row, rowNumber: (currentPage - 1) * PAGE_SIZE + index + 1 }));
+  const pageRows = allRows.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+    .map((row, index) => ({ ...row, rowNumber: (currentPage - 1) * pageSize + index + 1 }));
   const pageTotals = useMemo(() => totalsForRows(pageRows, visibleFeeHeads), [pageRows, visibleFeeHeads]);
   const allTotals = useMemo(() => totalsForRows(allRows, visibleFeeHeads), [allRows, visibleFeeHeads]);
 
@@ -376,7 +378,19 @@ export function FeeHeadWiseReportPage() {
             </TableBody>
           </Table>
         </div>
-        <DataTablePagination page={currentPage} pageSize={PAGE_SIZE} total={allRows.length} onPageChange={setPage} className="mt-3" />
+        <DataTablePagination
+          page={currentPage}
+          pageSize={pageSize}
+          total={allRows.length}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+          pageSizeOptions={PAGE_SIZE_OPTIONS}
+          labels={{ ariaLabel: 'शीर्षक अनुसार रिपोर्ट पृष्ठहरू' }}
+          className="mt-3"
+        />
       </section>
 
       <section className="rounded-xl border border-border/80 bg-card p-4 shadow-sm" aria-label="सबै शुल्क शीर्षक">

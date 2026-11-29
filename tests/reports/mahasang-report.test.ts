@@ -46,7 +46,7 @@ function makeReceipt(overrides: Partial<ReceiptRecord> = {}): ReceiptRecord {
         },
         customer: undefined,
         branch: { id: 'branch-1', name: 'मुख्य शाखा', BranchCode: '01', address: '', phone: '', contactPerson: '' },
-        fiscalYearId: 'fy-1',
+        fiscalYear: 'fy-1',
         fiscalYearName: '२०८३/८४',
         billingDate: '२०८३/०७/१७',
         periodStart: '२०८३/०७/०१',

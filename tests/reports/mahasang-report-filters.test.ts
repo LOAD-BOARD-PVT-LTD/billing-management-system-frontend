@@ -13,7 +13,7 @@ import {
 } from '@/features/reports/utils/mahasang-report-filters';
 import { createQueryClient } from '@/lib/query/query-client';
 import { createTestReceipt } from '@/tests/helpers/fixtures';
-import { assertContainsText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
+import { assertContainsText, assertExcludesText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
 
 function makeFilters(overrides: Partial<MahasangReportFilterValues> = {}): MahasangReportFilterValues {
   return {
@@ -163,6 +163,8 @@ describe('Mahasangh Report Filters & Reusable ReportFiltersCard', () => {
     assertContainsText(html, 'मिति आधार');
     assertContainsText(html, 'भुक्तानी मिति वा मान्य अवधि अनुसार रिपोर्ट छान्नुहोस्।');
     assertContainsText(html, 'फिल्टर हटाउनुहोस्');
+    assertContainsText(html, 'lg:grid-cols-7');
+    assertExcludesText(html, 'border-t border-border/70');
   });
 
   it('renders VehicleTypeMultiSelect trigger labels for empty, single, and multiple selections', () => {

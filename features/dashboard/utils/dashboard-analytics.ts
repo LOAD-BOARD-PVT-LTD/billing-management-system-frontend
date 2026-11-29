@@ -67,7 +67,7 @@ export function filterReceiptsByFiscalYear(
   if (!target || target === 'all') return receipts;
   return receipts.filter((receipt) => (
     receipt.fiscalYear === target
-    || receipt.bill.content.fiscalYearId === target
+    || receipt.bill.content.fiscalYear === target
     || receipt.bill.content.fiscalYearName === target
   ));
 }

@@ -12,10 +12,10 @@ import { validateLinkedFeeRules, type LinkedFeeRule, type LinkedFeeRulesSettings
 import { useBillingRuleConfig } from '@/features/billing-rules/hooks/useBillingRuleConfig';
 import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
-function createRule(fiscalYearId: string): LinkedFeeRule {
+function createRule(fiscalYear: string): LinkedFeeRule {
 	return {
 		id: crypto.randomUUID(),
-		fiscalYearId,
+		fiscalYear,
 		sourceFeeHeadId: '',
 		linkedFeeHeadId: '',
 		active: true,
@@ -36,7 +36,7 @@ export function LinkedFeeRulesManager() {
 		source: LinkedFeeRulesSettings;
 		value: LinkedFeeRulesSettings;
 	} | null>(null);
-	const [fiscalYearId, setFiscalYearId] = useState('');
+	const [selectedFiscalYearInput, setSelectedFiscalYearInput] = useState('');
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [saved, setSaved] = useState(false);
 
@@ -56,13 +56,13 @@ export function LinkedFeeRulesManager() {
 	const defaultYear = availableYears.find((year) => year.status === 'ACTIVE' && year.isDefault)
 		?? availableYears.find((year) => year.status === 'ACTIVE')
 		?? availableYears[0];
-	const selectedYearId = availableYears.some((year) => year.id === fiscalYearId)
-		? fiscalYearId
+	const selectedYear = availableYears.some((year) => year.id === selectedFiscalYearInput)
+		? selectedFiscalYearInput
 		: defaultYear?.id ?? '';
 	const yearFeeHeads = feeHeads.filter((feeHead) => (
-		feeHead.status === 'ACTIVE' && (!feeHead.fiscalYearId || feeHead.fiscalYearId === selectedYearId)
+		feeHead.status === 'ACTIVE' && (!feeHead.fiscalYear || feeHead.fiscalYear === selectedYear)
 	));
-	const yearRules = draft?.rules.filter((rule) => rule.fiscalYearId === selectedYearId) ?? [];
+	const yearRules = draft?.rules.filter((rule) => rule.fiscalYear === selectedYear) ?? [];
 	const isDirty = Boolean(draft && settings && JSON.stringify(draft) !== JSON.stringify(settings));
 	const loadError = error ?? billingRulesError;
 
@@ -87,8 +87,8 @@ export function LinkedFeeRulesManager() {
 		try {
 			validateLinkedFeeRules(draft);
 			for (const rule of draft.rules) {
-				const sourceExists = feeHeads.some((feeHead) => feeHead.id === rule.sourceFeeHeadId && (!feeHead.fiscalYearId || feeHead.fiscalYearId === rule.fiscalYearId));
-				const linkedExists = feeHeads.some((feeHead) => feeHead.id === rule.linkedFeeHeadId && (!feeHead.fiscalYearId || feeHead.fiscalYearId === rule.fiscalYearId));
+				const sourceExists = feeHeads.some((feeHead) => feeHead.id === rule.sourceFeeHeadId && (!feeHead.fiscalYear || feeHead.fiscalYear === rule.fiscalYear));
+				const linkedExists = feeHeads.some((feeHead) => feeHead.id === rule.linkedFeeHeadId && (!feeHead.fiscalYear || feeHead.fiscalYear === rule.fiscalYear));
 				if (!sourceExists || !linkedExists) throw new Error('नियममा छानिएको शुल्क शीर्षक सोही आर्थिक वर्षको उपलब्ध हुनुपर्छ।');
 			}
 			await save(draft);
@@ -112,7 +112,7 @@ export function LinkedFeeRulesManager() {
 					</div>
 				</div>
 				<div className="flex items-center gap-2">
-					<Select value={selectedYearId} onValueChange={setFiscalYearId} disabled={!availableYears.length}>
+					<Select value={selectedYear} onValueChange={setSelectedFiscalYearInput} disabled={!availableYears.length}>
 						<SelectTrigger className="h-8 w-40 text-xs" aria-label="आर्थिक वर्ष छान्नुहोस्">
 							<SelectValue placeholder="आर्थिक वर्ष" />
 						</SelectTrigger>
@@ -154,9 +154,9 @@ export function LinkedFeeRulesManager() {
 							size="xs"
 							variant="outline"
 							leftIcon={<Plus className="size-3.5" aria-hidden="true" />}
-							disabled={!selectedYearId || yearFeeHeads.length < 2}
+							disabled={!selectedYear || yearFeeHeads.length < 2}
 							onClick={() => {
-								updateDraft((current) => ({ ...current, rules: [...current.rules, createRule(selectedYearId)] }));
+								updateDraft((current) => ({ ...current, rules: [...current.rules, createRule(selectedYear)] }));
 								setSaved(false);
 								setActionError(null);
 							}}

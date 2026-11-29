@@ -10,7 +10,7 @@ export const EMPTY_BILLING_RULE_CONFIG: BillingRuleConfig = {
 export const createEmptyFeeHead = (): FeeHead => ({
   id: crypto.randomUUID(),
   code: '',
-  fiscalYearId: null,
+  fiscalYear: null,
   name: '',
   status: 'ACTIVE',
 });
@@ -28,7 +28,7 @@ export const createEmptyFiscalYear = (): FiscalYear => ({
 export const createEmptyRule = (): BillingRule => ({
   id: crypto.randomUUID(),
   feeHeadId: '',
-  fiscalYearId: '',
+  fiscalYear: '',
   billingEntityId: null,
   scope: 'COMMON',
   vehicleCategoryId: null,

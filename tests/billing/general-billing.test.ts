@@ -98,14 +98,14 @@ describe('3. General Billing & Feature Flags', () => {
       customerName: string;
       branch: { id: string; code: string; status: string } | null;
       entityId: string;
-      fiscalYearId: string;
+      fiscalYear: string;
       charges: Array<{ description: string; amount: string }>;
     }): string | null {
       if (!input.customerName.trim()) return 'ग्राहकको नाम आवश्यक छ।';
       if (!input.branch) return 'बिलिङ शाखा छान्नुहोस्।';
       if (!input.branch.code.trim()) return 'चयन गरिएको शाखाको कोड उपलब्ध छैन।';
       if (!input.entityId) return 'बिलिङ इकाइ छान्नुहोस्।';
-      if (!input.fiscalYearId) return 'सक्रिय आर्थिक वर्ष उपलब्ध छैन।';
+      if (!input.fiscalYear) return 'सक्रिय आर्थिक वर्ष उपलब्ध छैन।';
       if (input.charges.length === 0) return 'हरेक शुल्क विवरण लेख्नुहोस् र मान्य रकम प्रविष्ट गर्नुहोस्।';
       const parsed = input.charges.map((c) => ({
         description: c.description.trim(),
@@ -123,7 +123,7 @@ describe('3. General Billing & Feature Flags', () => {
         customerName: '   ',
         branch: { id: 'B1', code: 'B1', status: 'ACTIVE' },
         entityId: 'E1',
-        fiscalYearId: 'FY1',
+        fiscalYear: 'FY1',
         charges: [{ description: 'Hall Rental', amount: '5000' }],
       });
       assert.equal(err, 'ग्राहकको नाम आवश्यक छ।');
@@ -134,7 +134,7 @@ describe('3. General Billing & Feature Flags', () => {
         customerName: 'Sita',
         branch: null,
         entityId: 'E1',
-        fiscalYearId: 'FY1',
+        fiscalYear: 'FY1',
         charges: [{ description: 'Hall Rental', amount: '5000' }],
       });
       assert.equal(missingBranch, 'बिलिङ शाखा छान्नुहोस्।');
@@ -143,7 +143,7 @@ describe('3. General Billing & Feature Flags', () => {
         customerName: 'Sita',
         branch: { id: 'B1', code: '  ', status: 'ACTIVE' },
         entityId: 'E1',
-        fiscalYearId: 'FY1',
+        fiscalYear: 'FY1',
         charges: [{ description: 'Hall Rental', amount: '5000' }],
       });
       assert.equal(blankCode, 'चयन गरिएको शाखाको कोड उपलब्ध छैन।');
@@ -154,7 +154,7 @@ describe('3. General Billing & Feature Flags', () => {
         customerName: 'Sita',
         branch: { id: 'B1', code: 'B1', status: 'ACTIVE' },
         entityId: 'E1',
-        fiscalYearId: 'FY1',
+        fiscalYear: 'FY1',
         charges: [{ description: '  ', amount: '5000' }],
       });
       assert.equal(emptyDesc, 'हरेक शुल्क विवरण लेख्नुहोस् र मान्य रकम प्रविष्ट गर्नुहोस्।');
@@ -163,7 +163,7 @@ describe('3. General Billing & Feature Flags', () => {
         customerName: 'Sita',
         branch: { id: 'B1', code: 'B1', status: 'ACTIVE' },
         entityId: 'E1',
-        fiscalYearId: 'FY1',
+        fiscalYear: 'FY1',
         charges: [{ description: 'Hall Rental', amount: '-500' }],
       });
       assert.equal(negativeAmount, 'हरेक शुल्क विवरण लेख्नुहोस् र मान्य रकम प्रविष्ट गर्नुहोस्।');
@@ -172,7 +172,7 @@ describe('3. General Billing & Feature Flags', () => {
         customerName: 'Sita',
         branch: { id: 'B1', code: 'B1', status: 'ACTIVE' },
         entityId: 'E1',
-        fiscalYearId: 'FY1',
+        fiscalYear: 'FY1',
         charges: [{ description: 'Hall Rental', amount: 'abc' }],
       });
       assert.equal(nonNumericAmount, 'हरेक शुल्क विवरण लेख्नुहोस् र मान्य रकम प्रविष्ट गर्नुहोस्।');
@@ -195,7 +195,7 @@ describe('3. General Billing & Feature Flags', () => {
           branchPhone: '01-440000',
           branchContactPerson: 'Manager',
           allowManualReceiptAmountOverride: false,
-          fiscalYearId: 'FY-8182',
+          fiscalYear: 'FY-8182',
           fiscalYearName: '2081/82',
           billingDate: '2081-06-01',
           periodStart: '',

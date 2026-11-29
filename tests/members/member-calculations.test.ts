@@ -42,7 +42,7 @@ function receipt(): ReceiptRecord {
           address: '',
         },
         branch: { id: 'branch-1', name: 'Branch', BranchCode: 'BR', address: '', phone: '', contactPerson: '' },
-        fiscalYearId: 'fy-1',
+        fiscalYear: 'fy-1',
         fiscalYearName: '2083/84',
         billingDate: '2026-10-30',
         periodStart: '',

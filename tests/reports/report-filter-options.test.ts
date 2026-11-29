@@ -1,15 +1,28 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
 
-import { filterIncomeReportRows } from '@/features/reports/utils/income-report-filters';
+import {
+  INCOME_BILL_TYPE_OPTIONS,
+  IncomeReportFilters,
+} from '@/features/reports/components/IncomeReportFilters';
+import {
+  buildUpdatedIncomeReportSearchParams,
+  filterIncomeReportRows,
+  isIncomeReportFiltered,
+  readIncomeReportFilters,
+} from '@/features/reports/utils/income-report-filters';
 import {
   buildReportBranchOptions,
   buildReportFeeHeadOptions,
   buildReportUserOptions,
 } from '@/features/reports/utils/report-filter-options';
 import { mapIncomeReportRows } from '@/features/reports/services/income-report.service';
+import { createQueryClient } from '@/lib/query/query-client';
 import { Role } from '@/types/auth';
 import { createTestReceipt } from '@/tests/helpers/fixtures';
+import { assertContainsText, assertExcludesText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
 
 describe('Reusable Report Filter Options (Fiscal Year Fee Heads, Admin Branches, Branch-Scoped Users)', () => {
   it('shows only fee heads belonging to the selected fiscal year (matching Nepali/English/IDs) and all when fiscalYear is all', () => {
@@ -18,9 +31,9 @@ describe('Reusable Report Filter Options (Fiscal Year Fee Heads, Admin Branches,
       { id: 'fy-8283', code: '2082/83', name: '2082/83' },
     ];
     const billingRuleFeeHeads = [
-      { id: 'fh-1', name: 'सदस्यता शुल्क (८३/८४)', fiscalYearId: 'fy-8384' },
-      { id: 'fh-2', name: 'नवीकरण शुल्क (८२/८३)', fiscalYearId: 'fy-8283' },
-      { id: 'fh-3', name: 'अतिरिक्त शुल्क (८३/८४)', fiscalYearId: '२०८३/८४' },
+      { id: 'fh-1', name: 'सदस्यता शुल्क (८३/८४)', fiscalYear: 'fy-8384' },
+      { id: 'fh-2', name: 'नवीकरण शुल्क (८२/८३)', fiscalYear: 'fy-8283' },
+      { id: 'fh-3', name: 'अतिरिक्त शुल्क (८३/८४)', fiscalYear: '२०८३/८४' },
     ];
 
     const r8384 = createTestReceipt('1', { fiscalYear: '2083/84' });
@@ -143,5 +156,74 @@ describe('Reusable Report Filter Options (Fiscal Year Fee Heads, Admin Branches,
     );
     assert.equal(matchedRows.length, 1);
     assert.equal(matchedRows[0].receiptId, '1');
+  });
+
+  it('filters income report rows by billingType (MEMBERSHIP vs GENERAL) and renders enabled billType select', () => {
+    const fixedToday = new Date(2026, 10, 28, 12, 0, 0);
+    const membershipReceipt = createTestReceipt('m-1', { billingType: 'MEMBERSHIP' });
+    const generalReceipt = createTestReceipt('g-1', { billingType: 'GENERAL' });
+    const rows = mapIncomeReportRows([membershipReceipt, generalReceipt]);
+
+    assert.equal(readIncomeReportFilters(new URLSearchParams(), fixedToday).billType, 'all');
+    assert.equal(readIncomeReportFilters(new URLSearchParams('billType=membership'), fixedToday).billType, 'MEMBERSHIP');
+    assert.equal(readIncomeReportFilters(new URLSearchParams('billType=GENERAL'), fixedToday).billType, 'GENERAL');
+    assert.equal(readIncomeReportFilters(new URLSearchParams('billType=invalid'), fixedToday).billType, 'all');
+
+    const generalParams = buildUpdatedIncomeReportSearchParams(new URLSearchParams(), 'billType', 'GENERAL', fixedToday);
+    assert.equal(generalParams.get('billType'), 'GENERAL');
+    assert.equal(isIncomeReportFiltered(generalParams, fixedToday), true);
+
+    const clearedParams = buildUpdatedIncomeReportSearchParams(generalParams, 'billType', 'all', fixedToday);
+    assert.equal(clearedParams.get('billType'), null);
+    assert.equal(isIncomeReportFiltered(clearedParams, fixedToday), false);
+
+    const baseFilters = {
+      fiscalYear: 'all',
+      branch: 'all',
+      user: 'all',
+      feeHead: 'all',
+      dateFrom: '',
+      dateTo: '',
+      dateBasis: 'paymentDate' as const,
+    };
+
+    const allRows = filterIncomeReportRows(rows, { ...baseFilters, billType: 'all' });
+    assert.deepEqual(allRows.map((row) => row.receiptId), ['m-1', 'g-1']);
+
+    const membershipOnly = filterIncomeReportRows(rows, { ...baseFilters, billType: 'MEMBERSHIP' });
+    assert.deepEqual(membershipOnly.map((row) => row.receiptId), ['m-1']);
+
+    const generalOnly = filterIncomeReportRows(rows, { ...baseFilters, billType: 'GENERAL' });
+    assert.deepEqual(generalOnly.map((row) => row.receiptId), ['g-1']);
+
+    const html = renderComponentHtml(
+      createElement(
+        QueryClientProvider,
+        { client: createQueryClient() },
+        createElement(IncomeReportFilters, {
+          filters: readIncomeReportFilters(new URLSearchParams(), fixedToday),
+          fiscalYears: ['2083/84'],
+          branches: ['मुख्य कार्यालय'],
+          users: ['Admin'],
+          feeHeads: [],
+          isFiltered: false,
+          onUpdate: () => {},
+          onClear: () => {},
+        }),
+      ),
+    );
+    assert.deepEqual(INCOME_BILL_TYPE_OPTIONS, [
+      { value: 'MEMBERSHIP', label: 'सदस्यता बिलिङ' },
+      { value: 'GENERAL', label: 'सामान्य बिलिङ' },
+    ]);
+    assertContainsText(html, 'बिलिङ प्रकार');
+    const billTypeTrigger = html.match(/<button[^>]*id="income-bill-type"[^>]*>/);
+    const triggerAttrs = billTypeTrigger?.[0].replace(/class="[^"]*"/gu, '') ?? '';
+    assert.ok(
+      billTypeTrigger && !/\b(?:disabled|data-disabled)\b/.test(triggerAttrs),
+      'Expected बिलिङ प्रकार select trigger to be enabled',
+    );
+    assertExcludesText(html, 'API मा उपलब्ध छैन');
+    assertExcludesText(html, 'BillResource मा छैन');
   });
 });

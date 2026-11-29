@@ -142,7 +142,7 @@ export function createTestReceipt(
           phone: '',
           contactPerson: '',
         },
-        fiscalYearId: fiscalYear,
+        fiscalYear,
         fiscalYearName: fiscalYear,
         billingDate: '2026-11-23',
         periodStart: '2026-11-23',
