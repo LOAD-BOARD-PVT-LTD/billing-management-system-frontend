@@ -3,6 +3,7 @@ import type {
 	TqmsVehicleDocument,
 } from '@/features/billing/schemas/tqms-vehicle-details.schema';
 import {
+	bikramSambatToGregorian,
 	formatBikramSambatDate,
 	parseBikramSambatDate,
 } from '@/utils/nepali-calender-dates/nepali-date';
@@ -27,20 +28,87 @@ function asText(value: unknown): string {
 	return value !== null && value !== undefined ? String(value).trim() : '';
 }
 
-export function toCanonicalBsDate(raw: string | number | null | undefined): string {
+function parseDateParts(
+	raw: string | number | null | undefined,
+): { year: number; month: number; day: number } | null {
 	const text = toEnglishDigits(asText(raw));
-	if (!text) return '';
+	if (!text) return null;
 
-	const match = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/u.exec(text);
-	if (!match) return '';
+	let year: number;
+	let month: number;
+	let day: number;
 
-	const year = Number.parseInt(match[1] ?? '', 10);
-	const month = Number.parseInt(match[2] ?? '', 10);
-	const day = Number.parseInt(match[3] ?? '', 10);
-	if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
-		return '';
+	const yearFirstMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/u.exec(text);
+	if (yearFirstMatch) {
+		year = Number.parseInt(yearFirstMatch[1] ?? '', 10);
+		month = Number.parseInt(yearFirstMatch[2] ?? '', 10);
+		day = Number.parseInt(yearFirstMatch[3] ?? '', 10);
+	} else {
+		const yearLastMatch = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[T\s].*)?$/u.exec(text);
+		if (!yearLastMatch) return null;
+
+		const first = Number.parseInt(yearLastMatch[1] ?? '', 10);
+		const second = Number.parseInt(yearLastMatch[2] ?? '', 10);
+		year = Number.parseInt(yearLastMatch[3] ?? '', 10);
+		if (first > 12 && second >= 1 && second <= 12) {
+			month = second;
+			day = first;
+		} else {
+			month = first;
+			day = second;
+		}
 	}
 
+	if (
+		!Number.isFinite(year)
+		|| !Number.isFinite(month)
+		|| !Number.isFinite(day)
+		|| month < 1
+		|| month > 12
+		|| day < 1
+		|| day > 32
+	) {
+		return null;
+	}
+
+	return { year, month, day };
+}
+
+export function parseTqmsDateToGregorian(raw: string | number | null | undefined): Date | null {
+	const parsed = parseDateParts(raw);
+	if (!parsed) return null;
+
+	const { year, month, day } = parsed;
+	if (year >= 2050) {
+		try {
+			const normalized = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+			const bsParts = parseBikramSambatDate(normalized);
+			return bsParts ? bikramSambatToGregorian(bsParts) : null;
+		} catch {
+			return null;
+		}
+	}
+
+	if (year >= 1900 && year < 2050) {
+		const adDate = new Date(year, month - 1, day);
+		if (
+			adDate.getFullYear() !== year
+			|| adDate.getMonth() !== month - 1
+			|| adDate.getDate() !== day
+		) {
+			return null;
+		}
+		return adDate;
+	}
+
+	return null;
+}
+
+export function toCanonicalBsDate(raw: string | number | null | undefined): string {
+	const parsed = parseDateParts(raw);
+	if (!parsed) return '';
+
+	const { year, month, day } = parsed;
 	if (year >= 2050) {
 		const normalized = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 		return parseBikramSambatDate(normalized) ? normalized : '';

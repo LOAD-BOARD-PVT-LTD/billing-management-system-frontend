@@ -5,6 +5,7 @@ import {
   getSettingResourceId,
   parseSettingJson,
   updateGroupedSettingsSection,
+  type GroupedSettingsDocument,
   type JsonRecord,
 } from '@/features/settings/api/grouped-settings.api';
 
@@ -83,8 +84,7 @@ export function validateLinkedFeeRules(settings: LinkedFeeRulesSettings): void {
   }
 }
 
-export async function fetchLinkedFeeRules(): Promise<LinkedFeeRulesDocument> {
-  const grouped = await fetchGroupedSettingsDocument();
+export function selectLinkedFeeRules(grouped: GroupedSettingsDocument): LinkedFeeRulesDocument {
   if (findGroupedSettingRecord(grouped.rawRecords)) {
     return {
       resourceId: grouped.resourceId,
@@ -97,6 +97,10 @@ export async function fetchLinkedFeeRules(): Promise<LinkedFeeRulesDocument> {
     .filter((value): value is { resourceId: string | null; settings: LinkedFeeRulesSettings } => value.settings !== null);
   if (matches.length > 1) throw new Error('एकभन्दा बढी जोडिएको शुल्क नियम सेटिङ भेटिए।');
   return matches[0] ?? { resourceId: null, settings: DEFAULT_LINKED_FEE_RULES_SETTINGS };
+}
+
+export async function fetchLinkedFeeRules(): Promise<LinkedFeeRulesDocument> {
+  return selectLinkedFeeRules(await fetchGroupedSettingsDocument());
 }
 
 export async function saveLinkedFeeRules(

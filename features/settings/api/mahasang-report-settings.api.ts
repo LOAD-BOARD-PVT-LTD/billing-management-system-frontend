@@ -1,6 +1,7 @@
 import {
   fetchGroupedSettingsDocument,
   updateGroupedSettingsSection,
+  type GroupedSettingsDocument,
 } from '@/features/settings/api/grouped-settings.api';
 import {
   DEFAULT_MAHASANG_REPORT_SETTINGS,
@@ -25,12 +26,17 @@ export interface MahasangReportSettingsDocument {
   settings: MahasangReportSettings;
 }
 
-export async function fetchMahasangReportSettings(): Promise<MahasangReportSettingsDocument> {
-  const grouped = await fetchGroupedSettingsDocument();
+export function selectMahasangReportSettings(
+  grouped: GroupedSettingsDocument,
+): MahasangReportSettingsDocument {
   return {
     resourceId: grouped.resourceId,
     settings: grouped.settings.mahasangReport,
   };
+}
+
+export async function fetchMahasangReportSettings(): Promise<MahasangReportSettingsDocument> {
+  return selectMahasangReportSettings(await fetchGroupedSettingsDocument());
 }
 
 export async function saveMahasangReportSettings(

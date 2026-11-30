@@ -193,16 +193,7 @@ export function parseMemberVehicleResource(value: unknown): MemberVehicleDetails
   };
 }
 
-export async function fetchMemberVehicleDetails(signal?: AbortSignal): Promise<MemberVehicleDetails[]> {
-  let payload: unknown;
-  try {
-    payload = await apiClient.get<unknown>(endpoints.resources.vehicle.list(), { signal });
-  } catch (error) {
-    if (error instanceof Error && /^Request failed \(404\):\s*No resources found for resource name\s*:?\s*VehicleResource\b/iu.test(error.message)) {
-      return [];
-    }
-    throw error;
-  }
+export function parseMemberVehicleDetails(payload: unknown): MemberVehicleDetails[] {
   const resourcesByVehicleId = new Map<string, unknown[]>();
   for (const resource of rows(payload)) {
     const root = asRecord(resource);
@@ -219,4 +210,17 @@ export async function fetchMemberVehicleDetails(signal?: AbortSignal): Promise<M
     if (!latest) throw new Error('Could not determine the current VehicleResource from its history records.');
     return parseMemberVehicleResource(latest);
   });
+}
+
+export async function fetchMemberVehicleDetails(signal?: AbortSignal): Promise<MemberVehicleDetails[]> {
+  let payload: unknown;
+  try {
+    payload = await apiClient.get<unknown>(endpoints.resources.vehicle.list(), { signal });
+  } catch (error) {
+    if (error instanceof Error && /^Request failed \(404\):\s*No resources found for resource name\s*:?\s*VehicleResource\b/iu.test(error.message)) {
+      return [];
+    }
+    throw error;
+  }
+  return parseMemberVehicleDetails(payload);
 }

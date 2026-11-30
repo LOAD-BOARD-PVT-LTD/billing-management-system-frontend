@@ -25,13 +25,22 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { useAuth } from '@/contexts/auth-context';
+import { useBranches } from '@/features/administration/branches/hooks/useBranches';
+import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import type { MemberVehicleDetails, VehicleDocumentPeriod } from '@/features/members/api/member-vehicle.api';
 import { useMemberVehicles } from '@/features/members/hooks/use-member-vehicles';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
+import { buildReportBranchOptions } from '@/features/reports/utils/report-filter-options';
 import { useArrearsRuleSettings } from '@/features/vehicle/compliance/hooks/useArrearsRuleSettings';
 import { VehicleComplianceFilters } from '@/features/vehicle/compliance/components/VehicleComplianceFilters';
-import { getArrearsListRows, type ArrearsListRow, type ArrearsView } from '@/features/vehicle/compliance/utils/arrears-list';
+import {
+  getArrearsListRows,
+  matchesArrearsBranch,
+  type ArrearsListRow,
+  type ArrearsView,
+} from '@/features/vehicle/compliance/utils/arrears-list';
 import {
   DEFAULT_ARREARS_FILTERS,
   matchesUnpaidAge,
@@ -39,12 +48,10 @@ import {
   type ArrearsFiltersState,
   type ComplianceStatusFilter,
 } from '@/features/vehicle/compliance/utils/arrears-filters';
-import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
-import { formatTqmsDateToBs } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import {
-  bikramSambatToGregorian,
-  parseBikramSambatDate,
-} from '@/utils/nepali-calender-dates/nepali-date';
+  formatTqmsDateToBs,
+  parseTqmsDateToGregorian,
+} from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import { toNepaliDigits } from '@/utils/numbers';
 
 const DEFAULT_PAGE_SIZE = 25;
@@ -78,38 +85,8 @@ const STATUS_LABELS: Record<DocumentStatus, string> = {
   unknown: 'जाँच आवश्यक',
 };
 
-function parseAdDate(value: string): Date | null {
-  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(toWesternDigits(value.trim()));
-  if (!dateOnly) {
-    const parsed = new Date(toWesternDigits(value));
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
-  }
-
-  const year = Number(dateOnly[1]);
-  const month = Number(dateOnly[2]);
-  const day = Number(dateOnly[3]);
-  const parsed = new Date(year, month - 1, day);
-  if (parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day) {
-    return null;
-  }
-  return parsed;
-}
-
 function expiryDate(period: VehicleDocumentPeriod): Date | null {
-  const adDate = parseAdDate(period.expiryAd);
-  if (adDate) return adDate;
-  if (!period.expiryBs) return null;
-
-  try {
-    const parts = parseBikramSambatDate(toWesternDigits(period.expiryBs));
-    return parts ? bikramSambatToGregorian(parts) : null;
-  } catch {
-    return null;
-  }
-}
-
-function toWesternDigits(value: string): string {
-  return value.replace(/[०-९]/g, (digit) => String('०१२३४५६७८९'.indexOf(digit)));
+  return parseTqmsDateToGregorian(period.expiryAd) ?? parseTqmsDateToGregorian(period.expiryBs);
 }
 
 function documentStatus(period: VehicleDocumentPeriod): DocumentStatus {
@@ -177,6 +154,9 @@ function downloadArrearsCsv(rows: ArrearsListRow[], view: ArrearsView) {
 }
 
 export function VehicleCompliancePage() {
+  const { user: authUser } = useAuth();
+  const branchesQuery = useBranches();
+  const usersQuery = useUsers();
   const { vehicles, branchFilter, isLoading, isRefreshing, lastSyncedAt, error, reload } = useMemberVehicles();
   const receiptsQuery = useReceipts();
   const arrearsSettingsQuery = useArrearsRuleSettings();
@@ -195,11 +175,13 @@ export function VehicleCompliancePage() {
     [scopedVehicles],
   );
   const branches = useMemo(
-    () => [...new Set(scopedVehicles.flatMap((vehicle) => vehicle.branch
-      .split(/[,;]/u)
-      .map((branch) => branch.trim())
-      .filter(Boolean)))].sort((left, right) => left.localeCompare(right, 'ne')),
-    [scopedVehicles],
+    () => buildReportBranchOptions({
+      receipts: receiptsQuery.records,
+      systemBranches: branchesQuery.records,
+      authUser,
+      systemUsers: usersQuery.records,
+    }),
+    [authUser, branchesQuery.records, receiptsQuery.records, usersQuery.records],
   );
 
   const listRows = useMemo(() => getArrearsListRows({
@@ -230,7 +212,7 @@ export function VehicleCompliancePage() {
       ].join(' ').toLocaleLowerCase().includes(term))
       .filter((row) => filters.vehicleType === 'all' || row.vehicleType === filters.vehicleType)
       .filter((row) => filters.phoneFilter === 'all' || (filters.phoneFilter === 'hasPhone' ? Boolean(row.phone.trim()) : !row.phone.trim()))
-      .filter((row) => filters.branch === 'all' || matchesTqmsSanghBranch(row.branch, filters.branch))
+      .filter((row) => matchesArrearsBranch(row.branch, filters.branch))
       .filter((row) => {
         if (isDocumentView || (!filters.dateFrom && !filters.dateTo)) return true;
         const date = normalizeComplianceDate(row.billingDate);
@@ -343,7 +325,7 @@ export function VehicleCompliancePage() {
             <p className="mt-0.5 text-xs text-muted-foreground" aria-live="polite">
               {toNepaliDigits(filteredRows.length)} सवारी
               {lastSyncedAt ? ` · अन्तिम sync ${lastSyncedAt.toLocaleString('ne-NP')}` : ''}
-              {branchFilter ? ` · ${branchFilter}` : ''}
+              {filters.branch !== 'all' ? ` · ${filters.branch}` : ''}
             </p>
           </div>
           {isDocumentView && documentKey ? (
@@ -366,8 +348,7 @@ export function VehicleCompliancePage() {
             </Button>
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-md border border-border">
-            <Table className="min-w-[900px]">
+          <Table className="min-w-[900px]" containerClassName="rounded-md border-border">
               <TableHeader>
                 <TableRow className="bg-muted/50 hover:bg-muted/50">
                   <TableHead className="h-9 w-12 text-center">क्र.सं.</TableHead>
@@ -421,7 +402,6 @@ export function VehicleCompliancePage() {
                 ) : null}
               </TableBody>
             </Table>
-          </div>
         )}
 
         {!isLoadingList && !combinedError && !listRuleDisabled ? (

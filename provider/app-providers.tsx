@@ -1,7 +1,5 @@
 'use client';
 
-'use client';
-
 import { QueryClientProvider } from '@tanstack/react-query';
 import { Provider as JotaiProvider } from 'jotai';
 import { useState, type ReactNode } from 'react';

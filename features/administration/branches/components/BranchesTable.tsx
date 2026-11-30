@@ -23,8 +23,7 @@ export function BranchesTable({
   onToggleStatus: (record: BranchRecord) => void;
 }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-border bg-card">
-      <Table>
+    <Table>
         <TableHeader>
           <TableRow>
             <TableHead>शाखाको नाम</TableHead>
@@ -81,6 +80,5 @@ export function BranchesTable({
           ))}
         </TableBody>
       </Table>
-    </div>
   );
 }

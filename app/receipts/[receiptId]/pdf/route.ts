@@ -269,7 +269,7 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
     if (billResponse.status === 401 || billResponse.status === 403) {
       return NextResponse.json(
         {
-          message: 'Backend rejected public receipt access. Configure RECEIPT_PDF_API_TOKEN (or RECEIPT_PDF_API_EMAIL / RECEIPT_PDF_API_PASSWORD) on the server, or allow public read access for BillResource.',
+          message: 'Unauthorized to access this receipt PDF.',
         },
         { status: billResponse.status, headers: CORS_HEADERS },
       );

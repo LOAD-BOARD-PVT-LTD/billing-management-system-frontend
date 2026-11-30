@@ -428,8 +428,7 @@ export function VehicleCategoryReportPage() {
             पृष्ठ {toNepaliDigits(currentPage)} / {toNepaliDigits(pageCount)}
           </span>
         </div>
-        <div className="overflow-x-auto">
-          <Table aria-label="सवारी वर्गअनुसार मासिक आम्दानी रिपोर्ट" className="min-w-[1900px]">
+        <Table aria-label="सवारी वर्गअनुसार मासिक आम्दानी रिपोर्ट" className="min-w-[1900px]">
             <TableHeader>
               <TableRow className="bg-muted/50 hover:bg-muted/50">
                 <TableHead className="w-14 text-center">सि.नं.</TableHead>
@@ -502,7 +501,6 @@ export function VehicleCategoryReportPage() {
               ) : null}
             </TableBody>
           </Table>
-        </div>
         <DataTablePagination
           page={currentPage}
           pageSize={pageSize}

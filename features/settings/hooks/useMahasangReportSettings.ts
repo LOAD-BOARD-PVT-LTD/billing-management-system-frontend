@@ -1,30 +1,26 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import {
-  fetchMahasangReportSettings,
   saveMahasangReportSettings,
+  selectMahasangReportSettings,
   type MahasangReportSettings,
 } from '@/features/settings/api/mahasang-report-settings.api';
-import { settingsKeys } from '@/lib/query/query-keys';
+import {
+  useGroupedSettingsQuery,
+  useInvalidateSettingsCache,
+} from '@/features/settings/hooks/useGroupedSettings';
 
 export function useMahasangReportSettings() {
-  const queryClient = useQueryClient();
-  const queryKey = settingsKeys.mahasangReport();
-
-  const query = useQuery({
-    queryKey,
-    queryFn: fetchMahasangReportSettings,
-  });
+  const invalidateSettings = useInvalidateSettingsCache();
+  const query = useGroupedSettingsQuery(selectMahasangReportSettings);
 
   const mutation = useMutation({
     mutationFn: async (settings: MahasangReportSettings) => {
       if (!query.data) throw new Error('महासंघ रिपोर्ट सेटिङ लोड भएको छैन।');
       return saveMahasangReportSettings(settings, query.data);
     },
-    onSuccess: (document) => {
-      queryClient.setQueryData(queryKey, document);
-    },
+    onSuccess: invalidateSettings,
   });
 
   return {

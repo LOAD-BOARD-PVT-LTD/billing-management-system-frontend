@@ -6,9 +6,11 @@ export function getAccessToken(): string | null {
 }
 
 export function setAccessToken(token: string): void {
+  if (typeof window === 'undefined') return;
   localStorage.setItem(TOKEN_KEY, token);
 }
 
 export function removeAccessToken(): void {
+  if (typeof window === 'undefined') return;
   localStorage.removeItem(TOKEN_KEY);
 }

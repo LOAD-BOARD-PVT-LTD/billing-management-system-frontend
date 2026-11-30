@@ -18,6 +18,7 @@ import {
   useMemo,
   useState,
 } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { useTranslations } from '@/utils/translations';
 import {
   loginRequest,
@@ -36,6 +37,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslations();
+  const queryClient = useContext(QueryClientContext);
   const [state, setState] = useState<AuthState>(initialState);
   const [authReady, setAuthReady] = useState(false);
 
@@ -96,6 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const handleUnauthorized = () => {
+      queryClient?.clear();
       setState({
         user: null,
         isAuthenticated: false,
@@ -108,10 +111,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       window.removeEventListener('auth:unauthorized', handleUnauthorized);
     };
-  }, []);
+  }, [queryClient]);
 
   const login = useCallback(
     async (credentials: LoginCredentials): Promise<LoginResult> => {
+      queryClient?.clear();
       setState((previous) => ({
         ...previous,
         isLoading: true,
@@ -151,7 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
       }
     },
-    [t],
+    [queryClient, t],
   );
 
   const logout = useCallback(async () => {
@@ -164,6 +168,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await logoutRequest();
     } finally {
+      queryClient?.clear();
       setState({
         user: null,
         isAuthenticated: false,
@@ -171,12 +176,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         error: null,
       });
     }
-  }, []);
+  }, [queryClient]);
 
   const hasRole = useCallback(
     (role: UserRole) => state.user?.role.trim().toLowerCase() === role.trim().toLowerCase(),
     [state.user?.role],
   );
+
+  const handleRefreshUser = useCallback(async () => {
+    await refreshUser();
+  }, [refreshUser]);
 
   const value = useMemo<AuthContextType>(
     () => ({
@@ -184,12 +193,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       authReady,
       login,
       logout,
-      refreshUser: async () => {
-        await refreshUser();
-      },
+      refreshUser: handleRefreshUser,
       hasRole,
     }),
-    [state, authReady, login, logout, refreshUser, hasRole],
+    [state, authReady, login, logout, handleRefreshUser, hasRole],
   );
 
   return createElement(AuthContext.Provider, { value }, children);

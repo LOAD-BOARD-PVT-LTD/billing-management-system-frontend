@@ -19,8 +19,7 @@ export function BillingEntitiesTable({
   isSaving: boolean;
 }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-border bg-card">
-      <Table>
+    <Table>
         <TableHeader>
           <TableRow>
             <TableHead>Entity</TableHead>
@@ -89,6 +88,5 @@ export function BillingEntitiesTable({
           ))}
         </TableBody>
       </Table>
-    </div>
   );
 }

@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
-import { getArrearsListRows } from '@/features/vehicle/compliance/utils/arrears-list';
+import { getArrearsListRows, matchesArrearsBranch } from '@/features/vehicle/compliance/utils/arrears-list';
 
 function vehicle(vehicleId: string, vehicleNumber: string): MemberVehicleDetails {
   const emptyPeriod = { startBs: '', startAd: '', expiryBs: '', expiryAd: '' };
@@ -140,5 +140,63 @@ describe('arrears and expiry list rows', () => {
     });
 
     assert.deepEqual(rows.map((row) => row.receiptNumber), ['R-1']);
+  });
+
+  test('uses billing branch from receipts rather than TQMS SanghBranch across views', () => {
+    const tqmsVehicle = { ...vehicle('v-1', 'BA-1-KHA-1234'), branch: 'Loadboard sthaniya' };
+    const unbilledVehicle = { ...vehicle('v-2', 'BA-2-KHA-5678'), branch: 'Loadboard sthaniya' };
+    const membershipReceipt = {
+      ...receipt('1', 'v-1', 'BA-1-KHA-1234', 'rule-1', '2026-01-01', ''),
+      branchName: 'Main Branch',
+      bill: {
+        ...receipt('1', 'v-1', 'BA-1-KHA-1234', 'rule-1', '2026-01-01', '').bill,
+        content: {
+          ...receipt('1', 'v-1', 'BA-1-KHA-1234', 'rule-1', '2026-01-01', '').bill.content,
+          branch: { id: 'branch-1', name: 'Main Branch', BranchCode: 'MAIN', address: '', phone: '', contactPerson: '' },
+        },
+      },
+    };
+
+    const membershipRows = getArrearsListRows({
+      view: 'membership',
+      vehicles: [tqmsVehicle, unbilledVehicle],
+      receipts: [membershipReceipt],
+      paidExpiredRuleId: '',
+      monthlyFiscalYear: '',
+      monthlyRuleId: '',
+      branchFilter: 'Loadboard sthaniya',
+    });
+    assert.equal(membershipRows[0]?.branch, 'Main Branch');
+
+    const neverBilledRows = getArrearsListRows({
+      view: 'neverBilled',
+      vehicles: [tqmsVehicle, unbilledVehicle],
+      receipts: [membershipReceipt],
+      paidExpiredRuleId: '',
+      monthlyFiscalYear: '',
+      monthlyRuleId: '',
+      branchFilter: 'Loadboard sthaniya',
+    });
+    assert.equal(neverBilledRows.length, 1);
+    assert.equal(neverBilledRows[0]?.branch, '');
+
+    const insuranceRows = getArrearsListRows({
+      view: 'insurance',
+      vehicles: [tqmsVehicle, unbilledVehicle],
+      receipts: [membershipReceipt],
+      paidExpiredRuleId: '',
+      monthlyFiscalYear: '',
+      monthlyRuleId: '',
+      branchFilter: 'Loadboard sthaniya',
+    });
+    assert.equal(insuranceRows.find((row) => row.vehicle?.vehicleId === 'v-1')?.branch, 'Main Branch');
+    assert.equal(insuranceRows.find((row) => row.vehicle?.vehicleId === 'v-2')?.branch, '');
+  });
+
+  test('matchesArrearsBranch performs exact case-insensitive trimmed matching', () => {
+    assert.equal(matchesArrearsBranch('', 'all'), true);
+    assert.equal(matchesArrearsBranch('Main Branch', ' main branch '), true);
+    assert.equal(matchesArrearsBranch('मुख्य कार्यालय हेटौंडा', 'हेटौंडा'), false);
+    assert.equal(matchesArrearsBranch('Loadboard sthaniya', 'Main Branch'), false);
   });
 });

@@ -28,8 +28,7 @@ export function VehicleTypeTable({
 }) {
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="overflow-x-auto rounded-xl border border-border/80 bg-card">
-        <Table>
+      <Table containerClassName="border-border/80">
           <TableHeader>
             <TableRow className="bg-muted/30 hover:bg-muted/30">
               <TableHead className="w-14 text-center">क्र.सं.</TableHead>
@@ -109,7 +108,6 @@ export function VehicleTypeTable({
             ))}
           </TableBody>
         </Table>
-      </div>
     </TooltipProvider>
   );
 }

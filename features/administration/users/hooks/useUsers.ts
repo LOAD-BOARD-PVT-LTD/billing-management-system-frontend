@@ -1,10 +1,11 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { administrationKeys } from '@/lib/query/query-keys';
 import { createUser, fetchUsers, updateUser } from '../services/users.service';
 import type { UserFields, UserUpdateFields } from '../types/user.types';
 
-const USERS_QUERY_KEY = ['users'] as const;
+const USERS_QUERY_KEY = administrationKeys.users();
 const EMPTY_USERS: Awaited<ReturnType<typeof fetchUsers>> = [];
 
 export function useUsers() {

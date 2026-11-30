@@ -1,24 +1,68 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Search, Settings2, X } from 'lucide-react';
 
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { SETTINGS_CATEGORIES, SETTINGS_ENTRIES, type SettingsCategoryId } from '@/features/settings/model/settings-catalog';
 import { SettingsEntryCard } from '@/features/settings/components/SettingsEntryCard';
-import { FiscalYearManagement } from '@/features/settings/components/FiscalYearManagement';
-import { ReceiptCancelWindowControl } from '@/features/settings/components/ReceiptCancelWindowControl';
-import { TqmsSanghBranchFilterControl } from '@/features/settings/components/TqmsSanghBranchFilterControl';
-import { TqmsDataSyncControl } from '@/features/settings/components/TqmsDataSyncControl';
-import { DisplacedTaggingControl } from '@/features/settings/components/DisplacedTaggingControl';
-import { LinkedFeeRulesManager } from '@/features/billing-rules/components/configuration/LinkedFeeRulesManager';
-import { ArrearsRuleSettingsControl } from '@/features/vehicle/compliance/components/ArrearsRuleSettingsControl';
-import { VatSettingsControl } from '@/features/settings/components/VatSettingsControl';
-import { MahasangReportSettingsControl } from '@/features/settings/components/MahasangReportSettingsControl';
-import { InsuranceEligibilityControl } from '@/features/settings/components/InsuranceEligibilityControl';
-import { SmsProviderSettingsControl, SmsTemplatesControl } from '@/features/notifications';
+
+function SettingsTabFallback() {
+  return <LoadingSpinner size="sm" label="सेटिङ लोड हुँदैछ..." className="py-8" />;
+}
+
+const FiscalYearManagement = dynamic(
+  () => import('@/features/settings/components/FiscalYearManagement').then((mod) => mod.FiscalYearManagement),
+  { ssr: false, loading: SettingsTabFallback },
+);
+const ReceiptCancelWindowControl = dynamic(
+  () => import('@/features/settings/components/ReceiptCancelWindowControl').then((mod) => mod.ReceiptCancelWindowControl),
+  { ssr: false, loading: SettingsTabFallback },
+);
+const TqmsSanghBranchFilterControl = dynamic(
+  () => import('@/features/settings/components/TqmsSanghBranchFilterControl').then((mod) => mod.TqmsSanghBranchFilterControl),
+  { ssr: false, loading: SettingsTabFallback },
+);
+const TqmsDataSyncControl = dynamic(
+  () => import('@/features/settings/components/TqmsDataSyncControl').then((mod) => mod.TqmsDataSyncControl),
+  { ssr: false, loading: SettingsTabFallback },
+);
+const DisplacedTaggingControl = dynamic(
+  () => import('@/features/settings/components/DisplacedTaggingControl').then((mod) => mod.DisplacedTaggingControl),
+  { ssr: false, loading: SettingsTabFallback },
+);
+const LinkedFeeRulesManager = dynamic(
+  () => import('@/features/billing-rules/components/configuration/LinkedFeeRulesManager').then((mod) => mod.LinkedFeeRulesManager),
+  { ssr: false, loading: SettingsTabFallback },
+);
+const ArrearsRuleSettingsControl = dynamic(
+  () => import('@/features/vehicle/compliance/components/ArrearsRuleSettingsControl').then((mod) => mod.ArrearsRuleSettingsControl),
+  { ssr: false, loading: SettingsTabFallback },
+);
+const VatSettingsControl = dynamic(
+  () => import('@/features/settings/components/VatSettingsControl').then((mod) => mod.VatSettingsControl),
+  { ssr: false, loading: SettingsTabFallback },
+);
+const MahasangReportSettingsControl = dynamic(
+  () => import('@/features/settings/components/MahasangReportSettingsControl').then((mod) => mod.MahasangReportSettingsControl),
+  { ssr: false, loading: SettingsTabFallback },
+);
+const InsuranceEligibilityControl = dynamic(
+  () => import('@/features/settings/components/InsuranceEligibilityControl').then((mod) => mod.InsuranceEligibilityControl),
+  { ssr: false, loading: SettingsTabFallback },
+);
+const SmsProviderSettingsControl = dynamic(
+  () => import('@/features/notifications/components/SmsProviderSettingsControl').then((mod) => mod.SmsProviderSettingsControl),
+  { ssr: false, loading: SettingsTabFallback },
+);
+const SmsTemplatesControl = dynamic(
+  () => import('@/features/notifications/components/SmsTemplatesControl').then((mod) => mod.SmsTemplatesControl),
+  { ssr: false, loading: SettingsTabFallback },
+);
 
 const DEFAULT_CATEGORY: SettingsCategoryId = 'billing-receipts';
 

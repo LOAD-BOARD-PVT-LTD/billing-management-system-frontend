@@ -27,8 +27,10 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAuth } from '@/contexts/auth-context';
 import { useOrganization } from '@/contexts/organization-context';
-import { buildPrimaryNav, buildQuickActions, isSidebarNavItemActive } from '@/components/common/layout/navigation/sidebar-config';
-import { getUserMenuLinks, type UserMenuLinkKey } from '@/components/common/layout/navigation/user-menu-links';
+import { buildPermissionNav, buildQuickActions, isSidebarNavItemActive } from '@/components/common/layout/navigation/sidebar-config';
+import { getPermissionUserMenuLinks, type UserMenuLinkKey } from '@/components/common/layout/navigation/user-menu-links';
+import { usePermissions } from '@/features/permissions';
+import type { PermissionRequirement } from '@/features/permissions/types/permission.types';
 import { Role } from '@/types/auth';
 import { useTranslations } from '@/utils/translations';
 import type { LucideIcon } from 'lucide-react';
@@ -108,7 +110,8 @@ function buildUserMenu(
   t: (key: string) => string,
   userName: string,
   logout: () => void,
-  isAdmin: boolean,
+  roleLabel: string,
+  canAny: (requirements: readonly PermissionRequirement[]) => boolean,
 ) {
   const iconByKey: Record<UserMenuLinkKey, LucideIcon> = {
     profile: User,
@@ -119,7 +122,7 @@ function buildUserMenu(
     systemAdmin: t('auth.systemAdministrator'),
   };
 
-  const menuItems = getUserMenuLinks(isAdmin).map((item) => ({
+  const menuItems = getPermissionUserMenuLinks(canAny).map((item) => ({
     ...item,
     icon: iconByKey[item.key],
     label: labelByKey[item.key],
@@ -128,7 +131,7 @@ function buildUserMenu(
   return {
     userName,
     userInitial: getInitials(userName),
-    roleLabel: isAdmin ? t('roles.admin') : t('roles.operator'),
+    roleLabel,
     accountLabel: t('auth.myAccount'),
     menuItems,
     logoutLabel: t('auth.logout'),
@@ -408,6 +411,7 @@ function SidebarUserMenu(props: SidebarUserMenuProps) {
 
 export function useSidebarNavData() {
   const { user, logout, hasRole } = useAuth();
+  const { canAny } = usePermissions();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { t } = useTranslations();
@@ -416,13 +420,18 @@ export function useSidebarNavData() {
   const organizationName = organization.nameNepali || t('system.organizationFallback');
   const isAdmin = hasRole(Role.Admin);
 
-  const { main: mainNavItems, reports: reportNavItems, admin: adminNavItems } = buildPrimaryNav(t, isAdmin);
+  const { main: mainNavItems, reports: reportNavItems, admin: adminNavItems } = buildPermissionNav(t, canAny);
   const quickActions = buildQuickActions(t, isAdmin);
   const userName = user?.name || user?.email || t('auth.myAccount');
+  const roleLabel = isAdmin
+    ? t('roles.admin')
+    : hasRole(Role.Operator)
+      ? t('roles.operator')
+      : (user?.role || t('roles.operator'));
 
   const labels = buildNavLabels(t);
   const branding = buildBranding(t, organizationName, organization.logoUrl);
-  const userMenu = buildUserMenu(t, userName, logout, isAdmin);
+  const userMenu = buildUserMenu(t, userName, logout, roleLabel, canAny);
 
   return {
     currentUrl: `${pathname}${searchParams.size ? `?${searchParams.toString()}` : ''}`,

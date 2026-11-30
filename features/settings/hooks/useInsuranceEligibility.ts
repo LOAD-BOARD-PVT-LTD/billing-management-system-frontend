@@ -1,30 +1,25 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import {
-  fetchInsuranceEligibilitySettings,
-  INSURANCE_ELIGIBILITY_SETTING_KEY,
   saveInsuranceEligibilitySettings,
+  selectInsuranceEligibilitySettings,
   type InsuranceEligibilitySettings,
 } from '@/features/settings/api/insurance-eligibility.api';
-import { settingsKeys } from '@/lib/query/query-keys';
-
-const queryKey = [...settingsKeys.all, INSURANCE_ELIGIBILITY_SETTING_KEY] as const;
+import {
+  useGroupedSettingsQuery,
+  useInvalidateSettingsCache,
+} from '@/features/settings/hooks/useGroupedSettings';
 
 export function useInsuranceEligibility() {
-  const queryClient = useQueryClient();
-  const query = useQuery({
-    queryKey,
-    queryFn: fetchInsuranceEligibilitySettings,
-  });
+  const invalidateSettings = useInvalidateSettingsCache();
+  const query = useGroupedSettingsQuery(selectInsuranceEligibilitySettings);
   const mutation = useMutation({
     mutationFn: async (settings: InsuranceEligibilitySettings) => {
       if (!query.data) throw new Error('Insurance eligibility सेटिङ लोड भएको छैन।');
       return saveInsuranceEligibilitySettings(settings, query.data);
     },
-    onSuccess: (document) => {
-      queryClient.setQueryData(queryKey, document);
-    },
+    onSuccess: invalidateSettings,
   });
 
   return {

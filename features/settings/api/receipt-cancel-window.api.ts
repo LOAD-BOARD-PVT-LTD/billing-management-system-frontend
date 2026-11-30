@@ -5,6 +5,7 @@ import {
 	getSettingResourceId,
 	parseSettingJson,
 	updateGroupedSettingsSection,
+	type GroupedSettingsDocument,
 	type JsonRecord,
 } from '@/features/settings/api/grouped-settings.api';
 
@@ -40,8 +41,7 @@ function parseLegacyDocument(value: JsonRecord): ReceiptCancelWindowDocument | n
 	};
 }
 
-export async function fetchReceiptCancelWindow(): Promise<ReceiptCancelWindowDocument> {
-	const grouped = await fetchGroupedSettingsDocument();
+export function selectReceiptCancelWindow(grouped: GroupedSettingsDocument): ReceiptCancelWindowDocument {
 	if (findGroupedSettingRecord(grouped.rawRecords)) {
 		return {
 			resourceId: grouped.resourceId,
@@ -54,6 +54,10 @@ export async function fetchReceiptCancelWindow(): Promise<ReceiptCancelWindowDoc
 		.filter((item): item is ReceiptCancelWindowDocument => Boolean(item));
 	if (documents.length > 1) throw new Error('Multiple receipt cancellation policies are configured.');
 	return documents[0] ?? { resourceId: null, policy: DEFAULT_RECEIPT_CANCEL_WINDOW };
+}
+
+export async function fetchReceiptCancelWindow(): Promise<ReceiptCancelWindowDocument> {
+	return selectReceiptCancelWindow(await fetchGroupedSettingsDocument());
 }
 
 export async function saveReceiptCancelWindow(

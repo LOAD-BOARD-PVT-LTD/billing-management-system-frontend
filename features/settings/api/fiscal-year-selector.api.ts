@@ -5,6 +5,7 @@ import {
 	getSettingResourceId,
 	parseSettingJson,
 	updateGroupedSettingsSection,
+	type GroupedSettingsDocument,
 	type JsonRecord,
 } from '@/features/settings/api/grouped-settings.api';
 import {
@@ -73,8 +74,9 @@ function parseLegacySettings(value: JsonRecord): FiscalYearSelectorSettings | nu
 	return validateSettings({ yearsBack, yearsForward, archivedYears });
 }
 
-export async function fetchFiscalYearSelectorSettings(): Promise<FiscalYearSelectorSettingsDocument> {
-	const grouped = await fetchGroupedSettingsDocument();
+export function selectFiscalYearSelectorSettings(
+	grouped: GroupedSettingsDocument,
+): FiscalYearSelectorSettingsDocument {
 	if (findGroupedSettingRecord(grouped.rawRecords)) {
 		return {
 			resourceId: grouped.resourceId,
@@ -87,6 +89,10 @@ export async function fetchFiscalYearSelectorSettings(): Promise<FiscalYearSelec
 		.filter((value): value is { resourceId: string | null; settings: FiscalYearSelectorSettings } => value.settings !== null);
 	if (matches.length > 1) throw new Error('Multiple fiscal year selector settings are configured.');
 	return matches[0] ?? { resourceId: null, settings: DEFAULT_FISCAL_YEAR_SELECTOR_SETTINGS };
+}
+
+export async function fetchFiscalYearSelectorSettings(): Promise<FiscalYearSelectorSettingsDocument> {
+	return selectFiscalYearSelectorSettings(await fetchGroupedSettingsDocument());
 }
 
 export async function saveFiscalYearSelectorSettings(

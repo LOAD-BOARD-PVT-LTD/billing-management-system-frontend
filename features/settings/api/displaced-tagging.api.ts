@@ -5,6 +5,7 @@ import {
   getSettingResourceId,
   parseSettingJson,
   updateGroupedSettingsSection,
+  type GroupedSettingsDocument,
   type JsonRecord,
 } from '@/features/settings/api/grouped-settings.api';
 
@@ -29,8 +30,7 @@ function parseLegacySetting(record: JsonRecord): DisplacedTaggingSetting | null 
   return { resourceId, enabled: content.enabled };
 }
 
-export async function fetchDisplacedTaggingSetting(): Promise<DisplacedTaggingSetting> {
-  const grouped = await fetchGroupedSettingsDocument();
+export function selectDisplacedTaggingSetting(grouped: GroupedSettingsDocument): DisplacedTaggingSetting {
   if (findGroupedSettingRecord(grouped.rawRecords)) {
     return {
       resourceId: grouped.resourceId,
@@ -44,6 +44,10 @@ export async function fetchDisplacedTaggingSetting(): Promise<DisplacedTaggingSe
   });
   if (matches.length > 1) throw new Error('विस्थापित ट्यागका एकभन्दा बढी सेटिङ भेटिए।');
   return matches[0] ?? DEFAULT_DISPLACED_TAGGING_SETTING;
+}
+
+export async function fetchDisplacedTaggingSetting(): Promise<DisplacedTaggingSetting> {
+  return selectDisplacedTaggingSetting(await fetchGroupedSettingsDocument());
 }
 
 export async function saveDisplacedTaggingSetting(

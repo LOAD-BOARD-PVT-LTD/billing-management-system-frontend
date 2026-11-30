@@ -1,12 +1,22 @@
 'use client';
 
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { Car, FileText } from 'lucide-react';
 
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useOrganization } from '@/contexts/organization-context';
-import { BillingWorkspace, GeneralBillingWorkspace } from '@/features/billing';
+import { BillingWorkspace } from '@/features/billing/components/create-bill/BillingWorkspace';
 import { useTranslations } from '@/utils/translations';
+
+const GeneralBillingWorkspace = dynamic(
+  () => import('@/features/billing/components/create-bill/GeneralBillingWorkspace').then((mod) => mod.GeneralBillingWorkspace),
+  {
+    ssr: false,
+    loading: () => <LoadingSpinner size="sm" label="बिलिङ कार्यक्षेत्र लोड हुँदैछ..." className="py-10" />,
+  },
+);
 
 export default function BillingNewPage() {
   const { organization } = useOrganization();

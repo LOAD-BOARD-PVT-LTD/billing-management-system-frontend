@@ -1,7 +1,4 @@
-import {
-	bikramSambatToGregorian,
-	parseBikramSambatDate,
-} from '@/utils/nepali-calender-dates/nepali-date';
+import { parseTqmsDateToGregorian } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 
 export type DatePreset = 'all' | 'today' | 'yesterday' | 'thisWeek' | 'thisMonth' | 'custom';
 export type UnpaidAge = 'all' | '0-30' | '31-90' | '91-180' | '180+';
@@ -73,27 +70,10 @@ export function getDatePresetRange(
 }
 
 export function normalizeComplianceDate(value: string): string {
+	const parsedTqmsDate = parseTqmsDateToGregorian(value);
+	if (parsedTqmsDate) return toDateInputValue(parsedTqmsDate);
+
 	const normalized = toWesternDigits(value.trim()).replaceAll('/', '-');
-	const dateMatch = /^(\d{4})-(\d{2})-(\d{2})/u.exec(normalized);
-	if (dateMatch) {
-		const year = Number(dateMatch[1]);
-		const month = Number(dateMatch[2]);
-		const day = Number(dateMatch[3]);
-		if (year > 2050) {
-			try {
-				const parts = parseBikramSambatDate(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
-				const gregorian = parts ? bikramSambatToGregorian(parts) : null;
-				return gregorian ? toDateInputValue(gregorian) : '';
-			} catch {
-				return '';
-			}
-		}
-
-		const date = new Date(year, month - 1, day);
-		if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return '';
-		return toDateInputValue(date);
-	}
-
 	const parsed = new Date(normalized);
 	return Number.isNaN(parsed.getTime()) ? '' : toDateInputValue(parsed);
 }

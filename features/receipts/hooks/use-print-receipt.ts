@@ -30,6 +30,7 @@ export function usePrintReceipt() {
 			});
 			return;
 		}
+		printWindow.opener = null;
 
 		setPrintingReceiptId(receipt.id);
 		let url = '';

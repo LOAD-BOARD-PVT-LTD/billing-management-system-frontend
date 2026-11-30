@@ -1,38 +1,33 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 
 import {
-  fetchNotificationSettings,
   saveNotificationSettings,
   saveSmsProviderConfig,
   saveSmsTemplates,
-  type NotificationSettingsDocument,
+  selectNotificationSettings,
 } from '@/features/notifications/api/notification-settings.api';
 import type {
   SmsProviderConfig,
   SmsTemplate,
   SmsTemplatesSettings,
 } from '@/features/notifications/types';
-import { settingsKeys } from '@/lib/query/query-keys';
+import {
+  useGroupedSettingsQuery,
+  useInvalidateSettingsCache,
+} from '@/features/settings/hooks/useGroupedSettings';
 
 export function useNotificationSettings() {
-  const queryClient = useQueryClient();
-  const query = useQuery({
-    queryKey: settingsKeys.notificationManagement(),
-    queryFn: fetchNotificationSettings,
-  });
-
-  const onSuccess = (document: NotificationSettingsDocument) => {
-    queryClient.setQueryData(settingsKeys.notificationManagement(), document);
-  };
+  const invalidateSettings = useInvalidateSettingsCache();
+  const query = useGroupedSettingsQuery(selectNotificationSettings);
 
   const saveMutation = useMutation({
     mutationFn: async (settings: SmsTemplatesSettings) => {
       if (!query.data) throw new Error('SMS सेटिङ लोड भएको छैन।');
       return saveNotificationSettings(settings, query.data);
     },
-    onSuccess,
+    onSuccess: invalidateSettings,
   });
 
   const providerMutation = useMutation({
@@ -40,7 +35,7 @@ export function useNotificationSettings() {
       if (!query.data) throw new Error('SMS सेटिङ लोड भएको छैन।');
       return saveSmsProviderConfig(providerConfig, query.data);
     },
-    onSuccess,
+    onSuccess: invalidateSettings,
   });
 
   const templatesMutation = useMutation({
@@ -48,7 +43,7 @@ export function useNotificationSettings() {
       if (!query.data) throw new Error('SMS सेटिङ लोड भएको छैन।');
       return saveSmsTemplates(templates, query.data);
     },
-    onSuccess,
+    onSuccess: invalidateSettings,
   });
 
   return {

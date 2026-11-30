@@ -6,6 +6,7 @@ import {
 	type BillingFiscalYearAccessStatus,
 	type BillingFiscalYearControlEntry,
 	type GroupedSettingsContent,
+	type GroupedSettingsDocument,
 	type JsonRecord,
 } from '@/features/settings/api/grouped-settings.api';
 import {
@@ -171,16 +172,22 @@ function buildFiscalYearDocument(
 	};
 }
 
-export async function fetchFiscalYearManagement(
+export function selectFiscalYearManagement(
+	grouped: GroupedSettingsDocument,
 	baseDate: Date = new Date(),
-): Promise<FiscalYearManagementDocument> {
-	const grouped = await fetchGroupedSettingsDocument();
+): FiscalYearManagementDocument {
 	return buildFiscalYearDocument(
 		grouped.resourceId,
 		grouped.settings,
 		grouped.rawRecords,
 		baseDate,
 	);
+}
+
+export async function fetchFiscalYearManagement(
+	baseDate: Date = new Date(),
+): Promise<FiscalYearManagementDocument> {
+	return selectFiscalYearManagement(await fetchGroupedSettingsDocument(), baseDate);
 }
 
 export async function updateBillingFiscalYearAccess(

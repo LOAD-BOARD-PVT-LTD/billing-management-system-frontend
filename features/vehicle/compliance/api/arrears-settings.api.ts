@@ -5,6 +5,7 @@ import {
   getSettingResourceId,
   parseSettingJson,
   updateGroupedSettingsSection,
+  type GroupedSettingsDocument,
   type JsonRecord,
 } from '@/features/settings/api/grouped-settings.api';
 
@@ -61,8 +62,9 @@ function parseLegacySettings(value: JsonRecord): ArrearsRuleSettings | null {
   };
 }
 
-export async function fetchArrearsRuleSettings(): Promise<ArrearsRuleSettingsDocument> {
-  const grouped = await fetchGroupedSettingsDocument();
+export function selectArrearsRuleSettings(
+  grouped: GroupedSettingsDocument,
+): ArrearsRuleSettingsDocument {
   if (findGroupedSettingRecord(grouped.rawRecords)) {
     return {
       resourceId: grouped.resourceId,
@@ -79,6 +81,10 @@ export async function fetchArrearsRuleSettings(): Promise<ArrearsRuleSettingsDoc
   });
   if (matches.length > 1) throw new Error('बक्यौता नियमका एकभन्दा बढी सेटिङ भेटिए।');
   return matches[0] ?? { resourceId: null, settings: DEFAULT_ARREARS_RULE_SETTINGS };
+}
+
+export async function fetchArrearsRuleSettings(): Promise<ArrearsRuleSettingsDocument> {
+  return selectArrearsRuleSettings(await fetchGroupedSettingsDocument());
 }
 
 export async function saveArrearsRuleSettings(

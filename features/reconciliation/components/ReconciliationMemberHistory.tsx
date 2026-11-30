@@ -184,9 +184,9 @@ export function ReconciliationMemberHistory({
 				<h3 className="border-b border-border/70 bg-muted/40 px-3 py-2 text-sm font-semibold">
 					यस गाडीको पछिल्लो बिलिङ अभिलेख
 				</h3>
-				<div className="overflow-x-auto">
+				<div className="max-h-[70vh] overflow-auto">
 					<table className="w-full min-w-[640px] text-left text-xs">
-						<thead className="bg-muted/30 text-muted-foreground">
+						<thead className="sticky top-0 z-10 bg-muted text-muted-foreground shadow-[0_1px_0_0_var(--border)]">
 							<tr>
 								<th className="px-3 py-2 font-medium">रसिद / बिल नं.</th>
 								<th className="px-3 py-2 font-medium">जारी मिति</th>

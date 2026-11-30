@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 
 import { MahasangReportSettingsControl } from '@/features/settings/components/MahasangReportSettingsControl';
+import { DEFAULT_GROUPED_SETTINGS } from '@/features/settings/api/grouped-settings.api';
 import {
   DEFAULT_MAHASANG_REPORT_SETTINGS,
   fetchMahasangReportSettings,
@@ -126,36 +127,45 @@ describe('Mahasang Report Settings (Admin Default Vehicle Type Groups)', () => {
 
   it('renders MahasangReportSettingsControl as a compact summary card without dumping an inline checklist', () => {
     const queryClient = createQueryClient();
-    queryClient.setQueryData(settingsKeys.mahasangReport(), {
+    queryClient.setQueryData(settingsKeys.grouped(), {
       resourceId: '1',
       settings: {
-        defaultGroupId: 'grp-heavy',
-        defaultVehicleTypes: [],
-        vehicleTypeGroups: [
-          {
-            id: 'grp-heavy',
-            name: 'भारी सवारी',
-            vehicleTypes: ['Truck', 'Tipper', 'Container', 'Trailer', 'Tanker', 'Crane', 'Bulldozer'],
-          },
-        ],
+        ...DEFAULT_GROUPED_SETTINGS,
+        mahasangReport: {
+          defaultGroupId: 'grp-heavy',
+          defaultVehicleTypes: [],
+          vehicleTypeGroups: [
+            {
+              id: 'grp-heavy',
+              name: 'भारी सवारी',
+              vehicleTypes: ['Truck', 'Tipper', 'Container', 'Trailer', 'Tanker', 'Crane', 'Bulldozer'],
+            },
+          ],
+        },
       },
+      rawRecords: [],
+      needsMigration: false,
     });
     queryClient.setQueryData(vehicleTypeKeys.lists(), []);
-    queryClient.setQueryData(vehicleResourceKeys.memberVehicleList('mahasang-settings'), []);
+    queryClient.setQueryData(vehicleResourceKeys.list(), []);
 
-    const html = renderComponentHtml(
-      createElement(
-        QueryClientProvider,
-        { client: queryClient },
-        createElement(MahasangReportSettingsControl),
-      ),
-    );
+    try {
+      const html = renderComponentHtml(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(MahasangReportSettingsControl),
+        ),
+      );
 
-    assertContainsText(html, 'महासंघ रिपोर्ट सवारी प्रकार');
-    assertContainsText(html, 'डिफल्ट: भारी सवारी (७)');
-    assertContainsText(html, 'सवारी प्रकार सम्पादन (७)');
-    assertContainsText(html, 'नयाँ समूह');
-    assertContainsText(html, '+१ थप');
-    assert.equal(html.includes('Bulldozer'), false);
+      assertContainsText(html, 'महासंघ रिपोर्ट सवारी प्रकार');
+      assertContainsText(html, 'डिफल्ट: भारी सवारी (७)');
+      assertContainsText(html, 'सवारी प्रकार सम्पादन (७)');
+      assertContainsText(html, 'नयाँ समूह');
+      assertContainsText(html, '+१ थप');
+      assert.equal(html.includes('Bulldozer'), false);
+    } finally {
+      queryClient.clear();
+    }
   });
 });

@@ -11,10 +11,8 @@ import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from '@/com
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAuth } from '@/contexts/auth-context';
 import { useFontasyHimali } from '@/contexts/fontasy-himali-context';
-import { canAccessDashboardPath } from '@/components/common/layout/navigation/sidebar-config';
-import { Role } from '@/types/auth';
+import { RoutePermissionGuard } from '@/features/permissions';
 import { useTranslations } from '@/utils/translations';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Languages } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useState } from 'react';
@@ -75,12 +73,10 @@ function DashboardHeader() {
 }
 
 export default function DashboardRouteLayout({ children }: { children: ReactNode }) {
-  const { isAuthenticated, isLoading, authReady, hasRole } = useAuth();
+  const { isAuthenticated, isLoading, authReady } = useAuth();
   const { t } = useTranslations();
   const router = useRouter();
   const pathname = usePathname();
-  const hasRouteAccess = canAccessDashboardPath(pathname, hasRole(Role.Admin));
-  const shouldReduceMotion = useReducedMotion();
   const [isBillingNewHeaderHidden, setIsBillingNewHeaderHidden] = useState(false);
   const isBillingHeaderToggleRoute = pathname === '/dashboard/billing-new';
 
@@ -130,10 +126,8 @@ export default function DashboardRouteLayout({ children }: { children: ReactNode
     if (!authReady || isLoading) return;
     if (!isAuthenticated) {
       router.replace('/login');
-    } else if (!hasRouteAccess) {
-      router.replace('/dashboard');
     }
-  }, [authReady, hasRouteAccess, isAuthenticated, isLoading, router]);
+  }, [authReady, isAuthenticated, isLoading, router]);
 
   useEffect(() => {
     const handleHeaderVisibilityChange = (event: Event) => {
@@ -147,7 +141,7 @@ export default function DashboardRouteLayout({ children }: { children: ReactNode
     };
   }, []);
 
-  if (!authReady || isLoading || !isAuthenticated || !hasRouteAccess) {
+  if (!authReady || isLoading || !isAuthenticated) {
     return (
       <LoadingSpinner
         fullScreen
@@ -173,18 +167,16 @@ export default function DashboardRouteLayout({ children }: { children: ReactNode
             />
           )}
         >
-          <AnimatePresence mode="wait">
-            <motion.main
-              key={pathname}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: shouldReduceMotion ? 0 : 0.15, ease: 'easeOut' }}
-              className={isBillingHeaderToggleRoute ? 'flex-1 p-2 lg:p-3' : 'flex-1 p-4 lg:p-6'}
-            >
-              <div className={isBillingHeaderToggleRoute ? 'w-full' : 'mx-auto max-w-7xl'}>{children}</div>
-            </motion.main>
-          </AnimatePresence>
+          <main
+            key={pathname}
+            className={`${isBillingHeaderToggleRoute ? 'flex-1 p-2 lg:p-3' : 'flex-1 p-4 lg:p-6'} animate-in fade-in duration-150 motion-reduce:animate-none`}
+          >
+            <div className={isBillingHeaderToggleRoute ? 'w-full' : 'mx-auto max-w-7xl'}>
+              <RoutePermissionGuard pathname={pathname}>
+                {children}
+              </RoutePermissionGuard>
+            </div>
+          </main>
         </Suspense>
       </SidebarInset>
     </SidebarProvider>

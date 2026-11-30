@@ -61,7 +61,17 @@ export function buildBackendPublicFileUrl(
   return new URL(`/${prefix}/${encodeURIComponent(safeFilename)}`, parsedTarget.origin);
 }
 
-function buildPublicResponseHeaders(upstreamHeaders: IncomingMessage['headers']): Headers {
+const SCRIPTABLE_MIME_TYPES = new Set([
+  'text/html',
+  'application/xhtml+xml',
+  'image/svg+xml',
+  'application/javascript',
+  'text/javascript',
+  'application/xml',
+  'text/xml',
+]);
+
+export function buildPublicResponseHeaders(upstreamHeaders: IncomingMessage['headers']): Headers {
   const headers = new Headers(CORS_HEADERS);
   const contentType = upstreamHeaders['content-type'];
   const contentDisposition = upstreamHeaders['content-disposition'];
@@ -70,12 +80,27 @@ function buildPublicResponseHeaders(upstreamHeaders: IncomingMessage['headers'])
   const etag = upstreamHeaders.etag;
   const lastModified = upstreamHeaders['last-modified'];
 
+  headers.set('x-content-type-options', 'nosniff');
+
+  const baseMime = typeof contentType === 'string'
+    ? contentType.split(';')[0]?.trim().toLowerCase() ?? ''
+    : '';
+  const isScriptable = SCRIPTABLE_MIME_TYPES.has(baseMime);
+
   if (typeof contentType === 'string' && contentType) {
     headers.set('content-type', contentType);
   }
   headers.set(
     'content-disposition',
-    typeof contentDisposition === 'string' && contentDisposition ? contentDisposition : 'inline',
+    isScriptable
+      ? 'attachment'
+      : (typeof contentDisposition === 'string' && contentDisposition ? contentDisposition : 'inline'),
+  );
+  headers.set(
+    'content-security-policy',
+    isScriptable
+      ? "sandbox; default-src 'none'"
+      : "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; object-src 'self'; frame-ancestors 'self'",
   );
   if (typeof cacheControl === 'string' && cacheControl) {
     headers.set('cache-control', cacheControl);

@@ -1,38 +1,44 @@
-
 export enum Role {
-    Admin = 'Admin',
-    User = 'User',
-    Operator = 'Operator',
+  Admin = 'Admin',
+  User = 'User',
+  Operator = 'Operator',
+  Cashier = 'Cashier',
 }
 
-export type UserRole = typeof Role[keyof typeof Role];
-export type User= {
-   id: string;
-    name?: string;
-   email: string;
-   role: UserRole;
-}
+export type UserRole = Role | (string & {});
+
+export type User = {
+  id: string;
+  userId?: string;
+  name?: string;
+  email: string;
+  role: UserRole;
+  tenantId?: string;
+  branchId?: string;
+  branchIds?: string[];
+  branchName?: string;
+};
 
 export type LoginCredentials = {
-    email: string;
-    password: string;
-}
+  email: string;
+  password: string;
+};
 
 export type AuthState = {
-    user: User | null;
-    isAuthenticated: boolean;
-    isLoading: boolean;
-    error : string | null;
-}
+  user: User | null;
+  isAuthenticated: boolean;
+  isLoading: boolean;
+  error: string | null;
+};
 
 export type LoginResult =
   | { success: true; user: User }
   | { success: false; error: string };
 
-
 export type AuthContextType = AuthState & {
-    authReady: boolean;
-    login: (credentials: LoginCredentials) => Promise<LoginResult>;
-    logout: () => void;
-    hasRole: (role: UserRole) => boolean;
-}
+  authReady: boolean;
+  login: (credentials: LoginCredentials) => Promise<LoginResult>;
+  logout: () => Promise<void> | void;
+  refreshUser?: () => Promise<void>;
+  hasRole: (role: UserRole) => boolean;
+};

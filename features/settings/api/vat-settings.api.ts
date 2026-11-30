@@ -5,6 +5,7 @@ import {
   getSettingResourceId,
   parseSettingJson,
   updateGroupedSettingsSection,
+  type GroupedSettingsDocument,
   type JsonRecord,
 } from '@/features/settings/api/grouped-settings.api';
 
@@ -47,8 +48,7 @@ function parseLegacySetting(record: JsonRecord): VatSettingsDocument | null {
   };
 }
 
-export async function fetchVatSettings(): Promise<VatSettingsDocument> {
-  const grouped = await fetchGroupedSettingsDocument();
+export function selectVatSettings(grouped: GroupedSettingsDocument): VatSettingsDocument {
   if (findGroupedSettingRecord(grouped.rawRecords)) {
     return {
       resourceId: grouped.resourceId,
@@ -61,6 +61,10 @@ export async function fetchVatSettings(): Promise<VatSettingsDocument> {
     .filter((setting): setting is VatSettingsDocument => setting !== null);
   if (matches.length > 1) throw new Error('एकभन्दा बढी VAT सेटिङ भेटिए।');
   return matches[0] ?? { resourceId: null, settings: DEFAULT_VAT_SETTINGS };
+}
+
+export async function fetchVatSettings(): Promise<VatSettingsDocument> {
+  return selectVatSettings(await fetchGroupedSettingsDocument());
 }
 
 export async function saveVatSettings(

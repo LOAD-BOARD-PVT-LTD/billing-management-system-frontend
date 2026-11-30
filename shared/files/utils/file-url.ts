@@ -58,6 +58,8 @@ export function extractFilenameFromFileUrl(urlOrFilename: string): string | null
   }
 }
 
+const UNSAFE_URL_SCHEME = /^\s*(?:javascript|data|vbscript):/iu;
+
 export function resolvePublicFileUrl(
   fileOrUrl: Pick<StoredFileReference, 'storedName' | 'url'> | string,
   options?: { publicBaseUrl?: string },
@@ -66,11 +68,18 @@ export function resolvePublicFileUrl(
   const storedName = typeof fileOrUrl === 'string' ? '' : fileOrUrl.storedName.trim();
   const baseUrl = normalizeHttpBaseUrl(options?.publicBaseUrl);
 
+  if (rawUrl.startsWith('//') || UNSAFE_URL_SCHEME.test(rawUrl)) {
+    return storedName ? (baseUrl ? `${baseUrl}${buildPublicFilePath(storedName)}` : buildPublicFilePath(storedName)) : '';
+  }
+
   if (/^https?:\/\//iu.test(rawUrl)) {
     return rawUrl;
   }
 
   let normalizedPath = rawUrl.replace(/^\/+backend-api(?=\/)/iu, '');
+  if (normalizedPath.startsWith('//')) {
+    normalizedPath = '';
+  }
   if (!normalizedPath && storedName) {
     normalizedPath = buildPublicFilePath(storedName);
   } else if (normalizedPath && !normalizedPath.startsWith('/')) {

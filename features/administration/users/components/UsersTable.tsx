@@ -13,6 +13,8 @@ export function UsersTable({
   users,
   isLoading,
   isUpdating = false,
+  canEdit = true,
+  canToggleStatus = true,
   sortKey,
   sortDirection,
   onSortChange,
@@ -23,6 +25,8 @@ export function UsersTable({
   users: UserRecord[];
   isLoading: boolean;
   isUpdating?: boolean;
+  canEdit?: boolean;
+  canToggleStatus?: boolean;
   sortKey: UserSortKey;
   sortDirection: SortDirection;
   onSortChange: (key: UserSortKey, direction: SortDirection) => void;
@@ -127,27 +131,31 @@ export function UsersTable({
         const isActive = isUserActiveStatus(user.status);
         return (
           <div className="flex justify-end gap-1">
-            <TableActionIconButton
-              aria-label={`${t('users.edit')}: ${user.email}`}
-              title={t('users.edit')}
-              onClick={() => onEdit(user)}
-              disabled={isUpdating}
-            >
-              <Pencil className="h-4 w-4" aria-hidden="true" />
-            </TableActionIconButton>
-            <TableActionIconButton
-              aria-label={`${isActive ? t('users.disable') : t('users.active')}: ${user.email}`}
-              title={isActive ? t('users.disable') : t('users.active')}
-              onClick={() => onToggleStatus(user)}
-              disabled={isUpdating}
-              className={isActive
-                ? 'text-destructive hover:bg-destructive/10 hover:text-destructive'
-                : 'text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800'}
-            >
-              {isActive
-                ? <UserX className="h-4 w-4" aria-hidden="true" />
-                : <UserCheck className="h-4 w-4" aria-hidden="true" />}
-            </TableActionIconButton>
+            {canEdit ? (
+              <TableActionIconButton
+                aria-label={`${t('users.edit')}: ${user.email}`}
+                title={t('users.edit')}
+                onClick={() => onEdit(user)}
+                disabled={isUpdating}
+              >
+                <Pencil className="h-4 w-4" aria-hidden="true" />
+              </TableActionIconButton>
+            ) : null}
+            {canToggleStatus ? (
+              <TableActionIconButton
+                aria-label={`${isActive ? t('users.disable') : t('users.active')}: ${user.email}`}
+                title={isActive ? t('users.disable') : t('users.active')}
+                onClick={() => onToggleStatus(user)}
+                disabled={isUpdating}
+                className={isActive
+                  ? 'text-destructive hover:bg-destructive/10 hover:text-destructive'
+                  : 'text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800'}
+              >
+                {isActive
+                  ? <UserX className="h-4 w-4" aria-hidden="true" />
+                  : <UserCheck className="h-4 w-4" aria-hidden="true" />}
+              </TableActionIconButton>
+            ) : null}
           </div>
         );
       },
@@ -155,19 +163,17 @@ export function UsersTable({
   ];
 
   return (
-    <div className="overflow-x-auto">
-      <DataTable
-        columns={columns}
-        data={users}
-        getRowId={(user) => user.id}
-        isLoading={isLoading}
-        loadingLabel={t('system.loading')}
-        ariaLabel={t('users.title')}
-        emptyState={{
-          title: t('users.none'),
-          description: t('users.noResultsWithFilters'),
-        }}
-      />
-    </div>
+    <DataTable
+      columns={columns}
+      data={users}
+      getRowId={(user) => user.id}
+      isLoading={isLoading}
+      loadingLabel={t('system.loading')}
+      ariaLabel={t('users.title')}
+      emptyState={{
+        title: t('users.none'),
+        description: t('users.noResultsWithFilters'),
+      }}
+    />
   );
 }

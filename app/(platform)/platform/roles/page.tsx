@@ -1,5 +1,5 @@
-import { PlatformModulePage } from '@/features/platform/components/PlatformModulePage';
+import { PermissionManagementConsole } from '@/features/permissions';
 
 export default function PlatformRolesPage() {
-  return <PlatformModulePage title="Platform Roles" description="Configure platform-level roles and permissions when the authorization service is connected." />;
+  return <PermissionManagementConsole />;
 }

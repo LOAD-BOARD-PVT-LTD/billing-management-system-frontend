@@ -28,7 +28,7 @@ import {
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import type { IncomeReportFilters as IncomeReportFilterValues, IncomeReportRow } from '@/features/reports/types/income-report';
 import type { SortDirection } from '@/components/data-tables/DataTableColumnHeader';
-import { formatCurrency, toNepaliDigits } from '@/utils/numbers';
+import { toNepaliDigits } from '@/utils/numbers';
 
 const DEFAULT_PAGE_SIZE = 15;
 const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
@@ -36,33 +36,6 @@ const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 function sortValue(row: IncomeReportRow, column: IncomeReportSortKey): string | number {
   const value = row[column];
   return typeof value === 'number' ? value : String(value ?? '');
-}
-
-function summaryTotal(rows: IncomeReportRow[]): number {
-  const totalsByReceipt = new Map<string, number>();
-  rows.forEach((row) => {
-    if (row.status === 'PAID') totalsByReceipt.set(row.receiptId, row.receiptTotal);
-  });
-  return Array.from(totalsByReceipt.values()).reduce((total, amount) => total + amount, 0);
-}
-
-function summaryTransactions(rows: IncomeReportRow[]): number {
-  return new Set(rows.filter((row) => row.status === 'PAID').map((row) => row.receiptId)).size;
-}
-
-function SummaryCard({ label, value, description, accent }: { label: string; value: string; description: string; accent: string }) {
-  return (
-    <article className="rounded-xl border border-border/80 bg-card p-4 shadow-sm">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium text-muted-foreground">{label}</p>
-          <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground">{value}</p>
-          <p className="mt-1 text-xs text-muted-foreground">{description}</p>
-        </div>
-        <span className={`mt-1 h-2.5 w-2.5 rounded-full ${accent}`} aria-hidden="true" />
-      </div>
-    </article>
-  );
 }
 
 export function IncomeReportPage() {
@@ -151,9 +124,6 @@ export function IncomeReportPage() {
     usersQuery.records,
   ]);
 
-  const totalIncome = useMemo(() => summaryTotal(filteredRows), [filteredRows]);
-  const totalTransactions = useMemo(() => summaryTransactions(filteredRows), [filteredRows]);
-
   const updateReportFilter = (key: keyof IncomeReportFilterValues, value: string) => {
     updateFilter(key, value);
     setPage(1);
@@ -240,21 +210,6 @@ export function IncomeReportPage() {
         </div>
       ) : null}
 
-      {/* <div className="grid gap-3 sm:grid-cols-2">
-        <SummaryCard
-          label="कुल आम्दानी / सङ्कलन"
-          value={isLoading || error ? '—' : `रु ${formatCurrency(totalIncome)}`}
-          description="भुक्तानी भएका मिल्ने रसिदको जम्मा"
-          accent="bg-sky-500"
-        />
-        <SummaryCard
-          label="सफल सङ्कलन"
-          value={isLoading || error ? '—' : toNepaliDigits(totalTransactions)}
-          description="भुक्तानी भएका छुट्टाछुट्टै रसिद"
-          accent="bg-emerald-500"
-        />
-      </div> */}
-
       <section className="rounded-xl border border-border/80 bg-card p-4 shadow-sm sm:p-5" aria-label="आम्दानी विवरण तालिका">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -265,6 +220,7 @@ export function IncomeReportPage() {
         </div>
         <IncomeReportTable
           rows={pageRows}
+          allRows={sortedRows}
           visibleColumns={visibleColumns}
           sortColumn={sortColumn}
           sortDirection={sortDirection}

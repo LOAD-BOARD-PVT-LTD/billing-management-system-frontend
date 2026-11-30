@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useSyncExternalStore } from 'react';
+import { createContext, useContext, useMemo, useSyncExternalStore } from 'react';
 
 const FONTASY_HIMALI_STORAGE_KEY = 'fontasy-himali-tt-enabled';
 const subscribers = new Set<() => void>();
@@ -48,9 +48,10 @@ const FontasyHimaliContext = createContext<FontasyHimaliContextValue>({
 
 export function FontasyHimaliProvider({ children }: { children: React.ReactNode }) {
   const enabled = useSyncExternalStore(subscribe, getEnabledSnapshot, getServerSnapshot);
+  const value = useMemo(() => ({ enabled, setEnabled }), [enabled]);
 
   return (
-    <FontasyHimaliContext.Provider value={{ enabled, setEnabled }}>
+    <FontasyHimaliContext.Provider value={value}>
       {children}
     </FontasyHimaliContext.Provider>
   );

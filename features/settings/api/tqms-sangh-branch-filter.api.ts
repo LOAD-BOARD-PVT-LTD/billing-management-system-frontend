@@ -5,6 +5,7 @@ import {
 	getSettingResourceId,
 	parseSettingJson,
 	updateGroupedSettingsSection,
+	type GroupedSettingsDocument,
 	type JsonRecord,
 } from '@/features/settings/api/grouped-settings.api';
 
@@ -35,8 +36,9 @@ function parseLegacySetting(record: JsonRecord): TqmsSanghBranchFilterDocument |
 	return { resourceId: id, branchName: (content.branchName ?? '').trim() };
 }
 
-export async function fetchTqmsSanghBranchFilter(): Promise<TqmsSanghBranchFilterDocument> {
-	const grouped = await fetchGroupedSettingsDocument();
+export function selectTqmsSanghBranchFilter(
+	grouped: GroupedSettingsDocument,
+): TqmsSanghBranchFilterDocument {
 	if (findGroupedSettingRecord(grouped.rawRecords)) {
 		return {
 			resourceId: grouped.resourceId,
@@ -50,6 +52,10 @@ export async function fetchTqmsSanghBranchFilter(): Promise<TqmsSanghBranchFilte
 	});
 	if (matches.length > 1) throw new Error('TQMS संघ शाखा फिल्टरका एकभन्दा बढी सेटिङ भेटिए।');
 	return matches[0] ?? DEFAULT_TQMS_SANGH_BRANCH_FILTER;
+}
+
+export async function fetchTqmsSanghBranchFilter(): Promise<TqmsSanghBranchFilterDocument> {
+	return selectTqmsSanghBranchFilter(await fetchGroupedSettingsDocument());
 }
 
 export async function saveTqmsSanghBranchFilter(

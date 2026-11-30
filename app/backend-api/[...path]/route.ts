@@ -1,3 +1,4 @@
+import http from 'node:http';
 import https from 'node:https';
 import type { IncomingMessage } from 'node:http';
 import { NextRequest, NextResponse } from 'next/server';
@@ -21,13 +22,18 @@ const sharedProxyAgent = new https.Agent({
   rejectUnauthorized: !allowSelfSignedCertificates,
 });
 
+function isLocalHttpAllowed(url: URL): boolean {
+  const isLocalHost = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
+  return url.protocol === 'http:' && (process.env.NODE_ENV === 'development' || isLocalHost);
+}
+
 function backendUrl(path: string[], search: string): URL {
   const target = process.env.API_PROXY_TARGET;
   if (!target) throw new Error('API_PROXY_TARGET is not configured.');
 
   const url = new URL(target);
-  if (url.protocol !== 'https:') {
-    throw new Error('API_PROXY_TARGET must use HTTPS.');
+  if (url.protocol !== 'https:' && !isLocalHttpAllowed(url)) {
+    throw new Error('API_PROXY_TARGET must use HTTPS (or local HTTP in development).');
   }
 
   const safePath = path.map((segment) => encodeURIComponent(segment)).join('/');
@@ -47,6 +53,15 @@ function responseHeaders(response: IncomingMessage): Headers {
   return headers;
 }
 
+const FORWARDED_REQUEST_HEADERS = [
+  'accept',
+  'authorization',
+  'content-type',
+  'x-file-name',
+  'x-tenant-id',
+  'x-branch-id',
+] as const;
+
 async function proxyRequest(request: NextRequest, context: RouteContext): Promise<Response> {
   let url: URL;
   try {
@@ -61,16 +76,17 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
     ? undefined
     : Buffer.from(await request.arrayBuffer());
   const headers: https.RequestOptions['headers'] = {};
-  for (const name of ['accept', 'authorization', 'content-type', 'x-file-name'] as const) {
+  for (const name of FORWARDED_REQUEST_HEADERS) {
     const value = request.headers.get(name);
     if (value) headers[name] = value;
   }
 
   return new Promise<Response>((resolve) => {
-    const upstream = https.request(url, {
+    const requester = url.protocol === 'https:' ? https.request : http.request;
+    const upstream = requester(url, {
       method: request.method,
       headers,
-      agent: sharedProxyAgent,
+      ...(url.protocol === 'https:' ? { agent: sharedProxyAgent } : {}),
     }, (response) => {
       const chunks: Buffer[] = [];
       response.on('data', (chunk: Buffer | string) => {

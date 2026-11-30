@@ -1,30 +1,25 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import {
-  fetchArrearsRuleSettings,
   saveArrearsRuleSettings,
+  selectArrearsRuleSettings,
   type ArrearsRuleSettings,
-  type ArrearsRuleSettingsDocument,
 } from '@/features/vehicle/compliance/api/arrears-settings.api';
-import { settingsKeys } from '@/lib/query/query-keys';
-
-const queryKey = [...settingsKeys.all, 'arrears-list-rules'] as const;
+import {
+  useGroupedSettingsQuery,
+  useInvalidateSettingsCache,
+} from '@/features/settings/hooks/useGroupedSettings';
 
 export function useArrearsRuleSettings() {
-  const queryClient = useQueryClient();
-  const query = useQuery({
-    queryKey,
-    queryFn: fetchArrearsRuleSettings,
-  });
+  const invalidateSettings = useInvalidateSettingsCache();
+  const query = useGroupedSettingsQuery(selectArrearsRuleSettings);
   const mutation = useMutation({
     mutationFn: async (settings: ArrearsRuleSettings) => {
       if (!query.data) throw new Error('बक्यौता नियम सेटिङ लोड भएको छैन।');
       return saveArrearsRuleSettings(settings, query.data);
     },
-    onSuccess: (document: ArrearsRuleSettingsDocument) => {
-      queryClient.setQueryData(queryKey, document);
-    },
+    onSuccess: invalidateSettings,
   });
 
   return {

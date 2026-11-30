@@ -1,0 +1,165 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createElement } from 'react';
+
+import {
+  canAccessRoute,
+  canAll,
+  canAny,
+  EMPTY_DENY_ALL_PERMISSIONS,
+  evaluatePermission,
+  filterAllowedBranches,
+  ForbiddenState,
+  hasBranchAccess,
+  normalizePermissionCatalog,
+  normalizePermissionsResponse,
+  requiresAudit,
+} from '@/features/permissions';
+import { assertContainsText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
+
+describe('Permissions v1.0 normalization, deny-by-default evaluation, and route guards', () => {
+  it('normalizes v1.0 role policies, PermissionResource envelopes, and legacy access payloads', () => {
+    const v1Policy = normalizePermissionsResponse({
+      schemaVersion: '1.0',
+      tenantId: 'loadboard-sthaniya',
+      role: 'Cashier',
+      status: 'ACTIVE',
+      branchIds: [1, 2],
+      allow: {
+        BillResource: ['CREATE', 'read', 'PRINT'],
+        ReportResource: ['READ'],
+      },
+      deny: {
+        BillResource: ['DELETE'],
+      },
+      requireAudit: ['BillResource:ROLLBACK'],
+    });
+
+    assert.equal(v1Policy.loaded, true);
+    assert.equal(v1Policy.source, 'v1');
+    assert.equal(v1Policy.status, 'ACTIVE');
+    assert.deepEqual(v1Policy.branchIds, ['1', '2']);
+    assert.deepEqual(v1Policy.allow.BillResource, ['CREATE', 'READ', 'PRINT']);
+    assert.deepEqual(v1Policy.deny.BillResource, ['DELETE']);
+
+    const wrappedPolicy = normalizePermissionsResponse({
+      id: 9,
+      inner_content: JSON.stringify({
+        role: 'Operator',
+        status: 'ACTIVE',
+        allow: { MemberResource: ['READ'] },
+      }),
+    });
+    assert.equal(wrappedPolicy.loaded, true);
+    assert.equal(wrappedPolicy.allow.MemberResource?.[0], 'READ');
+
+    const legacyPolicy = normalizePermissionsResponse({
+      user_id: 5,
+      role: 'Operator',
+      allowed: ['BillResource:READ', 'CREATE:MemberResource'],
+    });
+    assert.equal(legacyPolicy.loaded, true);
+    assert.equal(legacyPolicy.source, 'legacy');
+    assert.deepEqual(legacyPolicy.allow.BillResource, ['READ']);
+    assert.deepEqual(legacyPolicy.allow.MemberResource, ['CREATE']);
+  });
+
+  it('degrades malformed, empty, or inactive permission payloads safely to deny-by-default', () => {
+    const empty = normalizePermissionsResponse(null);
+    assert.equal(empty.loaded, false);
+    assert.equal(evaluatePermission(empty, { resource: 'BillResource', action: 'READ' }), false);
+
+    const inactive = normalizePermissionsResponse({
+      role: 'Cashier',
+      status: 'INACTIVE',
+      allow: { '*': ['*'] },
+    });
+    assert.equal(inactive.status, 'INACTIVE');
+    assert.equal(evaluatePermission(inactive, { resource: 'BillResource', action: 'READ' }), false);
+
+    assert.equal(evaluatePermission(EMPTY_DENY_ALL_PERMISSIONS, { resource: 'BillResource', action: 'READ' }), false);
+  });
+
+  it('enforces explicit deny precedence, wildcards, branch scoping, and audit requirements', () => {
+    const policy = normalizePermissionsResponse({
+      role: 'Cashier',
+      status: 'ACTIVE',
+      branchIds: [1],
+      allow: {
+        '*': ['READ'],
+        BillResource: ['CREATE', 'PRINT', 'DELETE'],
+      },
+      deny: {
+        BillResource: ['DELETE'],
+      },
+      requireAudit: ['BillResource:CREATE', 'UserResource:*'],
+    });
+
+    assert.equal(evaluatePermission(policy, { resource: 'BillResource', action: 'CREATE', branchId: 1 }), true);
+    assert.equal(evaluatePermission(policy, { resource: 'BillResource', action: 'CREATE', branchId: 2 }), false);
+    assert.equal(evaluatePermission(policy, { resource: 'BillResource', action: 'DELETE', branchId: 1 }), false);
+    assert.equal(evaluatePermission(policy, { resource: 'MemberResource', action: 'READ' }), true);
+    assert.equal(evaluatePermission(policy, { resource: 'MemberResource', action: 'UPDATE' }), false);
+
+    assert.equal(canAny(policy, [{ resource: 'UserResource', action: 'DELETE' }, { resource: 'BillResource', action: 'PRINT' }]), true);
+    assert.equal(canAll(policy, [{ resource: 'BillResource', action: 'CREATE' }, { resource: 'BillResource', action: 'DELETE' }]), false);
+
+    assert.equal(hasBranchAccess(policy, '1'), true);
+    assert.equal(hasBranchAccess(policy, '2'), false);
+    const filteredBranches = filterAllowedBranches(
+      [{ id: '1', name: 'Main' }, { id: '2', name: 'East' }],
+      policy,
+    );
+    assert.deepEqual(filteredBranches.map((branch) => branch.id), ['1']);
+
+    assert.equal(requiresAudit(policy, 'BillResource', 'CREATE'), true);
+    assert.equal(requiresAudit(policy, 'UserResource', 'UPDATE'), true);
+    assert.equal(requiresAudit(policy, 'MemberResource', 'READ'), false);
+  });
+
+  it('enforces deny-by-default route guards across /dashboard/* and /platform/*', () => {
+    const cashier = normalizePermissionsResponse({
+      role: 'Cashier',
+      status: 'ACTIVE',
+      allow: {
+        BillResource: ['CREATE', 'READ', 'PRINT'],
+        ReportResource: ['READ'],
+      },
+    });
+
+    assert.equal(canAccessRoute('/dashboard', cashier), true);
+    assert.equal(canAccessRoute('/dashboard/billing-new', cashier), true);
+    assert.equal(canAccessRoute('/dashboard/income-report', cashier), true);
+    assert.equal(canAccessRoute('/dashboard/users', cashier), false);
+    assert.equal(canAccessRoute('/dashboard/notifications', cashier), false);
+    assert.equal(canAccessRoute('/platform/roles', cashier), false);
+    assert.equal(canAccessRoute('/unknown/route', cashier), false);
+
+    const superAdmin = normalizePermissionsResponse({
+      role: 'Admin',
+      status: 'ACTIVE',
+      allow: { '*': ['*'] },
+    });
+    assert.equal(canAccessRoute('/dashboard/notifications', superAdmin), true);
+    assert.equal(canAccessRoute('/platform/roles', superAdmin), true);
+    assert.equal(canAccessRoute('/platform/organizations/org-1/roles', superAdmin), true);
+  });
+
+  it('normalizes catalog shapes and renders accessible ForbiddenState fallback', () => {
+    const catalog = normalizePermissionCatalog({
+      BillResource: ['CREATE', 'READ', 'PRINT'],
+      UserResource: { label: 'Users', actions: ['READ', 'UPDATE'] },
+    });
+    assert.equal(catalog.resources.length, 2);
+    assert.deepEqual(catalog.resources[0], {
+      resource: 'BillResource',
+      actions: ['CREATE', 'READ', 'PRINT'],
+    });
+
+    const html = renderComponentHtml(
+      createElement(ForbiddenState, { reason: 'Permission policy inactive' }),
+    );
+    assertContainsText(html, 'Access Denied');
+    assertContainsText(html, 'Permission policy inactive');
+  });
+});

@@ -1,3 +1,4 @@
+import { ApiError } from '@/lib/api/errors';
 import { authenticatedFetch } from '@/lib/authentication/authenticated-fetch';
 
 export function buildApiUrl(path: string): string {
@@ -16,23 +17,33 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   if (!response.ok) {
     const body = await response.text().catch(() => '');
     let message = body;
+    let parsedCode: string | undefined;
+    let parsedPayload: unknown;
 
     try {
       const parsed = JSON.parse(body) as {
         detail?: string;
         message?: string;
         code?: string;
-        error?: { message?: string };
+        error?: { message?: string; code?: string };
       };
+      parsedPayload = parsed;
+      parsedCode = parsed.error?.code ?? parsed.code;
       message = parsed.error?.message ?? parsed.detail ?? parsed.message ?? body;
-      if (parsed.code && message !== body) {
-        message = `${message} (${parsed.code})`;
+      if (parsedCode && message !== body) {
+        message = `${message} (${parsedCode})`;
       }
     } catch {
       // Keep original text if JSON parsing fails.
     }
 
-    throw new Error(`Request failed (${response.status})${message ? `: ${message.slice(0, 300)}` : ''}`);
+    throw new ApiError(
+      `Request failed (${response.status})${message ? `: ${message.slice(0, 300)}` : ''}`,
+      response.status,
+      message || undefined,
+      parsedCode,
+      parsedPayload,
+    );
   }
 
   const payload = await response.text();

@@ -1,56 +1,129 @@
-// features/auth/api/auth-client.ts
-import type { LoginCredentials, User } from '@/types/auth';
+import { Role, type LoginCredentials, type User } from '@/types/auth';
 import { endpoints } from '@/lib/api/endpoints';
 import { buildApiUrl } from '@/lib/api/request';
+import { authenticatedFetch } from '@/lib/authentication/authenticated-fetch';
 import { getAccessToken, removeAccessToken, setAccessToken } from './token-storage';
 
 type BackendLoginResponse = {
   email: string;
   role: string;
   token: string;
+  tenantId?: string;
+  tenant_id?: string;
+  userId?: string | number;
+  user_id?: string | number;
+  branchId?: string | number;
+  branch_id?: string | number;
+  branchName?: string;
   message?: string;
   error?: { message?: string };
 };
 
-function normalizeRole(role: string): User['role'] {
-  const normalizedRole = role.trim().toLowerCase();
-  if (normalizedRole === 'admin' || normalizedRole === 'user' || normalizedRole === 'operator') {
-    return normalizedRole as User['role'];
+type JwtClaims = {
+  sub?: string;
+  userId?: string | number;
+  user_id?: string | number;
+  name?: string;
+  email?: string;
+  role?: string;
+  tenantId?: string;
+  tenant_id?: string;
+  branchId?: string | number;
+  branch_id?: string | number;
+  branchIds?: Array<string | number>;
+  branch_ids?: Array<string | number>;
+  branchName?: string;
+  branch_name?: string;
+  SanghBranch?: string;
+  exp?: number;
+};
+
+export function normalizeRole(role: string): User['role'] {
+  const trimmed = role.trim();
+  if (!trimmed) {
+    throw new Error('Account role is required.');
   }
-  throw new Error(`Unsupported account role: ${role}`);
+  const normalized = trimmed.toLowerCase();
+  if (normalized === 'admin') return Role.Admin;
+  if (normalized === 'user') return Role.User;
+  if (normalized === 'operator') return Role.Operator;
+  if (normalized === 'cashier') return Role.Cashier;
+  return trimmed;
 }
 
-function userFromAccessToken(token = getAccessToken()): User | null {
+function decodeBase64UrlUtf8(base64Url: string): string {
+  const base64 = base64Url.replace(/-/gu, '+').replace(/_/gu, '/');
+  const paddedBase64 = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+  const binary = atob(paddedBase64);
+  if (typeof TextDecoder === 'undefined') {
+    return binary;
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+function normalizeId(value: string | number | undefined): string | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  return undefined;
+}
+
+function normalizeBranchIds(claims: JwtClaims): string[] | undefined {
+  const raw = claims.branchIds ?? claims.branch_ids;
+  if (!Array.isArray(raw)) return undefined;
+  const ids = raw
+    .map((item) => normalizeId(item))
+    .filter((item): item is string => Boolean(item));
+  return ids.length > 0 ? Array.from(new Set(ids)) : undefined;
+}
+
+export function parseUserFromAccessToken(token: string | null): User | null {
   if (!token) return null;
 
   try {
     const payload = token.split('.')[1];
-    if (!payload) throw new Error('Invalid access token');
+    if (!payload) return null;
 
-    const base64 = payload.replace(/-/gu, '+').replace(/_/gu, '/');
-    const paddedBase64 = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
-    const claims = JSON.parse(atob(paddedBase64)) as {
-      sub?: string;
-      email?: string;
-      role?: string;
-      exp?: number;
-    };
+    const claims = JSON.parse(decodeBase64UrlUtf8(payload)) as JwtClaims;
     const email = claims.email ?? claims.sub;
 
     if (!email || !claims.role || (claims.exp && claims.exp * 1000 <= Date.now())) {
-      removeAccessToken();
       return null;
     }
 
+    const userId = normalizeId(claims.userId ?? claims.user_id ?? (claims.sub !== email ? claims.sub : undefined));
+    const tenantId = normalizeId(claims.tenantId ?? claims.tenant_id);
+    const branchId = normalizeId(claims.branchId ?? claims.branch_id);
+    const branchIds = normalizeBranchIds(claims);
+    const branchName = (claims.branchName ?? claims.branch_name ?? claims.SanghBranch)?.trim() || undefined;
+
     return {
       id: email,
+      ...(userId ? { userId } : {}),
+      ...(claims.name?.trim() ? { name: claims.name.trim() } : {}),
       email,
       role: normalizeRole(claims.role),
+      ...(tenantId ? { tenantId } : {}),
+      ...(branchId ? { branchId } : {}),
+      ...(branchIds ? { branchIds } : {}),
+      ...(branchName ? { branchName } : {}),
     };
   } catch {
+    return null;
+  }
+}
+
+function userFromAccessToken(token = getAccessToken()): User | null {
+  if (!token) return null;
+  const user = parseUserFromAccessToken(token);
+  if (!user) {
     removeAccessToken();
     return null;
   }
+  return user;
 }
 
 export async function loginRequest(
@@ -73,29 +146,49 @@ export async function loginRequest(
   }
 
   setAccessToken(result.token);
-  const user = userFromAccessToken(result.token);
-  if (!user) {
+  const parsedUser = userFromAccessToken(result.token);
+  if (!parsedUser) {
     removeAccessToken();
     throw new Error('Login token did not contain a valid user identity and role.');
   }
-  if (user.email.toLowerCase() !== result.email.trim().toLowerCase()) {
+  if (parsedUser.email.toLowerCase() !== result.email.trim().toLowerCase()) {
     removeAccessToken();
     throw new Error('Login response email does not match the access token.');
   }
-  if (user.role !== normalizeRole(result.role)) {
+  if (parsedUser.role.toLowerCase() !== normalizeRole(result.role).toLowerCase()) {
     removeAccessToken();
     throw new Error('Login response role does not match the access token role.');
   }
+
+  const fallbackTenantId = normalizeId(result.tenantId ?? result.tenant_id);
+  const fallbackUserId = normalizeId(result.userId ?? result.user_id);
+  const fallbackBranchId = normalizeId(result.branchId ?? result.branch_id);
+  const fallbackBranchName = result.branchName?.trim() || undefined;
+
+  const user: User = {
+    ...parsedUser,
+    ...(parsedUser.userId ? {} : (fallbackUserId ? { userId: fallbackUserId } : {})),
+    ...(parsedUser.tenantId ? {} : (fallbackTenantId ? { tenantId: fallbackTenantId } : {})),
+    ...(parsedUser.branchId ? {} : (fallbackBranchId ? { branchId: fallbackBranchId } : {})),
+    ...(parsedUser.branchName ? {} : (fallbackBranchName ? { branchName: fallbackBranchName } : {})),
+  };
 
   return { user };
 }
 
 export async function currentUserRequest(): Promise<User | null> {
-
   return userFromAccessToken();
-   
 }
 
 export async function logoutRequest(): Promise<void> {
-  removeAccessToken();
+  const token = getAccessToken();
+  try {
+    if (token) {
+      await authenticatedFetch(buildApiUrl(endpoints.auth.logout), {
+        method: 'POST',
+      }).catch(() => undefined);
+    }
+  } finally {
+    removeAccessToken();
+  }
 }

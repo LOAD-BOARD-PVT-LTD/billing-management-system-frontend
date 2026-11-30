@@ -512,8 +512,7 @@ export function BillingRuleForm({
             ) : null}
           </div> : null}
         </div>
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <Table>
+        <Table containerClassName="rounded-lg border-border">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-16">सि.नं.</TableHead>
@@ -748,7 +747,6 @@ export function BillingRuleForm({
               </TableRow>}
             </TableBody>
           </Table>
-        </div>
         {rule.scope === 'COMMON' ? (
           <p className="text-xs text-muted-foreground">{t('billing.ruleForm.zeroAmountHint')}</p>
         ) : null}

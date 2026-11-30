@@ -7,6 +7,7 @@ import {
   getSettingResourceId,
   parseSettingJson,
   updateGroupedSettingsSection,
+  type GroupedSettingsDocument,
   type JsonRecord,
 } from '@/features/settings/api/grouped-settings.api';
 
@@ -76,8 +77,9 @@ export function validateInsuranceEligibilitySettings(settings: InsuranceEligibil
   };
 }
 
-export async function fetchInsuranceEligibilitySettings(): Promise<InsuranceEligibilityDocument> {
-  const grouped = await fetchGroupedSettingsDocument();
+export function selectInsuranceEligibilitySettings(
+  grouped: GroupedSettingsDocument,
+): InsuranceEligibilityDocument {
   if (findGroupedSettingRecord(grouped.rawRecords)) {
     return {
       resourceId: grouped.resourceId,
@@ -93,6 +95,10 @@ export async function fetchInsuranceEligibilitySettings(): Promise<InsuranceElig
     .filter((setting): setting is InsuranceEligibilityDocument => setting !== null);
   if (matches.length > 1) throw new Error('एकभन्दा बढी Insurance eligibility सेटिङ भेटिए।');
   return matches[0] ?? { resourceId: null, settings: DEFAULT_INSURANCE_ELIGIBILITY_SETTINGS };
+}
+
+export async function fetchInsuranceEligibilitySettings(): Promise<InsuranceEligibilityDocument> {
+  return selectInsuranceEligibilitySettings(await fetchGroupedSettingsDocument());
 }
 
 export async function saveInsuranceEligibilitySettings(

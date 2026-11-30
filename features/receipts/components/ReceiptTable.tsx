@@ -135,17 +135,16 @@ export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, 
 	});
 
 	return (
-		<div className="overflow-x-auto rounded-md border border-border/80">
-			<DataTable
-				columns={columns}
-				data={rows}
-				getRowId={(receipt) => receipt.id}
-				isLoading={isLoading}
-				ariaLabel="रसिद सूची"
-				loadingLabel="रसिदहरू लोड हुँदैछन्..."
-				emptyState={{ title: 'रसिद भेटिएन', description: 'खोज वा फिल्टर परिवर्तन गरेर फेरि प्रयास गर्नुहोस्।' }}
-				className="min-w-[920px]"
-			/>
-		</div>
+		<DataTable
+			columns={columns}
+			data={rows}
+			getRowId={(receipt) => receipt.id}
+			isLoading={isLoading}
+			ariaLabel="रसिद सूची"
+			loadingLabel="रसिदहरू लोड हुँदैछन्..."
+			emptyState={{ title: 'रसिद भेटिएन', description: 'खोज वा फिल्टर परिवर्तन गरेर फेरि प्रयास गर्नुहोस्।' }}
+			tableClassName="min-w-[920px]"
+			containerClassName="rounded-md border-border/80"
+		/>
 	);
 }

@@ -325,7 +325,8 @@ export function TqmsMemberRegistryPage() {
               title: debouncedSearch ? 'खोजसँग मिल्ने सवारी भेटिएन' : 'TQMS सवारी भेटिएन',
               description: debouncedSearch ? 'अर्को सवारी नम्बर, धनीको नाम वा फोन खोज्नुहोस्।' : 'TQMS endpoint बाट सवारी सूची खाली आयो।',
             }}
-            className="min-w-[850px]"
+            tableClassName="min-w-[850px]"
+            containerClassName="rounded-none border-0"
           />
           <DataTablePagination
             page={currentPage}

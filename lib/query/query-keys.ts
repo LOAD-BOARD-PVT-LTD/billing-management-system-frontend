@@ -23,6 +23,8 @@ export const dashboardKeys = {
 
 export const settingsKeys = {
   all: ['settings'] as const,
+  grouped: () => [...settingsKeys.all, 'grouped-document'] as const,
+  resolved: () => [...settingsKeys.all, 'resolved'] as const,
   receiptCancelWindow: () => [...settingsKeys.all, 'receipt-cancel-window'] as const,
   linkedFeeRules: () => [...settingsKeys.all, 'linked-fee-rules'] as const,
   tqmsSanghBranchFilter: () => [...settingsKeys.all, 'tqms-sangh-branch-filter'] as const,
@@ -32,6 +34,29 @@ export const settingsKeys = {
   fiscalYearManagement: () => [...settingsKeys.all, 'fiscal-year-management'] as const,
   notificationManagement: () => [...settingsKeys.all, 'notification-management'] as const,
   mahasangReport: () => [...settingsKeys.all, 'mahasang-report'] as const,
+};
+
+export const permissionsKeys = {
+  all: ['permissions'] as const,
+  me: (userId?: string, tenantId?: string, role?: string) => (
+    [...permissionsKeys.all, 'me', userId ?? 'anonymous', tenantId ?? 'default', role ?? 'none'] as const
+  ),
+  catalog: () => [...permissionsKeys.all, 'catalog'] as const,
+  policies: (tenantId?: string) => [...permissionsKeys.all, 'policies', tenantId ?? 'all'] as const,
+};
+
+export const auditKeys = {
+  all: ['audit'] as const,
+  trail: (limit = 50, offset = 0) => [...auditKeys.all, 'trail', limit, offset] as const,
+  summary: () => [...auditKeys.all, 'summary'] as const,
+  actions: (resourceName = 'all', limit = 50, offset = 0) => [...auditKeys.all, 'actions', resourceName, limit, offset] as const,
+};
+
+export const administrationKeys = {
+  all: ['administration'] as const,
+  billingEntities: () => [...administrationKeys.all, 'billing-entities'] as const,
+  branches: () => [...administrationKeys.all, 'branches'] as const,
+  users: () => [...administrationKeys.all, 'users'] as const,
 };
 
 export const vehicleTypeKeys = {
@@ -75,6 +100,9 @@ export const queryKeys = {
   receipts: receiptsKeys,
   dashboard: dashboardKeys,
   settings: settingsKeys,
+  permissions: permissionsKeys,
+  audit: auditKeys,
+  administration: administrationKeys,
   vehicleTypes: vehicleTypeKeys,
   tqmsVehicleTypes: tqmsVehicleTypeKeys,
   tqmsMemberRegistry: tqmsMemberRegistryKeys,

@@ -464,17 +464,16 @@ export function MemberTransactionReportPage() {
                 </Popover>
               </div>
             </div>
-            <div className="overflow-x-auto rounded-md border border-border/80">
-              <DataTable
-                columns={columns}
-                data={pageRows}
-                getRowId={(row) => row.id}
-                isLoading={isLoading}
-                loadingLabel="सदस्य कारोबार इतिहास लोड हुँदैछ..."
-                emptyState={{ title: 'कारोबार इतिहास भेटिएन', description: 'यस सदस्यका लागि BillResource कारोबार उपलब्ध छैन।' }}
-                className="min-w-[760px]"
-              />
-            </div>
+            <DataTable
+              columns={columns}
+              data={pageRows}
+              getRowId={(row) => row.id}
+              isLoading={isLoading}
+              loadingLabel="सदस्य कारोबार इतिहास लोड हुँदैछ..."
+              emptyState={{ title: 'कारोबार इतिहास भेटिएन', description: 'यस सदस्यका लागि BillResource कारोबार उपलब्ध छैन।' }}
+              tableClassName="min-w-[760px]"
+              containerClassName="rounded-md border-border/80"
+            />
             <p className="text-right text-sm font-semibold">जम्मा मध्ये अतिरिक्त रु. {formatReportAmount(selectedRows.reduce((total, row) => total + getExtraAmount(row), 0))}</p>
             <DataTablePagination
               page={currentPage}

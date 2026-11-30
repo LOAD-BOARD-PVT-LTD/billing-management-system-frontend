@@ -1,7 +1,6 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
   BadgeCheck,
@@ -29,7 +28,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/components/ui/use-toast';
-import { fetchMemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
+import { useMemberVehicleResourceList } from '@/features/vehicle/hooks/useVehicleResourceList';
 import {
   normalizeVehicleTypeList,
   resolveDefaultMahasangVehicleTypes,
@@ -38,7 +37,6 @@ import {
 } from '@/features/settings/api/mahasang-report-settings.api';
 import { useMahasangReportSettings } from '@/features/settings/hooks/useMahasangReportSettings';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
-import { vehicleResourceKeys } from '@/lib/query/query-keys';
 import { toNepaliDigits } from '@/utils/numbers';
 
 const MANUAL_DEFAULT_MODE = '__manual__';
@@ -56,11 +54,7 @@ export function MahasangReportSettingsControl() {
   const { toast } = useToast();
   const settingsQuery = useMahasangReportSettings();
   const vehicleTypesQuery = useVehicleTypes();
-  const memberVehiclesQuery = useQuery({
-    queryKey: vehicleResourceKeys.memberVehicleList('mahasang-settings'),
-    queryFn: ({ signal }) => fetchMemberVehicleDetails(signal),
-    gcTime: 30 * 60 * 1000,
-  });
+  const memberVehiclesQuery = useMemberVehicleResourceList();
 
   const [draft, setDraft] = useState<MahasangReportSettings | null>(null);
   const [pickerModal, setPickerModal] = useState<PickerModalState | null>(null);

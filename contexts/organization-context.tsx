@@ -100,24 +100,31 @@ export function OrganizationProvider({
   organizationId?: string | null;
 }) {
   const requestedOrganizationId = organizationId ?? organization?.organizationId ?? null;
-  const sourceKey = JSON.stringify([requestedOrganizationId, organization]);
+  const resolvedDefault = useMemo(
+    () => resolveOrganizationConfiguration(requestedOrganizationId, organization),
+    [requestedOrganizationId, organization],
+  );
   const [selection, setSelection] = useState<{
-    sourceKey: string;
+    requestedOrganizationId: string | null;
+    organization: Partial<OrganizationConfig> | undefined;
     configuration: OrganizationThemeState;
   } | null>(null);
-  const active = selection?.sourceKey === sourceKey
+  const active = selection
+    && selection.requestedOrganizationId === requestedOrganizationId
+    && selection.organization === organization
     ? selection.configuration
-    : resolveOrganizationConfiguration(requestedOrganizationId, organization);
+    : resolvedDefault;
 
   const setActiveOrganization = useCallback((
     nextOrganizationId: string | null,
     configuration?: Partial<OrganizationConfig>,
   ) => {
     setSelection({
-      sourceKey,
+      requestedOrganizationId,
+      organization,
       configuration: resolveOrganizationConfiguration(nextOrganizationId, configuration),
     });
-  }, [sourceKey]);
+  }, [requestedOrganizationId, organization]);
 
   const value = useMemo(() => ({
     ...active,

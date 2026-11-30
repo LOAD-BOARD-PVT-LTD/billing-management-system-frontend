@@ -33,9 +33,9 @@ export function RecentBillingTable({ records }: { records: BillingRecord[] }) {
           छानिएको आर्थिक वर्षमा कुनै बिल अभिलेख भेटिएन।
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="max-h-[70vh] overflow-auto">
           <table className="w-full min-w-[640px] text-left text-xs">
-            <thead className="bg-muted/40 text-muted-foreground">
+            <thead className="sticky top-0 z-10 bg-muted text-muted-foreground shadow-[0_1px_0_0_var(--border)]">
               <tr>
                 <th className="px-4 py-2.5 font-medium">रसिद नं.</th>
                 <th className="px-4 py-2.5 font-medium">सदस्य / सवारी</th>

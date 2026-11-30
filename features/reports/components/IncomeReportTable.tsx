@@ -2,6 +2,7 @@
 
 import { DataTable, type DataTableColumn } from '@/components/data-tables/DataTable';
 import { DataTableColumnHeader, type SortDirection } from '@/components/data-tables/DataTableColumnHeader';
+import { TableCell, TableFooter, TableRow } from '@/components/ui/table';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 import type { IncomeReportRow } from '@/features/reports/types/income-report';
 import type { IncomeReportColumnId } from '@/features/reports/utils/income-report-columns';
@@ -12,6 +13,29 @@ export type IncomeReportSortKey = keyof Pick<
   IncomeReportRow,
   'vehicleNumber' | 'vehicleType' | 'customerName' | 'receiptNumber' | 'membershipIncome' | 'otherIncome' | 'receiptTotal' | 'billingMonths' | 'paymentMethod' | 'paymentDate' | 'periodStart' | 'periodEnd'
 >;
+
+export type IncomeReportSummaryTotals = {
+  membershipIncome: number;
+  otherIncome: number;
+  receiptTotal: number;
+};
+
+const SUMMARY_COLUMN_IDS = new Set<keyof IncomeReportSummaryTotals>([
+  'membershipIncome',
+  'otherIncome',
+  'receiptTotal',
+]);
+
+export function summarizeIncomeReportRows(rows: IncomeReportRow[]): IncomeReportSummaryTotals {
+  return rows.reduce<IncomeReportSummaryTotals>(
+    (totals, row) => ({
+      membershipIncome: totals.membershipIncome + (Number.isFinite(row.membershipIncome) ? row.membershipIncome : 0),
+      otherIncome: totals.otherIncome + (Number.isFinite(row.otherIncome) ? row.otherIncome : 0),
+      receiptTotal: totals.receiptTotal + (Number.isFinite(row.receiptTotal) ? row.receiptTotal : 0),
+    }),
+    { membershipIncome: 0, otherIncome: 0, receiptTotal: 0 },
+  );
+}
 
 function displayDate(value: string): string {
   if (!value) return '—';
@@ -42,6 +66,7 @@ function heading(
 
 type IncomeReportTableProps = {
   rows: IncomeReportRow[];
+  allRows?: IncomeReportRow[];
   visibleColumns: IncomeReportColumnId[];
   sortColumn: IncomeReportSortKey;
   sortDirection: SortDirection;
@@ -49,7 +74,38 @@ type IncomeReportTableProps = {
   isLoading: boolean;
 };
 
-export function IncomeReportTable({ rows, visibleColumns, sortColumn, sortDirection, onSort, isLoading }: IncomeReportTableProps) {
+function renderSummaryRow(
+  label: string,
+  totals: IncomeReportSummaryTotals,
+  columns: DataTableColumn<IncomeReportRow>[],
+  firstSummaryIndex: number,
+  rowClassName: string,
+) {
+  return (
+    <TableRow className={rowClassName}>
+      <TableCell colSpan={firstSummaryIndex} className="font-semibold text-foreground">
+        {label}
+      </TableCell>
+      {columns.slice(firstSummaryIndex).map((column) => {
+        if (SUMMARY_COLUMN_IDS.has(column.id as keyof IncomeReportSummaryTotals)) {
+          const amount = totals[column.id as keyof IncomeReportSummaryTotals];
+          return (
+            <TableCell key={column.id} className="whitespace-nowrap text-right font-semibold tabular-nums text-foreground">
+              {toNepaliDigits(formatCurrency(amount))}
+            </TableCell>
+          );
+        }
+        return (
+          <TableCell key={column.id} className="text-center text-muted-foreground">
+            -
+          </TableCell>
+        );
+      })}
+    </TableRow>
+  );
+}
+
+export function IncomeReportTable({ rows, allRows, visibleColumns, sortColumn, sortDirection, onSort, isLoading }: IncomeReportTableProps) {
   const allColumns: Record<IncomeReportColumnId, DataTableColumn<IncomeReportRow>> = {
     vehicleNumber: {
       id: 'vehicleNumber',
@@ -153,18 +209,42 @@ export function IncomeReportTable({ rows, visibleColumns, sortColumn, sortDirect
     ...visibleColumns.map((id) => allColumns[id]),
   ];
 
+  const pageTotals = summarizeIncomeReportRows(rows);
+  const allTotals = summarizeIncomeReportRows(allRows ?? rows);
+  const firstSummaryIndex = columns.findIndex((column) =>
+    SUMMARY_COLUMN_IDS.has(column.id as keyof IncomeReportSummaryTotals),
+  );
+  const footer = firstSummaryIndex > 0 ? (
+    <TableFooter>
+      {renderSummaryRow(
+        'यस पृष्ठको जम्मा',
+        pageTotals,
+        columns,
+        firstSummaryIndex,
+        'bg-muted/50 font-semibold text-foreground hover:bg-muted/50',
+      )}
+      {renderSummaryRow(
+        'छानिएका सबै रेकर्डको जम्मा',
+        allTotals,
+        columns,
+        firstSummaryIndex,
+        'bg-muted/30 font-semibold text-foreground hover:bg-muted/30',
+      )}
+    </TableFooter>
+  ) : null;
+
   return (
-    <div className="overflow-x-auto rounded-md border border-border/80">
-      <DataTable
-        columns={columns}
-        data={rows}
-        getRowId={(row) => row.receiptId}
-        isLoading={isLoading}
-        loadingLabel="आम्दानी विवरण लोड हुँदैछ..."
-        ariaLabel="आम्दानी विवरण"
-        emptyState={{ title: 'आम्दानी विवरण भेटिएन', description: 'फिल्टर परिवर्तन गरेर फेरि प्रयास गर्नुहोस्।' }}
-        className="min-w-[1100px]"
-      />
-    </div>
+    <DataTable
+      columns={columns}
+      data={rows}
+      getRowId={(row) => row.receiptId}
+      isLoading={isLoading}
+      loadingLabel="आम्दानी विवरण लोड हुँदैछ..."
+      ariaLabel="आम्दानी विवरण"
+      emptyState={{ title: 'आम्दानी विवरण भेटिएन', description: 'फिल्टर परिवर्तन गरेर फेरि प्रयास गर्नुहोस्।' }}
+      tableClassName="min-w-[1100px]"
+      containerClassName="rounded-md border-border/80"
+      footer={footer}
+    />
   );
 }

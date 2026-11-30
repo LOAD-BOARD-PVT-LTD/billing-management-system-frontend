@@ -250,7 +250,7 @@ export function TqmsOwnerDirectoryPage() {
                       <TableRow className="bg-muted/20 hover:bg-muted/20">
                         <TableCell colSpan={6} className="p-3">
                           <h3 className="mb-2 text-xs font-semibold">{owner.name} का सवारीहरू</h3>
-                          <Table className="text-xs">
+                          <Table className="text-xs" stickyHeader={false}>
                               <TableHeader>
                                 <TableRow>
                                   <TableHead className="h-9 text-xs">सवारी नम्बर</TableHead>

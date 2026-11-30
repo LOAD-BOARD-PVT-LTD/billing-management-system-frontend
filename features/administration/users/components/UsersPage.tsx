@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/use-toast';
+import { Can, useCan } from '@/features/permissions';
 import { useUsers } from '../hooks/useUsers';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import type { UserFields, UserRecord } from '../types/user.types';
@@ -56,6 +57,8 @@ export function UsersPage() {
     update,
     reload,
   } = useUsers();
+  const canEditUsers = useCan('UserResource', 'UPDATE');
+  const canToggleUserStatus = useCan('UserResource', 'UPDATE');
   const {
     records: branches,
     isLoading: isLoadingBranches,
@@ -237,10 +240,12 @@ export function UsersPage() {
             <RefreshCw className={`mr-2 h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
             {t('users.refresh')}
           </Button>
-          <Button type="button" onClick={openCreateForm}>
-            <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
-            {t('users.new')}
-          </Button>
+          <Can resource="UserResource" action="CREATE">
+            <Button type="button" onClick={openCreateForm}>
+              <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
+              {t('users.new')}
+            </Button>
+          </Can>
         </div>
       </header>
 
@@ -358,6 +363,8 @@ export function UsersPage() {
           users={pageUsers}
           isLoading={isLoading || isLoadingBranches}
           isUpdating={isUpdating}
+          canEdit={canEditUsers}
+          canToggleStatus={canToggleUserStatus}
           sortKey={sortKey}
           sortDirection={sortDirection}
           onSortChange={handleSortChange}

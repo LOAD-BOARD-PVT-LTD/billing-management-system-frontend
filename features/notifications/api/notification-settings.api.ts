@@ -18,6 +18,7 @@ import {
   getSettingResourceId,
   parseSettingJson,
   updateGroupedSettingsSection,
+  type GroupedSettingsDocument,
   type JsonRecord,
 } from '@/features/settings/api/grouped-settings.api';
 
@@ -41,8 +42,9 @@ function parseLegacySettings(record: JsonRecord): SmsTemplatesSettings | null {
   return validateSmsTemplatesSettings(content);
 }
 
-export async function fetchNotificationSettings(): Promise<NotificationSettingsDocument> {
-  const grouped = await fetchGroupedSettingsDocument();
+export function selectNotificationSettings(
+  grouped: GroupedSettingsDocument,
+): NotificationSettingsDocument {
   if (findGroupedSettingRecord(grouped.rawRecords) || grouped.needsMigration) {
     return {
       resourceId: grouped.resourceId,
@@ -59,6 +61,10 @@ export async function fetchNotificationSettings(): Promise<NotificationSettingsD
   });
   if (matches.length > 1) throw new Error('सूचना व्यवस्थापनका एकभन्दा बढी सेटिङ भेटिए।');
   return matches[0] ?? { resourceId: null, settings: DEFAULT_SMS_SETTINGS };
+}
+
+export async function fetchNotificationSettings(): Promise<NotificationSettingsDocument> {
+  return selectNotificationSettings(await fetchGroupedSettingsDocument());
 }
 
 export async function saveNotificationSettings(

@@ -97,8 +97,20 @@ export function buildReportBranchOptions(params: {
   systemBranches?: readonly Pick<BranchRecord, 'id' | 'name'>[];
   authUser?: Pick<User, 'id' | 'email' | 'name' | 'role'> | null;
   systemUsers?: readonly Pick<UserRecord, 'id' | 'email' | 'name' | 'branchId' | 'branchName'>[];
+  allowedBranchIds?: readonly string[];
 }): string[] {
-  const { receipts = [], systemBranches = [], authUser, systemUsers = [] } = params;
+  const { receipts = [], systemBranches = [], authUser, systemUsers = [], allowedBranchIds } = params;
+
+  if (allowedBranchIds && allowedBranchIds.length > 0 && !allowedBranchIds.includes('*')) {
+    const allowedSet = new Set(allowedBranchIds.map((item) => normalizeKey(item)));
+    const permittedBranches = systemBranches
+      .filter((branch) => allowedSet.has(normalizeKey(branch.id)) || allowedSet.has(normalizeKey(branch.name)))
+      .map((branch) => branch.name);
+    if (permittedBranches.length > 0) {
+      return collectSortedUnique(permittedBranches);
+    }
+  }
+
   const isNonAdmin = Boolean(authUser?.role && normalizeKey(authUser.role) !== 'admin');
 
   if (isNonAdmin && authUser) {

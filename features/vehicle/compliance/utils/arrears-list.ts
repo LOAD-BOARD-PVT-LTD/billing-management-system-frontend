@@ -1,10 +1,7 @@
 import type { MemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { normalizeVehicleNumber } from '@/features/vehicle/blacklist/utils/dedupe-vehicle-blacklist';
-import {
-  bikramSambatToGregorian,
-  parseBikramSambatDate,
-} from '@/utils/nepali-calender-dates/nepali-date';
+import { parseTqmsDateToGregorian } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
 
 export type ArrearsView = 'membership' | 'neverBilled' | 'paidExpired' | 'monthlyPaid'
@@ -42,6 +39,11 @@ function isDocumentView(view: ArrearsView): view is Extract<
   return view === 'insurance' || view === 'bluebook' || view === 'routePermit' || view === 'checkPass';
 }
 
+export function matchesArrearsBranch(rowBranch: string, selectedBranch: string): boolean {
+  if (!selectedBranch || selectedBranch === 'all') return true;
+  return rowBranch.trim().toLocaleLowerCase() === selectedBranch.trim().toLocaleLowerCase();
+}
+
 function normalizedNumber(value: string): string {
   return normalizeVehicleNumber(value);
 }
@@ -61,28 +63,13 @@ function receiptDate(receipt: ReceiptRecord): number {
 
 function isExpired(value: string): boolean {
   if (!value) return false;
-  const western = value.replace(/[०-९]/g, (digit) => String('०१२३४५६७८९'.indexOf(digit)));
-  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(western);
-  let date: Date | null = null;
-  if (dateMatch) {
-    const [, year, month, day] = dateMatch;
-    const adDate = new Date(Number(year), Number(month) - 1, Number(day));
-    if (adDate.getFullYear() === Number(year) && adDate.getMonth() === Number(month) - 1 && adDate.getDate() === Number(day)) {
-      date = adDate;
-    } else {
-      try {
-        const parts = parseBikramSambatDate(western);
-        date = parts ? bikramSambatToGregorian(parts) : null;
-      } catch {
-        date = null;
-      }
-    }
-  } else {
+  const parsedDate = parseTqmsDateToGregorian(value) ?? (() => {
+    const western = value.replace(/[०-९]/g, (digit) => String('०१२३४५६७८९'.indexOf(digit)));
     const parsed = new Date(western);
-    date = Number.isNaN(parsed.getTime()) ? null : parsed;
-  }
-  if (!date) return false;
-  date.setHours(0, 0, 0, 0);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  })();
+  if (!parsedDate) return false;
+  const date = new Date(parsedDate.getFullYear(), parsedDate.getMonth(), parsedDate.getDate());
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   return date < today;
@@ -103,7 +90,7 @@ function rowFromReceipt(
     ownerName: vehicle?.sawariDhaniName || content.vehicle.ownerName,
     operatorName: vehicle?.sanchalakName || content.vehicle.operatorName || '',
     phone: vehicle?.phone || content.vehicle.phone,
-    branch: vehicle?.branch || content.branch.name,
+    branch: content.branch.name || receipt.branchName || '',
     receiptNumber: receipt.receiptNumber,
     billingDate: content.billingDate || receipt.billingDate,
     expiryDate: content.periodEnd || receipt.validUntil,
@@ -154,7 +141,7 @@ export function getArrearsListRows(options: ArrearsListOptions): ArrearsListRow[
         ownerName: vehicle.sawariDhaniName,
         operatorName: vehicle.sanchalakName,
         phone: vehicle.phone,
-        branch: vehicle.branch,
+        branch: '',
         receiptNumber: '',
         billingDate: '',
         expiryDate: '',
@@ -189,17 +176,30 @@ export function getArrearsListRows(options: ArrearsListOptions): ArrearsListRow[
 
   if (!isDocumentView(view)) return [];
 
-  return options.vehicles.map((vehicle) => ({
-    key: `vehicle:${vehicle.vehicleId}`,
-    vehicleNumber: vehicle.vehicleNumber,
-    vehicleType: vehicle.tqmsVehicleType,
-    ownerName: vehicle.sawariDhaniName,
-    operatorName: vehicle.sanchalakName,
-    phone: vehicle.phone,
-    branch: vehicle.branch,
-    receiptNumber: '',
-    billingDate: '',
-    expiryDate: vehicle.compliance[view].expiryBs || vehicle.compliance[view].expiryAd,
-    vehicle,
-  }));
+  const latestReceiptByKey = new Map<string, ReceiptRecord>();
+  for (const membershipReceipt of latestByVehicle(membershipReceipts)) {
+    const content = membershipReceipt.bill.content;
+    for (const key of identityKeys(content.vehicle.id, content.vehicle.vehicleNumber)) {
+      if (!latestReceiptByKey.has(key)) latestReceiptByKey.set(key, membershipReceipt);
+    }
+  }
+
+  return options.vehicles.map((vehicle) => {
+    const latestReceipt = identityKeys(vehicle.vehicleId, vehicle.vehicleNumber)
+      .map((key) => latestReceiptByKey.get(key))
+      .find(Boolean);
+    return {
+      key: `vehicle:${vehicle.vehicleId}`,
+      vehicleNumber: vehicle.vehicleNumber,
+      vehicleType: vehicle.tqmsVehicleType,
+      ownerName: vehicle.sawariDhaniName,
+      operatorName: vehicle.sanchalakName,
+      phone: vehicle.phone,
+      branch: latestReceipt ? (latestReceipt.bill.content.branch.name || latestReceipt.branchName || '') : '',
+      receiptNumber: '',
+      billingDate: '',
+      expiryDate: vehicle.compliance[view].expiryBs || vehicle.compliance[view].expiryAd,
+      vehicle,
+    };
+  });
 }

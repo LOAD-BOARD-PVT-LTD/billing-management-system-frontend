@@ -1,10 +1,11 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { administrationKeys } from '@/lib/query/query-keys';
 import { createBillingEntity, fetchBillingEntities, updateBillingEntity } from '../api/billing-entities.api';
 import type { BillingEntityFields } from '../types/billing-entity.types';
 
-const BILLING_ENTITIES_QUERY_KEY = ['billing-entities'] as const;
+const BILLING_ENTITIES_QUERY_KEY = administrationKeys.billingEntities();
 const EMPTY_BILLING_ENTITIES: Awaited<ReturnType<typeof fetchBillingEntities>> = [];
 
 export function useBillingEntities() {

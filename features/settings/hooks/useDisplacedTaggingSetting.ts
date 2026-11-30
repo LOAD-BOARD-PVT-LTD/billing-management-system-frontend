@@ -1,28 +1,25 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 
 import {
-  fetchDisplacedTaggingSetting,
   saveDisplacedTaggingSetting,
+  selectDisplacedTaggingSetting,
 } from '@/features/settings/api/displaced-tagging.api';
-import { settingsKeys } from '@/lib/query/query-keys';
+import {
+  useGroupedSettingsQuery,
+  useInvalidateSettingsCache,
+} from '@/features/settings/hooks/useGroupedSettings';
 
 export function useDisplacedTaggingSetting() {
-  const queryClient = useQueryClient();
-  const query = useQuery({
-    queryKey: settingsKeys.displacedTagging(),
-    queryFn: fetchDisplacedTaggingSetting,
-    staleTime: 5 * 60 * 1000,
-  });
+  const invalidateSettings = useInvalidateSettingsCache();
+  const query = useGroupedSettingsQuery(selectDisplacedTaggingSetting);
   const mutation = useMutation({
     mutationFn: async (enabled: boolean) => {
       if (!query.data) throw new Error('विस्थापित ट्याग सेटिङ लोड भएको छैन।');
       return saveDisplacedTaggingSetting(enabled, query.data);
     },
-    onSuccess: (setting) => {
-      queryClient.setQueryData(settingsKeys.displacedTagging(), setting);
-    },
+    onSuccess: invalidateSettings,
   });
 
   return {

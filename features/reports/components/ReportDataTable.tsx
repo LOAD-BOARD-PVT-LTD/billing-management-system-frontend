@@ -73,17 +73,16 @@ export function ReportDataTable<TRow>({
           जम्मा विवरण: {toNepaliDigits(filteredRows.length)}
         </p>
       </div>
-      <div className="overflow-x-auto rounded-md border border-border/80">
-        <DataTable
-          columns={numberedColumns}
-          data={pageRows}
-          getRowId={(entry) => getRowId(entry.row)}
-          isLoading={isLoading}
-          loadingLabel={loadingLabel}
-          emptyState={{ title: emptyTitle, description: emptyDescription }}
-          className="min-w-[900px]"
-        />
-      </div>
+      <DataTable
+        columns={numberedColumns}
+        data={pageRows}
+        getRowId={(entry) => getRowId(entry.row)}
+        isLoading={isLoading}
+        loadingLabel={loadingLabel}
+        emptyState={{ title: emptyTitle, description: emptyDescription }}
+        tableClassName="min-w-[900px]"
+        containerClassName="rounded-md border-border/80"
+      />
       <DataTablePagination
         page={currentPage}
         pageSize={activePageSize}

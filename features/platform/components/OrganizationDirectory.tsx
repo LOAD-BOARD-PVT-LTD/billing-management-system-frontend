@@ -116,9 +116,9 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
           </Select>
           <span className="px-1 text-[11px] text-muted-foreground">{filtered.length} records</span>
         </div>
-        <div className="overflow-x-auto">
+        <div className="max-h-[70vh] overflow-auto">
           <table className="w-full min-w-[900px] text-left text-xs">
-            <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground"><tr><th className="px-4 py-2.5 font-medium">Organization</th><th className="px-3 py-2.5 font-medium">Status</th><th className="px-3 py-2.5 font-medium">Plan</th><th className="px-3 py-2.5 text-right font-medium">Users</th><th className="px-3 py-2.5 text-right font-medium">Branches</th><th className="px-3 py-2.5 font-medium">Created</th><th className="px-3 py-2.5 text-right font-medium">Actions</th></tr></thead>
+            <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground shadow-[0_1px_0_0_var(--border)]"><tr><th className="px-4 py-2.5 font-medium">Organization</th><th className="px-3 py-2.5 font-medium">Status</th><th className="px-3 py-2.5 font-medium">Plan</th><th className="px-3 py-2.5 text-right font-medium">Users</th><th className="px-3 py-2.5 text-right font-medium">Branches</th><th className="px-3 py-2.5 font-medium">Created</th><th className="px-3 py-2.5 text-right font-medium">Actions</th></tr></thead>
             <tbody className="divide-y divide-border">
               {pageRows.map((organization) => (
                 <tr key={organization.id} className="hover:bg-slate-50/70">

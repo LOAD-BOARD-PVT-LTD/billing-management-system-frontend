@@ -1,19 +1,16 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import type { DataTableColumn } from '@/components/data-tables/DataTable';
 import { useAuth } from '@/contexts/auth-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
-import { fetchMemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 import { MahasangReportColumnMenu } from '@/features/reports/components/MahasangReportColumnMenu';
 import { ReportDataTable } from '@/features/reports/components/ReportDataTable';
 import { ReportFiltersCard } from '@/features/reports/components/ReportFiltersCard';
-import { ReportMetric } from '@/features/reports/components/ReportMetric';
 import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useMahasangReportColumns } from '@/features/reports/hooks/use-mahasang-report-columns';
@@ -33,8 +30,8 @@ import { formatReportAmount, formatReportDate } from '@/features/reports/utils/r
 import { buildMahasangRows } from '@/features/reports/utils/summary-reports';
 import { resolveDefaultMahasangVehicleTypes } from '@/features/settings/api/mahasang-report-settings.api';
 import { useMahasangReportSettings } from '@/features/settings/hooks/useMahasangReportSettings';
+import { useMemberVehicleResourceList } from '@/features/vehicle/hooks/useVehicleResourceList';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
-import { vehicleResourceKeys } from '@/lib/query/query-keys';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import { toNepaliDigits } from '@/utils/numbers';
 
@@ -46,11 +43,7 @@ export function MahasangReportPage() {
   const billingRules = useBillingRules();
   const vehicleTypesQuery = useVehicleTypes();
   const mahasangSettings = useMahasangReportSettings();
-  const vehiclesQuery = useQuery({
-    queryKey: vehicleResourceKeys.memberVehicleList('mahasang-report'),
-    queryFn: ({ signal }) => fetchMemberVehicleDetails(signal),
-    gcTime: 30 * 60 * 1000,
-  });
+  const vehiclesQuery = useMemberVehicleResourceList();
 
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
   const [selectedVehicleTypesOverride, setSelectedVehicleTypesOverride] = useState<string[] | null>(null);
@@ -103,9 +96,6 @@ export function MahasangReportPage() {
     () => buildMahasangRows(filteredReceipts, vehiclesQuery.data ?? []),
     [filteredReceipts, vehiclesQuery.data],
   );
-
-  const totalMembership = useMemo(() => rows.reduce((sum, row) => sum + row.membershipIncome, 0), [rows]);
-  const totalOther = useMemo(() => rows.reduce((sum, row) => sum + row.otherIncome, 0), [rows]);
 
   const allColumns: Record<MahasangReportColumnId, DataTableColumn<MahasangReportRow>> = {
     vehicleNumber: { id: 'vehicleNumber', header: 'गाडी नं.', cell: (row) => row.vehicleNumber },

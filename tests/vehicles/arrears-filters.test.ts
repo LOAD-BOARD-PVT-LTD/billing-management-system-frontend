@@ -32,6 +32,8 @@ describe('arrears filters', () => {
 	it('normalizes BS dates and filters arrears by inclusive overdue-age bands', () => {
 		const today = new Date(2026, 10, 29);
 		assert.equal(normalizeComplianceDate('2083-08-12'), '2026-11-28');
+		assert.equal(normalizeComplianceDate('2/18/2026 '), '2026-02-18');
+		assert.equal(normalizeComplianceDate('3/11/2026 '), '2026-03-11');
 		assert.equal(matchesUnpaidAge(daysAgo(today, 30), '0-30', today), true);
 		assert.equal(matchesUnpaidAge(daysAgo(today, 31), '0-30', today), false);
 		assert.equal(matchesUnpaidAge(daysAgo(today, 31), '31-90', today), true);

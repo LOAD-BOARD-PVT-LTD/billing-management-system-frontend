@@ -276,8 +276,7 @@ export function FeeHeadWiseReportPage() {
             जम्मा रेकर्ड: {isLoading || error ? '—' : toNepaliDigits(allRows.length)}
           </span>
         </div>
-        <div className="overflow-x-auto rounded-md border border-border/80">
-          <Table aria-label="शीर्षक अनुसार रसिद विवरण" className="min-w-max">
+        <Table aria-label="शीर्षक अनुसार रसिद विवरण" className="min-w-max" containerClassName="rounded-md border-border/80">
             <TableHeader>
               <TableRow>
                 <TableHead className="min-w-14 text-center">सि.नं.</TableHead>
@@ -377,7 +376,6 @@ export function FeeHeadWiseReportPage() {
               ) : null}
             </TableBody>
           </Table>
-        </div>
         <DataTablePagination
           page={currentPage}
           pageSize={pageSize}

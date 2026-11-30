@@ -12,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { TableActionIconButton } from '@/components/ui/table-action-icon-button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import type { ReceiptCorrection } from '@/features/receipts/api/bill-resource.api';
+import { Can } from '@/features/permissions';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
 import { formatCurrency, toNepaliDigits } from '@/utils/numbers';
@@ -188,17 +189,19 @@ export function ReceiptActions({
 				{receipt.status === 'PAID' ? (
 					<>
 				{receipt.billingType === 'MEMBERSHIP' ? (
-					<ActionButton
-						label="रसिद सुधार"
-						onClick={() => {
-							setReason('');
-							setFormError('');
-							setCorrection(createReceiptCorrection(receipt));
-							setCorrectOpen(true);
-						}}
-					>
-						<Pencil className="size-4" aria-hidden="true" />
-					</ActionButton>
+					<Can resource="BillResource" action="UPDATE">
+						<ActionButton
+							label="रसिद सुधार"
+							onClick={() => {
+								setReason('');
+								setFormError('');
+								setCorrection(createReceiptCorrection(receipt));
+								setCorrectOpen(true);
+							}}
+						>
+							<Pencil className="size-4" aria-hidden="true" />
+						</ActionButton>
+					</Can>
 				) : null}
 				{receipt.billingType === 'MEMBERSHIP' ? (
 					<ActionButton
@@ -209,18 +212,20 @@ export function ReceiptActions({
 						<MessageSquareText className="size-4" aria-hidden="true" />
 					</ActionButton>
 				) : null}
-				<ActionButton
-					label={receipt.status !== 'PAID' ? 'भुक्तानी भएको रसिद मात्र रद्द गर्न मिल्छ' : canCancel ? 'रसिद रद्द' : cancelUnavailableReason ?? 'रसिद रद्द गर्न मिल्दैन'}
-					destructive
-					disabled={!canCancel}
-					onClick={() => {
-						setReason('');
-						setFormError('');
-						setCancelOpen(true);
-					}}
-				>
-					<Ban className="size-4" aria-hidden="true" />
-				</ActionButton>
+				<Can resource="BillResource" action="DELETE">
+					<ActionButton
+						label={receipt.status !== 'PAID' ? 'भुक्तानी भएको रसिद मात्र रद्द गर्न मिल्छ' : canCancel ? 'रसिद रद्द' : cancelUnavailableReason ?? 'रसिद रद्द गर्न मिल्दैन'}
+						destructive
+						disabled={!canCancel}
+						onClick={() => {
+							setReason('');
+							setFormError('');
+							setCancelOpen(true);
+						}}
+					>
+						<Ban className="size-4" aria-hidden="true" />
+					</ActionButton>
+				</Can>
 					</>
 				) : null}
 			</div>

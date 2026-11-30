@@ -1,10 +1,11 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { administrationKeys } from '@/lib/query/query-keys';
 import { createBranch, fetchBranches, updateBranch } from '../api/branches.api';
 import type { BranchFields } from '../types/branch.types';
 
-const BRANCHES_QUERY_KEY = ['branches'] as const;
+const BRANCHES_QUERY_KEY = administrationKeys.branches();
 const EMPTY_BRANCHES: Awaited<ReturnType<typeof fetchBranches>> = [];
 
 export function useBranches() {

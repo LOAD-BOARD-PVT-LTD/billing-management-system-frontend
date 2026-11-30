@@ -1,19 +1,22 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useCallback } from 'react';
 
-import { fetchTqmsMemberRegistry } from '@/features/vehicle/tqms/api/tqms-member-registry.api';
-import { tqmsMemberRegistryKeys } from '@/lib/query/query-keys';
+import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
 import { useTqmsSanghBranchFilter } from '@/features/settings/hooks/useTqmsSanghBranchFilter';
+import { useVehicleResourceList } from '@/features/vehicle/hooks/useVehicleResourceList';
+import { parseTqmsMemberRegistry } from '@/features/vehicle/tqms/api/tqms-member-registry.api';
 
 export function useTqmsMemberRegistry() {
   const branchFilter = useTqmsSanghBranchFilter();
-  const query = useQuery({
-    queryKey: tqmsMemberRegistryKeys.lists(branchFilter.branchName),
-    queryFn: ({ signal }) => fetchTqmsMemberRegistry(signal, branchFilter.branchName),
+  const selectRegistry = useCallback(
+    (payload: unknown) => parseTqmsMemberRegistry(payload, branchFilter.branchName)
+      .filter((vehicle) => matchesTqmsSanghBranch(vehicle.branch, branchFilter.branchName)),
+    [branchFilter.branchName],
+  );
+  const query = useVehicleResourceList(selectRegistry, {
     enabled: !branchFilter.isLoading && !branchFilter.error,
     staleTime: 5 * 60 * 1000,
-    gcTime: 30 * 60 * 1000,
   });
 
   return {

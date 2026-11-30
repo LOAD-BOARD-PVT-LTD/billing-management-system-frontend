@@ -14,6 +14,7 @@ import {
   formatTqmsDateToBs,
   formatTqmsPeriodToBs,
   mergeTqmsVehicleDetailsWithDocuments,
+  parseTqmsDateToGregorian,
   resolveCanonicalBsDate,
   toCanonicalBsDate,
 } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
@@ -286,5 +287,126 @@ describe('TQMS vehicle details & documents BS conversion', () => {
     assertContainsText(html, '२०८३/०८/११ - २०८३/०८/१२');
     assertContainsText(html, 'https://testapi.lodbod.com/media/images/088260e2694cdaca5aa8c2dcc32aaab8.png');
     assertExcludesText(html, '2026-');
+  });
+
+  it('supports inconsistent M/D/YYYY and D/M/YYYY AD dates alongside YYYY-MM-DD in vehicle_documents and VehicleSummary', () => {
+    assert.equal(toCanonicalBsDate('2/18/2026 '), toCanonicalBsDate('2026-02-18'));
+    assert.equal(toCanonicalBsDate('3/11/2026 '), toCanonicalBsDate('2026-03-11'));
+    assert.equal(toCanonicalBsDate('18/02/2026'), toCanonicalBsDate('2026-02-18'));
+    assert.equal(toCanonicalBsDate('2/30/2026'), '');
+    assert.equal(toCanonicalBsDate('13/32/2026'), '');
+
+    const parsedCheckPassStart = parseTqmsDateToGregorian('2/18/2026 ');
+    assert.equal(parsedCheckPassStart?.getFullYear(), 2026);
+    assert.equal(parsedCheckPassStart?.getMonth(), 1);
+    assert.equal(parsedCheckPassStart?.getDate(), 18);
+
+    const parsedDetails = parseTqmsVehicleDetailsResponse({
+      Code: 200,
+      Message: 'Success',
+      Data: {
+        VehicleId: 99100,
+        VehicleNumber: 'State-5-E-GG-5200',
+      },
+    });
+    const parsedDocs = parseTqmsVehicleDocumentsResponse({
+      Code: 200,
+      Message: 'Success',
+      Data: {
+        Data: [
+          {
+            DocumentId: '25338',
+            Type: 'BLUEBOOK',
+            Issued: { Bs: null, Ad: '2026-02-17' },
+            Expires: { Bs: null, Ad: '2026-03-12' },
+            DownloadUrl: '',
+            Checksum: null,
+          },
+          {
+            DocumentId: '29534',
+            Type: 'INSURANCE_POLICY',
+            Issued: { Bs: null, Ad: '2026-02-15' },
+            Expires: { Bs: null, Ad: '2027-03-26' },
+            DownloadUrl: '/Uploads/Image/PgqyxQwLxXtD9kHQXxrRwBNbPWTnVGxK.jpeg',
+            Checksum: null,
+          },
+          {
+            DocumentId: '28926',
+            Type: 'ROUTE_PERMIT',
+            Issued: { Bs: null, Ad: null },
+            Expires: { Bs: null, Ad: null },
+            DownloadUrl: null,
+            Checksum: null,
+          },
+          {
+            DocumentId: '25577',
+            Type: 'CHECK_PASS',
+            Issued: { Bs: null, Ad: '2/18/2026 ' },
+            Expires: { Bs: null, Ad: '3/11/2026 ' },
+            DownloadUrl: '',
+            Checksum: null,
+          },
+        ],
+      },
+    });
+
+    const merged = mergeTqmsVehicleDetailsWithDocuments(parsedDetails, parsedDocs);
+    const expectedCheckPassStartBs = toCanonicalBsDate('2026-02-18');
+    const expectedCheckPassExpiryBs = toCanonicalBsDate('2026-03-11');
+    const expectedCheckPassRange = formatTqmsPeriodToBs(null, '2026-02-18', null, '2026-03-11', {
+      style: 'range',
+      separator: ' - ',
+    });
+    const expectedBluebookRange = formatTqmsPeriodToBs(null, '2026-02-17', null, '2026-03-12', {
+      style: 'range',
+      separator: ' - ',
+    });
+    const expectedInsuranceRange = formatTqmsPeriodToBs(null, '2026-02-15', null, '2027-03-26', {
+      style: 'range',
+      separator: ' - ',
+    });
+
+    assert.equal(merged.Compliance?.CheckPass?.StartBs, expectedCheckPassStartBs);
+    assert.equal(merged.Compliance?.CheckPass?.ExpiryBs, expectedCheckPassExpiryBs);
+
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(billingKeys.tqmsVehicleDetails('State-5-E-GG-5200'), merged);
+
+    const vehicle: BillingVehicle = {
+      id: '99100',
+      tqmsVehicleId: '99100',
+      tqmsVehicleTypeId: 'truck',
+      vehicleNumber: 'State-5-E-GG-5200',
+      vehicleType: 'Truck',
+      ownerName: 'Owner',
+      phone: '9800000000',
+      smsPhone: '9800000000',
+      ownerAddress: 'Butwal',
+      branch: 'Main Branch',
+      fiscalYear: '2083/84',
+      billingDate: '2026-11-29',
+      periodStart: '2026-11-29',
+      periodEnd: '2026-12-28',
+      billingMonths: 1,
+      company: '',
+      companyShare: '',
+      rate: '',
+      rateDate: '',
+      previousPeriod: '',
+      remainingPeriod: '',
+      resourceContent: {},
+    };
+
+    const html = renderComponentHtml(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(VehicleSummary, { vehicle }),
+      ),
+    );
+
+    assertContainsText(html, expectedCheckPassRange);
+    assertContainsText(html, expectedBluebookRange);
+    assertContainsText(html, expectedInsuranceRange);
   });
 });

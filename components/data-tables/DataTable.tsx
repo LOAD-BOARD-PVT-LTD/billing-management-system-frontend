@@ -29,6 +29,10 @@ export interface DataTableProps<TData> {
 	emptyState?: Omit<EmptyStateProps, 'className'>;
 	ariaLabel?: string;
 	className?: string;
+	tableClassName?: string;
+	containerClassName?: string;
+	stickyHeader?: boolean;
+	footer?: ReactNode;
 }
 
 export function DataTable<TData>({
@@ -40,10 +44,19 @@ export function DataTable<TData>({
 	emptyState,
 	ariaLabel = 'Data table',
 	className,
+	tableClassName,
+	containerClassName,
+	stickyHeader = true,
+	footer,
 }: DataTableProps<TData>) {
 	return (
 		<div className={cn('space-y-3', className)}>
-			<Table aria-label={ariaLabel}>
+			<Table
+				aria-label={ariaLabel}
+				className={tableClassName}
+				containerClassName={containerClassName}
+				stickyHeader={stickyHeader}
+			>
 				<TableHeader>
 					<TableRow>
 						{columns.map((column) => (
@@ -87,6 +100,7 @@ export function DataTable<TData>({
 						))
 					)}
 				</TableBody>
+				{!isLoading && data.length > 0 ? footer : null}
 			</Table>
 		</div>
 	);

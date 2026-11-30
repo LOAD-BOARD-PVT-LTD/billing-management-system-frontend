@@ -2,9 +2,21 @@ import * as React from 'react';
 
 import { cn } from '@/utils/cn';
 
-const Table = React.forwardRef<HTMLTableElement, React.HTMLAttributes<HTMLTableElement>>(
-  ({ className, ...props }, ref) => (
-    <div className="relative w-full overflow-auto rounded-xl border border-border bg-card">
+export interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
+  containerClassName?: string;
+  stickyHeader?: boolean;
+}
+
+const Table = React.forwardRef<HTMLTableElement, TableProps>(
+  ({ className, containerClassName, stickyHeader = true, ...props }, ref) => (
+    <div
+      data-sticky-header={stickyHeader ? 'true' : 'false'}
+      className={cn(
+        'relative w-full overflow-auto rounded-xl border border-border bg-card',
+        stickyHeader && 'max-h-[70vh]',
+        containerClassName,
+      )}
+    >
       <table
         ref={ref}
         className={cn('w-full caption-bottom text-sm text-foreground', className)}
@@ -22,7 +34,7 @@ const TableHeader = React.forwardRef<
   <thead
     ref={ref}
     className={cn(
-      'bg-muted/50 text-xs font-bold uppercase tracking-wide text-muted-foreground shadow-sm [&_tr]:border-b [&_tr]:border-border/60',
+      'sticky top-0 z-10 bg-muted text-xs font-bold uppercase tracking-wide text-muted-foreground shadow-[0_1px_0_0_var(--border)] [&_tr]:border-b [&_tr]:border-border/60 [&_tr]:bg-muted [&_tr:hover]:bg-muted [&_th]:bg-muted [[data-sticky-header=false]_&]:static [[data-sticky-header=false]_&]:z-auto',
       className,
     )}
     {...props}

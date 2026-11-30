@@ -441,8 +441,7 @@ export function VehicleTypeRuleMatrix({
           </p>
         ) : null}
 
-        <div className="mt-10 mb-4 overflow-x-auto rounded-lg border border-border bg-muted/20">
-          <Table className="min-w-max">
+        <Table className="min-w-max" containerClassName="mt-10 mb-4 rounded-lg border-border bg-muted/20">
             <TableHeader >
               <TableRow>
                 <TableHead className="min-w-12 align-middle">सि.नं.</TableHead>
@@ -633,7 +632,6 @@ export function VehicleTypeRuleMatrix({
               </TableRow>
             </TableBody>
           </Table>
-        </div>
         {formError ? <p role="alert" className="text-sm text-destructive">{formError}</p> : null}
       </section>
 

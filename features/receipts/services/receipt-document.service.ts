@@ -3,7 +3,6 @@
 import type { SavedBill } from '@/features/billing/model/bill.types';
 import type { CompanyBrandingOptions } from '@/shared/document-generation/types/document.types';
 import type { OrganizationBranch } from '@/constants/organization';
-import { createReceiptPdfBytes } from './receipt-pdf-generator';
 
 async function fetchBrowserAsset(path: string, name: string): Promise<Uint8Array> {
   const response = await fetch(path);
@@ -24,6 +23,7 @@ export async function createReceiptPdfBlob(
     copyNumberStart?: number;
   } = {},
 ): Promise<Blob> {
+  const { createReceiptPdfBytes } = await import('./receipt-pdf-generator');
   const bytes = await createReceiptPdfBytes(bill, copies, {
     ...options,
     loadAsset: fetchBrowserAsset,
