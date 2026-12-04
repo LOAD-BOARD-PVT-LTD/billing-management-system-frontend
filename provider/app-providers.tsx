@@ -6,11 +6,15 @@ import { useState, type ReactNode } from 'react';
 
 import { Toaster } from '@/components/ui/toaster';
 import { AuthProvider } from '@/contexts/auth-context';
+import { BootstrapProvider } from '@/contexts/bootstrap-context';
 import { OrganizationProvider } from '@/contexts/organization-context';
 import { FontasyHimaliProvider } from '@/contexts/fontasy-himali-context';
+import { PermissionsProvider } from '@/contexts/permissions-context';
+import { TenantProvider } from '@/contexts/tenant-context';
 import type { OrganizationConfig } from '@/constants/organization';
 import { createQueryClient } from '@/lib/query/query-client';
 import { ThemeProvider } from '@/components/ui/theme-provider';
+import { TenantOrganizationSync } from '@/provider/tenant-organization-sync';
 
 export function Providers({
   children,
@@ -30,8 +34,15 @@ export function Providers({
           <FontasyHimaliProvider>
             <QueryClientProvider client={queryClient}>
               <AuthProvider>
-                {children}
-                <Toaster />
+                <BootstrapProvider>
+                  <PermissionsProvider>
+                    <TenantProvider>
+                      <TenantOrganizationSync />
+                      {children}
+                      <Toaster />
+                    </TenantProvider>
+                  </PermissionsProvider>
+                </BootstrapProvider>
               </AuthProvider>
             </QueryClientProvider>
           </FontasyHimaliProvider>

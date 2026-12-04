@@ -13,8 +13,8 @@ export function useUsers() {
   const query = useQuery({
     queryKey: USERS_QUERY_KEY,
     queryFn: fetchUsers,
-    staleTime: 5 * 60 * 1000,
-    gcTime: 30 * 60 * 1000,
+    staleTime: 30 * 60 * 1000,
+    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
   });
   const createMutation = useMutation({
     mutationFn: createUser,

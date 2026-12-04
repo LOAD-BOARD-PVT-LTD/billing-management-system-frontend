@@ -14,6 +14,15 @@ import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
 import { getDefaultBillingEntityId } from '@/features/administration/billing-entities/utils/billing-entity-default';
 import type { BillingRule, BillingRuleConfig, FeeHead, Frequency, Scope, Validity } from '@/features/billing-rules/model/types';
+import {
+  findCrossScopeFeeHeadRule,
+  findDuplicateRule,
+} from '@/features/billing-rules/schemas/billingRuleSchema';
+import {
+  buildFiscalYearIdentityResolver,
+  normalizeFiscalYear,
+  type FiscalYearIdentityResolver,
+} from '@/features/billing-rules/utils/fee-head-name-validation';
 import { getPeriodForFrequency, getValidityForFrequency, validityOptionsByFrequency } from '@/features/billing-rules/utils/rule-period-policy';
 import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
 import { VehicleTypeRuleMatrix, type VehicleRuleSubmission } from '@/features/billing-rules/components/VehicleTypeRuleMatrix';
@@ -64,6 +73,51 @@ function dateToInputValue(date: Date | undefined): string {
   return `${year}-${month}-${day}`;
 }
 
+function findRuleConflictMessage(
+  existingRules: readonly BillingRule[],
+  formRulesSoFar: readonly BillingRule[],
+  candidate: BillingRule,
+  resolveFiscalYearIdentity: FiscalYearIdentityResolver,
+): string | null {
+  if (findCrossScopeFeeHeadRule(existingRules, candidate, resolveFiscalYearIdentity)) {
+    return 'यो शुल्क शीर्षक पहिले नै Vehicle Type नियममा प्रयोग भइसकेको छ।';
+  }
+  if (findDuplicateRule(formRulesSoFar, candidate, resolveFiscalYearIdentity)) {
+    return 'यो शुल्क शीर्षक र Billing Entity को समान नियम माथि नै थपिएको छ।';
+  }
+  if (findDuplicateRule(existingRules, candidate, resolveFiscalYearIdentity)) {
+    return 'यो शुल्क शीर्षक, आर्थिक वर्ष र Billing Entity को समान नियम पहिले नै छ।';
+  }
+  return null;
+}
+
+function buildCommonCandidateRule(
+  row: CommonRuleFormRow,
+  fiscalYear: string,
+  status: BillingRule['status'],
+  effectiveDate: string,
+  meetingReference: string,
+  fallbackBillingEntityId: string | null,
+): BillingRule {
+  const validity = getValidityForFrequency(row.frequency, row.validity);
+  const parsedAmount = Number(row.amount);
+  return {
+    id: row.id,
+    feeHeadId: row.feeHeadId,
+    fiscalYear,
+    billingEntityId: row.billingEntityId ?? fallbackBillingEntityId,
+    scope: 'COMMON',
+    vehicleCategoryId: null,
+    frequency: row.frequency,
+    period: getPeriodForFrequency(row.frequency, validity),
+    validity,
+    amount: Number.isFinite(parsedAmount) && parsedAmount >= 0 ? parsedAmount : 0,
+    status,
+    effectiveDate,
+    meetingReference,
+  };
+}
+
 export function BillingRuleForm({
   initialRule,
   initialRules = [],
@@ -83,14 +137,19 @@ export function BillingRuleForm({
 }: BillingRuleFormProps) {
   const { t } = useTranslations();
   const feeHeads = config.feeHeads;
+  const resolveFiscalYearIdentity = buildFiscalYearIdentityResolver(config.fiscalYears);
   const defaultFiscalYear = config.fiscalYears.find((year) => year.status === 'ACTIVE' && year.isDefault)
     ?? config.fiscalYears.find((year) => year.status === 'ACTIVE')
     ?? config.fiscalYears[0];
   const initialFiscalYear = currentFiscalYear && currentFiscalYear !== 'all'
     ? currentFiscalYear
     : defaultFiscalYear?.id ?? '';
-  const initialFeeHeadId = config.feeHeads.find((feeHead) => feeHead.fiscalYear === initialFiscalYear)?.id ?? '';
+  const normalizedInitialFiscalYear = normalizeFiscalYear(initialFiscalYear, resolveFiscalYearIdentity);
+  const initialFeeHeadId = config.feeHeads.find(
+    (feeHead) => normalizeFiscalYear(feeHead.fiscalYear, resolveFiscalYearIdentity) === normalizedInitialFiscalYear,
+  )?.id ?? '';
   const defaultBillingEntityId = getDefaultBillingEntityId(billingEntities);
+  const isSubmittingRef = useRef(false);
   const [rule, setRule] = useState<BillingRule | null>(() => initialRule
     ? {
       ...initialRule,
@@ -161,10 +220,12 @@ export function BillingRuleForm({
     clearFieldError(field);
     setRule((current) => current ? { ...current, [field]: value } : current);
   };
+  const normalizedRuleFiscalYear = normalizeFiscalYear(rule.fiscalYear, resolveFiscalYearIdentity);
   const feeHeadsForYear = feeHeads.filter((feeHead) => {
-    const isExistingRuleHead = initialRule?.feeHeadId === feeHead.id && initialRule.fiscalYear === rule.fiscalYear;
-    return feeHead.fiscalYear === rule.fiscalYear
-      && (feeHead.status === 'ACTIVE' || isExistingRuleHead)
+    const isExistingRuleHead = initialRule?.feeHeadId === feeHead.id
+      && normalizeFiscalYear(initialRule.fiscalYear, resolveFiscalYearIdentity) === normalizedRuleFiscalYear;
+    return (normalizeFiscalYear(feeHead.fiscalYear, resolveFiscalYearIdentity) === normalizedRuleFiscalYear
+      && (feeHead.status === 'ACTIVE' || isExistingRuleHead))
       || (isExistingRuleHead && feeHead.fiscalYear === null);
   });
 
@@ -189,8 +250,47 @@ export function BillingRuleForm({
     );
   }
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const isMultiRowCommonCreate = rule.scope === 'COMMON' && !initialRule && Boolean(onSubmitCommonRules);
+  const liveRowConflicts = new Map<string, string>();
+  if (isMultiRowCommonCreate && rule.fiscalYear) {
+    const seenFormRules: BillingRule[] = [];
+    for (const row of commonRows) {
+      if (!row.feeHeadId) continue;
+      const candidate = buildCommonCandidateRule(
+        row,
+        rule.fiscalYear,
+        rule.status,
+        effectiveDate,
+        meetingReference.trim(),
+        defaultBillingEntityId || null,
+      );
+      const conflict = findRuleConflictMessage(config.rules, seenFormRules, candidate, resolveFiscalYearIdentity);
+      if (conflict) {
+        liveRowConflicts.set(row.id, conflict);
+      }
+      seenFormRules.push(candidate);
+    }
+  }
+
+  const singleRuleConflict = !isMultiRowCommonCreate && rule.fiscalYear && rule.feeHeadId
+    ? findRuleConflictMessage(
+        config.rules,
+        [],
+        {
+          ...rule,
+          billingEntityId: resolvedBillingEntityId,
+          amount: Number.isFinite(Number(amount)) && Number(amount) >= 0 ? Number(amount) : 0,
+          vehicleCategoryId: rule.scope === 'COMMON' ? null : rule.vehicleCategoryId,
+          period: getPeriodForFrequency(rule.frequency, getValidityForFrequency(rule.frequency, rule.validity)),
+          validity: getValidityForFrequency(rule.frequency, rule.validity),
+        },
+        resolveFiscalYearIdentity,
+      )
+    : null;
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSubmittingRef.current || isSaving) return;
     setFormError('');
     const errors: Record<string, string> = {};
     const resolvedCommonRows = commonRows.map((row) => ({
@@ -206,6 +306,8 @@ export function BillingRuleForm({
       return;
     }
     if (rule.scope === 'COMMON' && !initialRule && onSubmitCommonRules) {
+      const seenFormRules: BillingRule[] = [];
+      let firstConflictMessage = '';
       resolvedCommonRows.forEach((row) => {
         const parsedAmount = Number(row.amount);
         if (!row.feeHeadId) errors[`${row.id}.feeHeadId`] = t('billing.ruleForm.feeHeadRequired');
@@ -218,10 +320,26 @@ export function BillingRuleForm({
             ? t('billing.ruleForm.billingEntityUnavailable')
             : t('billing.ruleForm.billingEntityRequired');
         }
+        if (row.feeHeadId && row.billingEntityId && rule.fiscalYear && Number.isFinite(parsedAmount) && parsedAmount >= 0) {
+          const candidate = buildCommonCandidateRule(
+            row,
+            rule.fiscalYear,
+            rule.status,
+            effectiveDate,
+            reference,
+            defaultBillingEntityId || null,
+          );
+          const conflict = findRuleConflictMessage(config.rules, seenFormRules, candidate, resolveFiscalYearIdentity);
+          if (conflict) {
+            errors[`${row.id}.feeHeadId`] = conflict;
+            if (!firstConflictMessage) firstConflictMessage = conflict;
+          }
+          seenFormRules.push(candidate);
+        }
       });
       if (Object.keys(errors).length > 0) {
         setFieldErrors(errors);
-        setFormError(t('billing.ruleForm.completeRequired'));
+        setFormError(firstConflictMessage || t('billing.ruleForm.completeRequired'));
         const firstInvalidRow = resolvedCommonRows.find((row) =>
           errors[`${row.id}.feeHeadId`] || errors[`${row.id}.amount`] || errors[`${row.id}.billingEntityId`],
         );
@@ -264,7 +382,12 @@ export function BillingRuleForm({
         setFormError(t('billing.ruleForm.completeRequired'));
         return;
       }
-      void onSubmitCommonRules(items.filter((item): item is NonNullable<typeof item> => item !== null));
+      isSubmittingRef.current = true;
+      try {
+        await onSubmitCommonRules(items.filter((item): item is NonNullable<typeof item> => item !== null));
+      } finally {
+        isSubmittingRef.current = false;
+      }
       return;
     }
     const parsedAmount = Number(amount);
@@ -276,9 +399,27 @@ export function BillingRuleForm({
     if (!hasValidBillingEntity) errors.billingEntityId = isLoadingBillingEntities
       ? t('billing.ruleForm.billingEntityUnavailable')
       : t('billing.ruleForm.billingEntityRequired');
+
+    const candidateRule: BillingRule = {
+      ...rule,
+      billingEntityId: resolvedBillingEntityId,
+      amount: Number.isFinite(parsedAmount) && parsedAmount >= 0 ? parsedAmount : 0,
+      effectiveDate,
+      meetingReference: reference,
+      vehicleCategoryId: rule.scope === 'COMMON' ? null : rule.vehicleCategoryId,
+      period: getPeriodForFrequency(rule.frequency, getValidityForFrequency(rule.frequency, rule.validity)),
+      validity: getValidityForFrequency(rule.frequency, rule.validity),
+    };
+    const conflictError = !errors.feeHeadId && !errors.fiscalYear && !errors.billingEntityId
+      ? findRuleConflictMessage(config.rules, [], candidateRule, resolveFiscalYearIdentity)
+      : null;
+    if (conflictError) {
+      errors.feeHeadId = conflictError;
+    }
+
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
-      setFormError(t('billing.ruleForm.completeRequired'));
+      setFormError(conflictError || t('billing.ruleForm.completeRequired'));
       const fieldOrder = ['fiscalYear', 'feeHeadId', 'amount', 'billingEntityId', 'effectiveDate', 'meetingReference'];
       const firstInvalidField = fieldOrder.find((field) => errors[field]);
       const invalidFieldIds: Record<string, string> = {
@@ -301,20 +442,16 @@ export function BillingRuleForm({
       return;
     }
     if (!selectedBillingEntity && !canKeepExistingBillingEntity) return;
-    void onSubmit({
-      ...rule,
-      billingEntityId: resolvedBillingEntityId,
-      amount: parsedAmount,
-      effectiveDate,
-      meetingReference: reference,
-      vehicleCategoryId: rule.scope === 'COMMON' ? null : rule.vehicleCategoryId,
-      period: getPeriodForFrequency(rule.frequency, getValidityForFrequency(rule.frequency, rule.validity)),
-      validity: getValidityForFrequency(rule.frequency, rule.validity),
-    }, feeHead);
+    isSubmittingRef.current = true;
+    try {
+      await onSubmit(candidateRule, feeHead);
+    } finally {
+      isSubmittingRef.current = false;
+    }
   };
 
   return (
-    <form className="space-y-5" noValidate onSubmit={handleSubmit}>
+    <form className="space-y-5" noValidate onSubmit={(event) => void handleSubmit(event)}>
       <section className="space-y-5 rounded-xl border border-border bg-card p-4 sm:p-6">
          <div>
           <h3 className="text-base font-semibold">Common Type Rule</h3>
@@ -327,8 +464,13 @@ export function BillingRuleForm({
             </Label>
             <Select value={rule.fiscalYear} onValueChange={(value) => {
               clearFieldError('fiscalYear');
-              const matchingFeeHeads = feeHeads.filter((feeHead) => feeHead.fiscalYear === value
-                && (feeHead.status === 'ACTIVE' || (initialRule?.feeHeadId === feeHead.id && initialRule.fiscalYear === value)));
+              const normalizedNextYear = normalizeFiscalYear(value, resolveFiscalYearIdentity);
+              const matchingFeeHeads = feeHeads.filter((feeHead) =>
+                normalizeFiscalYear(feeHead.fiscalYear, resolveFiscalYearIdentity) === normalizedNextYear
+                && (feeHead.status === 'ACTIVE' || (
+                  initialRule?.feeHeadId === feeHead.id
+                  && normalizeFiscalYear(initialRule.fiscalYear, resolveFiscalYearIdentity) === normalizedNextYear
+                )));
               setRule((current) => current ? {
                 ...current,
                 fiscalYear: value,
@@ -528,14 +670,40 @@ export function BillingRuleForm({
                       variant="ghost"
                       size="icon-sm"
                       aria-label="Common Rule पंक्ति थप्नुहोस्"
-                      onClick={() => setCommonRows((rows) => [...rows, {
-                        id: crypto.randomUUID(),
-                        feeHeadId: feeHeadsForYear.find((feeHead) => !rows.some((row) => row.feeHeadId === feeHead.id))?.id ?? '',
-                        amount: '0',
-                        frequency: 'ONE_TIME',
-                        validity: 'SAME_DAY',
-                        billingEntityId: defaultBillingEntityId || null,
-                      }])}
+                      onClick={() => setCommonRows((rows) => {
+                        const targetEntityId = defaultBillingEntityId || null;
+                        const nextFreeFeeHead = feeHeadsForYear.find((feeHead) => (
+                          !rows.some((row) => row.feeHeadId === feeHead.id)
+                          && !findRuleConflictMessage(
+                            config.rules,
+                            [],
+                            buildCommonCandidateRule(
+                              {
+                                id: 'preview-next-row',
+                                feeHeadId: feeHead.id,
+                                amount: '0',
+                                frequency: 'ONE_TIME',
+                                validity: 'SAME_DAY',
+                                billingEntityId: targetEntityId,
+                              },
+                              rule.fiscalYear,
+                              rule.status,
+                              effectiveDate,
+                              meetingReference.trim(),
+                              targetEntityId,
+                            ),
+                            resolveFiscalYearIdentity,
+                          )
+                        ));
+                        return [...rows, {
+                          id: crypto.randomUUID(),
+                          feeHeadId: nextFreeFeeHead?.id ?? '',
+                          amount: '0',
+                          frequency: 'ONE_TIME',
+                          validity: 'SAME_DAY',
+                          billingEntityId: targetEntityId,
+                        }];
+                      })}
                     >
                       <Plus className="h-4 w-4" aria-hidden="true" />
                     </Button>
@@ -544,7 +712,9 @@ export function BillingRuleForm({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rule.scope === 'COMMON' && !initialRule && onSubmitCommonRules ? commonRows.map((row, index) => (
+              {rule.scope === 'COMMON' && !initialRule && onSubmitCommonRules ? commonRows.map((row, index) => {
+                const rowFeeHeadError = fieldErrors[`${row.id}.feeHeadId`] ?? liveRowConflicts.get(row.id);
+                return (
               <TableRow key={row.id}>
                 <TableCell className="text-muted-foreground">{index + 1}</TableCell>
                 <TableCell>
@@ -558,8 +728,8 @@ export function BillingRuleForm({
                     <SelectTrigger
                       id={`common-rule-row-${row.id}-feeHeadId`}
                       aria-label={`नियमको नाम ${index + 1}`}
-                      aria-invalid={Boolean(fieldErrors[`${row.id}.feeHeadId`])}
-                      aria-describedby={fieldErrors[`${row.id}.feeHeadId`] ? `common-rule-row-${row.id}-feeHeadId-error` : undefined}
+                      aria-invalid={Boolean(rowFeeHeadError)}
+                      aria-describedby={rowFeeHeadError ? `common-rule-row-${row.id}-feeHeadId-error` : undefined}
                     ><SelectValue placeholder="शुल्क शीर्षक छान्नुहोस्" /></SelectTrigger>
                     <SelectContent>
                       {feeHeadsForYear.map((feeHead) => (
@@ -567,7 +737,7 @@ export function BillingRuleForm({
                       ))}
                     </SelectContent>
                   </Select>
-                  {fieldErrors[`${row.id}.feeHeadId`] ? <p id={`common-rule-row-${row.id}-feeHeadId-error`} role="alert" className="mt-1 text-xs text-destructive">{fieldErrors[`${row.id}.feeHeadId`]}</p> : null}
+                  {rowFeeHeadError ? <p id={`common-rule-row-${row.id}-feeHeadId-error`} role="alert" className="mt-1 text-xs text-destructive">{rowFeeHeadError}</p> : null}
                 </TableCell>
                 <TableCell>
                   <Input
@@ -633,23 +803,28 @@ export function BillingRuleForm({
                   </Button> : null}
                 </TableCell>
               </TableRow>
-              )) : <TableRow>
+                );
+              }) : <TableRow>
                 <TableCell className="text-muted-foreground">1</TableCell>
                 <TableCell>
                   <Select value={rule.feeHeadId} onValueChange={(value) => setField('feeHeadId', value)}>
                     <SelectTrigger
                       id="common-rule-feeHeadId"
                       aria-label="नियमको नाम"
-                      aria-invalid={Boolean(fieldErrors.feeHeadId)}
-                      aria-describedby={fieldErrors.feeHeadId ? 'common-rule-feeHeadId-error' : undefined}
+                      aria-invalid={Boolean(fieldErrors.feeHeadId || singleRuleConflict)}
+                      aria-describedby={fieldErrors.feeHeadId || singleRuleConflict ? 'common-rule-feeHeadId-error' : undefined}
                     ><SelectValue placeholder="शुल्क शीर्षक छान्नुहोस्" /></SelectTrigger>
                     <SelectContent>
-                      {feeHeads.map((feeHead) => (
+                      {feeHeadsForYear.map((feeHead) => (
                         <SelectItem key={feeHead.id} value={feeHead.id}>{feeHead.name}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  {fieldErrors.feeHeadId ? <p id="common-rule-feeHeadId-error" role="alert" className="text-xs text-destructive">{fieldErrors.feeHeadId}</p> : null}
+                  {fieldErrors.feeHeadId || singleRuleConflict ? (
+                    <p id="common-rule-feeHeadId-error" role="alert" className="mt-1 text-xs text-destructive">
+                      {fieldErrors.feeHeadId ?? singleRuleConflict}
+                    </p>
+                  ) : null}
                 </TableCell>
                 <TableCell>
                   <Input

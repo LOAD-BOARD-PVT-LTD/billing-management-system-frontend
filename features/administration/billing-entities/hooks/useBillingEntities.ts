@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { administrationKeys } from '@/lib/query/query-keys';
+import { administrationKeys, bootstrapKeys } from '@/lib/query/query-keys';
 import { createBillingEntity, fetchBillingEntities, updateBillingEntity } from '../api/billing-entities.api';
 import type { BillingEntityFields } from '../types/billing-entity.types';
 
@@ -13,16 +13,24 @@ export function useBillingEntities() {
   const query = useQuery({
     queryKey: BILLING_ENTITIES_QUERY_KEY,
     queryFn: fetchBillingEntities,
+    staleTime: 30 * 60 * 1000,
+    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
   });
 
   const createMutation = useMutation({
     mutationFn: createBillingEntity,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: BILLING_ENTITIES_QUERY_KEY }),
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: BILLING_ENTITIES_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
+    ]),
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, fields }: { id: string; fields: BillingEntityFields }) => updateBillingEntity(id, fields),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: BILLING_ENTITIES_QUERY_KEY }),
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: BILLING_ENTITIES_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
+    ]),
   });
 
   const reload = () => queryClient.invalidateQueries({ queryKey: BILLING_ENTITIES_QUERY_KEY });

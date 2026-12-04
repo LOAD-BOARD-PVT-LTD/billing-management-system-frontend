@@ -13,6 +13,7 @@ export type CompanyBrandingOptions = {
   officeAddress: string;
   regionalOfficeText: string;
   organizationPurpose: string;
+  logoUrl?: string;
   panNumber?: string;
   registrationNumber?: string;
 };

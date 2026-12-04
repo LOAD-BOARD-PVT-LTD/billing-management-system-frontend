@@ -6,13 +6,14 @@ import type { MemberResourceInput } from '@/features/members/model/member';
 import { memberKeys } from '@/lib/query/member-keys';
 import { vehicleResourceKeys } from '@/lib/query/query-keys';
 
-export function useMembers() {
+export function useMembers(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: memberKeys.lists(),
     queryFn: ({ signal }) => fetchMemberResources(signal),
+    enabled: options?.enabled ?? true,
     staleTime: 60_000,
-    gcTime: 30 * 60 * 1000,
+    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
   });
   const tagMutation = useMutation({
     mutationFn: tagMemberDisplaced,

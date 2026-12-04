@@ -13,6 +13,15 @@ import { TableActionIconButton } from '@/components/ui/table-action-icon-button'
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
 import { getDefaultBillingEntityId } from '@/features/administration/billing-entities/utils/billing-entity-default';
 import type { BillingRule, BillingRuleConfig, FeeHead, Frequency, Period, Validity } from '@/features/billing-rules/model/types';
+import {
+  findCrossScopeFeeHeadRule,
+  findDuplicateRule,
+} from '@/features/billing-rules/schemas/billingRuleSchema';
+import {
+  buildFiscalYearIdentityResolver,
+  normalizeFiscalYear,
+  type FiscalYearIdentityResolver,
+} from '@/features/billing-rules/utils/fee-head-name-validation';
 import { getPeriodForFrequency, getValidityForFrequency, validityOptionsByFrequency } from '@/features/billing-rules/utils/rule-period-policy';
 import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
 
@@ -97,10 +106,12 @@ function makeInitialColumns(
   fiscalYear: string,
   defaultBillingEntityId: string,
   vehicleCategoryId?: string,
+  resolveFiscalYearIdentity?: FiscalYearIdentityResolver,
 ) {
+  const normalizedFy = normalizeFiscalYear(fiscalYear, resolveFiscalYearIdentity);
   const yearRules = rules.filter((rule) =>
     rule.scope === 'VEHICLE_TYPE'
-    && rule.fiscalYear === fiscalYear
+    && normalizeFiscalYear(rule.fiscalYear, resolveFiscalYearIdentity) === normalizedFy
     && (!vehicleCategoryId || rule.vehicleCategoryId === vehicleCategoryId),
   );
   const feeHeadIds = vehicleCategoryId
@@ -114,7 +125,8 @@ function makeInitialColumns(
     ));
   }
   const firstFeeHead = config.feeHeads.find((feeHead) =>
-    feeHead.fiscalYear === fiscalYear && feeHead.status === 'ACTIVE',
+    normalizeFiscalYear(feeHead.fiscalYear, resolveFiscalYearIdentity) === normalizedFy
+    && feeHead.status === 'ACTIVE',
   );
   return [makeColumn(firstFeeHead?.id ?? '', undefined, defaultBillingEntityId)];
 }
@@ -124,8 +136,13 @@ function makeInitialRows(
   fiscalYear: string,
   columns: FeeHeadColumn[],
   vehicleCategoryId?: string,
+  resolveFiscalYearIdentity?: FiscalYearIdentityResolver,
 ): VehicleRow[] {
-  const yearRules = rules.filter((rule) => rule.scope === 'VEHICLE_TYPE' && rule.fiscalYear === fiscalYear);
+  const normalizedFy = normalizeFiscalYear(fiscalYear, resolveFiscalYearIdentity);
+  const yearRules = rules.filter((rule) =>
+    rule.scope === 'VEHICLE_TYPE'
+    && normalizeFiscalYear(rule.fiscalYear, resolveFiscalYearIdentity) === normalizedFy,
+  );
   const selectedVehicleCategoryId = vehicleCategoryId ?? '';
   return [{
     id: crypto.randomUUID(),
@@ -155,17 +172,20 @@ export function VehicleTypeRuleMatrix({
   onSubmit,
 }: VehicleTypeRuleMatrixProps) {
   const initialYear = initialRule?.fiscalYear ?? currentFiscalYear;
+  const resolveFiscalYearIdentity = buildFiscalYearIdentityResolver(config.fiscalYears);
   const [fiscalYear, setFiscalYear] = useState(initialYear);
   const [effectiveDate, setEffectiveDate] = useState(initialRule?.effectiveDate ?? '');
   const [meetingReference, setMeetingReference] = useState(initialRule?.meetingReference ?? '');
   const [meetingDocument, setMeetingDocument] = useState<File | null>(null);
   const meetingDocumentInputRef = useRef<HTMLInputElement>(null);
+  const isSubmittingRef = useRef(false);
   const [columns, setColumns] = useState(() => makeInitialColumns(
     config,
     initialRules,
     initialYear,
     getDefaultBillingEntityId(billingEntities),
     initialRule?.vehicleCategoryId ?? undefined,
+    resolveFiscalYearIdentity,
   ));
   const defaultBillingEntityId = getDefaultBillingEntityId(billingEntities);
   const [rows, setRows] = useState(() => makeInitialRows(
@@ -173,17 +193,19 @@ export function VehicleTypeRuleMatrix({
     initialYear,
     columns,
     initialRule?.vehicleCategoryId ?? undefined,
+    resolveFiscalYearIdentity,
   ));
   const [formError, setFormError] = useState('');
+  const normalizedFiscalYear = normalizeFiscalYear(fiscalYear, resolveFiscalYearIdentity);
   const allYearRules = initialRules.filter((rule) =>
     rule.scope === 'VEHICLE_TYPE'
-    && rule.fiscalYear === fiscalYear,
+    && normalizeFiscalYear(rule.fiscalYear, resolveFiscalYearIdentity) === normalizedFiscalYear,
   );
   const yearRules = allYearRules.filter((rule) =>
     !initialRule || rule.vehicleCategoryId === initialRule.vehicleCategoryId,
   );
   const yearFeeHeads = config.feeHeads.filter((feeHead) =>
-    feeHead.fiscalYear === fiscalYear
+    normalizeFiscalYear(feeHead.fiscalYear, resolveFiscalYearIdentity) === normalizedFiscalYear
     && (feeHead.status === 'ACTIVE' || yearRules.some((rule) => rule.feeHeadId === feeHead.id)),
   );
   const availableFeeHeads = yearFeeHeads;
@@ -195,10 +217,17 @@ export function VehicleTypeRuleMatrix({
       nextFiscalYear,
       getDefaultBillingEntityId(billingEntities),
       initialRule?.vehicleCategoryId ?? undefined,
+      resolveFiscalYearIdentity,
     );
     setFiscalYear(nextFiscalYear);
     setColumns(nextColumns);
-    setRows(makeInitialRows(initialRules, nextFiscalYear, nextColumns, initialRule?.vehicleCategoryId ?? undefined));
+    setRows(makeInitialRows(
+      initialRules,
+      nextFiscalYear,
+      nextColumns,
+      initialRule?.vehicleCategoryId ?? undefined,
+      resolveFiscalYearIdentity,
+    ));
     setMeetingDocument(null);
     setFormError('');
   };
@@ -248,8 +277,9 @@ export function VehicleTypeRuleMatrix({
     setRows((current) => current.filter((row) => row.id !== rowId));
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSubmittingRef.current || isSaving) return;
     setFormError('');
     if (!fiscalYear) {
       setFormError('वित्तीय वर्ष चयन गर्नुहोस्।');
@@ -302,34 +332,57 @@ export function VehicleTypeRuleMatrix({
           setFormError(`${feeHead.name} को रकम शून्य वा त्यसभन्दा बढी हुनुपर्छ।`);
           return;
         }
-        const existing = allYearRules.find((rule) =>
-          rule.feeHeadId === feeHead.id && rule.vehicleCategoryId === row.vehicleCategoryId,
-        );
-        const billingEntityId = column.billingEntityId || existing?.billingEntityId || defaultBillingEntityId;
+        const existingActive = initialRule
+          ? allYearRules.find((rule) =>
+              rule.status === 'ACTIVE'
+              && rule.feeHeadId === feeHead.id
+              && rule.vehicleCategoryId === row.vehicleCategoryId,
+            ) ?? allYearRules.find((rule) =>
+              rule.id === initialRule.id
+              && rule.feeHeadId === feeHead.id
+              && rule.vehicleCategoryId === row.vehicleCategoryId,
+            )
+          : undefined;
+        const billingEntityId = column.billingEntityId || existingActive?.billingEntityId || defaultBillingEntityId;
         if (!billingEntityId) {
           setFormError(`${feeHead.name} का लागि Billing Entity चयन गर्नुहोस्।`);
           return;
         }
+        const normalizedValidity = getValidityForFrequency(column.frequency, column.validity);
+        const candidateRule: BillingRule = {
+          id: existingActive?.id ?? crypto.randomUUID(),
+          feeHeadId: feeHead.id,
+          fiscalYear,
+          billingEntityId,
+          scope: 'VEHICLE_TYPE',
+          vehicleCategoryId: row.vehicleCategoryId,
+          frequency: column.frequency,
+          period: getPeriodForFrequency(column.frequency, normalizedValidity),
+          validity: normalizedValidity,
+          amount,
+          status: 'ACTIVE',
+          effectiveDate,
+          meetingReference: reference,
+        };
+
+        if (findCrossScopeFeeHeadRule(config.rules, candidateRule, resolveFiscalYearIdentity)) {
+          setFormError(`"${feeHead.name}" शुल्क शीर्षक पहिले नै Common नियममा प्रयोग भइसकेको छ।`);
+          return;
+        }
+
+        const duplicateRule = findDuplicateRule(config.rules, candidateRule, resolveFiscalYearIdentity);
+        if (duplicateRule) {
+          const vehicleCategoryName = vehicleCategories.find((item) => item.id === row.vehicleCategoryId)?.category
+            ?? row.vehicleCategoryId;
+          setFormError(
+            `"${vehicleCategoryName}" र "${feeHead.name}" का लागि यो आर्थिक वर्षमा बिलिङ नियम पहिले नै छ। परिवर्तन गर्न अवस्थित नियम सम्पादन गर्नुहोस्।`,
+          );
+          return;
+        }
+
         entries.push({
           feeHead,
-          rule: {
-            id: existing?.id ?? crypto.randomUUID(),
-            feeHeadId: feeHead.id,
-            fiscalYear,
-            billingEntityId,
-            scope: 'VEHICLE_TYPE',
-            vehicleCategoryId: row.vehicleCategoryId,
-            frequency: column.frequency,
-            period: getPeriodForFrequency(
-              column.frequency,
-              getValidityForFrequency(column.frequency, column.validity),
-            ),
-            validity: getValidityForFrequency(column.frequency, column.validity),
-            amount,
-            status: existing?.status ?? 'ACTIVE',
-            effectiveDate,
-            meetingReference: reference,
-          },
+          rule: candidateRule,
         });
       }
     }
@@ -337,17 +390,22 @@ export function VehicleTypeRuleMatrix({
       setFormError('कम्तीमा एउटा सवारी प्रकार र शुल्क शीर्षकको रकम प्रविष्ट गर्नुहोस्।');
       return;
     }
-    void onSubmit({
-      fiscalYear,
-      effectiveDate,
-      meetingReference: reference,
-      ...(initialRule?.vehicleCategoryId ? { editingVehicleCategoryId: initialRule.vehicleCategoryId } : {}),
-      entries,
-    });
+    isSubmittingRef.current = true;
+    try {
+      await onSubmit({
+        fiscalYear,
+        effectiveDate,
+        meetingReference: reference,
+        ...(initialRule?.vehicleCategoryId ? { editingVehicleCategoryId: initialRule.vehicleCategoryId } : {}),
+        entries,
+      });
+    } finally {
+      isSubmittingRef.current = false;
+    }
   };
 
   return (
-    <form className="space-y-10" onSubmit={handleSubmit}>
+    <form className="space-y-10" onSubmit={(event) => void handleSubmit(event)}>
       <section className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5">
         <div>
           <h3 className="text-base font-semibold">Vehicle Type Rule</h3>

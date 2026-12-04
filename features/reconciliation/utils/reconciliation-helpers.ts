@@ -1,5 +1,9 @@
 import type { BillingVehicle } from '@/features/billing/model/types';
-import type { VehicleResourceDocument } from '@/features/billing/api/vehicle-resource.api';
+import {
+	findVehicleResource,
+	updateVehicleResource,
+	type VehicleResourceDocument,
+} from '@/features/billing/api/vehicle-resource.api';
 import { searchTqmsVehicleMatches } from '@/features/vehicle/tqms/api/tqms-vehicle-search.api';
 import type { TqmsVehicleSearchMatch } from '@/features/billing/schemas/tqms-vehicle-search.schema';
 import type {
@@ -385,6 +389,7 @@ export function vehicleResourceToBillingVehicle(
 	return {
 		id: resource.id,
 		vehicleResourceId: resource.id,
+		cacheId: resource.id,
 		tqmsVehicleId: vehicleId,
 		tqmsVehicleTypeId: String(
 			inner.VehicleTypeId ?? inner.VehicleTypeID ?? inner.TQMSVehicleTypeId ?? '',
@@ -463,11 +468,24 @@ export async function reconcileVehicleLookup(
 			...match.cacheVehicle,
 			id: cacheId,
 			vehicleResourceId: cacheId,
+			cacheId,
 			smsPhone: cachedBillingVehicle.smsPhone
 				|| match.cacheVehicle.smsPhone
 				|| options?.fallbackSmsPhone
 				|| match.cacheVehicle.phone,
 		};
+	} else {
+		const fallbackResource = await findVehicleResource(
+			tqmsVehicle.tqmsVehicleId,
+			tqmsVehicle.vehicleNumber,
+		).catch(() => null);
+		if (fallbackResource) {
+			billingResource = fallbackResource;
+			billingVehicle = vehicleResourceToBillingVehicle(
+				fallbackResource,
+				options?.fallbackSmsPhone,
+			);
+		}
 	}
 
 	const hasReceiptsContext = options?.receipts !== undefined;
@@ -482,6 +500,16 @@ export async function reconcileVehicleLookup(
 			type: 'RESOURCE_MISSING',
 			tqmsVehicle,
 			hasBillingHistory,
+		};
+	}
+
+	if (match?.isInTqms === false && match.hasValidBill) {
+		return {
+			type: 'MATCHED',
+			billingVehicle,
+			tqmsVehicle: billingVehicle,
+			billingResource,
+			diffs: [],
 		};
 	}
 
@@ -508,6 +536,7 @@ export async function reconcileVehicleLookup(
 				...persistedVehicle,
 				id: billingResource.id,
 				vehicleResourceId: billingResource.id,
+				cacheId: match.cacheId?.trim() || billingResource.id,
 				smsPhone: persistedVehicle.smsPhone
 					|| billingVehicle.smsPhone
 					|| options?.fallbackSmsPhone
@@ -519,18 +548,39 @@ export async function reconcileVehicleLookup(
 	}
 
 	if (changedDiffs.length > 0 && hasReceiptsContext && !hasBillingHistory) {
+		const { innerContent, externalContent } = prepareFirstBillCacheSyncPayload(
+			billingResource,
+			tqmsVehicle,
+		);
+		await updateVehicleResource(billingResource, innerContent, externalContent);
+		recordReconciledVehicleSnapshot({
+			cacheId: billingResource.id,
+			tqmsVehicleId: tqmsVehicle.tqmsVehicleId || billingVehicle.tqmsVehicleId,
+			innerContent,
+			externalContent,
+		});
+		const syncedResource = buildVehicleResourceEnvelope(
+			billingResource.id,
+			innerContent,
+			externalContent,
+		);
+		const syncedVehicle = vehicleResourceToBillingVehicle(
+			syncedResource,
+			billingVehicle.smsPhone || options?.fallbackSmsPhone,
+		);
 		return {
 			type: 'MATCHED',
 			billingVehicle: {
-				...tqmsVehicle,
+				...syncedVehicle,
 				id: billingResource.id,
 				vehicleResourceId: billingResource.id,
-				smsPhone: billingVehicle.smsPhone || tqmsVehicle.smsPhone,
+				cacheId: match.cacheId?.trim() || billingResource.id,
+				smsPhone: billingVehicle.smsPhone || tqmsVehicle.smsPhone || syncedVehicle.smsPhone,
 			},
 			tqmsVehicle,
 			billingResource,
-			diffs,
-			needsCacheSync: true,
+			diffs: compareVehiclesForReconciliation(syncedVehicle, tqmsVehicle),
+			cacheUpdated: true,
 		};
 	}
 

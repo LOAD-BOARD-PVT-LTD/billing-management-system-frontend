@@ -21,6 +21,8 @@ export interface MemberResourceRecord {
 
 export interface MemberListRecord {
   vehicleId: string;
+  vehicleResourceId?: string;
+  cacheId?: string;
   memberNumber: string;
   vehicleNumber: string;
   tqmsVehicleType: string;
@@ -29,7 +31,9 @@ export interface MemberListRecord {
   sawariDhaniName: string;
   ownerCount: number;
   phone: string;
+  email?: string;
   address: string;
+  registrationDate?: string;
   vehicleType: string;
   branchName: string;
   branchCode: string;
@@ -48,11 +52,13 @@ export interface MemberListRecord {
   isBlacklisted: boolean;
   billingStatus: MemberStatus;
   status: MemberStatus;
+  tags?: string[];
 }
 
 export type MemberResourceInput = {
   vehicleId: string;
   vehicleNumber: string;
+  vehicleResourceId?: string;
   reason: string;
   taggedAt: string;
   performedBy: string | null;

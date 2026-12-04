@@ -16,6 +16,7 @@ import {
 } from '@/shared/document-generation/utils/bill-footer';
 import { billTemplateStyles } from '@/shared/document-generation/templates/pdf/billing/bill.styles';
 import { createReceiptPdfBlob } from '@/features/receipts/services/receipt-document.service';
+import { resolveOrganizationBranch } from '@/features/receipts/utils/resolve-organization-branch';
 import { fontasyFromUnicode } from '@/utils/fontasy-himali/fromUnicode';
 import type { BillResourceContent, SavedBill } from '@/features/billing/model/bill.types';
 import fs from 'node:fs';
@@ -30,6 +31,16 @@ describe('5. PDF and Document Output', () => {
 
   test('converts the fiscal-year label fully to Fontasy glyphs', () => {
     assert.equal(fontasyFromUnicode('आर्थिक वर्ष:'), 'cfly{s jí{:');
+  });
+
+  test('resolves only the selected branch contact from organization context', () => {
+    const branches = [
+      { name: 'चितवन', phoneNumbers: ['०५६ ५९५२०८'] },
+      { name: 'काठमाडौं', phoneNumbers: ['०१ ५१९५४७७'] },
+    ];
+
+    assert.deepEqual(resolveOrganizationBranch('काठमाडौं', branches), branches[1]);
+    assert.equal(resolveOrganizationBranch('all', branches), undefined);
   });
 
   describe('Document Currency & Words Formatting', () => {

@@ -9,7 +9,10 @@ import { ArrowDown, ArrowUp, Pencil, Plus, Power, Trash2 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from '@/components/dialogs/ConfirmDialog';
 import { FeeHeadDialog } from '@/features/billing-rules/components/configuration/FeeHeadDialog';
-import { findDuplicateFeeHead } from '@/features/billing-rules/utils/fee-head-name-validation';
+import {
+  buildFiscalYearIdentityResolver,
+  findDuplicateFeeHead,
+} from '@/features/billing-rules/utils/fee-head-name-validation';
 import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
 
 interface FeeHeadManagerProps {
@@ -40,6 +43,7 @@ export function FeeHeadManager({
   const isSubmittingFeeHeadRef = useRef(false);
   const [emptyValue] = useState<FeeHead>(() => ({ id: '', code: '', fiscalYear: null, name: '', status: 'ACTIVE' }));
   const { toast } = useToast();
+  const resolveFiscalYearIdentity = buildFiscalYearIdentityResolver(fiscalYears);
   const fiscalYearNames = new Map(fiscalYears.map((year) => [year.id, year.name]));
   const allOrderedFeeHeads = sortFeeHeadsByDisplayOrder(feeHeads);
   const orderedFeeHeads = fiscalYear && fiscalYear !== 'all'
@@ -150,6 +154,7 @@ export function FeeHeadManager({
                   const activeDuplicate = findDuplicateFeeHead(
                     feeHeads.filter((item) => item.status === 'ACTIVE'),
                     feeHead,
+                    resolveFiscalYearIdentity,
                   );
                   if (activeDuplicate) {
                     toast({

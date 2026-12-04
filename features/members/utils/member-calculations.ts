@@ -39,6 +39,7 @@ export function calculateMembers(
 ): { records: MemberListRecord[]; counts: MemberCounts } {
   const latestByVehicle = new Map<string, ReceiptRecord>();
   const firstSeenByVehicle = new Map<string, number>();
+  const earliestDateByVehicle = new Map<string, string>();
   const vehiclesByYear = new Map<string, Set<string>>();
   const paidVehiclesByYear = new Map<string, Set<string>>();
 
@@ -58,7 +59,13 @@ export function calculateMembers(
     if (!current || dateValue(receipt) > dateValue(current)) latestByVehicle.set(id, receipt);
     const firstSeen = firstSeenByVehicle.get(id);
     const currentDate = dateValue(receipt);
-    if (firstSeen === undefined || currentDate < firstSeen) firstSeenByVehicle.set(id, currentDate);
+    if (firstSeen === undefined || currentDate < firstSeen) {
+      firstSeenByVehicle.set(id, currentDate);
+      earliestDateByVehicle.set(
+        id,
+        receipt.bill.content.periodStart || receipt.bill.content.billingDate || receipt.bill.createdAt || '',
+      );
+    }
   }
 
   const currentYearIds = vehiclesByYear.get(selectedFiscalYearId) ?? new Set<string>();
@@ -152,7 +159,9 @@ export function calculateMembers(
       sawariDhaniName: owners.dhaniName,
       ownerCount: owners.hasMultipleOwners ? 2 : 1,
       phone: content.vehicle.phone,
+      email: '',
       address: content.vehicle.address,
+      registrationDate: earliestDateByVehicle.get(id) ?? content.periodStart ?? content.billingDate ?? '',
       tqmsVehicleType: content.vehicle.vehicleType,
       vehicleType: content.vehicle.vehicleType,
       branchName: content.branch.name,

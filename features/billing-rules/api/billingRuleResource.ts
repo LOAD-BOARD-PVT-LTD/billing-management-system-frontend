@@ -1,5 +1,7 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { isApiError } from '@/lib/api/errors';
+import { fetchAllResourceRows } from '@/lib/api/stream-resource';
 import { EMPTY_BILLING_RULE_CONFIG } from '@/features/billing-rules/model/defaults';
 import type { BillingRule, BillingRuleConfig, FeeHead, FiscalYear, Validity } from '@/features/billing-rules/model/types';
 import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
@@ -340,20 +342,8 @@ export function unwrapBillingRuleResource(value: unknown): BillingRuleConfig {
   return toConfig(value, root?.id);
 }
 
-export async function listBillingRuleResources(): Promise<BillingRuleResourceDocument[]> {
-  let payload: unknown;
-  try {
-    payload = await apiClient.get<unknown>(endpoints.resources.billingRule.list());
-  } catch (error) {
-    if (
-      error instanceof Error
-      && /^Request failed \(404\):\s*No resources found for resource name\s*:?\s*BillingRuleResource\b/iu.test(error.message)
-    ) {
-      return [];
-    }
-    throw error;
-  }
-  const documents = getResourceList(payload).map(mapBillingRuleResource);
+function parseBillingRuleDocumentsList(rows: unknown[]): BillingRuleResourceDocument[] {
+  const documents = rows.map(mapBillingRuleResource);
   if (documents.some((document) => !(
     document.config.rules.length >= 1
     || (document.config.rules.length === 0 && document.config.feeHeads.length === 1 && document.config.fiscalYears.length === 0)
@@ -362,6 +352,70 @@ export async function listBillingRuleResources(): Promise<BillingRuleResourceDoc
     throw new Error('The BillingRuleResource list contains an invalid resource record.');
   }
   return documents;
+}
+
+export async function listBillingRuleResources(): Promise<BillingRuleResourceDocument[]> {
+  const payload = await fetchAllResourceRows(endpoints.resources.billingRule, {
+    isEmptyError: (error) => (
+      error instanceof Error
+      && /^Request failed \(404\):\s*No resources found for resource name\s*:?\s*BillingRuleResource\b/iu.test(error.message)
+    ),
+  });
+  return parseBillingRuleDocumentsList(getResourceList(payload));
+}
+
+function extractActiveBillingRuleItems(payload: unknown): unknown[] {
+  const parsed = parseSerializedJson(payload);
+  if (Array.isArray(parsed)) return parsed;
+  const root = asRecord(parsed);
+  if (!root) return [];
+  const data = asRecord(parseSerializedJson(root.data ?? root.Data));
+  const candidates = [
+    root.items,
+    root.Items,
+    root.results,
+    root.Results,
+    data?.items,
+    data?.Items,
+    data?.results,
+    data?.Results,
+    root.data,
+    root.Data,
+  ];
+  for (const candidate of candidates) {
+    if (Array.isArray(candidate)) return candidate;
+  }
+  return getResourceList(parsed);
+}
+
+export async function listActiveBillingRuleResources(
+  params?: { fiscalYear?: string; resourceType?: string; includeInactive?: boolean },
+  signal?: AbortSignal,
+): Promise<BillingRuleResourceDocument[] | null> {
+  try {
+    const payload = await apiClient.get<unknown>(endpoints.billingRules.active(params), { signal });
+    return extractActiveBillingRuleItems(payload).flatMap((item) => {
+      try {
+        const doc = mapBillingRuleResource(item);
+        const hasValidResource = (
+          doc.config.rules.length >= 1
+          || (doc.config.rules.length === 0 && doc.config.feeHeads.length === 1 && doc.config.fiscalYears.length === 0)
+          || (doc.config.rules.length === 0 && doc.config.feeHeads.length === 0 && doc.config.fiscalYears.length === 1)
+        );
+        return hasValidResource ? [doc] : [];
+      } catch {
+        return [];
+      }
+    });
+  } catch (error) {
+    if (isApiError(error) && (error.status === 404 || error.status === 405 || error.status === 501)) {
+      return null;
+    }
+    if (error instanceof Error && /Request failed \((?:404|405|501)\)/iu.test(error.message)) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 function resourceIdValue(value: string): string | number {

@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 
 import { canAccessDashboardPath } from '@/components/common/layout/navigation/sidebar-config';
 import {
+  currentUserRequest,
+  loginRequest,
   logoutRequest,
   normalizeRole,
   parseUserFromAccessToken,
 } from '@/features/auth/api/auth-client';
 import {
   getAccessToken,
+  getStoredSanghBranch,
   removeAccessToken,
   setAccessToken,
 } from '@/features/auth/api/token-storage';
@@ -92,6 +95,88 @@ describe('Phase 1: Core API Errors, Auth Security & Public File Proxy', () => {
       exp: Math.floor(Date.now() / 1000) - 60,
     });
     assert.equal(parseUserFromAccessToken(expiredToken), null);
+  });
+
+  it('extracts sanghBranch from JWT claims and persists login response sanghBranch across reloads', async () => {
+    const futureExp = Math.floor(Date.now() / 1000) + 3600;
+    for (const claimKey of ['sanghBranch', 'SanghBranch', 'sangh_branch'] as const) {
+      const token = encodeJwtPayload({
+        sub: 'admin@narayanisangh.com',
+        user_id: 3,
+        email: 'admin@narayanisangh.com',
+        role: 'Admin',
+        tenant_id: 'loadboard-sthaniya',
+        [claimKey]: 'Loadboard sthaniya',
+        exp: futureExp,
+      });
+      const parsed = parseUserFromAccessToken(token);
+      assert.equal(parsed?.tenantId, 'loadboard-sthaniya');
+      assert.equal(parsed?.sanghBranch, 'Loadboard sthaniya');
+    }
+
+    const originalFetch = globalThis.fetch;
+    const originalLocalStorage = globalThis.localStorage;
+    const originalWindow = globalThis.window;
+    const storage = new Map<string, string>();
+    globalThis.localStorage = {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => { storage.set(k, v); },
+      removeItem: (k: string) => { storage.delete(k); },
+      clear: () => storage.clear(),
+      key: () => null,
+      length: storage.size,
+    };
+    // @ts-expect-error Minimal window stub for Node test
+    globalThis.window = { dispatchEvent: () => true };
+
+    const jwtWithoutSanghBranch = encodeJwtPayload({
+      sub: 'admin@narayanisangh.com',
+      user_id: 3,
+      role: 'Admin',
+      tenant_id: 'loadboard-sthaniya',
+      exp: futureExp,
+    });
+
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/backend-api/auth/login')) {
+        return new Response(
+          JSON.stringify({
+            id: 3,
+            name: 'System Administrator',
+            email: 'admin@narayanisangh.com',
+            role: 'Admin',
+            token: jwtWithoutSanghBranch,
+            tenant_id: 'loadboard-sthaniya',
+            sanghBranch: 'Loadboard sthaniya',
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(null, { status: 200 });
+    };
+
+    try {
+      const loginResult = await loginRequest({
+        email: 'admin@narayanisangh.com',
+        password: 'secret',
+      });
+      assert.equal(loginResult.user.tenantId, 'loadboard-sthaniya');
+      assert.equal(loginResult.user.sanghBranch, 'Loadboard sthaniya');
+      assert.equal(getStoredSanghBranch(), 'Loadboard sthaniya');
+
+      const reloadedUser = await currentUserRequest();
+      assert.equal(reloadedUser?.tenantId, 'loadboard-sthaniya');
+      assert.equal(reloadedUser?.sanghBranch, 'Loadboard sthaniya');
+
+      await logoutRequest();
+      assert.equal(getAccessToken(), null);
+      assert.equal(getStoredSanghBranch(), null);
+    } finally {
+      removeAccessToken();
+      globalThis.fetch = originalFetch;
+      globalThis.localStorage = originalLocalStorage;
+      globalThis.window = originalWindow;
+    }
   });
 
   it('calls backend auth/logout endpoint and clears token even if logout request fails', async () => {

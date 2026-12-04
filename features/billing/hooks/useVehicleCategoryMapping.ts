@@ -15,7 +15,8 @@ function normalize(value: string) {
 
 export function useVehicleCategoryMapping(vehicle: BillingVehicle) {
 	const vehicleTypeId = vehicle.tqmsVehicleTypeId.trim();
-	const needsTqmsLookup = !vehicleTypeId;
+	const directCategoryId = vehicle.vehicleCategoryId?.trim() ?? '';
+	const needsTqmsLookup = !vehicleTypeId && !directCategoryId;
 	const {
 		records: categories,
 		isLoading: isLoadingCategories,
@@ -41,8 +42,11 @@ export function useVehicleCategoryMapping(vehicle: BillingVehicle) {
 	const resolvedVehicleTypeId = vehicleTypeId || tqmsType?.id || '';
 
 	const mappedCategory = useMemo(
-		() => findMappedVehicleCategory(categories, resolvedVehicleTypeId),
-		[categories, resolvedVehicleTypeId],
+		() => (
+			findMappedVehicleCategory(categories, resolvedVehicleTypeId)
+			?? (directCategoryId ? categories.find((category) => category.id === directCategoryId) ?? null : null)
+		),
+		[categories, directCategoryId, resolvedVehicleTypeId],
 	);
 
 	const isChecking = isLoadingCategories || (needsTqmsLookup && isLoadingTqmsTypes);
@@ -50,7 +54,7 @@ export function useVehicleCategoryMapping(vehicle: BillingVehicle) {
 		? `बिलिङ सवारी श्रेणी लोड गर्न सकिएन: ${categoryLoadError}`
 		: needsTqmsLookup && tqmsLoadError
 			? `TQMS सवारी प्रकार लोड गर्न सकिएन: ${tqmsLoadError}`
-			: !isChecking && !resolvedVehicleTypeId
+			: !isChecking && !resolvedVehicleTypeId && !mappedCategory
 				? `“${vehicle.vehicleType}” सवारी प्रकारको TQMS ID भेटिएन। TQMS प्रकार सूची सिंक गर्नुहोस्।`
 				: null;
 	const state: VehicleCategoryMappingState = isChecking

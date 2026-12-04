@@ -9,15 +9,24 @@ export type ArrearsView = 'membership' | 'neverBilled' | 'paidExpired' | 'monthl
 
 export interface ArrearsListRow {
   key: string;
+  vehicleId?: string;
   vehicleNumber: string;
   vehicleType: string;
   ownerName: string;
   operatorName: string;
   phone: string;
+  address?: string;
   branch: string;
+  receiptId?: string;
   receiptNumber: string;
   billingDate: string;
   expiryDate: string;
+  fiscalYear?: string;
+  totalAmount?: number;
+  overdueDays?: number;
+  documentStatus?: 'valid' | 'expired' | 'unknown';
+  complianceHydrated?: boolean;
+  raw?: Record<string, unknown>;
   vehicle?: MemberVehicleDetails;
   receipt?: ReceiptRecord;
 }
@@ -85,15 +94,20 @@ function rowFromReceipt(
     ?? vehicleByNumber.get(normalizedNumber(content.vehicle.vehicleNumber));
   return {
     key: `${receipt.id}:${content.vehicle.id || content.vehicle.vehicleNumber}`,
+    vehicleId: vehicle?.vehicleId || content.vehicle.id || '',
     vehicleNumber: vehicle?.vehicleNumber || content.vehicle.vehicleNumber,
     vehicleType: vehicle?.tqmsVehicleType || content.vehicle.vehicleType,
     ownerName: vehicle?.sawariDhaniName || content.vehicle.ownerName,
     operatorName: vehicle?.sanchalakName || content.vehicle.operatorName || '',
     phone: vehicle?.phone || content.vehicle.phone,
+    address: vehicle?.address || content.vehicle.address || '',
     branch: content.branch.name || receipt.branchName || '',
+    receiptId: receipt.id,
     receiptNumber: receipt.receiptNumber,
     billingDate: content.billingDate || receipt.billingDate,
     expiryDate: content.periodEnd || receipt.validUntil,
+    fiscalYear: receipt.fiscalYear || content.fiscalYear || '',
+    totalAmount: receipt.totalAmount,
     vehicle,
     receipt,
   };
@@ -136,11 +150,13 @@ export function getArrearsListRows(options: ArrearsListOptions): ArrearsListRow[
       .filter((vehicle) => !identityKeys(vehicle.vehicleId, vehicle.vehicleNumber).some((key) => billedKeys.has(key)))
       .map((vehicle) => ({
         key: `vehicle:${vehicle.vehicleId}`,
+        vehicleId: vehicle.vehicleId,
         vehicleNumber: vehicle.vehicleNumber,
         vehicleType: vehicle.tqmsVehicleType,
         ownerName: vehicle.sawariDhaniName,
         operatorName: vehicle.sanchalakName,
         phone: vehicle.phone,
+        address: vehicle.address,
         branch: '',
         receiptNumber: '',
         billingDate: '',
@@ -190,16 +206,22 @@ export function getArrearsListRows(options: ArrearsListOptions): ArrearsListRow[
       .find(Boolean);
     return {
       key: `vehicle:${vehicle.vehicleId}`,
+      vehicleId: vehicle.vehicleId,
       vehicleNumber: vehicle.vehicleNumber,
       vehicleType: vehicle.tqmsVehicleType,
       ownerName: vehicle.sawariDhaniName,
       operatorName: vehicle.sanchalakName,
       phone: vehicle.phone,
+      address: vehicle.address,
       branch: latestReceipt ? (latestReceipt.bill.content.branch.name || latestReceipt.branchName || '') : '',
-      receiptNumber: '',
-      billingDate: '',
+      receiptId: latestReceipt?.id,
+      receiptNumber: latestReceipt?.receiptNumber || '',
+      billingDate: latestReceipt ? (latestReceipt.bill.content.billingDate || latestReceipt.billingDate) : '',
       expiryDate: vehicle.compliance[view].expiryBs || vehicle.compliance[view].expiryAd,
+      fiscalYear: latestReceipt?.fiscalYear || '',
+      totalAmount: latestReceipt?.totalAmount,
       vehicle,
+      ...(latestReceipt ? { receipt: latestReceipt } : {}),
     };
   });
 }

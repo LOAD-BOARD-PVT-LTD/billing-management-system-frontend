@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useContext, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { useAuth } from '@/contexts/auth-context';
+import { PermissionsContext } from '@/contexts/permissions-context';
 import { fetchMyPermissions } from '@/features/permissions/api/permission-resource.api';
 import type {
   NormalizedPermissions,
@@ -12,8 +13,10 @@ import type {
   PermissionResourceName,
 } from '@/features/permissions/types/permission.types';
 import {
+  createSuperAdminPermissions,
   createDenyAllPermissions,
   EMPTY_DENY_ALL_PERMISSIONS,
+  isSuperAdminRole,
 } from '@/features/permissions/utils/normalize-permissions';
 import {
   canAll as canAllPermissions,
@@ -24,27 +27,34 @@ import {
 import { permissionsKeys } from '@/lib/query/query-keys';
 
 export function usePermissions() {
+  const sharedContext = useContext(PermissionsContext);
   const { user, isAuthenticated, isLoading: authLoading, authReady } = useAuth();
+  const isSuperAdmin = isSuperAdminRole(user?.role);
 
   const query = useQuery({
     queryKey: permissionsKeys.me(user?.id, user?.tenantId, user?.role),
     queryFn: () => fetchMyPermissions(user),
-    enabled: authReady && isAuthenticated && Boolean(user),
-    staleTime: 2 * 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 10 * 60 * 1000,
+    enabled: !sharedContext && !isSuperAdmin && authReady && isAuthenticated && Boolean(user),
+    staleTime: 5 * 60 * 1000,
+    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    refetchOnMount: false,
   });
 
   const permissions: NormalizedPermissions = useMemo(() => {
     if (!isAuthenticated || !user) {
       return EMPTY_DENY_ALL_PERMISSIONS;
     }
+    if (isSuperAdmin) {
+      return createSuperAdminPermissions(user);
+    }
     if (query.error) {
       return createDenyAllPermissions('ERROR', user);
     }
     return query.data ?? EMPTY_DENY_ALL_PERMISSIONS;
-  }, [isAuthenticated, user, query.data, query.error]);
+  }, [isAuthenticated, isSuperAdmin, user, query.data, query.error]);
 
-  const isLoading = !authReady || authLoading || (isAuthenticated && query.isLoading);
+  const isLoading = !authReady || authLoading || (!isSuperAdmin && isAuthenticated && query.isLoading);
 
   const can = useCallback(
     (
@@ -82,9 +92,14 @@ export function usePermissions() {
     [isLoading, permissions],
   );
 
+  if (sharedContext) {
+    return sharedContext;
+  }
+
   return {
     permissions,
     isLoading,
+    isReady: !isLoading && (!isAuthenticated || permissions.loaded || Boolean(query.error)),
     error: query.error instanceof Error ? query.error.message : null,
     can,
     canAny,

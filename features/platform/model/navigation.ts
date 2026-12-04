@@ -9,6 +9,7 @@ import {
   Settings2,
   ShieldCheck,
   Users,
+  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -36,6 +37,7 @@ export const PLATFORM_NAVIGATION: PlatformNavGroup[] = [
   ] },
   { label: 'System', items: [
     { label: 'Integrations', href: '/platform/integrations', icon: Link2 },
+    { label: 'System Jobs', href: '/platform/system/jobs', icon: Wrench },
     { label: 'Audit Logs', href: '/platform/audit-logs', icon: FileClock },
     { label: 'System Health', href: '/platform/system/health', icon: Activity },
   ] },

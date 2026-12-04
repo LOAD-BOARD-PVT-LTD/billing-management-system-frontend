@@ -42,6 +42,32 @@ describe('Client-Side Receipt Pratilipi Printing', () => {
     assertNoForbiddenPatterns(componentSource, ['buildReceiptPdfUrl'], 'PrintableBillReceipt');
   });
 
+  it('new bill PDFs use frontend organization branding while receipt reprints retain tenant branding', () => {
+    const createBillSource = readWorkspaceFile('features', 'billing', 'hooks', 'useCreateBill.ts');
+    const memberBillingSource = readWorkspaceFile(
+      'features',
+      'billing',
+      'components',
+      'create-bill',
+      'BillingWorkspace.tsx',
+    );
+    const generalBillingSource = readWorkspaceFile(
+      'features',
+      'billing',
+      'components',
+      'create-bill',
+      'GeneralBillingWorkspace.tsx',
+    );
+    const receiptPrintSource = readWorkspaceFile('features', 'receipts', 'hooks', 'use-print-receipt.ts');
+
+    assert.ok(createBillSource.includes('branding: DEFAULT_COMPANY_BRANDING'));
+    assert.ok(createBillSource.includes('branches: organizationConfig.branches'));
+    assert.ok(memberBillingSource.includes('branding={DEFAULT_COMPANY_BRANDING}'));
+    assert.ok(generalBillingSource.includes('branding={DEFAULT_COMPANY_BRANDING}'));
+    assert.ok(receiptPrintSource.includes('resolveBillBranding('));
+    assert.ok(receiptPrintSource.includes('branches: organization.branches'));
+  });
+
   it('generates multi-copy pratilipi PDF bytes cleanly with voided watermark and exact page count', async () => {
     const receipt = createTestReceipt('42', {
       status: 'CANCELLED',

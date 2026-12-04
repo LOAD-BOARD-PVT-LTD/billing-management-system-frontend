@@ -1,11 +1,22 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { isApiError } from '@/lib/api/errors';
+import { logger } from '@/lib/observability/logger';
+import {
+  fetchAllResourceRows,
+  searchResourceFast,
+  streamReadResource,
+  streamSearchResource,
+} from '@/lib/api/stream-resource';
 import { receiptsKeys } from '@/lib/query/query-keys';
 import { formatBranchReceiptNumber } from '@/lib/receipts/receipt-number-display';
 import { parseStoredFileReference, parseStoredFileReferences } from '@/shared/files';
 import type { BillResourceContent, SavedBill } from '@/features/billing/model/bill.types';
 import { canonicalizeFiscalYearLabel } from '@/features/billing-rules/api/billingRuleResource';
-import { fetchFiscalYearManagement } from '@/features/settings/api/fiscal-year-management.api';
+import {
+  fetchFiscalYearManagement,
+  type FiscalYearManagementDocument,
+} from '@/features/settings/api/fiscal-year-management.api';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
 import {
   formatNepaliFiscalYearLabel,
@@ -125,7 +136,13 @@ function extractRows(value: unknown): unknown[] {
   throw new Error('Could not read receipts: expected a BillResource list.');
 }
 
+const parsedBillResourceCache = new WeakMap<object, ReceiptRecord>();
+
 export function parseBillResource(value: unknown): ReceiptRecord {
+  if (typeof value === 'object' && value !== null) {
+    const cached = parsedBillResourceCache.get(value);
+    if (cached) return cached;
+  }
   const resource = asRecord(value);
   if (!resource) throw new Error('Could not read receipt: expected a BillResource object.');
   if (resource.resource_name !== undefined && resource.resource_name !== 'BillResource') {
@@ -160,6 +177,7 @@ export function parseBillResource(value: unknown): ReceiptRecord {
     ?? content.fiscal_year_name,
   );
   const fiscalYearName = canonicalizeFiscalYearLabel(rawFiscalYearName) ?? (rawFiscalYearName || fiscalYear);
+  const externalContent = asRecord(resource.external_content ?? resource.externalContent);
   const billingDate = [
     content.billingDate,
     content.billing_date,
@@ -168,6 +186,7 @@ export function parseBillResource(value: unknown): ReceiptRecord {
     content.paidAt,
     resource.createdAt,
     resource.created_at,
+    externalContent?.createdTime,
   ].map(dateValue).find(Boolean) ?? '';
   if (!branch || !fiscalYear) {
     throw new Error(`Could not read receipt ${id}: branch or fiscal year is missing.`);
@@ -209,14 +228,28 @@ export function parseBillResource(value: unknown): ReceiptRecord {
   const vehicleResourceId = billingType === 'GENERAL'
     ? ''
     : text(vehicle.vehicleResourceId ?? vehicle.vehicle_resource_id ?? content.vehicleResourceId ?? content.vehicle_resource_id);
+  const cacheId = billingType === 'GENERAL'
+    ? ''
+    : text(
+      vehicle.cacheId
+      ?? vehicle.cache_id
+      ?? vehicle.cachedId
+      ?? vehicle.cached_id
+      ?? content.cacheId
+      ?? content.cache_id
+      ?? content.cachedId
+      ?? content.cached_id,
+    );
   const attachments = parseStoredFileReferences(content.attachments);
   const receiptPdf = parseStoredFileReference(content.receiptPdf);
   const normalizedContent: BillResourceContent = {
     billingType,
     ...(vehicleResourceId ? { vehicleResourceId } : {}),
+    ...(cacheId ? { cacheId } : {}),
     vehicle: {
       id: text(vehicle.id),
       ...(vehicleResourceId ? { vehicleResourceId } : {}),
+      ...(cacheId ? { cacheId } : {}),
       vehicleNumber: text(vehicle.vehicleNumber),
       vehicleType: text(vehicle.vehicleType),
       ownerName: customerName,
@@ -286,7 +319,7 @@ export function parseBillResource(value: unknown): ReceiptRecord {
   const lastPrintedAt = printHistory.map((entry) => text(entry.at)).filter(Boolean).at(-1);
   const lastCorrection = history.filter((entry) => entry.action === 'CORRECTED').at(-1);
 
-  return {
+  const parsedRecord: ReceiptRecord = {
     id,
     billingType,
     customerPhone,
@@ -328,6 +361,10 @@ export function parseBillResource(value: unknown): ReceiptRecord {
       ? { reason: text(lastCorrection.reason), at: text(lastCorrection.at) }
       : undefined,
   };
+  if (typeof value === 'object' && value !== null) {
+    parsedBillResourceCache.set(value, parsedRecord);
+  }
+  return parsedRecord;
 }
 
 export interface ReceiptCorrection {
@@ -488,26 +525,14 @@ export async function correctReceipt(
   }, receipt.bill.content.fiscalYear));
 }
 
-export async function fetchReceipts(signal?: AbortSignal): Promise<ReceiptRecord[]> {
-  let payload: unknown;
-  try {
-    payload = await apiClient.get<unknown>(endpoints.resources.bill.list(), { signal });
-  } catch (error) {
-    if (
-      error instanceof Error
-      && /^Request failed \(404\):\s*No resources found for resource name\s*:?\s*BillResource\b/iu.test(error.message)
-    ) {
-      return [];
-    }
-    throw error;
-  }
+type FiscalYearLookup = {
+  legacyFiscalYearIdMap: Map<string, string>;
+  fiscalYearNames: Map<string, string>;
+};
 
-  const [receipts, fiscalYearSettings] = await Promise.all([
-    Promise.resolve(extractRows(payload).map(parseBillResource)),
-    fetchFiscalYearManagement(),
-  ]);
+function buildFiscalYearLookup(settings: FiscalYearManagementDocument): FiscalYearLookup {
   const legacyFiscalYearIdMap = new Map<string, string>();
-  for (const record of fiscalYearSettings.rawSettingRecords) {
+  for (const record of settings.rawSettingRecords) {
     const inner = asRecord(record.inner_content ?? record.innerContent);
     if (inner?.key !== 'fiscal-year-management' || !Array.isArray(inner.fiscalYears)) continue;
     for (const item of inner.fiscalYears) {
@@ -519,8 +544,17 @@ export async function fetchReceipts(signal?: AbortSignal): Promise<ReceiptRecord
   }
   const fiscalYearNames = new Map<string, string>([
     ...legacyFiscalYearIdMap.entries(),
-    ...fiscalYearSettings.fiscalYears.map((year): [string, string] => [year.id, year.name]),
+    ...settings.fiscalYears.map((year): [string, string] => [year.id, year.name]),
   ]);
+  return { legacyFiscalYearIdMap, fiscalYearNames };
+}
+
+function applyFiscalYearLookup(
+  receipts: ReceiptRecord[],
+  lookup: FiscalYearLookup | undefined,
+): ReceiptRecord[] {
+  if (!lookup || receipts.length === 0) return receipts;
+  const { legacyFiscalYearIdMap, fiscalYearNames } = lookup;
   return receipts.map((receipt) => {
     const currentYear = receipt.bill.content.fiscalYear;
     const mappedName = fiscalYearNames.get(currentYear);
@@ -534,6 +568,9 @@ export async function fetchReceipts(signal?: AbortSignal): Promise<ReceiptRecord
       ?? (legacyFiscalYearIdMap.has(currentYear) || isUuid
         ? canonicalizeFiscalYearLabel(resolvedFiscalYear) ?? currentYear
         : currentYear);
+    if (resolvedFiscalYear === receipt.fiscalYear && nextFiscalYear === currentYear) {
+      return receipt;
+    }
     return {
       ...receipt,
       fiscalYear: resolvedFiscalYear,
@@ -547,6 +584,279 @@ export async function fetchReceipts(signal?: AbortSignal): Promise<ReceiptRecord
       },
     };
   });
+}
+
+function parseBillResourcesSafely(rawRows: readonly unknown[]): ReceiptRecord[] {
+  const parsed: ReceiptRecord[] = [];
+  let skippedCount = 0;
+  let sampleError = '';
+  for (const row of rawRows) {
+    try {
+      parsed.push(parseBillResource(row));
+    } catch (error) {
+      skippedCount += 1;
+      if (!sampleError && error instanceof Error) {
+        sampleError = error.message;
+      }
+    }
+  }
+  if (skippedCount > 0) {
+    logger.warn('Skipped invalid or incomplete BillResource rows', {
+      skippedCount,
+      totalCount: rawRows.length,
+      sampleError,
+    });
+  }
+  return parsed;
+}
+
+async function resolveReceiptsWithFiscalYears(
+  rawPayload: unknown,
+  fiscalYearSettings?: FiscalYearManagementDocument,
+): Promise<ReceiptRecord[]> {
+  const receipts = parseBillResourcesSafely(extractRows(rawPayload));
+  if (receipts.length === 0) return [];
+  const settings = fiscalYearSettings ?? await fetchFiscalYearManagement();
+  return applyFiscalYearLookup(receipts, buildFiscalYearLookup(settings));
+}
+
+function getFiscalYearSettingsPromise(
+  fiscalYearSettings?: FiscalYearManagementDocument,
+): Promise<FiscalYearManagementDocument | undefined> {
+  if (fiscalYearSettings) return Promise.resolve(fiscalYearSettings);
+  return fetchFiscalYearManagement().catch(() => undefined);
+}
+
+export async function fetchReceipts(
+  signal?: AbortSignal,
+  fiscalYearSettings?: FiscalYearManagementDocument,
+): Promise<ReceiptRecord[]> {
+  const [payload, resolvedSettings] = await Promise.all([
+    fetchAllResourceRows(endpoints.resources.bill, { signal }),
+    fiscalYearSettings ? Promise.resolve(fiscalYearSettings) : fetchFiscalYearManagement(),
+  ]);
+
+  return resolveReceiptsWithFiscalYears(payload, resolvedSettings);
+}
+
+export async function streamReceipts(options?: {
+  signal?: AbortSignal;
+  fiscalYearSettings?: FiscalYearManagementDocument;
+  onBatch?: (records: ReceiptRecord[]) => void;
+}): Promise<ReceiptRecord[]> {
+  const lookupPromise = getFiscalYearSettingsPromise(options?.fiscalYearSettings)
+    .then((settings) => (settings ? buildFiscalYearLookup(settings) : undefined));
+  let resolvedLookup: FiscalYearLookup | undefined;
+  void lookupPromise.then((lookup) => {
+    resolvedLookup = lookup;
+  });
+
+  const rawRows = await streamReadResource(endpoints.resources.bill, {
+    batchSize: 100,
+    offset: 'none',
+    batchCount: 'all',
+    signal: options?.signal,
+    onBatch: options?.onBatch
+      ? (accumulated) => {
+          const parsed = parseBillResourcesSafely(accumulated);
+          options.onBatch?.(applyFiscalYearLookup(parsed, resolvedLookup));
+        }
+      : undefined,
+  });
+
+  const finalLookup = await lookupPromise;
+  return applyFiscalYearLookup(parseBillResourcesSafely(rawRows), finalLookup);
+}
+
+export async function searchReceiptsByField(
+  field: string,
+  value: string,
+  options?: {
+    searchLimit?: number | 'all';
+    signal?: AbortSignal;
+    fiscalYearSettings?: FiscalYearManagementDocument;
+  },
+): Promise<ReceiptRecord[]> {
+  const trimmedValue = value.trim();
+  if (!trimmedValue) return [];
+  const [payload, resolvedSettings] = await Promise.all([
+    searchResourceFast(endpoints.resources.bill, {
+      field,
+      value: trimmedValue,
+      limit: options?.searchLimit ?? 'all',
+      signal: options?.signal,
+    }),
+    getFiscalYearSettingsPromise(options?.fiscalYearSettings),
+  ]);
+  const settings = resolvedSettings ?? await fetchFiscalYearManagement();
+  return resolveReceiptsWithFiscalYears(payload, settings);
+}
+
+function normalizeReceiptVehicleNumberKey(value: string | undefined): string {
+  return (value ?? '').trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+function receiptMatchesAnyVehicleTarget(
+  receipt: ReceiptRecord,
+  targetNumbers: ReadonlySet<string>,
+  targetIds: ReadonlySet<string>,
+): boolean {
+  const receiptVehicleId = (receipt.bill?.content?.vehicle?.id ?? '').trim().toLocaleLowerCase();
+  if (receiptVehicleId && targetIds.has(receiptVehicleId)) {
+    return true;
+  }
+  const receiptNumber = normalizeReceiptVehicleNumberKey(
+    receipt.bill?.content?.vehicle?.vehicleNumber || receipt.vehicleNumber,
+  );
+  return Boolean(receiptNumber && targetNumbers.has(receiptNumber));
+}
+
+export async function fetchReceiptsByVehicle(
+  vehicleNumber: string,
+  vehicleId?: string,
+  options?: {
+    signal?: AbortSignal;
+    fiscalYearSettings?: FiscalYearManagementDocument;
+    alternateVehicleNumbers?: readonly string[];
+    alternateVehicleIds?: readonly string[];
+  },
+): Promise<ReceiptRecord[]> {
+  const vehicleNumbers = Array.from(new Set(
+    [vehicleNumber, ...(options?.alternateVehicleNumbers ?? [])]
+      .map((value) => (value ?? '').trim())
+      .filter(Boolean),
+  ));
+  const vehicleIds = Array.from(new Set(
+    [vehicleId, ...(options?.alternateVehicleIds ?? [])]
+      .map((value) => (value ?? '').trim())
+      .filter(Boolean),
+  ));
+  if (vehicleNumbers.length === 0 && vehicleIds.length === 0) return [];
+
+  const settingsPromise = getFiscalYearSettingsPromise(options?.fiscalYearSettings);
+  let rows: unknown[] | null = null;
+  try {
+    const unifiedPayload = await apiClient.get<unknown>(
+      endpoints.bills.byVehicle({
+        ...(vehicleNumbers[0] ? { vehicleNumber: vehicleNumbers[0] } : {}),
+        ...(vehicleIds[0] ? { vehicleId: vehicleIds[0] } : {}),
+        ...(vehicleNumbers.length > 1 ? { altVehicleNumbers: vehicleNumbers.slice(1).join(',') } : {}),
+        ...(vehicleIds.length > 1 ? { altVehicleIds: vehicleIds.slice(1).join(',') } : {}),
+        limit: 50,
+      }),
+      { signal: options?.signal },
+    );
+    const extracted = extractRows(unifiedPayload);
+    if (Array.isArray(extracted)) {
+      rows = extracted;
+    }
+  } catch (error) {
+    const isUnsupported = (
+      (isApiError(error) && (error.status === 404 || error.status === 405 || error.status === 501))
+      || (error instanceof Error && /Request failed \((?:404|405|501)\)/iu.test(error.message))
+    );
+    if (!isUnsupported) {
+      throw error;
+    }
+  }
+
+  if (rows === null) {
+    const searchBatches = await Promise.all([
+      ...vehicleNumbers.map((num) => searchResourceFast(endpoints.resources.bill, {
+        field: 'vehicleNumber',
+        value: num,
+        limit: 50,
+        signal: options?.signal,
+      })),
+      ...vehicleIds.map((id) => searchResourceFast(endpoints.resources.bill, {
+        field: 'id',
+        value: id,
+        limit: 50,
+        signal: options?.signal,
+      })),
+    ]);
+    rows = searchBatches.flat();
+  }
+  if (rows.length === 0) return [];
+
+  const settings = (await settingsPromise) ?? await fetchFiscalYearManagement();
+  const parsed = await resolveReceiptsWithFiscalYears(rows, settings);
+  const targetNumberKeys = new Set(
+    vehicleNumbers.map(normalizeReceiptVehicleNumberKey).filter(Boolean),
+  );
+  const targetIdKeys = new Set(
+    vehicleIds.map((id) => id.toLocaleLowerCase()).filter(Boolean),
+  );
+
+  const byId = new Map<string, ReceiptRecord>();
+  for (const receipt of parsed) {
+    if (!receiptMatchesAnyVehicleTarget(receipt, targetNumberKeys, targetIdKeys)) continue;
+    if (!byId.has(receipt.id)) byId.set(receipt.id, receipt);
+  }
+  return Array.from(byId.values());
+}
+
+export async function fetchReceiptsByFiscalYear(
+  fiscalYear: string,
+  options?: {
+    signal?: AbortSignal;
+    fiscalYearSettings?: FiscalYearManagementDocument;
+  },
+): Promise<ReceiptRecord[]> {
+  const trimmedFiscalYear = fiscalYear.trim();
+  if (!trimmedFiscalYear || trimmedFiscalYear === 'all') {
+    return fetchReceipts(options?.signal, options?.fiscalYearSettings);
+  }
+
+  const [payload, resolvedSettings] = await Promise.all([
+    searchResourceFast(endpoints.resources.bill, {
+      field: 'fiscalYear',
+      value: trimmedFiscalYear,
+      limit: 'all',
+      signal: options?.signal,
+    }),
+    options?.fiscalYearSettings ? Promise.resolve(options.fiscalYearSettings) : fetchFiscalYearManagement(),
+  ]);
+
+  return resolveReceiptsWithFiscalYears(payload, resolvedSettings);
+}
+
+export async function streamReceiptsByFiscalYear(
+  fiscalYear: string,
+  options?: {
+    signal?: AbortSignal;
+    fiscalYearSettings?: FiscalYearManagementDocument;
+    onBatch?: (records: ReceiptRecord[]) => void;
+  },
+): Promise<ReceiptRecord[]> {
+  const trimmedFiscalYear = fiscalYear.trim();
+  if (!trimmedFiscalYear || trimmedFiscalYear === 'all') {
+    return streamReceipts(options);
+  }
+
+  const lookupPromise = getFiscalYearSettingsPromise(options?.fiscalYearSettings)
+    .then((settings) => (settings ? buildFiscalYearLookup(settings) : undefined));
+  let resolvedLookup: FiscalYearLookup | undefined;
+  void lookupPromise.then((lookup) => {
+    resolvedLookup = lookup;
+  });
+
+  const rawRows = await streamSearchResource(endpoints.resources.bill, {
+    field: 'fiscalYear',
+    value: trimmedFiscalYear,
+    limit: 100,
+    offset: 0,
+    signal: options?.signal,
+    onBatch: options?.onBatch
+      ? (accumulated) => {
+          const parsed = parseBillResourcesSafely(accumulated);
+          options.onBatch?.(applyFiscalYearLookup(parsed, resolvedLookup));
+        }
+      : undefined,
+  });
+
+  const finalLookup = await lookupPromise;
+  return applyFiscalYearLookup(parseBillResourcesSafely(rawRows), finalLookup);
 }
 
 export { receiptsKeys };

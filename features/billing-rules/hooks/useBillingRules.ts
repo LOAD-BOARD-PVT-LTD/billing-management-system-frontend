@@ -1,20 +1,34 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useRef } from 'react';
 
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { billingRulesApi } from '@/features/billing-rules/api/billingRulesApi';
 import { EMPTY_BILLING_RULE_CONFIG } from '@/features/billing-rules/model/defaults';
 import type { BillingRuleConfig } from '@/features/billing-rules/model/types';
 import type { BillingRuleResourceDocument } from '@/features/billing-rules/api/billingRuleResource';
-import { billingRulesKeys } from '@/lib/query/query-keys';
+import type { GroupedSettingsDocument } from '@/features/settings/api/grouped-settings.api';
+import { billingRulesKeys, settingsKeys } from '@/lib/query/query-keys';
+
+const BILLING_RULES_GC_TIME = typeof window === 'undefined' ? Infinity : 30 * 60 * 1000;
+
+function getCachedGroupedSettings(queryClient: QueryClient): GroupedSettingsDocument | null {
+  return (
+    queryClient.getQueryData<GroupedSettingsDocument>(settingsKeys.grouped())
+    ?? queryClient.getQueryData<GroupedSettingsDocument>(settingsKeys.resolvedGrouped())
+    ?? null
+  );
+}
 
 export function useBillingRules() {
   const queryClient = useQueryClient();
 
   const query = useQuery({
     queryKey: billingRulesKeys.config(),
-    queryFn: billingRulesApi.list,
+    queryFn: () => billingRulesApi.list({ groupedSettings: getCachedGroupedSettings(queryClient) }),
+    staleTime: 30 * 60 * 1000,
+    gcTime: BILLING_RULES_GC_TIME,
   });
 
   const setConfig = useCallback((nextConfig: BillingRuleConfig) => {
@@ -35,7 +49,7 @@ export function useBillingRules() {
     },
     onSuccess: (savedDocument) => {
       queryClient.setQueryData(billingRulesKeys.config(), savedDocument);
-      void queryClient.invalidateQueries({ queryKey: billingRulesKeys.config() });
+      void queryClient.invalidateQueries({ queryKey: billingRulesKeys.all });
     },
   });
 
@@ -79,5 +93,49 @@ export function useBillingRules() {
       };
       await runSingleFlightSave(nextConfig);
     },
+  };
+}
+
+export function useActiveBillingRules(
+  fiscalYear: string,
+  options?: { enabled?: boolean },
+) {
+  const queryClient = useQueryClient();
+  const { isProjectedApiEnabled } = useBootstrapContext();
+  const normalizedFiscalYear = fiscalYear.trim();
+  const enabled = (options?.enabled ?? true) && (!isProjectedApiEnabled || Boolean(normalizedFiscalYear));
+
+  const query = useQuery({
+    queryKey: isProjectedApiEnabled
+      ? billingRulesKeys.active(normalizedFiscalYear)
+      : billingRulesKeys.config(),
+    queryFn: ({ signal }) => (
+      isProjectedApiEnabled
+        ? billingRulesApi.listActive(normalizedFiscalYear, {
+            groupedSettings: getCachedGroupedSettings(queryClient),
+            signal,
+          })
+        : billingRulesApi.list({ groupedSettings: getCachedGroupedSettings(queryClient) })
+    ),
+    enabled,
+    staleTime: 30 * 60 * 1000,
+    gcTime: BILLING_RULES_GC_TIME,
+  });
+
+  const load = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: isProjectedApiEnabled
+        ? billingRulesKeys.active(normalizedFiscalYear)
+        : billingRulesKeys.config(),
+    });
+  }, [isProjectedApiEnabled, normalizedFiscalYear, queryClient]);
+
+  return {
+    config: query.data?.config ?? EMPTY_BILLING_RULE_CONFIG,
+    resourceId: query.data?.resourceId ?? null,
+    isLoading: query.isLoading,
+    hasLoaded: query.isSuccess,
+    error: query.error instanceof Error ? query.error.message : null,
+    load,
   };
 }

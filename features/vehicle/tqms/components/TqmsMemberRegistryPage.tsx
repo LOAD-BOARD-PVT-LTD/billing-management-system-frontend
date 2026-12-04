@@ -8,14 +8,19 @@ import { ErrorState } from '@/components/feedback/ErrorState';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { organizationConfig } from '@/constants/organization';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
+import { useOrganization } from '@/contexts/organization-context';
+import {
+  useVehiclesProjectedList,
+} from '@/features/vehicle/hooks/useVehiclesProjected';
 import { useTqmsMemberRegistry } from '@/features/vehicle/tqms/hooks/useTqmsMemberRegistry';
 import type { TqmsRegistryVehicle } from '@/features/vehicle/tqms/model/tqms-member-registry';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { useUrlQueryState } from '@/hooks/use-url-query-state';
 import { exportReportExcel, exportReportPdf, type ReportExportTemplate } from '@/shared/report-export';
 import { toNepaliDigits } from '@/utils/numbers';
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100];
-const PDF_ROWS_PER_PAGE = 30;
 type VehicleNumberSummary = {
   uniqueNumbers: string[];
   duplicateNumbers: Array<{ number: string; count: number }>;
@@ -38,14 +43,14 @@ function summarizeVehicleNumbers(rows: TqmsRegistryVehicle[]): VehicleNumberSumm
   };
 }
 
-function downloadCsv(rows: TqmsRegistryVehicle[]) {
+function downloadCsv(rows: TqmsRegistryVehicle[], organizationName: string) {
   const template: ReportExportTemplate<TqmsRegistryVehicle> = {
     id: 'tqms-member-registry',
     filename: 'tqms-member-registry',
     sheetName: 'TQMS सदस्य दर्ता',
     orientation: 'landscape',
     header: {
-      organizationName: organizationConfig.nameNepali,
+      organizationName,
       title: 'TQMS सदस्य दर्ता सूची',
     },
     columns: [
@@ -66,76 +71,107 @@ function downloadCsv(rows: TqmsRegistryVehicle[]) {
 }
 
 export function TqmsMemberRegistryPage() {
-  const { vehicles, branchFilter, isLoading, isRefreshing, error, reload } = useTqmsMemberRegistry();
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
-  const [pdfError, setPdfError] = useState<string | null>(null);
-  const pdfContentRef = useRef<HTMLDivElement>(null);
+  const { organization } = useOrganization();
+  const { isProjectedApiEnabled } = useBootstrapContext();
+  const { state: queryState, setQueryValues } = useUrlQueryState({
+    search: '',
+    page: '1',
+    pageSize: '25',
+  });
+  const page = Math.max(1, Number.parseInt(queryState.page, 10) || 1);
+  const pageSize = Math.max(1, Number.parseInt(queryState.pageSize, 10) || 25);
+  const setPage = (nextPage: number) => setQueryValues({ page: String(Math.max(1, nextPage)) });
+  const [search, setSearch] = useState(queryState.search);
+  const debouncedInputSearch = useDebouncedValue(search, 300);
+  const syncedUrlSearchRef = useRef(queryState.search);
 
   useEffect(() => {
-    const timeout = window.setTimeout(() => setDebouncedSearch(search.trim().toLocaleLowerCase()), 250);
-    return () => window.clearTimeout(timeout);
-  }, [search]);
+    if (queryState.search !== syncedUrlSearchRef.current) {
+      syncedUrlSearchRef.current = queryState.search;
+      setSearch(queryState.search);
+    }
+  }, [queryState.search]);
+
+  useEffect(() => {
+    const trimmed = debouncedInputSearch.trim();
+    if (trimmed !== syncedUrlSearchRef.current) {
+      syncedUrlSearchRef.current = trimmed;
+      setQueryValues({ search: trimmed, page: '1' });
+    }
+  }, [debouncedInputSearch, setQueryValues]);
+
+  const debouncedSearch = debouncedInputSearch.trim().toLocaleLowerCase();
+  const projectedQuery = useVehiclesProjectedList({
+    page,
+    pageSize,
+    status: 'ACTIVE',
+    search: debouncedInputSearch.trim() || undefined,
+  }, isProjectedApiEnabled);
+  const useProjected = Boolean(isProjectedApiEnabled && projectedQuery.data);
+  const shouldRunLegacy = !isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data);
+
+  const {
+    vehicles,
+    branchFilter,
+    isLoading: legacyIsLoading,
+    isRefreshing: legacyRefreshing,
+    error: legacyError,
+    reload: legacyReload,
+  } = useTqmsMemberRegistry(shouldRunLegacy);
+
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+
+  const indexedActiveVehicles = useMemo(
+    () => (shouldRunLegacy
+      ? vehicles
+          .filter((vehicle) => vehicle.status.trim().toUpperCase() === 'ACTIVE')
+          .map((vehicle) => ({
+            vehicle,
+            searchText: [
+              vehicle.vehicleNumber,
+              vehicle.normalizedVehicleNumber,
+              vehicle.vehicleType,
+              vehicle.vehicleOwnerName,
+              vehicle.operatorName ?? '',
+              vehicle.phone,
+              vehicle.branch,
+              vehicle.status,
+            ].join(' ').toLocaleLowerCase(),
+          }))
+      : []),
+    [shouldRunLegacy, vehicles],
+  );
 
   const activeVehicles = useMemo(
-    () => vehicles.filter((vehicle) => vehicle.status.trim().toUpperCase() === 'ACTIVE'),
-    [vehicles],
+    () => indexedActiveVehicles.map((entry) => entry.vehicle),
+    [indexedActiveVehicles],
   );
 
   const filteredVehicles = useMemo(() => {
+    if (useProjected && projectedQuery.data) return projectedQuery.data.rows;
     if (!debouncedSearch) return activeVehicles;
-    return activeVehicles.filter((vehicle) => [
-      vehicle.vehicleNumber,
-      vehicle.normalizedVehicleNumber,
-      vehicle.vehicleType,
-      vehicle.vehicleOwnerName,
-      vehicle.operatorName ?? '',
-      vehicle.phone,
-      vehicle.branch,
-      vehicle.status,
-    ].join(' ').toLocaleLowerCase().includes(debouncedSearch));
-  }, [activeVehicles, debouncedSearch]);
-  const vehicleNumberSummary = useMemo(
-    () => summarizeVehicleNumbers(filteredVehicles),
-    [filteredVehicles],
-  );
-  const pdfPages = useMemo(() => {
-    const pages: Array<{
-      title: string;
-      description: string;
-      rows: Array<{ number: string; count?: number }>;
-      duplicates: boolean;
-    }> = [];
-    for (let start = 0; start < vehicleNumberSummary.uniqueNumbers.length; start += PDF_ROWS_PER_PAGE) {
-      pages.push({
-        title: 'सवारी नम्बर',
-        description: `जम्मा अद्वितीय सवारी: ${toNepaliDigits(vehicleNumberSummary.uniqueNumbers.length)}`,
-        rows: vehicleNumberSummary.uniqueNumbers
-          .slice(start, start + PDF_ROWS_PER_PAGE)
-          .map((number) => ({ number })),
-        duplicates: false,
-      });
-    }
-    for (let start = 0; start < vehicleNumberSummary.duplicateNumbers.length; start += PDF_ROWS_PER_PAGE) {
-      pages.push({
-        title: 'दोहोरो सवारी नम्बर',
-        description: `दोहोरो नम्बर भएका सवारी: ${toNepaliDigits(vehicleNumberSummary.duplicateNumbers.length)}`,
-        rows: vehicleNumberSummary.duplicateNumbers
-          .slice(start, start + PDF_ROWS_PER_PAGE)
-          .map(({ number, count }) => ({ number, count })),
-        duplicates: true,
-      });
-    }
-    return pages;
-  }, [vehicleNumberSummary]);
+    return indexedActiveVehicles
+      .filter((entry) => entry.searchText.includes(debouncedSearch))
+      .map((entry) => entry.vehicle);
+  }, [activeVehicles, debouncedSearch, indexedActiveVehicles, projectedQuery.data, useProjected]);
 
-  const pageCount = Math.max(1, Math.ceil(filteredVehicles.length / pageSize));
+  const totalCount = useProjected && projectedQuery.data ? projectedQuery.data.total : filteredVehicles.length;
+  const activeTotalCount = useProjected && projectedQuery.data ? projectedQuery.data.total : activeVehicles.length;
+  const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const rows = filteredVehicles.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const columns: DataTableColumn<TqmsRegistryVehicle>[] = [
+  const rows = useProjected && projectedQuery.data
+    ? projectedQuery.data.rows
+    : filteredVehicles.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const isLoading = useProjected
+    ? (projectedQuery.isLoading && !projectedQuery.data)
+    : ((isProjectedApiEnabled && projectedQuery.isLoading) || legacyIsLoading);
+  const isRefreshing = useProjected ? projectedQuery.isFetching : legacyRefreshing;
+  const error = useProjected
+    ? (projectedQuery.error instanceof Error ? projectedQuery.error.message : null)
+    : legacyError;
+  const reload = useProjected ? () => projectedQuery.refetch() : legacyReload;
+  const columns = useMemo<DataTableColumn<TqmsRegistryVehicle>[]>(() => [
     {
       id: 'vehicleNumber',
       header: 'सवारी नम्बर',
@@ -178,17 +214,17 @@ export function TqmsMemberRegistryPage() {
       cell: (vehicle) => <span className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${vehicle.status.toUpperCase() === 'ACTIVE' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-700'}`}>{vehicle.status}</span>,
       headerClassName: 'min-w-24',
     },
-  ];
+  ], []);
 
   const changePageSize = (value: number) => {
-    setPageSize(value);
-    setPage(1);
+    setQueryValues({ pageSize: String(Math.max(1, value)), page: '1' });
   };
 
   const handleDownloadPdf = async () => {
     setIsDownloadingPdf(true);
     setPdfError(null);
     try {
+      const vehicleNumberSummary = summarizeVehicleNumbers(filteredVehicles);
       if (vehicleNumberSummary.uniqueNumbers.length === 0 && vehicleNumberSummary.duplicateNumbers.length === 0) {
         throw new Error('डाउनलोड गर्न सवारी नम्बर उपलब्ध छैन।');
       }
@@ -205,7 +241,7 @@ export function TqmsMemberRegistryPage() {
         sheetName: 'सवारी नम्बर',
         orientation: 'portrait',
         header: {
-          organizationName: organizationConfig.nameNepali,
+          organizationName: organization.nameNepali,
           title: 'TQMS अद्वितीय सवारी नम्बर सूची',
           rightMeta: `दोहोरो नम्बर: ${toNepaliDigits(vehicleNumberSummary.duplicateNumbers.length)}`,
         },
@@ -229,48 +265,6 @@ export function TqmsMemberRegistryPage() {
 
   return (
     <section className="space-y-5 pb-8">
-      <div
-        ref={pdfContentRef}
-        aria-hidden="true"
-        className="pointer-events-none fixed left-[-10000px] top-0 bg-white text-slate-800"
-      >
-        {pdfPages.map((pdfPage, pageIndex) => (
-          <article
-            key={`${pdfPage.duplicates ? 'duplicates' : 'vehicles'}-${pageIndex}`}
-            data-tqms-pdf-page=""
-            data-pdf-render-root=""
-            style={{
-              boxSizing: 'border-box',
-              width: '794px',
-              minHeight: '1123px',
-              padding: '48px',
-              backgroundColor: '#ffffff',
-              color: '#1f2937',
-              fontFamily: '"Noto Sans Devanagari", sans-serif',
-              fontSize: '14px',
-            }}
-          >
-            <h1 style={{ margin: '0 0 8px', color: '#14294d', fontSize: '20px' }}>{pdfPage.title}</h1>
-            <p style={{ margin: '0 0 16px', color: '#526071' }}>{pdfPage.description}</p>
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr>
-                  <th style={{ borderBottom: '1px solid #dce2e9', padding: '7px 10px', textAlign: 'left', backgroundColor: '#f3f5f8', fontWeight: 600 }}>सवारी नम्बर</th>
-                  {pdfPage.duplicates ? <th style={{ borderBottom: '1px solid #dce2e9', padding: '7px 10px', textAlign: 'left', backgroundColor: '#f3f5f8', fontWeight: 600 }}>संख्या</th> : null}
-                </tr>
-              </thead>
-              <tbody>
-                {pdfPage.rows.map(({ number, count }) => (
-                  <tr key={number}>
-                    <td style={{ borderBottom: '1px solid #dce2e9', padding: '7px 10px', textAlign: 'left' }}>{number}</td>
-                    {pdfPage.duplicates ? <td style={{ borderBottom: '1px solid #dce2e9', padding: '7px 10px', textAlign: 'left' }}>{toNepaliDigits(count ?? 0)} पटक</td> : null}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </article>
-        ))}
-      </div>
       <header>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">TQMS सदस्य सूची</h1>
         <p className="mt-1 text-sm text-muted-foreground">TQMS मा दर्ता भएका सवारीसाधन र धनी विवरण खोज्नुहोस्।</p>
@@ -298,14 +292,14 @@ export function TqmsMemberRegistryPage() {
               <FileDown className="h-4 w-4" aria-hidden="true" />
               {isDownloadingPdf ? 'PDF तयार गर्दैछ…' : 'सवारी नम्बर PDF'}
             </Button>
-            <Button type="button" size="sm" className="h-10 gap-2" onClick={() => downloadCsv(filteredVehicles)} disabled={filteredVehicles.length === 0}>
+            <Button type="button" size="sm" className="h-10 gap-2" onClick={() => downloadCsv(filteredVehicles, organization.nameNepali)} disabled={filteredVehicles.length === 0}>
               <Download className="h-4 w-4" aria-hidden="true" />Excel निकाल्नुहोस्
             </Button>
           </div>
         </div>
         {pdfError ? <p role="alert" className="text-sm text-destructive">{pdfError}</p> : null}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
-          <p aria-live="polite">कुल दर्ता सवारी: <span className="font-semibold text-foreground">{toNepaliDigits(activeVehicles.length)}</span>{debouncedSearch ? ` · खोज नतिजा: ${toNepaliDigits(filteredVehicles.length)}` : ''}</p>
+          <p aria-live="polite">कुल दर्ता सवारी: <span className="font-semibold text-foreground">{toNepaliDigits(activeTotalCount)}</span>{debouncedSearch ? ` · खोज नतिजा: ${toNepaliDigits(totalCount)}` : ''}</p>
           <p>TQMS शाखा फिल्टर: {branchFilter || 'सबै शाखा'}</p>
         </div>
       </Card>
@@ -331,7 +325,7 @@ export function TqmsMemberRegistryPage() {
           <DataTablePagination
             page={currentPage}
             pageSize={pageSize}
-            total={filteredVehicles.length}
+            total={totalCount}
             onPageChange={setPage}
             onPageSizeChange={changePageSize}
             pageSizeOptions={PAGE_SIZE_OPTIONS}

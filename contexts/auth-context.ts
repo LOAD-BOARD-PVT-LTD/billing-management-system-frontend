@@ -25,6 +25,15 @@ import {
   logoutRequest,
   currentUserRequest,
 } from '@/features/auth/api/auth-client';
+import { normalizeSthaniyaBranchesPayload } from '@/features/permissions/api/access-branches.api';
+import { fetchMyPermissions } from '@/features/permissions/api/permission-resource.api';
+import { normalizePermissionsResponse } from '@/features/permissions/utils/normalize-permissions';
+import {
+  clearApiRequestContext,
+  resolveTenantHeaderValue,
+  setApiRequestContext,
+} from '@/lib/api/request-context';
+import { accessKeys, permissionsKeys } from '@/lib/query/query-keys';
 
 const initialState: AuthState = {
   user: null,
@@ -35,6 +44,20 @@ const initialState: AuthState = {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function syncAuthRequestContext(user: User | null): void {
+  if (!user) {
+    clearApiRequestContext();
+    return;
+  }
+  setApiRequestContext({
+    tenantId: resolveTenantHeaderValue({
+      sanghBranch: user.sanghBranch,
+      tenantId: user.tenantId,
+    }),
+    branchId: user.branchId ?? null,
+  });
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslations();
   const queryClient = useContext(QueryClientContext);
@@ -44,6 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshUser = useCallback(async (): Promise<User | null> => {
     try {
       const user = await currentUserRequest();
+      syncAuthRequestContext(user);
 
       setState({
         user,
@@ -54,6 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       return user;
     } catch {
+      clearApiRequestContext();
       setState({
         user: null,
         isAuthenticated: false,
@@ -71,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     currentUserRequest()
       .then((user) => {
         if (!isMounted) return;
+        syncAuthRequestContext(user);
         setState({
           user,
           isAuthenticated: Boolean(user),
@@ -80,6 +106,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {
         if (!isMounted) return;
+        clearApiRequestContext();
         setState({
           user: null,
           isAuthenticated: false,
@@ -98,6 +125,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const handleUnauthorized = () => {
+      clearApiRequestContext();
       queryClient?.clear();
       setState({
         user: null,
@@ -115,6 +143,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (credentials: LoginCredentials): Promise<LoginResult> => {
+      clearApiRequestContext();
       queryClient?.clear();
       setState((previous) => ({
         ...previous,
@@ -124,6 +153,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       try {
         const result = await loginRequest(credentials);
+        syncAuthRequestContext(result.user);
 
         setState({
           user: result.user,
@@ -131,6 +161,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           isLoading: false,
           error: null,
         });
+
+        if (result.embeddedAccess) {
+          queryClient?.setQueryData(
+            accessKeys.selectableBranches(),
+            normalizeSthaniyaBranchesPayload(result.embeddedAccess),
+          );
+        }
+
+        // Hydrate permissions directly from login response when available, otherwise prefetch silently.
+        if (result.embeddedPermissions) {
+          const normalized = normalizePermissionsResponse(result.embeddedPermissions, result.user);
+          if (normalized.loaded) {
+            queryClient?.setQueryData(
+              permissionsKeys.me(result.user.id, result.user.tenantId, result.user.role),
+              normalized,
+            );
+          } else {
+            void queryClient?.prefetchQuery({
+              queryKey: permissionsKeys.me(result.user.id, result.user.tenantId, result.user.role),
+              queryFn: () => fetchMyPermissions(result.user),
+              staleTime: 5 * 60 * 1000,
+            });
+          }
+        } else {
+          void queryClient?.prefetchQuery({
+            queryKey: permissionsKeys.me(result.user.id, result.user.tenantId, result.user.role),
+            queryFn: () => fetchMyPermissions(result.user),
+            staleTime: 5 * 60 * 1000,
+          });
+        }
 
         return {
           success: true,
@@ -168,6 +228,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await logoutRequest();
     } finally {
+      clearApiRequestContext();
       queryClient?.clear();
       setState({
         user: null,

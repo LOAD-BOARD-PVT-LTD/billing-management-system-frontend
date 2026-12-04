@@ -6,6 +6,7 @@ import type {
 } from '@/features/vehicle/type/types/vehicle-type.types';
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { fetchAllResourceRows } from '@/lib/api/stream-resource';
 import {
   parseVehicleCategoryCreateResponse,
   parseVehicleCategoryListResponse,
@@ -13,19 +14,9 @@ import {
   vehicleCategoryCreateRequestSchema,
 } from '@/features/vehicle/type/schemas/vehicle-type.schema';
 
-function isMissingVehicleCategories(error: unknown): boolean {
-  return error instanceof Error
-    && /^Request failed \(404\):\s*No resources found for resource name\s*:?\s*VehicleCategoryResource\b/iu.test(error.message);
-}
-
 export async function fetchVehicleTypes(): Promise<VehicleTypeRecord[]> {
-  try {
-    const payload = await apiClient.get<unknown>(endpoints.resources.vehicleCategory.list());
-    return parseVehicleCategoryListResponse(payload);
-  } catch (error) {
-    if (isMissingVehicleCategories(error)) return [];
-    throw error;
-  }
+  const payload = await fetchAllResourceRows(endpoints.resources.vehicleCategory);
+  return parseVehicleCategoryListResponse(payload);
 }
 
 export async function createVehicleType(payload: VehicleCategoryCreateInput): Promise<VehicleTypeRecord> {

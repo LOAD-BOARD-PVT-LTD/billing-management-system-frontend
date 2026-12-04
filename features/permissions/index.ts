@@ -53,10 +53,14 @@ export {
   seedDefaultRolePolicies,
   updateRolePolicy,
 } from '@/features/permissions/api/permission-resource.api';
+export { PermissionsProvider } from '@/contexts/permissions-context';
 export { usePermissions } from '@/features/permissions/hooks/usePermissions';
 export { useCan, useCanAll, useCanAny } from '@/features/permissions/hooks/useCan';
 export { useBranchAccess } from '@/features/permissions/hooks/useBranchAccess';
-export { usePermissionResources } from '@/features/permissions/hooks/usePermissionResources';
+export {
+  usePermissionResources,
+  useRolePermissionPolicy,
+} from '@/features/permissions/hooks/usePermissionResources';
 export { Can } from '@/features/permissions/components/Can';
 export { ForbiddenState } from '@/features/permissions/components/ForbiddenState';
 export { RoutePermissionGuard } from '@/features/permissions/components/RoutePermissionGuard';

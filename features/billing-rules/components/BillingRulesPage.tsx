@@ -1,26 +1,28 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { AlertCircle, Plus, RotateCcw } from 'lucide-react';
+import { AlertCircle, Plus } from 'lucide-react';
 
 import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
-import { DataTableToolbar } from '@/components/data-tables/DataTableToolbar';
 import { ErrorState } from '@/components/feedback/ErrorState';
-import { ConfirmDialog } from '@/components/dialogs/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/components/ui/use-toast';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
-import { BillingRuleDetailsDialog } from '@/features/billing-rules/components/BillingRuleDetailsDialog';
 import { BillingRuleForm } from '@/features/billing-rules/components/BillingRuleForm';
+import { BillingRulesDialogs } from '@/features/billing-rules/components/BillingRulesDialogs';
+import { BillingRulesFilterBar } from '@/features/billing-rules/components/BillingRulesFilterBar';
 import type { VehicleRuleSubmission } from '@/features/billing-rules/components/VehicleTypeRuleMatrix';
 import { BillingRulesTable } from '@/features/billing-rules/components/BillingRulesTable';
 import { FeeHeadManager } from '@/features/billing-rules/components/configuration/FeeHeadManager';
 import { useBillingRuleConfig } from '@/features/billing-rules/hooks/useBillingRuleConfig';
 import type { BillingRule, FeeHead, Frequency, RuleStatus, Scope } from '@/features/billing-rules/model/types';
-import { findDuplicateRule } from '@/features/billing-rules/schemas/billingRuleSchema';
+import {
+  findCrossScopeFeeHeadRule,
+  findDuplicateRule,
+} from '@/features/billing-rules/schemas/billingRuleSchema';
+import { buildFiscalYearIdentityResolver } from '@/features/billing-rules/utils/fee-head-name-validation';
 import { filterBillingRules, groupVehicleTypeRules, sortBillingRules, type BillingRuleSortColumn } from '@/features/billing-rules/utils/rule-grouping';
 import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 import { useTranslations } from '@/utils/translations';
@@ -166,6 +168,8 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
     router.push(`/dashboard/billing-rules/${encodeURIComponent(rule.id)}/edit`);
   };
 
+  const resolveFiscalYearIdentity = buildFiscalYearIdentityResolver(config.fiscalYears);
+
   const handleSaveRule = async (rule: BillingRule, feeHead: FeeHead) => {
     const billingEntity = billingEntities.find((entity) => entity.id === rule.billingEntityId);
     const existingRule = config.rules.find((item) =>
@@ -184,6 +188,22 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
       ...rule,
       billingEntityId: billingEntity?.id ?? existingRule?.billingEntityId ?? null,
     };
+    if (findCrossScopeFeeHeadRule(config.rules, ruleWithEntity, resolveFiscalYearIdentity)) {
+      toast({
+        title: 'शुल्क शीर्षक द्वन्द्व',
+        description: `"${feeHead.name}" शुल्क शीर्षकलाई Common र Vehicle Type दुवै Billing Rule मा प्रयोग गर्न मिल्दैन।`,
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (findDuplicateRule(config.rules, ruleWithEntity, resolveFiscalYearIdentity)) {
+      toast({
+        title: 'यस्तै बिलिङ नियम पहिले नै छ',
+        description: `"${feeHead.name}" का लागि समान विवरण भएको बिलिङ नियम सुरक्षित गर्न सकिँदैन।`,
+        variant: 'destructive',
+      });
+      return;
+    }
     const nextConfig = {
       ...config,
       feeHeads: [...config.feeHeads.filter((item) => item.id !== feeHead.id), feeHead],
@@ -207,7 +227,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
 
   const handleSaveCommonRules = async (items: Array<{ rule: BillingRule; feeHead: FeeHead }>) => {
     const rules = [...config.rules];
-    for (const { rule } of items) {
+    for (const { rule, feeHead } of items) {
       if (!billingEntities.some((entity) => entity.id === rule.billingEntityId)) {
         toast({
           title: 'Billing Entity चयन आवश्यक छ',
@@ -216,11 +236,20 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
         });
         return;
       }
-      if (findDuplicateRule(rules, rule)) {
-        const feeHeadName = config.feeHeads.find((feeHead) => feeHead.id === rule.feeHeadId)?.name ?? rule.feeHeadId;
+      if (findCrossScopeFeeHeadRule(rules, rule, resolveFiscalYearIdentity)) {
+        const feeHeadName = config.feeHeads.find((item) => item.id === rule.feeHeadId)?.name ?? feeHead.name;
+        toast({
+          title: 'शुल्क शीर्षक द्वन्द्व',
+          description: `"${feeHeadName}" शुल्क शीर्षकलाई Common र Vehicle Type दुवै Billing Rule मा प्रयोग गर्न मिल्दैन।`,
+          variant: 'destructive',
+        });
+        return;
+      }
+      if (findDuplicateRule(rules, rule, resolveFiscalYearIdentity)) {
+        const feeHeadName = config.feeHeads.find((item) => item.id === rule.feeHeadId)?.name ?? feeHead.name;
         toast({
           title: 'यस्तै Common Rule पहिले नै छ',
-          description: `${feeHeadName} का लागि दोहोरिएको सक्रिय नियम सुरक्षित गर्न सकिँदैन।`,
+          description: `${feeHeadName} का लागि समान विवरण भएको नियम सुरक्षित गर्न सकिँदैन।`,
           variant: 'destructive',
         });
         return;
@@ -310,6 +339,15 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
     }
 
     const updatedRule = { ...rule, billingEntityId: billingEntity.id };
+    if (findDuplicateRule(config.rules, updatedRule, resolveFiscalYearIdentity)) {
+      const feeHeadName = config.feeHeads.find((item) => item.id === rule.feeHeadId)?.name ?? rule.feeHeadId;
+      toast({
+        title: 'यस्तै बिलिङ नियम पहिले नै छ',
+        description: `"${feeHeadName}" र "${billingEntity.entity}" का लागि समान विवरण भएको नियम पहिले नै छ।`,
+        variant: 'destructive',
+      });
+      return;
+    }
     const nextConfig = {
       ...config,
       rules: config.rules.map((item) => item.id === rule.id ? updatedRule : item),
@@ -341,8 +379,19 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
   const handleToggleStatus = async () => {
     if (!statusRule) return;
     const nextStatus: RuleStatus = statusRule.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
-    const updatedRules = [{ ...statusRule, status: nextStatus }];
-    const duplicate = updatedRules.find((rule) => findDuplicateRule(config.rules, rule));
+    const updatedRule = { ...statusRule, status: nextStatus };
+    const updatedRules = [updatedRule];
+    if (findCrossScopeFeeHeadRule(config.rules, updatedRule, resolveFiscalYearIdentity)) {
+      const feeHeadName = config.feeHeads.find((item) => item.id === statusRule.feeHeadId)?.name ?? statusRule.feeHeadId;
+      toast({
+        title: 'नियम सक्रिय गर्न सकिएन',
+        description: `"${feeHeadName}" शुल्क शीर्षकलाई Common र Vehicle Type दुवै Billing Rule मा प्रयोग गर्न मिल्दैन।`,
+        variant: 'destructive',
+      });
+      setStatusRule(null);
+      return;
+    }
+    const duplicate = updatedRules.find((rule) => findDuplicateRule(config.rules, rule, resolveFiscalYearIdentity));
     if (duplicate) {
       toast({
         title: 'नियम सक्रिय गर्न सकिएन',
@@ -354,14 +403,23 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
     }
     const nextConfig = {
       ...config,
-      rules: config.rules.map((rule) => updatedRules.find((updatedRule) => updatedRule.id === rule.id) ?? rule),
+      rules: config.rules.map((rule) => updatedRules.find((updated) => updated.id === rule.id) ?? rule),
     };
-    await save(nextConfig);
-    toast({
-      title: nextStatus === 'ACTIVE' ? 'नियम सक्रिय गरियो' : 'नियम निष्क्रिय गरियो',
-      description: 'नियमको इतिहास सुरक्षित राखिएको छ।',
-    });
-    setStatusRule(null);
+    try {
+      await save(nextConfig);
+      toast({
+        title: nextStatus === 'ACTIVE' ? 'नियम सक्रिय गरियो' : 'नियम निष्क्रिय गरियो',
+        description: 'नियमको इतिहास सुरक्षित राखिएको छ।',
+      });
+      setStatusRule(null);
+    } catch (toggleError) {
+      toast({
+        title: 'नियमको स्थिति परिवर्तन गर्न सकिएन',
+        description: toggleError instanceof Error ? toggleError.message : 'कृपया फेरि प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
+      setStatusRule(null);
+    }
   };
 
   const handleDeleteVehicleRule = async () => {
@@ -538,69 +596,24 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
           ))}
         </div>
 
-        <div className="space-y-3">
-          <Tabs value={scope} onValueChange={(value: string) => { setScope(value as Scope); setPage(1); }}>
-            <TabsList className="grid h-auto w-full grid-cols-2 sm:inline-grid sm:w-auto">
-              <TabsTrigger value="VEHICLE_TYPE">Vehicle Type Rules</TabsTrigger>
-              <TabsTrigger value="COMMON">Common Rules</TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          <DataTableToolbar
-            searchValue={search}
-            onSearchChange={(value) => { setSearch(value); setPage(1); }}
-            searchPlaceholder="शुल्क शीर्षक, आर्थिक वर्ष, सवारी प्रकार खोज्नुहोस्"
-            compact
-          >
-            <div className="flex min-w-0 items-center gap-2">
-              {scope === 'COMMON' ? (
-                <Select value={feeHeadFilter} onValueChange={(value) => { setFeeHeadChoice(value); setPage(1); }}>
-                  <SelectTrigger className="w-44" aria-label="शुल्क शीर्षक अनुसार फिल्टर"><SelectValue placeholder="सबै शुल्क शीर्षक" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">सबै शुल्क शीर्षक</SelectItem>
-                    {config.feeHeads.map((feeHead) => <SelectItem key={feeHead.id} value={feeHead.id}>{feeHead.name}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              ) : null}
-              <Select
-                value={entityFilter}
-                onValueChange={(value) => { setEntityFilter(value); setPage(1); }}
-                disabled={isLoadingBillingEntities || Boolean(billingEntitiesError)}
-              >
-                <SelectTrigger className="w-44" aria-label="Billing Entity अनुसार फिल्टर"><SelectValue placeholder="सबै Billing Entity" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">सबै Billing Entity</SelectItem>
-                  {billingEntities.map((entity) => (
-                    <SelectItem key={entity.id} value={entity.id}>
-                      {entity.entity}{entity.status === 'INACTIVE' ? ' · निष्क्रिय' : ''}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {billingEntitiesError ? (
-                <span role="alert" className="text-xs text-destructive">
-                  Billing Entity लोड गर्न सकिएन: {billingEntitiesError}
-                  <Button type="button" variant="link" size="xs" className="h-auto p-0" onClick={() => void reloadBillingEntities()}>
-                    पुनः प्रयास
-                  </Button>
-                </span>
-              ) : null}
-              <Select value={frequencyFilter} onValueChange={(value) => { setFrequencyFilter(value as Frequency | 'all'); setPage(1); }}>
-                <SelectTrigger className="w-40" aria-label="शुल्क प्रकार अनुसार फिल्टर"><SelectValue placeholder="सबै शुल्क प्रकार" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">सबै शुल्क प्रकार</SelectItem>
-                  <SelectItem value="ONE_TIME">एकपटक</SelectItem>
-                  <SelectItem value="PERIODIC">आवधिक</SelectItem>
-                </SelectContent>
-              </Select>
-
-              <Button type="button" variant="ghost" size="sm" onClick={resetFilters}>
-                <RotateCcw className="mr-2 h-4 w-4" aria-hidden="true" />
-                फिल्टर हटाउनुहोस्
-              </Button>
-            </div>
-          </DataTableToolbar>
-        </div>
+        <BillingRulesFilterBar
+          scope={scope}
+          onScopeChange={(nextScope) => { setScope(nextScope); setPage(1); }}
+          search={search}
+          onSearchChange={(value) => { setSearch(value); setPage(1); }}
+          feeHeadFilter={feeHeadFilter}
+          onFeeHeadFilterChange={(value) => { setFeeHeadChoice(value); setPage(1); }}
+          feeHeads={config.feeHeads}
+          entityFilter={entityFilter}
+          onEntityFilterChange={(value) => { setEntityFilter(value); setPage(1); }}
+          billingEntities={billingEntities}
+          isLoadingBillingEntities={isLoadingBillingEntities}
+          billingEntitiesError={billingEntitiesError}
+          onReloadBillingEntities={() => void reloadBillingEntities()}
+          frequencyFilter={frequencyFilter}
+          onFrequencyFilterChange={(value) => { setFrequencyFilter(value); setPage(1); }}
+          onResetFilters={resetFilters}
+        />
 
         <BillingRulesTable
           rules={pageRules}
@@ -653,38 +666,21 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
         isSaving={isSaving}
       />
 
-      <BillingRuleDetailsDialog
-        open={Boolean(viewingRule)}
-        onOpenChange={(open) => { if (!open) setViewingRule(null); }}
-        rule={viewingRule}
+      <BillingRulesDialogs
+        viewingRule={viewingRule}
+        onCloseViewingRule={() => setViewingRule(null)}
+        statusRule={statusRule}
+        onCloseStatusRule={() => setStatusRule(null)}
+        deletingRule={deletingRule}
+        onCloseDeletingRule={() => setDeletingRule(null)}
         feeHeads={config.feeHeads}
         fiscalYears={config.fiscalYears}
         billingEntities={billingEntities}
-        vehicleCategoryName={viewingRule?.vehicleCategoryId ? vehicleCategories.find((category) => category.id === viewingRule.vehicleCategoryId)?.category : undefined}
-      />
-      
-      <ConfirmDialog
-        open={Boolean(statusRule)}
-        onOpenChange={(open) => { if (!open) setStatusRule(null); }}
-        title={statusRule?.status === 'ACTIVE' ? 'नियम निष्क्रिय गर्ने?' : 'नियम सक्रिय गर्ने?'}
-        description={statusRule?.status === 'ACTIVE'
-          ? 'यो नियम नयाँ बिलिङमा लागू हुने छैन। पुरानो नियम तथा बिलिङ इतिहास सुरक्षित रहनेछ।'
-          : 'यो नियम आगामी बिलिङका लागि फेरि लागू हुनेछ।'}
-        confirmLabel={statusRule?.status === 'ACTIVE' ? 'निष्क्रिय गर्नुहोस्' : 'सक्रिय गर्नुहोस्'}
-        confirmVariant={statusRule?.status === 'ACTIVE' ? 'destructive' : 'default'}
-        isLoading={isSaving}
-        onConfirm={handleToggleStatus}
-      />
-      <ConfirmDialog
-        open={Boolean(deletingRule)}
-        onOpenChange={(open) => { if (!open) setDeletingRule(null); }}
-        title="सवारी प्रकारको नियम हटाउने?"
-        description="यो सवारी प्रकारका लागि सेट गरिएको रकम, Billing Entity र नियम विवरण हट्नेछ। शुल्क शीर्षक र पहिलेका बिलिङ अभिलेख सुरक्षित रहनेछन्।"
-        confirmLabel="नियम हटाउनुहोस्"
-        confirmVariant="destructive"
-        isLoading={isSaving}
-        onConfirm={handleDeleteVehicleRule}
-        onError={(deleteError) => toast({
+        vehicleCategories={vehicleCategories}
+        isSaving={isSaving}
+        onConfirmToggleStatus={handleToggleStatus}
+        onConfirmDeleteVehicleRule={handleDeleteVehicleRule}
+        onDeleteError={(deleteError) => toast({
           title: 'सवारी प्रकारको नियम हटाउन सकिएन',
           description: deleteError instanceof Error ? deleteError.message : 'कृपया फेरि प्रयास गर्नुहोस्।',
           variant: 'destructive',

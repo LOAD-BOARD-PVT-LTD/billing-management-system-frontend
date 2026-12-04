@@ -1,8 +1,11 @@
 export type BillingVehicle = {
 	id: string;
 	vehicleResourceId?: string;
+	cacheId?: string;
 	tqmsVehicleId: string;
 	tqmsVehicleTypeId: string;
+	vehicleCategoryId?: string;
+	vehicleCategoryName?: string;
 	vehicleNumber: string;
 	vehicleType: string;
 	ownerName: string;

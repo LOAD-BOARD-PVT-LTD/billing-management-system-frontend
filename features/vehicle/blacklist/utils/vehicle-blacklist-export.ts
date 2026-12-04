@@ -3,14 +3,16 @@ import type { VehicleBlacklistRecord } from '@/features/vehicle/blacklist';
 import { exportReportExcel, type ReportExportTemplate } from '@/shared/report-export';
 import { toNepaliDigits } from '@/utils/numbers';
 
-export function createVehicleBlacklistExportTemplate(): ReportExportTemplate<VehicleBlacklistRecord> {
+export function createVehicleBlacklistExportTemplate(
+  organizationName: string = organizationConfig.nameNepali,
+): ReportExportTemplate<VehicleBlacklistRecord> {
   return {
     id: 'vehicle-blacklist',
     filename: 'vehicle-blacklist',
     sheetName: 'सवारी कालोसूची',
     orientation: 'landscape',
     header: {
-      organizationName: organizationConfig.nameNepali,
+      organizationName,
       title: 'सवारी कालोसूची विवरण',
     },
     columns: [
@@ -27,6 +29,9 @@ export function createVehicleBlacklistExportTemplate(): ReportExportTemplate<Veh
   };
 }
 
-export function exportVehicleBlacklist(records: VehicleBlacklistRecord[]): void {
-  exportReportExcel(createVehicleBlacklistExportTemplate(), records);
+export function exportVehicleBlacklist(
+  records: VehicleBlacklistRecord[],
+  organizationName?: string,
+): void {
+  exportReportExcel(createVehicleBlacklistExportTemplate(organizationName), records);
 }

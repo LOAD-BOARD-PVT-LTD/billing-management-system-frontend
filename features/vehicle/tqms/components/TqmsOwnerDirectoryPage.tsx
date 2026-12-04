@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { CarFront, Download, ExternalLink, RefreshCw, Search, Users } from 'lucide-react';
 import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
@@ -15,12 +15,18 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { organizationConfig } from '@/constants/organization';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
+import { useOrganization } from '@/contexts/organization-context';
 import { useMemberVehicles } from '@/features/members/hooks/use-member-vehicles';
 import type { MemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
+import { useVehicleOwnersProjectedList } from '@/features/vehicle/hooks/useVehiclesProjected';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { useUrlQueryState } from '@/hooks/use-url-query-state';
 import { exportReportExcel, type ReportExportTemplate } from '@/shared/report-export';
 import { toNepaliDigits } from '@/utils/numbers';
 import { getOptionalTqmsUrl } from '@/lib/config/tqms';
+
+type OwnerGroupVehicle = Pick<MemberVehicleDetails, 'vehicleId' | 'vehicleNumber' | 'tqmsVehicleType'>;
 
 type OwnerGroup = {
   key: string;
@@ -29,7 +35,7 @@ type OwnerGroup = {
   phone: string;
   identityNumber: string;
   address: string;
-  vehicles: MemberVehicleDetails[];
+  vehicles: OwnerGroupVehicle[];
 };
 
 function ownerKey(vehicle: MemberVehicleDetails) {
@@ -71,14 +77,14 @@ function groupVehicles(vehicles: MemberVehicleDetails[]): OwnerGroup[] {
   return [...groups.values()].sort((left, right) => left.name.localeCompare(right.name, 'ne'));
 }
 
-function downloadOwnerCsv(owners: OwnerGroup[]) {
+function downloadOwnerCsv(owners: OwnerGroup[], organizationName: string) {
   const template: ReportExportTemplate<OwnerGroup> = {
     id: 'tqms-owner-directory',
     filename: 'tqms-owner-directory',
     sheetName: 'TQMS सवारी धनी',
     orientation: 'landscape',
     header: {
-      organizationName: organizationConfig.nameNepali,
+      organizationName,
       title: 'TQMS सवारी धनी निर्देशिका',
     },
     columns: [
@@ -102,30 +108,109 @@ function lastSyncLabel(date: Date | null) {
 }
 
 export function TqmsOwnerDirectoryPage() {
-  const { vehicles: sanghVehicles, branchFilter, isLoading, isRefreshing, lastSyncedAt, error, reload } = useMemberVehicles();
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const { organization } = useOrganization();
+  const { isProjectedApiEnabled } = useBootstrapContext();
+  const { state: queryState, setQueryValues } = useUrlQueryState({
+    search: '',
+    page: '1',
+    pageSize: '25',
+  });
+  const page = Math.max(1, Number.parseInt(queryState.page, 10) || 1);
+  const pageSize = Math.max(1, Number.parseInt(queryState.pageSize, 10) || 25);
+  const setPage = (nextPage: number) => setQueryValues({ page: String(Math.max(1, nextPage)) });
+  const setPageSize = (nextSize: number) => setQueryValues({ pageSize: String(Math.max(1, nextSize)), page: '1' });
+  const [search, setSearch] = useState(queryState.search);
+  const debouncedSearch = useDebouncedValue(search, 300);
+  const syncedUrlSearchRef = useRef(queryState.search);
   const [expandedOwner, setExpandedOwner] = useState<string | null>(null);
 
-  const ownerGroups = useMemo(() => groupVehicles(sanghVehicles), [sanghVehicles]);
-  const filteredOwners = useMemo(() => {
-    const term = search.trim().toLocaleLowerCase();
-    if (!term) return ownerGroups;
-    return ownerGroups.filter((owner) => [
-      owner.name,
-      owner.type,
-      owner.phone,
-      owner.identityNumber,
-      owner.address,
-      ...owner.vehicles.flatMap((vehicle) => [vehicle.vehicleNumber, vehicle.tqmsVehicleType]),
-    ].join(' ').toLocaleLowerCase().includes(term));
-  }, [ownerGroups, search]);
+  useEffect(() => {
+    if (queryState.search !== syncedUrlSearchRef.current) {
+      syncedUrlSearchRef.current = queryState.search;
+      setSearch(queryState.search);
+    }
+  }, [queryState.search]);
 
-  const pageCount = Math.max(1, Math.ceil(filteredOwners.length / pageSize));
+  useEffect(() => {
+    const trimmed = debouncedSearch.trim();
+    if (trimmed !== syncedUrlSearchRef.current) {
+      syncedUrlSearchRef.current = trimmed;
+      setQueryValues({ search: trimmed, page: '1' });
+    }
+  }, [debouncedSearch, setQueryValues]);
+
+  const projectedQuery = useVehicleOwnersProjectedList({
+    page,
+    pageSize,
+    search: debouncedSearch.trim() || undefined,
+  }, isProjectedApiEnabled);
+  const useProjected = Boolean(isProjectedApiEnabled && projectedQuery.data);
+  const shouldRunLegacy = !isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data);
+
+  const {
+    vehicles: sanghVehicles,
+    branchFilter,
+    isLoading: legacyLoading,
+    isRefreshing: legacyRefreshing,
+    lastSyncedAt,
+    error: legacyError,
+    reload: legacyReload,
+  } = useMemberVehicles(shouldRunLegacy);
+
+  const deferredSearch = useDeferredValue(search);
+  const indexedOwnerGroups = useMemo(
+    () => (shouldRunLegacy
+      ? groupVehicles(sanghVehicles).map((owner) => ({
+          owner,
+          searchText: [
+            owner.name,
+            owner.type,
+            owner.phone,
+            owner.identityNumber,
+            owner.address,
+            ...owner.vehicles.flatMap((vehicle) => [vehicle.vehicleNumber, vehicle.tqmsVehicleType]),
+          ].join(' ').toLocaleLowerCase(),
+        }))
+      : []),
+    [sanghVehicles, shouldRunLegacy],
+  );
+  const ownerGroups = useMemo(
+    () => (useProjected && projectedQuery.data
+      ? projectedQuery.data.rows
+      : indexedOwnerGroups.map((entry) => entry.owner)),
+    [indexedOwnerGroups, projectedQuery.data, useProjected],
+  );
+  const filteredOwners = useMemo(() => {
+    if (useProjected && projectedQuery.data) return projectedQuery.data.rows;
+    const term = deferredSearch.trim().toLocaleLowerCase();
+    if (!term) return ownerGroups;
+    return indexedOwnerGroups
+      .filter((entry) => entry.searchText.includes(term))
+      .map((entry) => entry.owner);
+  }, [deferredSearch, indexedOwnerGroups, ownerGroups, projectedQuery.data, useProjected]);
+
+  const totalOwnersCount = useProjected && projectedQuery.data
+    ? projectedQuery.data.totalOwners
+    : ownerGroups.length;
+  const filteredOwnersCount = useProjected && projectedQuery.data
+    ? projectedQuery.data.totalOwners
+    : filteredOwners.length;
+  const vehicleCount = useProjected && projectedQuery.data
+    ? projectedQuery.data.totalVehicles
+    : sanghVehicles.length;
+  const pageCount = Math.max(1, Math.ceil(filteredOwnersCount / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const pageOwners = filteredOwners.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const vehicleCount = sanghVehicles.length;
+  const pageOwners = useProjected && projectedQuery.data
+    ? projectedQuery.data.rows
+    : filteredOwners.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const isLoading = useProjected
+    ? (projectedQuery.isLoading && !projectedQuery.data)
+    : ((isProjectedApiEnabled && projectedQuery.isLoading) || legacyLoading);
+  const isRefreshing = useProjected ? projectedQuery.isFetching : legacyRefreshing;
+  const error = useProjected
+    ? (projectedQuery.error instanceof Error ? projectedQuery.error.message : null)
+    : legacyError;
+  const reload = useProjected ? () => projectedQuery.refetch() : legacyReload;
   const addOwnerUrl = getOptionalTqmsUrl('/admin/vehicle/owner/new');
 
   return (
@@ -163,7 +248,7 @@ export function TqmsOwnerDirectoryPage() {
               variant="outline"
               size="sm"
               className="h-9 gap-2"
-              onClick={() => downloadOwnerCsv(filteredOwners)}
+              onClick={() => downloadOwnerCsv(filteredOwners, organization.nameNepali)}
               disabled={filteredOwners.length === 0}
             >
               <Download aria-hidden="true" className="size-4" /> Excel निकाल्नुहोस्
@@ -190,8 +275,8 @@ export function TqmsOwnerDirectoryPage() {
         </div>
         <div className="border-t border-border pt-2 text-xs text-muted-foreground">
           <p aria-live="polite">
-            कुल धनी: <span className="font-semibold text-foreground">{toNepaliDigits(ownerGroups.length)}</span>
-            {search.trim() ? ` · खोज नतिजा: ${toNepaliDigits(filteredOwners.length)}` : ''}
+            कुल धनी: <span className="font-semibold text-foreground">{toNepaliDigits(totalOwnersCount)}</span>
+            {search.trim() ? ` · खोज नतिजा: ${toNepaliDigits(filteredOwnersCount)}` : ''}
             {' · सवारी: '}{toNepaliDigits(vehicleCount)}
           </p>
           <p className="mt-1">स्रोत: TQMS synced VehicleResource · {branchFilter || 'सबै शाखा'} · {lastSyncLabel(lastSyncedAt)}</p>
@@ -303,7 +388,7 @@ export function TqmsOwnerDirectoryPage() {
           <DataTablePagination
             page={currentPage}
             pageSize={pageSize}
-            total={filteredOwners.length}
+            total={filteredOwnersCount}
             onPageChange={setPage}
             onPageSizeChange={(size) => {
               setPageSize(size);

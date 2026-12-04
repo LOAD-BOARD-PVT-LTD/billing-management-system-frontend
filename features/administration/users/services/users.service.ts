@@ -1,5 +1,6 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { fetchAllResourceRows } from '@/lib/api/stream-resource';
 import {
   parseUser,
   parseUserList,
@@ -10,7 +11,8 @@ import {
 import type { UserFields, UserRecord, UserUpdateFields } from '../types/user.types';
 
 export async function fetchUsers(): Promise<UserRecord[]> {
-  return parseUserList(await apiClient.get<unknown>(endpoints.resources.user.list()));
+  const rows = await fetchAllResourceRows(endpoints.resources.user);
+  return parseUserList(rows);
 }
 
 export async function fetchUser(id: string): Promise<UserRecord> {

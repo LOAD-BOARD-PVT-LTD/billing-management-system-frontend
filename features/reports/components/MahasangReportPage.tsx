@@ -3,11 +3,16 @@
 import { useMemo, useState } from 'react';
 import type { DataTableColumn } from '@/components/data-tables/DataTable';
 import { useAuth } from '@/contexts/auth-context';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
+import {
+  exportServerMahasangReport,
+  type ServerReportQueryParams,
+} from '@/features/reports/api/reports-v1.api';
 import { MahasangReportColumnMenu } from '@/features/reports/components/MahasangReportColumnMenu';
 import { ReportDataTable } from '@/features/reports/components/ReportDataTable';
 import { ReportFiltersCard } from '@/features/reports/components/ReportFiltersCard';
@@ -15,6 +20,7 @@ import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useMahasangReportColumns } from '@/features/reports/hooks/use-mahasang-report-columns';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
+import { useReportFilterOptions, useServerMahasangReport } from '@/features/reports/hooks/useServerReports';
 import { createMahasangReportTemplate } from '@/features/reports/templates/report-templates';
 import type { MahasangReportRow } from '@/features/reports/types/summary-reports';
 import { hasValidIncomeReportDateRange } from '@/features/reports/utils/income-report-filters';
@@ -32,18 +38,79 @@ import { resolveDefaultMahasangVehicleTypes } from '@/features/settings/api/maha
 import { useMahasangReportSettings } from '@/features/settings/hooks/useMahasangReportSettings';
 import { useMemberVehicleResourceList } from '@/features/vehicle/hooks/useVehicleResourceList';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
+import { asRecord } from '@/lib/api/resource-utils';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import { toNepaliDigits } from '@/utils/numbers';
 
+function readServerText(record: Record<string, unknown>, keys: readonly string[], fallback = ''): string {
+  for (const key of keys) {
+    const val = record[key];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+    if (typeof val === 'number' && Number.isFinite(val)) return String(val);
+  }
+  return fallback;
+}
+
+function readServerNumber(record: Record<string, unknown>, keys: readonly string[], fallback = 0): number {
+  for (const key of keys) {
+    const val = record[key];
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string' && val.trim()) {
+      const parsed = Number(val.trim());
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return fallback;
+}
+
+function normalizeServerMahasangRow(raw: unknown, index: number): MahasangReportRow | null {
+  const rec = asRecord(raw);
+  if (!rec) return null;
+  const receiptNumber = readServerText(rec, ['receiptNumber', 'billNumber']);
+  const vehicleNumber = readServerText(rec, ['vehicleNumber', 'registrationNumber']);
+  if (!receiptNumber && !vehicleNumber) return null;
+  const membershipIncome = readServerNumber(rec, ['membershipIncome']);
+  const otherIncome = readServerNumber(rec, ['otherIncome']);
+  return {
+    id: readServerText(rec, ['id', 'receiptId'], receiptNumber || vehicleNumber || String(index)),
+    vehicleNumber,
+    previousVehicleNumber: readServerText(rec, ['previousVehicleNumber', 'oldVehicleNumber']),
+    vehicleType: readServerText(rec, ['vehicleType']),
+    ownerName: readServerText(rec, ['ownerName', 'customerName']),
+    operatorName: readServerText(rec, ['operatorName']),
+    ownerPhone: readServerText(rec, ['ownerPhone', 'phone']),
+    note: readServerText(rec, ['note', 'remarks']),
+    receiptNumber,
+    membershipIncome,
+    otherIncome,
+    total: readServerNumber(rec, ['total', 'totalAmount'], membershipIncome + otherIncome),
+    periodMonths: readServerNumber(rec, ['periodMonths', 'billingMonths'], 0),
+    paymentMethod: readServerText(rec, ['paymentMethod']),
+    billingDate: readServerText(rec, ['billingDate', 'paymentDate']),
+    periodStart: readServerText(rec, ['periodStart']),
+    periodEnd: readServerText(rec, ['periodEnd']),
+  };
+}
+
+function triggerServerBlobDownload(blob: Blob, filename: string) {
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
 export function MahasangReportPage() {
   const { user: authUser } = useAuth();
-  const { records, isLoading, error } = useReceipts();
+  const { isProjectedApiEnabled } = useBootstrapContext();
   const branchesQuery = useBranches();
   const usersQuery = useUsers();
   const billingRules = useBillingRules();
   const vehicleTypesQuery = useVehicleTypes();
   const mahasangSettings = useMahasangReportSettings();
-  const vehiclesQuery = useMemberVehicleResourceList();
 
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
   const [selectedVehicleTypesOverride, setSelectedVehicleTypesOverride] = useState<string[] | null>(null);
@@ -60,8 +127,45 @@ export function MahasangReportPage() {
   const { visibleColumns, applyColumns } = useMahasangReportColumns();
   const validDateRange = hasValidIncomeReportDateRange(filters);
 
-  const filterOptions = useMemo(
-    () => buildMahasangFilterOptions({
+  const serverQueryParams: ServerReportQueryParams = useMemo(() => ({
+    page: 1,
+    pageSize: 500,
+    fiscalYear: filters.fiscalYear !== 'all' ? filters.fiscalYear : undefined,
+    branch: filters.branch !== 'all' ? filters.branch : undefined,
+    user: filters.user !== 'all' ? filters.user : undefined,
+    billType: filters.billType !== 'all' ? filters.billType : undefined,
+    feeHead: filters.feeHead !== 'all' ? filters.feeHead : undefined,
+    dateFrom: filters.dateFrom || undefined,
+    dateTo: filters.dateTo || undefined,
+    dateBasis: filters.dateBasis,
+    vehicleTypes: selectedVehicleTypes.length > 0 ? selectedVehicleTypes.join(',') : undefined,
+  }), [filters, selectedVehicleTypes]);
+
+  const filterOptionsQuery = useReportFilterOptions(isProjectedApiEnabled);
+  const serverQuery = useServerMahasangReport(serverQueryParams, isProjectedApiEnabled && validDateRange);
+
+  const serverRows = useMemo(
+    () => (serverQuery.data?.rows ?? [])
+      .map((entry, idx) => normalizeServerMahasangRow(entry, idx))
+      .filter((entry): entry is MahasangReportRow => entry !== null),
+    [serverQuery.data?.rows],
+  );
+  const canUseServerRows = Boolean(
+    isProjectedApiEnabled
+    && serverQuery.data
+    && !serverQuery.isError
+    && (serverQuery.data.rows.length === 0 || serverRows.length > 0),
+  );
+  const shouldRunLegacy = !isProjectedApiEnabled
+    || (!serverQuery.isLoading && (!serverQuery.data || serverQuery.isError || !canUseServerRows));
+
+  const { records, isLoading: legacyLoading, error: legacyError } = useReceipts({
+    enabled: shouldRunLegacy,
+  });
+  const vehiclesQuery = useMemberVehicleResourceList(shouldRunLegacy);
+
+  const filterOptions = useMemo(() => {
+    const legacyOptions = buildMahasangFilterOptions({
       receipts: records,
       systemBranches: branchesQuery.records,
       billingRuleFeeHeads: billingRules.config.feeHeads,
@@ -72,82 +176,117 @@ export function MahasangReportPage() {
       vehicleTypeRecords: vehicleTypesQuery.records,
       memberVehicles: vehiclesQuery.data ?? [],
       settings: mahasangSettings.settings,
-    }),
-    [
-      authUser,
-      billingRules.config.feeHeads,
-      billingRules.config.fiscalYears,
-      branchesQuery.records,
-      filters.fiscalYear,
-      mahasangSettings.settings,
-      records,
-      usersQuery.records,
-      vehicleTypesQuery.records,
-      vehiclesQuery.data,
-    ],
-  );
+    });
+    if (!canUseServerRows || !filterOptionsQuery.data) {
+      return legacyOptions;
+    }
+    return {
+      fiscalYears: filterOptionsQuery.data.fiscalYears.length > 0 ? filterOptionsQuery.data.fiscalYears : legacyOptions.fiscalYears,
+      branches: filterOptionsQuery.data.branches.length > 0 ? filterOptionsQuery.data.branches : legacyOptions.branches,
+      feeHeads: filterOptionsQuery.data.feeHeads.length > 0
+        ? filterOptionsQuery.data.feeHeads.map((title) => ({ value: title, label: title }))
+        : legacyOptions.feeHeads,
+      vehicleTypes: filterOptionsQuery.data.vehicleTypes.length > 0 ? filterOptionsQuery.data.vehicleTypes : legacyOptions.vehicleTypes,
+    };
+  }, [
+    authUser,
+    billingRules.config.feeHeads,
+    billingRules.config.fiscalYears,
+    branchesQuery.records,
+    canUseServerRows,
+    filterOptionsQuery.data,
+    filters.fiscalYear,
+    mahasangSettings.settings,
+    records,
+    usersQuery.records,
+    vehicleTypesQuery.records,
+    vehiclesQuery.data,
+  ]);
 
   const filteredReceipts = useMemo(
-    () => filterMahasangReceipts(records, { ...filters, vehicleTypes: selectedVehicleTypes }),
-    [filters, records, selectedVehicleTypes],
+    () => (shouldRunLegacy ? filterMahasangReceipts(records, { ...filters, vehicleTypes: selectedVehicleTypes }) : []),
+    [filters, records, selectedVehicleTypes, shouldRunLegacy],
   );
 
   const rows = useMemo(
-    () => buildMahasangRows(filteredReceipts, vehiclesQuery.data ?? []),
-    [filteredReceipts, vehiclesQuery.data],
+    () => (canUseServerRows ? serverRows : buildMahasangRows(filteredReceipts, vehiclesQuery.data ?? [])),
+    [canUseServerRows, filteredReceipts, serverRows, vehiclesQuery.data],
   );
 
-  const allColumns: Record<MahasangReportColumnId, DataTableColumn<MahasangReportRow>> = {
-    vehicleNumber: { id: 'vehicleNumber', header: 'गाडी नं.', cell: (row) => row.vehicleNumber },
-    previousVehicleNumber: { id: 'previousVehicleNumber', header: 'पुरानो गाडी नं.', cell: (row) => row.previousVehicleNumber },
-    vehicleType: { id: 'vehicleType', header: 'सवारी प्रकार', cell: (row) => row.vehicleType },
-    ownerName: {
-      id: 'ownerName',
-      header: 'धनीको नाम',
-      cell: (row) => (
-        <div className="space-y-0.5">
-          {getMemberOwnerDisplayLines(row.ownerName, row.operatorName).map((line) => (
-            <p key={`${line.label}-${line.name}`} className="text-xs">
-              {line.label ? <span className="text-muted-foreground">{line.label}</span> : null}
-              {line.label ? ' ' : ''}<span className="font-medium">{line.name}{line.suffix}</span>
-            </p>
-          ))}
-        </div>
-      ),
-    },
-    ownerPhone: { id: 'ownerPhone', header: 'धनीको फोन', cell: (row) => row.ownerPhone },
-    note: { id: 'note', header: 'कैफियत', cell: (row) => row.note },
-    receiptNumber: { id: 'receiptNumber', header: 'रसिद नं.', cell: (row) => toNepaliDigits(row.receiptNumber) },
-    membershipIncome: { id: 'membershipIncome', header: 'सदस्यताबाट', cell: (row) => formatReportAmount(row.membershipIncome) },
-    otherIncome: { id: 'otherIncome', header: 'अन्य आम्दानी', cell: (row) => formatReportAmount(row.otherIncome) },
-    total: { id: 'total', header: 'जम्मा', cell: (row) => formatReportAmount(row.total) },
-    periodMonths: { id: 'periodMonths', header: 'अवधि महिना', cell: (row) => toNepaliDigits(row.periodMonths) },
-    paymentMethod: { id: 'paymentMethod', header: 'भुक्तानी तरिका', cell: (row) => row.paymentMethod },
-    billingDate: { id: 'billingDate', header: 'का. मिति', cell: (row) => formatReportDate(row.billingDate) },
-    periodStart: { id: 'periodStart', header: 'देखि', cell: (row) => formatReportDate(row.periodStart) },
-    periodEnd: { id: 'periodEnd', header: 'सम्म', cell: (row) => formatReportDate(row.periodEnd) },
-  };
-  const columns = visibleColumns.map((id) => allColumns[id]);
-  const exportLabels = Object.fromEntries(
-    MAHASANG_REPORT_COLUMN_OPTIONS.map((column) => [column.id, column.label]),
-  ) as Record<MahasangReportColumnId, string>;
+  const error = canUseServerRows
+    ? (serverQuery.error instanceof Error ? serverQuery.error.message : null)
+    : legacyError;
+  const isLoading = canUseServerRows ? serverQuery.isLoading : ((isProjectedApiEnabled && serverQuery.isLoading) || legacyLoading);
 
-  const exportTemplate = createMahasangReportTemplate({
-    header: header.details,
-    visibleColumns,
-    columnLabels: exportLabels,
-    includeHeader,
-  });
-  const exportCsv = () => exportReportExcel(exportTemplate, rows);
+  const columns = useMemo<DataTableColumn<MahasangReportRow>[]>(() => {
+    const allColumns: Record<MahasangReportColumnId, DataTableColumn<MahasangReportRow>> = {
+      vehicleNumber: { id: 'vehicleNumber', header: 'गाडी नं.', cell: (row) => row.vehicleNumber },
+      previousVehicleNumber: { id: 'previousVehicleNumber', header: 'पुरानो गाडी नं.', cell: (row) => row.previousVehicleNumber },
+      vehicleType: { id: 'vehicleType', header: 'सवारी प्रकार', cell: (row) => row.vehicleType },
+      ownerName: {
+        id: 'ownerName',
+        header: 'धनीको नाम',
+        cell: (row) => (
+          <div className="space-y-0.5">
+            {getMemberOwnerDisplayLines(row.ownerName, row.operatorName).map((line) => (
+              <p key={`${line.label}-${line.name}`} className="text-xs">
+                {line.label ? <span className="text-muted-foreground">{line.label}</span> : null}
+                {line.label ? ' ' : ''}<span className="font-medium">{line.name}{line.suffix}</span>
+              </p>
+            ))}
+          </div>
+        ),
+      },
+      ownerPhone: { id: 'ownerPhone', header: 'धनीको फोन', cell: (row) => row.ownerPhone },
+      note: { id: 'note', header: 'कैफियत', cell: (row) => row.note },
+      receiptNumber: { id: 'receiptNumber', header: 'रसिद नं.', cell: (row) => toNepaliDigits(row.receiptNumber) },
+      membershipIncome: { id: 'membershipIncome', header: 'सदस्यताबाट', cell: (row) => formatReportAmount(row.membershipIncome) },
+      otherIncome: { id: 'otherIncome', header: 'अन्य आम्दानी', cell: (row) => formatReportAmount(row.otherIncome) },
+      total: { id: 'total', header: 'जम्मा', cell: (row) => formatReportAmount(row.total) },
+      periodMonths: { id: 'periodMonths', header: 'अवधि महिना', cell: (row) => toNepaliDigits(row.periodMonths) },
+      paymentMethod: { id: 'paymentMethod', header: 'भुक्तानी तरिका', cell: (row) => row.paymentMethod },
+      billingDate: { id: 'billingDate', header: 'का. मिति', cell: (row) => formatReportDate(row.billingDate) },
+      periodStart: { id: 'periodStart', header: 'देखि', cell: (row) => formatReportDate(row.periodStart) },
+      periodEnd: { id: 'periodEnd', header: 'सम्म', cell: (row) => formatReportDate(row.periodEnd) },
+    };
+    return visibleColumns.map((id) => allColumns[id]);
+  }, [visibleColumns]);
+  const buildExportTemplate = () => {
+    const exportLabels = Object.fromEntries(
+      MAHASANG_REPORT_COLUMN_OPTIONS.map((column) => [column.id, column.label]),
+    ) as Record<MahasangReportColumnId, string>;
+    return createMahasangReportTemplate({
+      header: header.details,
+      visibleColumns,
+      columnLabels: exportLabels,
+      includeHeader,
+    });
+  };
+  const exportCsv = async () => {
+    if (canUseServerRows) {
+      try {
+        const exported = await exportServerMahasangReport(serverQueryParams, 'xlsx');
+        triggerServerBlobDownload(exported.blob, exported.filename || 'mahasang-report.xlsx');
+        return;
+      } catch {
+        // Fall back to client Excel export if server export endpoint is unavailable.
+      }
+    }
+    exportReportExcel(buildExportTemplate(), rows);
+  };
   const exportPdf = async () => {
     if (isExportingPdf) return;
     setIsExportingPdf(true);
     try {
-      await exportReportPdf(exportTemplate, rows);
+      await exportReportPdf(buildExportTemplate(), rows);
     } finally {
       setIsExportingPdf(false);
     }
   };
+  const hasVehicleData = (vehiclesQuery.data?.length ?? 0) > 0;
+  const isTableLoading = canUseServerRows
+    ? (serverQuery.isLoading && !serverQuery.data)
+    : ((isLoading && records.length === 0) || (vehiclesQuery.isLoading && !hasVehicleData));
 
   const hasAnyFilterApplied = isFiltered || selectedVehicleTypes.length > 0;
   const handleClearFilters = () => {
@@ -164,10 +303,10 @@ export function MahasangReportPage() {
         detailsError={header.error}
         includeHeaderDetails={includeHeader}
         onIncludeHeaderDetailsChange={setIncludeHeader}
-        onExportCsv={exportCsv}
+        onExportCsv={() => void exportCsv()}
         onExportPdf={() => void exportPdf()}
         isExportingPdf={isExportingPdf}
-        exportDisabled={isLoading || vehiclesQuery.isLoading || Boolean(error) || rows.length === 0}
+        exportDisabled={isTableLoading || Boolean(error) || rows.length === 0}
       />
 
       {error ? (
@@ -218,7 +357,7 @@ export function MahasangReportPage() {
           columns={columns}
           searchableText={(row) => `${row.vehicleNumber} ${row.previousVehicleNumber} ${row.ownerName} ${row.operatorName} ${row.ownerPhone} ${row.receiptNumber} ${row.vehicleType} ${row.note}`}
           getRowId={(row) => row.id}
-          isLoading={isLoading || vehiclesQuery.isLoading}
+          isLoading={isTableLoading}
           loadingLabel="महासंघ रिपोर्ट लोड हुँदैछ..."
           emptyTitle="कारोबार भेटिएन"
           emptyDescription={hasAnyFilterApplied ? 'छानिएका फिल्टरसँग मिल्ने कारोबार उपलब्ध छैन।' : 'BillResource मा कुनै कारोबार उपलब्ध छैन।'}

@@ -35,7 +35,7 @@ const STATUS_OPTIONS: { value: ComplianceStatusFilter; label: string }[] = [
 	{ value: 'all', label: 'सबै मिति' },
 	{ value: 'expired', label: 'म्याद सकिएको' },
 	{ value: 'valid', label: 'वैध' },
-	{ value: 'unknown', label: 'मिति उपलब्ध छैन' },
+	{ value: 'unknown', label: 'अज्ञात' },
 ];
 
 function toLocalDateValue(value: string): Date | undefined {

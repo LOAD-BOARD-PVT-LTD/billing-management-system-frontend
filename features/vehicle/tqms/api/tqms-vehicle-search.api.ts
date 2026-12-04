@@ -1,6 +1,5 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
-import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
 import {
 	parseTqmsVehicleSearchMatches,
 	type TqmsVehicleSearchMatch,
@@ -10,25 +9,22 @@ import type { BillingVehicle } from '../../../billing/model/types';
 export async function searchTqmsVehicleMatches(
 	vehicleNumber: string,
 	signal?: AbortSignal,
-	branchName = '',
 ): Promise<TqmsVehicleSearchMatch[]> {
   const query = vehicleNumber.trim();
   if (!query) return [];
 
   const payload = await apiClient.post<unknown>(
     endpoints.tqms.searchVehicles,
-    { vehicle_number: query, status: 'ACTIVE' },
+    { page: 1, page_size: 20, vehicle_number: query, status: 'ACTIVE' },
     { signal },
   );
-  return parseTqmsVehicleSearchMatches(payload, query)
-    .filter((match) => matchesTqmsSanghBranch(match.tqmsVehicle.branch, branchName));
+  return parseTqmsVehicleSearchMatches(payload, query);
 }
 
 export async function searchTqmsVehicles(
 	vehicleNumber: string,
 	signal?: AbortSignal,
-	branchName = '',
 ): Promise<BillingVehicle[]> {
-  const matches = await searchTqmsVehicleMatches(vehicleNumber, signal, branchName);
+  const matches = await searchTqmsVehicleMatches(vehicleNumber, signal);
   return matches.map((match) => match.tqmsVehicle);
 }

@@ -29,6 +29,7 @@ export type BillingType = 'MEMBERSHIP' | 'GENERAL';
 export type BillResourceContent = {
 	billingType?: BillingType;
 	vehicleResourceId?: string;
+	cacheId?: string;
 	createdBy?: {
 		id: string;
 		name: string;
@@ -37,6 +38,7 @@ export type BillResourceContent = {
 	vehicle: {
 		id: string;
 		vehicleResourceId?: string;
+		cacheId?: string;
 		vehicleNumber: string;
 		vehicleType: string;
 		ownerName: string;

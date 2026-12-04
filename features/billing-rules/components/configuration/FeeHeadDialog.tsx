@@ -8,7 +8,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { FeeHead, FiscalYear } from '@/features/billing-rules/model/types';
-import { findDuplicateFeeHead } from '@/features/billing-rules/utils/fee-head-name-validation';
+import {
+  buildFiscalYearIdentityResolver,
+  findDuplicateFeeHead,
+} from '@/features/billing-rules/utils/fee-head-name-validation';
 
 interface FeeHeadDialogProps {
   open: boolean;
@@ -44,13 +47,18 @@ export function FeeHeadDialog({
 
   const busy = isSaving || isSubmitting;
 
+  const resolveFiscalYearIdentity = useMemo(
+    () => buildFiscalYearIdentityResolver(fiscalYears),
+    [fiscalYears],
+  );
+
   const duplicateFeeHead = useMemo(() => (
     findDuplicateFeeHead(existingFeeHeads, {
       id: value.id,
       name: value.name,
       fiscalYear: value.fiscalYear,
-    })
-  ), [existingFeeHeads, value.fiscalYear, value.id, value.name]);
+    }, resolveFiscalYearIdentity)
+  ), [existingFeeHeads, resolveFiscalYearIdentity, value.fiscalYear, value.id, value.name]);
 
   const duplicateError = duplicateFeeHead
     ? `"${value.name.trim()}" नामको शुल्क शीर्षक यो आर्थिक वर्षमा पहिले नै छ।`

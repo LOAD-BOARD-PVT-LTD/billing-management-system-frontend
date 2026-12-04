@@ -29,7 +29,7 @@
   --muted-foreground: #475569;
   --accent: #E7F0F1;
   --accent-foreground: #0F172A;
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: oklch(48.624% 0.18981 26.693);
   --destructive-foreground: oklch(0.985 0.003 247.858);
   --success: #0F766E;
   --success-foreground: #FFFFFF;
@@ -172,6 +172,101 @@
   .font-fontasy-himali-tt-input:placeholder-shown {
     font-family: var(--font-app);
   }
+}
+
+.platform-lodbod-theme {
+  --primary: #EA5A29;
+  --primary-foreground: #FFFFFF;
+  --primary-hover: #CE4522;
+  --primary-active: #B83A1A;
+  --ring: #EA5A29;
+  --accent: #FFF6F0;
+  --accent-foreground: #111215;
+  --background: #F7F8FB;
+  --foreground: #111215;
+}
+
+@keyframes lodbod-road-scroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-80px);
+  }
+}
+
+@keyframes lodbod-truck-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes lodbod-wheel-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes lodbod-truck-glide {
+  0% {
+    transform: translateX(-18px);
+  }
+  50% {
+    transform: translateX(18px);
+  }
+  100% {
+    transform: translateX(-18px);
+  }
+}
+
+@keyframes lodbod-route-dash {
+  0% {
+    stroke-dashoffset: 240;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes lodbod-cloud-drift {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(-16px);
+  }
+}
+
+.animate-lodbod-road {
+  animation: lodbod-road-scroll 1.35s linear infinite;
+}
+
+.animate-lodbod-bob {
+  animation: lodbod-truck-bob 1.8s ease-in-out infinite;
+}
+
+.animate-lodbod-wheel {
+  animation: lodbod-wheel-spin 0.9s linear infinite;
+}
+
+.animate-lodbod-glide {
+  animation: lodbod-truck-glide 7s ease-in-out infinite;
+}
+
+.animate-lodbod-route {
+  animation: lodbod-route-dash 4.5s linear infinite;
+}
+
+.animate-lodbod-drift {
+  animation: lodbod-cloud-drift 10s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

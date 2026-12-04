@@ -22,7 +22,9 @@ export function buildFeeHeadBillingItems(
   itemOverrides: Record<string, Partial<BillingLine>>,
   billingMonths = 1,
 ): BillingLine[] {
+  const activeBillingEntities = billingEntities.filter((entity) => entity.status === 'ACTIVE');
   const defaultBillingEntityId = getDefaultBillingEntityId(billingEntities);
+  const defaultBillingEntity = activeBillingEntities.find((entity) => entity.id === defaultBillingEntityId);
   return sortFeeHeadsByDisplayOrder(feeHeads).flatMap((feeHead): BillingLine[] => {
     const feeHeadRules = rules.filter((rule) => rule.feeHeadId === feeHead.id);
     if (feeHeadRules.length === 0) {
@@ -32,22 +34,28 @@ export function buildFeeHeadBillingItems(
         title: feeHead.name,
         feeHeadId: feeHead.id,
         amount: 0,
-        entity: billingEntities.find((entity) => entity.id === defaultBillingEntityId)?.entity ?? '',
+        entity: defaultBillingEntity?.entity ?? '',
         entityId: defaultBillingEntityId,
         isUnconfigured: true,
         ...itemOverrides[id],
       }];
     }
 
-    return feeHeadRules.map((rule) => ({
-      id: rule.id,
-      ruleId: rule.id,
-      title: feeHead.name,
-      feeHeadId: feeHead.id,
-      amount: calculateBillingRuleAmount(rule, billingMonths),
-      entity: billingEntities.find((entity) => entity.id === (rule.billingEntityId ?? defaultBillingEntityId))?.entity ?? '',
-      entityId: rule.billingEntityId ?? defaultBillingEntityId,
-      ...itemOverrides[rule.id],
-    }));
+    return feeHeadRules.map((rule) => {
+      const matchedActiveEntity = rule.billingEntityId
+        ? activeBillingEntities.find((entity) => entity.id === rule.billingEntityId)
+        : undefined;
+      const resolvedEntity = matchedActiveEntity ?? defaultBillingEntity;
+      return {
+        id: rule.id,
+        ruleId: rule.id,
+        title: feeHead.name,
+        feeHeadId: feeHead.id,
+        amount: calculateBillingRuleAmount(rule, billingMonths),
+        entity: resolvedEntity?.entity ?? '',
+        entityId: resolvedEntity?.id ?? rule.billingEntityId ?? '',
+        ...itemOverrides[rule.id],
+      };
+    });
   });
 }

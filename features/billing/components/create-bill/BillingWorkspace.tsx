@@ -6,18 +6,10 @@ import { useAuth } from '@/contexts/auth-context';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import { getDefaultBillingEntityId } from '@/features/administration/billing-entities/utils/billing-entity-default';
-import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
-import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
+import { useActiveBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
+import { useFiscalYearManagement } from '@/features/settings/hooks/useFiscalYearManagement';
 import { buildBillResourceContent } from '@/features/billing/api/bill-resource.api';
-import {
-	buildFeeHeadBillingItems,
-	calculateBillingRuleAmount,
-} from '@/features/billing/utils/build-fee-head-billing-items';
-import {
-  getCoveredLinkedFeeHeadIds,
-  resolveLinkedBillingRuleIds,
-} from '@/features/billing/utils/resolve-linked-billing-rules';
-import { getVehicleApplicableBillingRules } from '@/features/billing/utils/vehicle-applicable-billing-rules';
+import { BillingCheckoutPanel } from '@/features/billing/components/create-bill/BillingCheckoutPanel';
 import { useCreateBill } from '@/features/billing/hooks/useCreateBill';
 import { useTqmsVehicleDetails } from '@/features/billing/hooks/useTqmsVehicleDetails';
 import { BillingHeader } from '@/features/billing/components/create-bill/BillingHeader';
@@ -27,7 +19,6 @@ import {
   createVehicleResource,
   ensureVehicleResourceId,
   findVehicleResource,
-  updateVehicleResource,
   type VehicleResourceDocument,
 } from '@/features/billing/api/vehicle-resource.api';
 import {
@@ -39,8 +30,6 @@ import { VehicleOwnerSelectDialog } from '@/features/billing/components/create-b
 import {
   VehicleReconciliationView,
   useVehicleReconciliation,
-  prepareFirstBillCacheSyncPayload,
-  recordReconciledVehicleSnapshot,
   type ReconciliationFieldDiff,
   type ReconciliationOption,
   type OwnerChangeType,
@@ -48,27 +37,28 @@ import {
 import { invalidateVehicleReconciliationCaches } from '@/features/reconciliation/utils/reconciliation-cache';
 import { DuplicateBillWarningDialog } from '@/features/billing/components/create-bill/DuplicateBillWarningDialog';
 import { VehicleCategoryMappingGate } from '@/features/billing/components/create-bill/VehicleCategoryMappingGate';
-import { BillingItems } from '@/features/billing/components/create-bill/BillingItems';
-import { PaymentSection } from '@/features/billing/components/create-bill/PaymentSection';
-import { VehicleBilling } from '@/features/billing/components/create-bill/VehicleBilling';
-import { MembershipHistory } from '@/features/billing/components/membership/MembershipHistory';
-import { VehicleSummary } from '@/features/billing/components/vehicle-summary/VehicleSummary';
+import { computeWorkspaceBillingSummary } from '@/features/billing/utils/compute-workspace-billing-summary';
 import type { BillingLine, BillingVehicle } from '@/features/billing/model/types';
 import type { BillDetails, MembershipBillInput, SavedBill } from '@/features/billing/model/bill.types';
 import { findDuplicateBillItems, type DuplicateBillMatch } from '@/features/billing/utils/duplicate-bill-check';
-import { useReceipts } from '@/features/receipts/hooks/use-receipts';
+import { useVehicleReceipts } from '@/features/receipts/hooks/use-receipts';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { useDownloadReceipt } from '@/features/receipts/hooks/use-download-receipt';
 import { useLinkedFeeRules } from '@/features/settings/hooks/useLinkedFeeRules';
 import { useVehicleBlacklist } from '@/features/vehicle/blacklist/hooks/useVehicleBlacklist';
+import {
+  buildVerifiedDistinctKey,
+  canonicalizeVehicleNumber,
+  findSimilarPhysicalVehicleCandidates,
+  linkPhysicalVehicleIdentity,
+  matchesBlacklistRecord,
+  SamePhysicalVehicleDialog,
+  type SimilarPhysicalVehicleCandidate,
+} from '@/features/vehicle/identity';
 import { PrintableBillReceipt } from '@/features/receipts/components/PrintableBillReceipt';
-import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
+import { DEFAULT_COMPANY_BRANDING } from '@/shared/document-generation/components/CompanyBranding';
 import { useVatSettings } from '@/features/settings/hooks/useVatSettings';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
-import {
-  resolveReceiptPeriodEndStrategy,
-  type ReceiptPeriodEndStrategy,
-} from '@/lib/receipts/period';
 
 import { getBillValidationMessages } from '@/features/billing/utils/bill-validation';
 
@@ -76,7 +66,23 @@ export function BillingWorkspace() {
   const queryClient = useQueryClient();
   const { user: authUser } = useAuth();
   const { records: users } = useUsers();
-  const billingRules = useBillingRules();
+  const fiscalYearManagement = useFiscalYearManagement();
+  const [selectedFiscalYear, setSelectedFiscalYear] = useState('');
+  const availableFiscalYears = useMemo(
+    () => fiscalYearManagement.billingFiscalYears,
+    [fiscalYearManagement.billingFiscalYears],
+  );
+  const defaultFiscalYear = availableFiscalYears.find((year) => year.isDefault) ?? availableFiscalYears[0];
+  const fiscalYear = availableFiscalYears.some((year) => year.id === selectedFiscalYear)
+    ? selectedFiscalYear
+    : defaultFiscalYear?.id ?? '';
+  const billingRules = useActiveBillingRules(fiscalYear, { enabled: Boolean(fiscalYear) });
+  const isLoadingRules = fiscalYearManagement.isLoading || billingRules.isLoading;
+  const billingRulesError = billingRules.error ?? fiscalYearManagement.error;
+  const reloadBillingRules = useCallback(() => {
+    billingRules.load();
+    void fiscalYearManagement.reload();
+  }, [billingRules, fiscalYearManagement]);
   const linkedFeeRuleSettings = useLinkedFeeRules();
   const vatSettings = useVatSettings();
   const { records: billingEntities } = useBillingEntities();
@@ -88,10 +94,6 @@ export function BillingWorkspace() {
   } = useVehicleBlacklist();
   const [selectedVehicle, setSelectedVehicle] = useState<BillingVehicle | null>(null);
   const [missingVehicleResourceId, setMissingVehicleResourceId] = useState<string | null>(null);
-  const [pendingVehicleCacheSync, setPendingVehicleCacheSync] = useState<{
-    billingResource: VehicleResourceDocument;
-    tqmsVehicle: BillingVehicle;
-  } | null>(null);
   const { details: tqmsVehicleDetails, reload: reloadTqmsVehicleDetails } = useTqmsVehicleDetails(
     selectedVehicle?.vehicleNumber ?? '',
   );
@@ -99,7 +101,6 @@ export function BillingWorkspace() {
   const [itemOverrides, setItemOverrides] = useState<Record<string, Partial<BillingLine>>>({});
   const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(() => new Set());
   const [suppressedLinkedItemIds, setSuppressedLinkedItemIds] = useState<Set<string>>(() => new Set());
-  const [selectedFiscalYear, setSelectedFiscalYear] = useState('');
   const [billingMonths, setBillingMonths] = useState(1);
   const [discount, setDiscount] = useState(0);
   const [billingDetails, setBillingDetails] = useState<BillDetails | null>(null);
@@ -109,9 +110,13 @@ export function BillingWorkspace() {
     records: existingBills,
     isLoading: isLoadingExistingBills,
     error: existingBillsError,
-    ensureRecords: ensureBills,
+    ensureRecordsForVehicle: ensureVehicleReceipts,
     reload: reloadBills,
-  } = useReceipts();
+  } = useVehicleReceipts(
+    selectedVehicle
+      ? { vehicleNumber: selectedVehicle.vehicleNumber, vehicleId: selectedVehicle.tqmsVehicleId }
+      : null,
+  );
   const [duplicateMatches, setDuplicateMatches] = useState<DuplicateBillMatch[]>([]);
   const [pendingSubmit, setPendingSubmit] = useState<MembershipBillInput | null>(null);
   const [pendingMappedCategoryId, setPendingMappedCategoryId] = useState('');
@@ -131,13 +136,27 @@ export function BillingWorkspace() {
     mode: 'initial' | 'change';
     selectedIndex: number;
   } | null>(null);
+  const [verifiedDistinctKeys, setVerifiedDistinctKeys] = useState<Set<string>>(() => new Set());
+  const [linkedBlacklistedKeys, setLinkedBlacklistedKeys] = useState<Set<string>>(() => new Set());
+  const [similarVehicleState, setSimilarVehicleState] = useState<{
+    tqmsVehicle: BillingVehicle;
+    candidate: SimilarPhysicalVehicleCandidate;
+  } | null>(null);
+  const [isLinkingSimilarVehicle, setIsLinkingSimilarVehicle] = useState(false);
+  const [similarVehicleError, setSimilarVehicleError] = useState<string | null>(null);
   const { applyDecision, isApplying: isSubmittingReconciliation } = useVehicleReconciliation();
+  const buildVehicleIdentityKey = useCallback(
+    (vehicle: Pick<BillingVehicle, 'tqmsVehicleId' | 'vehicleNumber'>) => (
+      `${vehicle.tqmsVehicleId.trim().toLocaleLowerCase()}|${canonicalizeVehicleNumber(vehicle.vehicleNumber)}`
+    ),
+    [],
+  );
   const selectedVehicleIsBlacklisted = Boolean(
-    selectedVehicle?.tqmsVehicleId
-    && blacklistedVehicles.some((record) => (
-      record.vehicleId.trim().toLocaleLowerCase()
-      === selectedVehicle.tqmsVehicleId.trim().toLocaleLowerCase()
-    )),
+    selectedVehicle
+    && (
+      linkedBlacklistedKeys.has(buildVehicleIdentityKey(selectedVehicle))
+      || matchesBlacklistRecord(selectedVehicle, blacklistedVehicles)
+    ),
   );
   const verifyVehicleCanBeBilled = async (vehicle: BillingVehicle): Promise<boolean> => {
     if (!vehicle.tqmsVehicleId.trim()) {
@@ -154,10 +173,10 @@ export function BillingWorkspace() {
     }
     try {
       const currentBlacklist = await ensureBlacklist();
-      const isBlacklisted = currentBlacklist.some((record) => (
-        record.vehicleId.trim().toLocaleLowerCase()
-        === vehicle.tqmsVehicleId.trim().toLocaleLowerCase()
-      ));
+      const isBlacklisted = Boolean(
+        linkedBlacklistedKeys.has(buildVehicleIdentityKey(vehicle))
+        || matchesBlacklistRecord(vehicle, currentBlacklist),
+      );
       if (isBlacklisted) {
         setDuplicateCheckError('यो सवारी कालोसूचीमा छ। यसका लागि बिल बनाउन मिल्दैन।');
         return false;
@@ -170,18 +189,6 @@ export function BillingWorkspace() {
       return false;
     }
   };
-  const savedBillBranding = useMemo(
-    () => (savedBill ? resolveBillBranding(savedBill, billingEntities) : {}),
-    [savedBill, billingEntities],
-  );
-  const availableFiscalYears = useMemo(
-    () => billingRules.config.fiscalYears.filter((year) => year.status === 'ACTIVE'),
-    [billingRules.config.fiscalYears],
-  );
-  const defaultFiscalYear = availableFiscalYears.find((year) => year.isDefault) ?? availableFiscalYears[0];
-  const fiscalYear = availableFiscalYears.some((year) => year.id === selectedFiscalYear)
-    ? selectedFiscalYear
-    : defaultFiscalYear?.id ?? '';
   const currentUserRecord = useMemo(
     () => users.find((user) => user.email.toLocaleLowerCase() === authUser?.email.toLocaleLowerCase()),
     [users, authUser?.email],
@@ -239,6 +246,7 @@ export function BillingWorkspace() {
   }, [billingRules.config.rules, fiscalYear, linkedFeeRuleSettings.settings?.rules]);
 
   const addManualItem = useCallback(() => {
+    if (!billingDetailsRef.current?.allowManualReceiptAmountOverride) return;
     setManualItems((current) => [
       ...current,
       {
@@ -289,14 +297,41 @@ export function BillingWorkspace() {
     setSelectedItemIds(new Set());
     setSuppressedLinkedItemIds(new Set());
     setDiscount(0);
+    setSimilarVehicleError(null);
+
+    const exactBlacklistMatch = (
+      linkedBlacklistedKeys.has(buildVehicleIdentityKey(vehicle))
+      || Boolean(matchesBlacklistRecord(vehicle, blacklistedVehicles))
+    );
+    if (!exactBlacklistMatch) {
+      const candidates = findSimilarPhysicalVehicleCandidates({
+        tqmsVehicle: vehicle,
+        blacklistRecords: blacklistedVehicles,
+        verifiedDistinctKeys,
+      });
+      if (candidates.length > 0) {
+        setOwnerSelectDialog(null);
+        setSimilarVehicleState({ tqmsVehicle: vehicle, candidate: candidates[0] });
+        return;
+      }
+    }
+
+    setSimilarVehicleState(null);
     triggerOwnerSafeguardIfNeeded(vehicle);
-  }, [triggerOwnerSafeguardIfNeeded]);
+  }, [
+    blacklistedVehicles,
+    buildVehicleIdentityKey,
+    linkedBlacklistedKeys,
+    triggerOwnerSafeguardIfNeeded,
+    verifiedDistinctKeys,
+  ]);
 
   const handleClearVehicleSelection = useCallback(() => {
     setSelectedVehicle(null);
     setMissingVehicleResourceId(null);
-    setPendingVehicleCacheSync(null);
     setOwnerSelectDialog(null);
+    setSimilarVehicleState(null);
+    setSimilarVehicleError(null);
   }, []);
 
   const handleVehicleResourceStatusChange = useCallback((vehicleId: string | null) => {
@@ -315,7 +350,11 @@ export function BillingWorkspace() {
     if (resolvedId) {
       setSelectedVehicle((current) => (
         current && current.tqmsVehicleId === vehicle.tqmsVehicleId
-          ? { ...current, vehicleResourceId: resolvedId }
+          ? {
+              ...current,
+              vehicleResourceId: resolvedId,
+              cacheId: current.cacheId?.trim() || resolvedId,
+            }
           : current
       ));
     }
@@ -327,16 +366,19 @@ export function BillingWorkspace() {
     const restoredId = await restoreVehicleResourceIfMissing(vehicle);
     const directId = restoredId
       || vehicle.vehicleResourceId?.trim()
-      || (pendingVehicleCacheSync?.tqmsVehicle.tqmsVehicleId === vehicle.tqmsVehicleId
-        ? pendingVehicleCacheSync.billingResource.id.trim()
-        : '');
+      || vehicle.cacheId?.trim()
+      || '';
     if (directId) return directId;
 
     const ensuredId = await ensureVehicleResourceId(vehicle);
     if (ensuredId) {
       setSelectedVehicle((current) => (
         current && current.tqmsVehicleId === vehicle.tqmsVehicleId
-          ? { ...current, vehicleResourceId: ensuredId }
+          ? {
+              ...current,
+              vehicleResourceId: ensuredId,
+              cacheId: current.cacheId?.trim() || ensuredId,
+            }
           : current
       ));
       await invalidateVehicleReconciliationCaches(queryClient);
@@ -344,22 +386,15 @@ export function BillingWorkspace() {
     return ensuredId;
   };
 
-  const syncPendingVehicleCacheIfNeeded = async (vehicle: BillingVehicle) => {
-    if (!pendingVehicleCacheSync) return;
-    if (pendingVehicleCacheSync.tqmsVehicle.tqmsVehicleId !== vehicle.tqmsVehicleId) return;
-    const { innerContent, externalContent } = prepareFirstBillCacheSyncPayload(
-      pendingVehicleCacheSync.billingResource,
-      pendingVehicleCacheSync.tqmsVehicle,
-    );
-    await updateVehicleResource(pendingVehicleCacheSync.billingResource, innerContent, externalContent);
-    recordReconciledVehicleSnapshot({
-      cacheId: pendingVehicleCacheSync.billingResource.id,
-      tqmsVehicleId: pendingVehicleCacheSync.tqmsVehicle.tqmsVehicleId || vehicle.tqmsVehicleId,
-      innerContent,
-      externalContent,
-    });
-    setPendingVehicleCacheSync(null);
-    await invalidateVehicleReconciliationCaches(queryClient);
+  const resolveBillingVehicleIds = async (
+    vehicle: BillingVehicle,
+  ): Promise<{ vehicleResourceId?: string; cacheId?: string }> => {
+    const vehicleResourceId = await resolveBillingVehicleResourceId(vehicle);
+    const cacheId = vehicle.cacheId?.trim() || vehicleResourceId || undefined;
+    return {
+      ...(vehicleResourceId ? { vehicleResourceId } : {}),
+      ...(cacheId ? { cacheId } : {}),
+    };
   };
 
   const handleSmsPhoneChange = useCallback((phone: string) => {
@@ -382,35 +417,6 @@ export function BillingWorkspace() {
         },
       };
     });
-    setPendingVehicleCacheSync((current) => {
-      if (!current) return current;
-      const existingMeta = (
-        current.billingResource.innerContent.metadata
-        && typeof current.billingResource.innerContent.metadata === 'object'
-        && !Array.isArray(current.billingResource.innerContent.metadata)
-      )
-        ? current.billingResource.innerContent.metadata as Record<string, unknown>
-        : {};
-      const nextMeta = buildSmsPhoneMetadata(existingMeta, nextPhone, current.tqmsVehicle.phone);
-      return {
-        ...current,
-        billingResource: {
-          ...current.billingResource,
-          innerContent: {
-            ...current.billingResource.innerContent,
-            metadata: nextMeta,
-          },
-        },
-        tqmsVehicle: {
-          ...current.tqmsVehicle,
-          smsPhone: nextPhone,
-          resourceContent: {
-            ...current.tqmsVehicle.resourceContent,
-            metadata: nextMeta,
-          },
-        },
-      };
-    });
   }, []);
 
   const handleReloadBills = useCallback(() => {
@@ -423,10 +429,14 @@ export function BillingWorkspace() {
 
   const handleBillingDetailsChange = useCallback((details: BillDetails) => {
     const previousDetails = billingDetailsRef.current;
-    if (previousDetails?.branchId !== details.branchId) {
+    const branchChanged = previousDetails?.branchId !== details.branchId;
+    const manualOverrideDisabled = !details.allowManualReceiptAmountOverride;
+    const permissionRevoked = previousDetails?.allowManualReceiptAmountOverride === true
+      && manualOverrideDisabled;
+    if (branchChanged) {
       setSelectedItemIds(new Set());
     }
-    if (previousDetails?.branchId !== details.branchId && !details.allowManualReceiptAmountOverride) {
+    if (manualOverrideDisabled && (branchChanged || permissionRevoked)) {
       setItemOverrides((current) => Object.fromEntries(
         Object.entries(current).map(([id, changes]) => {
           return [id, Object.fromEntries(Object.entries(changes).filter(([key]) => key !== 'amount'))];
@@ -449,7 +459,13 @@ export function BillingWorkspace() {
     mappedCategoryId: string,
   ) => {
     if (!mappedCategoryId.trim()) {
-      setDuplicateCheckError('बिलिङ गर्नुअघि सवारी प्रकारलाई Billing Vehicle Category मा म्याप गर्नुहोस्।');
+      const message = 'बिलिङ गर्नुअघि सवारी प्रकारलाई Billing Vehicle Category मा म्याप गर्नुहोस्।';
+      setDuplicateCheckError(message);
+      toast({
+        title: 'बिल सेभ गर्न मिलेन',
+        description: message,
+        variant: 'destructive',
+      });
       return;
     }
     const validationMessages = getBillValidationMessages({
@@ -459,7 +475,7 @@ export function BillingWorkspace() {
       activeBillingEntityIds: new Set(billingEntities.filter((entity) => entity.status === 'ACTIVE').map((entity) => entity.id)),
       subtotal,
       discount,
-      isLoadingRules: billingRules.isLoading,
+      isLoadingRules,
       isLoadingLinkedFeeRules: linkedFeeRuleSettings.isLoading,
       linkedFeeRulesError: linkedFeeRuleSettings.error,
       isLoadingVatSettings: vatSettings.isLoading,
@@ -471,7 +487,16 @@ export function BillingWorkspace() {
       blacklistError,
       isBlacklisted: selectedVehicleIsBlacklisted,
     });
-    if (validationMessages.length > 0) return;
+    if (validationMessages.length > 0) {
+      const validationSummary = validationMessages.join(' ');
+      setDuplicateCheckError(validationSummary);
+      toast({
+        title: 'बिल सेभ गर्न मिलेन',
+        description: validationSummary,
+        variant: 'destructive',
+      });
+      return;
+    }
     if (!selectedVehicle || !billingDetails) return;
 
     setDuplicateCheckError(null);
@@ -531,7 +556,10 @@ export function BillingWorkspace() {
     setIsCheckingDuplicates(true);
 
     try {
-      const billRecords = await ensureBills();
+      const billRecords = await ensureVehicleReceipts({
+        vehicleNumber: selectedVehicle.vehicleNumber,
+        vehicleId: selectedVehicle.tqmsVehicleId,
+      });
 
       const duplicateMatches = findDuplicateBillItems(buildBillResourceContent(pendingInput), billRecords);
       if (duplicateMatches.length > 0) {
@@ -541,11 +569,10 @@ export function BillingWorkspace() {
         return;
       }
 
-      const vehicleResourceId = await resolveBillingVehicleResourceId(pendingInput.vehicle);
-      const billInput: MembershipBillInput = vehicleResourceId
-        ? { ...pendingInput, vehicle: { ...pendingInput.vehicle, vehicleResourceId } }
+      const vehicleIds = await resolveBillingVehicleIds(pendingInput.vehicle);
+      const billInput: MembershipBillInput = (vehicleIds.vehicleResourceId || vehicleIds.cacheId)
+        ? { ...pendingInput, vehicle: { ...pendingInput.vehicle, ...vehicleIds } }
         : pendingInput;
-      await syncPendingVehicleCacheIfNeeded(billInput.vehicle);
       const bill = await createBill.create(billInput);
       setSavedBill(bill);
     } catch (error) {
@@ -566,11 +593,10 @@ export function BillingWorkspace() {
     setIsCheckingDuplicates(true);
     try {
       if (!await verifyVehicleCanBeBilled(pendingSubmit.vehicle)) return;
-      const vehicleResourceId = await resolveBillingVehicleResourceId(pendingSubmit.vehicle);
-      const billInput: MembershipBillInput = vehicleResourceId
-        ? { ...pendingSubmit, vehicle: { ...pendingSubmit.vehicle, vehicleResourceId } }
+      const vehicleIds = await resolveBillingVehicleIds(pendingSubmit.vehicle);
+      const billInput: MembershipBillInput = (vehicleIds.vehicleResourceId || vehicleIds.cacheId)
+        ? { ...pendingSubmit, vehicle: { ...pendingSubmit.vehicle, ...vehicleIds } }
         : pendingSubmit;
-      await syncPendingVehicleCacheIfNeeded(billInput.vehicle);
       const bill = await createBill.create(billInput);
       setSavedBill(bill);
       setDuplicateMatches([]);
@@ -606,10 +632,10 @@ export function BillingWorkspace() {
         diffs: reconciliationData.diffs,
       });
 
+      await invalidateVehicleReconciliationCaches(queryClient);
       setSelectedVehicle(updatedVehicle);
       setReconciliationData(null);
       triggerOwnerSafeguardIfNeeded(updatedVehicle);
-      await invalidateVehicleReconciliationCaches(queryClient);
 
       toast({
         title: 'सवारी विवरण मेलमिलाप सम्पन्न',
@@ -622,6 +648,7 @@ export function BillingWorkspace() {
         description: msg,
         variant: 'destructive',
       });
+      throw err;
     }
   };
 
@@ -646,11 +673,10 @@ export function BillingWorkspace() {
     return (
       <PrintableBillReceipt
         bill={savedBill}
-        branding={savedBillBranding}
+        branding={DEFAULT_COMPANY_BRANDING}
         onBack={() => {
           setSavedBill(null);
           setSelectedVehicle(null);
-          setPendingVehicleCacheSync(null);
           setOwnerSelectDialog(null);
           setBillingDetails(null);
           setManualItems([]);
@@ -668,6 +694,70 @@ export function BillingWorkspace() {
 
   return (
     <>
+      {similarVehicleState ? (
+        <SamePhysicalVehicleDialog
+          key={`${similarVehicleState.tqmsVehicle.id}-${similarVehicleState.candidate.key}`}
+          open
+          tqmsVehicle={similarVehicleState.tqmsVehicle}
+          candidate={similarVehicleState.candidate}
+          isSubmitting={isLinkingSimilarVehicle}
+          errorMessage={similarVehicleError}
+          onConfirmSameVehicle={async (candidate) => {
+            const targetVehicle = similarVehicleState.tqmsVehicle;
+            const performedBy = authUser?.name?.trim() || authUser?.email || 'admin';
+            setIsLinkingSimilarVehicle(true);
+            setSimilarVehicleError(null);
+            try {
+              const existingResource = await findVehicleResource(
+                candidate.vehicleId,
+                candidate.vehicleNumber,
+              );
+              if (existingResource) {
+                await linkPhysicalVehicleIdentity({
+                  tqmsVehicle: targetVehicle,
+                  existingResource,
+                  performedBy,
+                  reason: candidate.reasons.join(', '),
+                });
+                await invalidateVehicleReconciliationCaches(queryClient);
+              }
+              if (candidate.isBlacklisted) {
+                setLinkedBlacklistedKeys((current) => (
+                  new Set(current).add(buildVehicleIdentityKey(targetVehicle))
+                ));
+                toast({
+                  title: 'कालोसूची सवारी लिंक भयो',
+                  description: 'यो सवारी कालोसूचीमा लिंक गरियो। यसका लागि बिल बनाउन मिल्दैन।',
+                  variant: 'destructive',
+                });
+              } else {
+                triggerOwnerSafeguardIfNeeded(targetVehicle);
+              }
+              setSimilarVehicleState(null);
+            } catch (error) {
+              setSimilarVehicleError(
+                error instanceof Error ? error.message : 'सवारी पहिचान लिंक गर्न सकिएन।',
+              );
+            } finally {
+              setIsLinkingSimilarVehicle(false);
+            }
+          }}
+          onConfirmDifferentVehicle={(candidate) => {
+            const targetVehicle = similarVehicleState.tqmsVehicle;
+            setVerifiedDistinctKeys((current) => (
+              new Set(current).add(buildVerifiedDistinctKey(targetVehicle, candidate.key))
+            ));
+            setSimilarVehicleError(null);
+            setSimilarVehicleState(null);
+            triggerOwnerSafeguardIfNeeded(targetVehicle);
+          }}
+          onCancel={() => {
+            if (!isLinkingSimilarVehicle) {
+              handleClearVehicleSelection();
+            }
+          }}
+        />
+      ) : null}
       {selectedVehicle && ownerSelectDialog ? (
         <VehicleOwnerSelectDialog
           key={`${selectedVehicle.id}-${ownerSelectDialog.mode}-${ownerSelectDialog.selectedIndex}`}
@@ -720,193 +810,97 @@ export function BillingWorkspace() {
               selectedIndex: getSelectedOwnerIndex(selectedVehicle),
             });
           } : undefined}
-          loadReceipts={ensureBills}
-          onPendingVehicleCacheSync={setPendingVehicleCacheSync}
+          loadReceipts={(vehicle, alternate) => ensureVehicleReceipts(
+            vehicle
+              ? {
+                  vehicleNumber: vehicle.vehicleNumber,
+                  vehicleId: vehicle.tqmsVehicleId,
+                  ...(alternate?.vehicleNumber ? { alternateVehicleNumbers: [alternate.vehicleNumber] } : {}),
+                  ...(alternate?.vehicleId ? { alternateVehicleIds: [alternate.vehicleId] } : {}),
+                }
+              : selectedVehicle
+                ? { vehicleNumber: selectedVehicle.vehicleNumber, vehicleId: selectedVehicle.tqmsVehicleId }
+                : null,
+          )}
           onReconciliationRequired={setReconciliationData}
         />
 
         {selectedVehicle && (
           <VehicleCategoryMappingGate key={selectedVehicle.id} vehicle={selectedVehicle}>
             {(mappedCategoryId) => {
-              const feeHeads = sortFeeHeadsByDisplayOrder(billingRules.config.feeHeads.filter((feeHead) => (
-                feeHead.status === 'ACTIVE'
-                && (feeHead.fiscalYear === null || feeHead.fiscalYear === fiscalYear)
-              )));
-              const rules = getVehicleApplicableBillingRules(
-                billingRules.config.rules,
-                mappedCategoryId,
-              ).filter((rule) => (
-                rule.status === 'ACTIVE'
-                && billingRules.config.feeHeads.some((feeHead) => feeHead.id === rule.feeHeadId && feeHead.status === 'ACTIVE')
-                && rule.fiscalYear === fiscalYear
-                && (rule.scope !== 'COMMON'
-                  || rule.amount !== 0
-                  || billingDetails?.allowManualReceiptAmountOverride === true)
-              ));
-              const ruleFeeHeads = feeHeads.filter((feeHead) => (
-                rules.some((rule) => rule.feeHeadId === feeHead.id)
-              ));
-              const ruleItems = buildFeeHeadBillingItems(
-                ruleFeeHeads,
-                rules,
-                billingEntities,
-                itemOverrides,
-                billingMonths,
-              );
-              const coveredFeeHeadIds = getCoveredLinkedFeeHeadIds(
-                existingBills,
-                selectedVehicle.tqmsVehicleId,
-                fiscalYear,
-              );
-              const { selectedRuleIds: selectedLinkedItemIds, autoLinkedRuleIds: autoLinkedItemIds } =
-                resolveLinkedBillingRuleIds({
-                  settings: linkedFeeRuleSettings.settings,
-                  fiscalYear,
-                  rules,
-                  selectedRuleIds: selectedItemIds,
-                  coveredFeeHeadIds,
-                  suppressedRuleIds: suppressedLinkedItemIds,
-                });
-              const items = [...ruleItems, ...manualItems.map((item) => ({
-                ...item,
-                ...itemOverrides[item.id],
-              }))];
-              const includedItems = billingDetails?.allowManualReceiptAmountOverride
-                ? items.filter((item) => selectedLinkedItemIds.has(item.id))
-                : items;
-              const selectedRules = rules.filter((rule) => (
-                !billingDetails?.allowManualReceiptAmountOverride || selectedLinkedItemIds.has(rule.id)
-              ));
-              const periodicRules = selectedRules.filter((rule) => rule.frequency === 'PERIODIC');
-              const monthlyPeriodicRules = periodicRules.filter((rule) => rule.period === 'MONTH');
-              const hasPeriodicBillingRule = monthlyPeriodicRules.length > 0;
-              const periodicRuleId = monthlyPeriodicRules[0]?.id ?? null;
-              const monthlyPeriodicRuleIds = new Set(monthlyPeriodicRules.map((rule) => rule.id));
-              const periodEndStrategy: ReceiptPeriodEndStrategy | null = periodicRules.length > 0
-                ? resolveReceiptPeriodEndStrategy(periodicRules.map((rule) => (
-                  rule.validity === 'END_OF_MONTH'
-                    ? 'END_OF_MONTH'
-                    : rule.validity === 'END_OF_FISCAL_YEAR'
-                      ? 'FISCAL_YEAR_END'
-                      : 'MATCH_START_DAY'
-                )))
-                : null;
-              const ruleAmounts = Object.fromEntries(rules.map((rule) => [
-                rule.id,
-                calculateBillingRuleAmount(rule, billingMonths),
-              ]));
-              const subtotal = includedItems.reduce((sum, item) => sum + Math.max(0, item.amount), 0);
-              const vat = calculateConfiguredVat({
-                items: includedItems,
-                subtotal,
-                discount,
-                enabled: vatSettings.settings?.enabled ?? false,
-                rate: vatSettings.settings?.rate ?? 0,
-                billingEntityIds: vatSettings.settings?.billingEntityIds ?? [],
-              });
-              const saveValidationMessages = getBillValidationMessages({
+              const summary = computeWorkspaceBillingSummary({
                 vehicle: selectedVehicle,
-                details: billingDetails,
-                items: includedItems,
-                activeBillingEntityIds: new Set(billingEntities.filter((entity) => entity.status === 'ACTIVE').map((entity) => entity.id)),
-                subtotal,
+                mappedCategoryId,
+                fiscalYear,
+                billingMonths,
                 discount,
-                isLoadingRules: billingRules.isLoading,
+                billingDetails,
+                allFeeHeads: billingRules.config.feeHeads,
+                allRules: billingRules.config.rules,
+                billingEntities,
+                manualItems,
+                itemOverrides,
+                selectedItemIds,
+                suppressedLinkedItemIds,
+                existingBills,
+                linkedFeeRuleSettings: linkedFeeRuleSettings.settings,
+                vatSettings: vatSettings.settings,
+                isLoadingRules,
                 isLoadingLinkedFeeRules: linkedFeeRuleSettings.isLoading,
                 linkedFeeRulesError: linkedFeeRuleSettings.error,
                 isLoadingVatSettings: vatSettings.isLoading,
                 vatSettingsError: vatSettings.error,
-                hasPeriodicBillingRule,
-                billingMonths,
-                ruleAmounts,
                 isCheckingBlacklist: isLoadingBlacklist,
                 blacklistError,
                 isBlacklisted: selectedVehicleIsBlacklisted,
               });
 
               return (
-                <div className="space-y-1 pt-0.5">
-                  {selectedVehicleIsBlacklisted ? (
-                    <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-                      यो सवारी कालोसूचीमा छ। यसका लागि बिल बनाउन मिल्दैन।
-                    </div>
-                  ) : null}
-                  {blacklistError ? (
-                    <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-                      कालोसूची अवस्था जाँच गर्न सकिएन: {blacklistError}
-                    </div>
-                  ) : null}
-                  <VehicleBilling
-                    key={selectedVehicle.id}
-                    vehicle={selectedVehicle}
-                    fiscalYears={availableFiscalYears}
-                    selectedFiscalYear={fiscalYear}
-                    isLoadingBillingRules={billingRules.isLoading}
-                    billingRulesError={billingRules.error}
-                    billingMonths={billingMonths}
-                    periodEndStrategy={periodEndStrategy}
-                    onFiscalYearChange={setSelectedFiscalYear}
-                    onReloadBillingRules={billingRules.load}
-                    onBillingDetailsChange={handleBillingDetailsChange}
-                    assignedBranchId={assignedBranchId}
-                  />
-                  <div className="grid items-start gap-1 xl:grid-cols-[minmax(0,1fr)_300px]">
-                    <div className="min-w-0 space-y-1">
-                      <BillingItems
-                        items={items}
-                        feeHeads={feeHeads}
-                        entities={billingEntities}
-                        isLoadingRules={billingRules.isLoading}
-                        rulesError={billingRules.error}
-                        periodicRuleId={periodicRuleId}
-                        billingMonths={billingMonths}
-                        onBillingMonthsChange={setBillingMonths}
-                        allowManualAmountOverride={billingDetails?.allowManualReceiptAmountOverride ?? false}
-                        selectedItemIds={selectedLinkedItemIds}
-                        autoLinkedItemIds={autoLinkedItemIds}
-                        onChange={updateItem}
-                        onSelectItemForReceipt={selectItemForReceipt}
-                        onDeselectItemFromReceipt={(id) => deselectItemFromReceipt(id, autoLinkedItemIds.has(id))}
-                        onAddManualItem={addManualItem}
-                        onReloadRules={billingRules.load}
-                      />
-                      <PaymentSection
-                        total={subtotal}
-                        discount={discount}
-                        vatAmount={vat.vatAmount}
-                        vatRatePct={vat.vatRatePct}
-                        vatEnabled={vatSettings.settings?.enabled === true}
-                        vatApplicable={vat.vatApplicable}
-                        onDiscountChange={setDiscount}
-                        onSave={(paymentMethod, note) => void handleSaveBill(
-                          includedItems,
-                          subtotal,
-                          paymentMethod,
-                          note,
-                          hasPeriodicBillingRule,
-                          monthlyPeriodicRuleIds,
-                          ruleAmounts,
-                          mappedCategoryId,
-                        )}
-                        isSaving={createBill.isSaving}
-                        isCheckingDuplicate={isCheckingDuplicates || isLoadingExistingBills}
-                        disabledReason={saveValidationMessages.length ? saveValidationMessages.join(' ') : null}
-                        error={createBill.error ?? duplicateCheckError}
-                      />
-                    </div>
-                    <VehicleSummary vehicle={selectedVehicle} />
-                  </div>
-                  <MembershipHistory
-                    vehicleId={selectedVehicle.tqmsVehicleId}
-                    vehicleNumber={selectedVehicle.vehicleNumber}
-                    records={existingBills}
-                    isLoading={isLoadingExistingBills}
-                    error={existingBillsError}
-                    onReload={handleReloadBills}
-                    onDownloadReceipt={handleDownloadReceipt}
-                    downloadingReceiptId={downloadingReceiptId}
-                  />
-                </div>
+                <BillingCheckoutPanel
+                  selectedVehicle={selectedVehicle}
+                  mappedCategoryId={mappedCategoryId}
+                  summary={summary}
+                  availableFiscalYears={availableFiscalYears}
+                  fiscalYear={fiscalYear}
+                  isLoadingBillingRules={isLoadingRules}
+                  billingRulesError={billingRulesError}
+                  billingMonths={billingMonths}
+                  allowManualAmountOverride={billingDetails?.allowManualReceiptAmountOverride ?? false}
+                  billingEntities={billingEntities}
+                  discount={discount}
+                  vatEnabled={vatSettings.settings?.enabled === true}
+                  isSavingBill={createBill.isSaving}
+                  isCheckingDuplicates={isCheckingDuplicates}
+                  isLoadingExistingBills={isLoadingExistingBills}
+                  saveError={createBill.error ?? duplicateCheckError}
+                  selectedVehicleIsBlacklisted={selectedVehicleIsBlacklisted}
+                  blacklistError={blacklistError}
+                  assignedBranchId={assignedBranchId ?? undefined}
+                  existingBills={existingBills}
+                  existingBillsError={existingBillsError}
+                  downloadingReceiptId={downloadingReceiptId}
+                  onFiscalYearChange={setSelectedFiscalYear}
+                  onReloadBillingRules={reloadBillingRules}
+                  onBillingDetailsChange={handleBillingDetailsChange}
+                  onBillingMonthsChange={setBillingMonths}
+                  onUpdateItem={updateItem}
+                  onSelectItemForReceipt={selectItemForReceipt}
+                  onDeselectItemFromReceipt={deselectItemFromReceipt}
+                  onAddManualItem={addManualItem}
+                  onDiscountChange={setDiscount}
+                  onSaveBill={(paymentMethod, note) => void handleSaveBill(
+                    summary.includedItems,
+                    summary.subtotal,
+                    paymentMethod,
+                    note,
+                    summary.hasPeriodicBillingRule,
+                    summary.monthlyPeriodicRuleIds,
+                    summary.ruleAmounts,
+                    mappedCategoryId,
+                  )}
+                  onReloadBills={handleReloadBills}
+                  onDownloadReceipt={handleDownloadReceipt}
+                />
               );
             }}
           </VehicleCategoryMappingGate>

@@ -1,4 +1,5 @@
 export enum Role {
+  SuperAdmin = 'SuperAdmin',
   Admin = 'Admin',
   User = 'User',
   Operator = 'Operator',
@@ -14,6 +15,7 @@ export type User = {
   email: string;
   role: UserRole;
   tenantId?: string;
+  sanghBranch?: string;
   branchId?: string;
   branchIds?: string[];
   branchName?: string;

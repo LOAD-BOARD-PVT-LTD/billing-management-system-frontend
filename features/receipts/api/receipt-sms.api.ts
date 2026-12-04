@@ -1,18 +1,70 @@
 import { readVehicleResource } from '@/features/billing/api/vehicle-resource.api';
 import { resolveTqmsVehicleOwners } from '@/features/billing/utils/resolve-tqms-vehicle-owners';
+import {
+  parseSmsSendResponse,
+  type SmsTemplatePayload,
+  type SmsTemplateV1,
+} from '@/features/notifications/api/sms-v1.api';
+import { toCanonicalBsDate } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import { apiClient } from '@/lib/api/client';
+import { endpoints } from '@/lib/api/endpoints';
+import { getApiRequestContext } from '@/lib/api/request-context';
+import { toEnglishDigits } from '@/utils/numbers';
 
 export type PaidReceiptSmsInput = {
 	billingType: 'MEMBERSHIP' | 'GENERAL';
 	status: 'PAID' | 'CANCELLED' | 'PENDING';
 	vehicleId: string;
 	vehicleNumber: string;
+	amount: number;
+	expiryBs?: string;
+	sanghBranch?: string;
+	templateId?: string;
+	smsType?: string;
+	fallbackPhone?: string;
 };
+
+export interface PaidReceiptSmsResult {
+	receiver: string;
+	contacts: string;
+	shootId: string;
+	message: string;
+	rawResponse: string;
+	templateId: string;
+	sanghBranch: string;
+	amount: number;
+	expiryBs: string;
+}
+
+export function resolvePaidSmsTemplateId(templates?: readonly SmsTemplateV1[]): string {
+	if (!templates || templates.length === 0) return 'PAID';
+	const isPaidMatch = (template: SmsTemplateV1) => (
+		template.smsType.trim().toUpperCase() === 'PAID'
+		|| template.id.trim().toUpperCase() === 'PAID'
+	);
+	const activePaid = templates.find((template) => template.active !== false && isPaidMatch(template));
+	if (activePaid?.id.trim()) return activePaid.id.trim();
+	const anyPaid = templates.find(isPaidMatch);
+	if (anyPaid?.id.trim()) return anyPaid.id.trim();
+	return 'PAID';
+}
+
+export function normalizeReceiptExpiryBs(value?: string): string {
+	const raw = (value ?? '').trim();
+	if (!raw) return '';
+	const canonical = toCanonicalBsDate(raw);
+	if (canonical) return canonical;
+	return toEnglishDigits(raw).replaceAll('/', '-');
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
 	return value && typeof value === 'object' && !Array.isArray(value)
 		? value as Record<string, unknown>
 		: null;
+}
+
+function text(value: unknown): string {
+	return typeof value === 'string' && value.trim() ? value.trim() : '';
 }
 
 function getActiveSmsPhone(resource: Awaited<ReturnType<typeof readVehicleResource>>): string {
@@ -49,7 +101,20 @@ function getActiveSmsPhone(resource: Awaited<ReturnType<typeof readVehicleResour
 	).phone;
 }
 
-export async function sendPaidReceiptSms(receipt: PaidReceiptSmsInput): Promise<string> {
+function resolveTenantSanghBranch(
+	explicitSanghBranch: string | undefined,
+	resource: Awaited<ReturnType<typeof readVehicleResource>>,
+): string {
+	return (
+		text(explicitSanghBranch)
+		|| text(getApiRequestContext().tenantId)
+		|| text(resource.resource.sanghBranch)
+		|| text(resource.innerContent.sanghBranch)
+		|| resolveTqmsVehicleOwners(resource.innerContent.Owners ?? resource.innerContent.owners).branch
+	);
+}
+
+export async function sendPaidReceiptSms(receipt: PaidReceiptSmsInput): Promise<PaidReceiptSmsResult> {
 	if (receipt.status !== 'PAID') {
 		throw new Error('भुक्तानी भएको रसिदमा मात्र सन्देश पठाउन मिल्छ।');
 	}
@@ -62,20 +127,39 @@ export async function sendPaidReceiptSms(receipt: PaidReceiptSmsInput): Promise<
 	if (!vehicleNumber) throw new Error('सवारी नम्बर उपलब्ध छैन।');
 
 	const resource = await readVehicleResource(vehicleId, vehicleNumber);
-	const to = getActiveSmsPhone(resource);
-	if (!to) {
+	const receiver = getActiveSmsPhone(resource) || text(receipt.fallbackPhone);
+	if (!receiver) {
 		throw new Error(`VehicleResource for ${vehicleId || vehicleNumber} has no active SMS phone number.`);
 	}
-	const response = asRecord(await apiClient.post<unknown>('sms/send', {
-		templateId: 'PAID',
-		to,
-	}));
-	if (response?.success !== true || response.queued !== true) {
-		const message = typeof response?.message === 'string' && response.message.trim()
-			? response.message.trim()
-			: 'SMS सेवा सन्देश queue गर्न असफल भयो।';
-		throw new Error(message);
-	}
 
-	return to;
+	const smsType = text(receipt.smsType) || 'PAID';
+	const templateId = text(receipt.templateId) || 'PAID';
+	const sanghBranch = resolveTenantSanghBranch(receipt.sanghBranch, resource);
+	const amount = Number.isFinite(receipt.amount) ? receipt.amount : 0;
+	const expiryBs = normalizeReceiptExpiryBs(receipt.expiryBs);
+
+	const payload: SmsTemplatePayload = {
+		receiver,
+		smsType,
+		templateId,
+		vehicleNumber,
+		sanghBranch,
+		amount,
+		expiryBs,
+	};
+
+	const raw = await apiClient.post<unknown>(endpoints.sms.send, payload);
+	const parsed = parseSmsSendResponse(raw, receiver);
+
+	return {
+		receiver,
+		contacts: parsed.contacts || receiver,
+		shootId: parsed.shootId,
+		message: parsed.message,
+		rawResponse: parsed.rawResponse,
+		templateId,
+		sanghBranch,
+		amount,
+		expiryBs,
+	};
 }

@@ -8,7 +8,7 @@ import {
   type MemberColumnId,
 } from '@/features/members/utils/member-table-columns';
 
-const PREFERENCE_KEY = 'billing.members.visible-columns.v1';
+const PREFERENCE_KEY = 'billing.members.visible-columns.v3';
 const VALID_MEMBER_COLUMN_IDS = MEMBER_COLUMN_OPTIONS.map((column) => column.id);
 
 export function useMemberColumns() {

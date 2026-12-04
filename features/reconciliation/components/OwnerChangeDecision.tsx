@@ -7,6 +7,8 @@ type OwnerChangeDecisionProps = {
 	billingVehicle: BillingVehicle;
 	tqmsVehicle: BillingVehicle;
 	value: OwnerChangeType | null;
+	isSubmitting?: boolean;
+	errorMessage?: string | null;
 	onChange: (value: OwnerChangeType) => void;
 	onCancel: () => void;
 	onSave: () => void;
@@ -65,6 +67,8 @@ export function OwnerChangeDecision({
 	billingVehicle,
 	tqmsVehicle,
 	value,
+	isSubmitting = false,
+	errorMessage = null,
 	onChange,
 	onCancel,
 	onSave,
@@ -110,9 +114,12 @@ export function OwnerChangeDecision({
 						धनी परिवर्तन भएको हो
 					</label>
 				</fieldset>
+				{errorMessage ? (
+					<p role="alert" className="text-sm text-destructive">{errorMessage}</p>
+				) : null}
 				<div className="flex justify-end gap-2 border-t border-border/70 pt-3">
-					<Button type="button" variant="outline" onClick={onCancel}>रद्द गर्नुहोस्</Button>
-					<Button type="button" onClick={onSave} disabled={!value}>निर्णय सुरक्षित गर्नुहोस्</Button>
+					<Button type="button" variant="outline" onClick={onCancel} disabled={isSubmitting}>रद्द गर्नुहोस्</Button>
+					<Button type="button" onClick={onSave} disabled={!value || isSubmitting}>निर्णय सुरक्षित गर्नुहोस्</Button>
 				</div>
 			</Card>
 		</div>

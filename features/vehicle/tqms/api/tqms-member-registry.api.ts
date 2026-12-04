@@ -1,5 +1,4 @@
-import { apiClient } from '@/lib/api/client';
-import { endpoints } from '@/lib/api/endpoints';
+import { fetchRawVehicleResources } from '@/features/vehicle/api/vehicle-resource-stream.api';
 import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
 import type { TqmsRegistryVehicle } from '@/features/vehicle/tqms/model/tqms-member-registry';
 
@@ -35,14 +34,26 @@ function getVehicles(payload: unknown): unknown[] {
   return [];
 }
 
-function normalizeVehicle(value: unknown, branchName: string): TqmsRegistryVehicle | null {
+const parsedRegistryBaseCache = new WeakMap<object, { vehicle: TqmsRegistryVehicle; branches: string } | null>();
+
+function normalizeVehicleBase(value: unknown): { vehicle: TqmsRegistryVehicle; branches: string } | null {
+  if (typeof value === 'object' && value !== null && parsedRegistryBaseCache.has(value)) {
+    return parsedRegistryBaseCache.get(value) ?? null;
+  }
+
   const resource = asRecord(value);
   const content = asRecord(resource?.inner_content) ?? resource;
-  if (!content) return null;
+  if (!content) {
+    if (typeof value === 'object' && value !== null) parsedRegistryBaseCache.set(value, null);
+    return null;
+  }
 
   const vehicleNumber = text(content.VehicleNumber ?? content.vehicleNumber);
   const vehicleId = text(content.VehicleId ?? content.vehicleId ?? resource?.id ?? resource?.ID);
-  if (!vehicleNumber && !vehicleId) return null;
+  if (!vehicleNumber && !vehicleId) {
+    if (typeof value === 'object' && value !== null) parsedRegistryBaseCache.set(value, null);
+    return null;
+  }
 
   const owners = Array.isArray(content.Owners) ? content.Owners.map(asRecord).filter((owner): owner is JsonRecord => owner !== null) : [];
   const vehicleOwner = owners.length > 1 ? owners[1] : owners[0];
@@ -55,25 +66,42 @@ function normalizeVehicle(value: unknown, branchName: string): TqmsRegistryVehic
       .filter(Boolean),
   ));
   const branches = branchNames.join(', ');
-  const selectedBranch = branchName.trim();
 
-  return {
-    id: text(resource?.id ?? resource?.ID ?? vehicleId ?? vehicleNumber),
-    vehicleId,
-    vehicleNumber: vehicleNumber || '—',
-    normalizedVehicleNumber: text(content.NormalizedVehicleNumber),
-    vehicleType: text(content.VehicleType ?? content.vehicleType) || '—',
-    vehicleOwnerName: text(vehicleOwner?.Name) || '—',
-    operatorName: operator ? text(operator.Name) || null : null,
-    phone: text(vehicleOwner?.Phone),
-    branch: selectedBranch && matchesTqmsSanghBranch(branches, selectedBranch)
-      ? selectedBranch
-      : branches,
-    status: text(registration?.Status ?? content.Status) || '—',
-    address: text(vehicleOwner?.Address),
-    citizenshipNumber: typeof citizenship === 'string' || typeof citizenship === 'number' ? String(citizenship) : '',
-    isDummyPhoneUsed: vehicleOwner?.IsDummyPhoneUsed === true,
+  const entry = {
+    branches,
+    vehicle: {
+      id: text(resource?.id ?? resource?.ID ?? vehicleId ?? vehicleNumber),
+      vehicleId,
+      vehicleNumber: vehicleNumber || '—',
+      normalizedVehicleNumber: text(content.NormalizedVehicleNumber),
+      vehicleType: text(content.VehicleType ?? content.vehicleType) || '—',
+      vehicleOwnerName: text(vehicleOwner?.Name) || '—',
+      operatorName: operator ? text(operator.Name) || null : null,
+      phone: text(vehicleOwner?.Phone),
+      branch: branches,
+      status: text(registration?.Status ?? content.Status) || '—',
+      address: text(vehicleOwner?.Address),
+      citizenshipNumber: typeof citizenship === 'string' || typeof citizenship === 'number' ? String(citizenship) : '',
+      isDummyPhoneUsed: vehicleOwner?.IsDummyPhoneUsed === true,
+    },
   };
+  if (typeof value === 'object' && value !== null) {
+    parsedRegistryBaseCache.set(value, entry);
+  }
+  return entry;
+}
+
+function normalizeVehicle(value: unknown, branchName: string): TqmsRegistryVehicle | null {
+  const base = normalizeVehicleBase(value);
+  if (!base) return null;
+  const selectedBranch = branchName.trim();
+  if (selectedBranch && matchesTqmsSanghBranch(base.branches, selectedBranch)) {
+    return {
+      ...base.vehicle,
+      branch: selectedBranch,
+    };
+  }
+  return base.vehicle;
 }
 
 export function parseTqmsMemberRegistry(payload: unknown, branchName = ''): TqmsRegistryVehicle[] {
@@ -84,18 +112,7 @@ export function parseTqmsMemberRegistry(payload: unknown, branchName = ''): Tqms
 }
 
 export async function fetchTqmsMemberRegistry(signal?: AbortSignal, branchName = ''): Promise<TqmsRegistryVehicle[]> {
-  let payload: unknown;
-  try {
-    payload = await apiClient.get<unknown>(
-      endpoints.resources.vehicle.list(),
-      { signal },
-    );
-  } catch (error) {
-    if (error instanceof Error && /^Request failed \(404\):\s*No resources found for resource name\s*:?\s*VehicleResource\b/iu.test(error.message)) {
-      return [];
-    }
-    throw error;
-  }
+  const payload = await fetchRawVehicleResources(signal);
   return parseTqmsMemberRegistry(payload, branchName)
     .filter((vehicle) => matchesTqmsSanghBranch(vehicle.branch, branchName));
 }

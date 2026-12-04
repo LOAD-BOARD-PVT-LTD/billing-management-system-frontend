@@ -14,9 +14,17 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 export function VehicleBreakdown({
   vehicles,
   allVehicles,
+  totalTypesCount,
+  hasMoreTypes,
+  isLoadingFullList,
+  onExpandedChange,
 }: {
   vehicles: VehicleSegment[];
   allVehicles?: VehicleSegment[];
+  totalTypesCount?: number;
+  hasMoreTypes?: boolean;
+  isLoadingFullList?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
 }) {
   const [hoveredLabel, setHoveredLabel] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -24,7 +32,8 @@ export function VehicleBreakdown({
   const totalCount = vehicles.reduce((sum, vehicle) => sum + vehicle.count, 0);
   const fullList = allVehicles && allVehicles.length > 0 ? allVehicles : vehicles;
   const visibleList = expanded ? fullList : vehicles;
-  const canExpand = fullList.length > vehicles.length;
+  const displayTypeCount = Math.max(fullList.length, totalTypesCount ?? 0);
+  const canExpand = fullList.length > vehicles.length || Boolean(hasMoreTypes);
   const hoveredSegment = visibleList.find((item) => item.label === hoveredLabel)
     ?? vehicles.find((item) => item.label === hoveredLabel)
     ?? null;
@@ -57,7 +66,7 @@ export function VehicleBreakdown({
               सवारी प्रकारअनुसार विवरण
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              सदस्य तथा दर्ता सवारीको वितरण ({toNepaliDigits(fullList.length)} प्रकार)
+              सदस्य तथा दर्ता सवारीको वितरण ({toNepaliDigits(displayTypeCount)} प्रकार)
             </p>
           </div>
         </div>
@@ -94,12 +103,12 @@ export function VehicleBreakdown({
                   className="text-muted/50"
                   strokeWidth={STROKE_WIDTH}
                 />
-                {arcs.map((arc) => {
+                {arcs.map((arc, index) => {
                   const isHovered = hoveredLabel === arc.label;
                   const isDimmed = hoveredLabel !== null && !isHovered;
                   return (
                     <circle
-                      key={arc.label}
+                      key={`${arc.label}-${index}`}
                       cx={RING_SIZE / 2}
                       cy={RING_SIZE / 2}
                       r={RADIUS}
@@ -143,7 +152,7 @@ export function VehicleBreakdown({
                       {toNepaliDigits(totalCount)}
                     </p>
                     <p className="mt-1 text-[10px] text-muted-foreground">
-                      {toNepaliDigits(fullList.length)} प्रकार
+                      {toNepaliDigits(displayTypeCount)} प्रकार
                     </p>
                   </>
                 )}
@@ -152,11 +161,11 @@ export function VehicleBreakdown({
           </div>
 
           <ul className={`space-y-2 ${expanded ? 'max-h-60 overflow-y-auto pr-1' : ''}`}>
-            {visibleList.map((vehicle) => {
+            {visibleList.map((vehicle, index) => {
               const isHovered = hoveredLabel === vehicle.label;
               return (
                 <li
-                  key={vehicle.label}
+                  key={`${vehicle.label}-${index}`}
                   onMouseEnter={() => setHoveredLabel(vehicle.label)}
                   onMouseLeave={() => setHoveredLabel(null)}
                   className={`rounded-lg border px-2.5 py-2 transition-colors ${
@@ -201,18 +210,22 @@ export function VehicleBreakdown({
           {canExpand ? (
             <button
               type="button"
-              onClick={() => setExpanded((prev) => !prev)}
+              onClick={() => {
+                const nextExpanded = !expanded;
+                setExpanded(nextExpanded);
+                onExpandedChange?.(nextExpanded);
+              }}
               className="mt-auto inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-border/80 bg-muted/30 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
             >
               {expanded ? (
                 <>
                   <ChevronUp className="size-3.5" aria-hidden="true" />
-                  संक्षिप्त हेर्नुहोस्
+                  {isLoadingFullList ? 'सबै प्रकार लोड हुँदैछ...' : 'संक्षिप्त हेर्नुहोस्'}
                 </>
               ) : (
                 <>
                   <ChevronDown className="size-3.5" aria-hidden="true" />
-                  सबै {toNepaliDigits(fullList.length)} प्रकार हेर्नुहोस्
+                  सबै {toNepaliDigits(displayTypeCount)} प्रकार हेर्नुहोस्
                 </>
               )}
             </button>

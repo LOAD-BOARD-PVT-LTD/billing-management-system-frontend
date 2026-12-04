@@ -8,10 +8,11 @@ import { formatAmountInNepaliWords, formatDocumentCount, formatDocumentCurrency 
 import { formatDocumentNepaliDate, formatDocumentTime } from '../../../utils/format-date';
 import { billTemplateStyles } from './bill.styles';
 import { getBillOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
+import { organizationConfig } from '@/constants/organization';
 
-export function BillTemplate({ bill, branding: brandingOverrides }: BillTemplateProps) {
+export function BillTemplate({ bill }: BillTemplateProps) {
   const { content } = bill;
-  const branding = { ...DEFAULT_COMPANY_BRANDING, ...brandingOverrides };
+  const branding = DEFAULT_COMPANY_BRANDING;
   const ownerLines = getBillOwnerDisplayLines(
     content.vehicle.ownerName,
     content.vehicle.operatorName,
@@ -27,7 +28,7 @@ export function BillTemplate({ bill, branding: brandingOverrides }: BillTemplate
         </div>
         <DocumentHeader>
           <CompanyBranding branding={branding} />
-          <DocumentContacts />
+          <DocumentContacts branches={organizationConfig.branches} />
         </DocumentHeader>
 
         <div className="document-identifiers">

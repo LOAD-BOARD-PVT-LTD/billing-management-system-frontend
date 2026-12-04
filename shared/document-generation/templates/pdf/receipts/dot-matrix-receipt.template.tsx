@@ -8,10 +8,15 @@ import { formatDocumentNepaliDate, formatDocumentTime } from '../../../utils/for
 import type { BillTemplateProps } from '../../../types/template.types';
 import { dotMatrixReceiptStyles } from './dot-matrix-receipt.styles';
 import { getBillOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
+import { useOrganization } from '@/contexts/organization-context';
+import { resolveOrganizationBranch } from '@/features/receipts/utils/resolve-organization-branch';
 
 export function DotMatrixReceiptTemplate({ bill, branding: brandingOverrides }: BillTemplateProps) {
   const { content } = bill;
   const branding = { ...DEFAULT_COMPANY_BRANDING, ...brandingOverrides };
+  const { organization } = useOrganization();
+  const branch = resolveOrganizationBranch(content.branch.name, organization.branches ?? []);
+  const branchName = branch?.name ?? '';
   const ownerLines = getBillOwnerDisplayLines(
     content.vehicle.ownerName,
     content.vehicle.operatorName,
@@ -29,19 +34,26 @@ export function DotMatrixReceiptTemplate({ bill, branding: brandingOverrides }: 
 
         <header className="dot-matrix-header">
           <div className="dot-matrix-logo">
-            <Image src="/narayani-logo.jpeg" alt={branding.name} width={64} height={64} priority />
+            <Image
+              src={branding.logoUrl || '/narayani-logo.jpeg'}
+              alt={branding.name}
+              width={64}
+              height={64}
+              unoptimized={Boolean(branding.logoUrl && !branding.logoUrl.startsWith('/'))}
+              priority
+            />
           </div>
           <div className="dot-matrix-organization">
             <h1>{branding.name}</h1>
             <p>{branding.officeAddress}</p>
-            <p>{branding.regionalOfficeText}</p>
+            <p>{branchName ? `शाखा कार्यालय: ${branchName}` : ''}</p>
             <h2>नगदी रसिद</h2>
           </div>
-          <DocumentContacts />
+          <DocumentContacts branchName={content.branch.name} />
         </header>
 
         <div className="dot-matrix-identifiers">
-          <span>बिल नं. <strong>{bill.receiptNumber}</strong> ({content.branch.name || '—'})</span>
+          <span>बिल नं. <strong>{bill.receiptNumber}</strong> ({branchName || '—'})</span>
           <span>{branding.panNumber ? <>पान नं. <strong>{toNepaliDigits(branding.panNumber)}</strong></> : null}</span>
           <span>मिति: <strong>{formatDocumentNepaliDate(content.billingDate)} ({formatDocumentTime(bill.createdAt)})</strong></span>
         </div>

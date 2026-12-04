@@ -1,5 +1,5 @@
-import { PlatformModulePage } from '@/features/platform/components/PlatformModulePage';
+import { PlatformSystemHealth } from '@/features/platform/components/PlatformSystemHealth';
 
 export default function SystemHealthPage() {
-  return <PlatformModulePage title="System Health" description="Inspect platform service health, uptime, and operational indicators." />;
+  return <PlatformSystemHealth />;
 }

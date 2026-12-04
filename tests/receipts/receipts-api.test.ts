@@ -144,7 +144,7 @@ describe('4. Bill API, Receipts, and Numbering', () => {
       assert.equal(record.bill.content.vehicle.route, 'Bagmati Province (P3), Kathmandu');
     });
 
-    test('preserves billing vehicleResourceId from vehicle or top-level inner_content', () => {
+    test('preserves billing vehicleResourceId and cacheId from vehicle or top-level inner_content', () => {
       const fromVehicle = parseBillResource({
         ...validRawResource,
         inner_content: {
@@ -152,21 +152,27 @@ describe('4. Bill API, Receipts, and Numbering', () => {
           vehicle: {
             ...validRawResource.inner_content.vehicle,
             vehicleResourceId: 6490,
+            cacheId: 6491,
           },
         },
       });
       assert.equal(fromVehicle.bill.content.vehicleResourceId, '6490');
       assert.equal(fromVehicle.bill.content.vehicle.vehicleResourceId, '6490');
+      assert.equal(fromVehicle.bill.content.cacheId, '6491');
+      assert.equal(fromVehicle.bill.content.vehicle.cacheId, '6491');
 
       const fromTopLevel = parseBillResource({
         ...validRawResource,
         inner_content: {
           ...validRawResource.inner_content,
           vehicle_resource_id: 'vr-700',
+          cached_id: 'cache-701',
         },
       });
       assert.equal(fromTopLevel.bill.content.vehicleResourceId, 'vr-700');
       assert.equal(fromTopLevel.bill.content.vehicle.vehicleResourceId, 'vr-700');
+      assert.equal(fromTopLevel.bill.content.cacheId, 'cache-701');
+      assert.equal(fromTopLevel.bill.content.vehicle.cacheId, 'cache-701');
     });
 
     test('uses the billing SMS override as the receipt contact while preserving the TQMS owner phone', () => {

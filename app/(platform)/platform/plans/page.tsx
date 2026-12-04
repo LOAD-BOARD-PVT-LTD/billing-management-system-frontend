@@ -1,5 +1,5 @@
-import { PlatformModulePage } from '@/features/platform/components/PlatformModulePage';
+import { PlatformPlansConsole } from '@/features/platform/components/PlatformPlansConsole';
 
 export default function PlansPage() {
-  return <PlatformModulePage title="Plans" description="Define subscription tiers, feature access, and organization limits." />;
+  return <PlatformPlansConsole />;
 }

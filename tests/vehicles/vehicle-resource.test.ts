@@ -1,6 +1,9 @@
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readVehicleResource } from '@/features/billing/api/vehicle-resource.api';
+import {
+  readVehicleResource,
+  updateVehicleTags,
+} from '@/features/billing/api/vehicle-resource.api';
 import {
   createMemberVehicleBlacklist,
   fetchVehicleBlacklist,
@@ -38,7 +41,7 @@ describe('VehicleResource identity lookup', () => {
     const result = await readVehicleResource('773', 'BA-09-KHA-5555');
 
     assert.equal(result.id, 'resource-773');
-    assert.deepEqual(calls, ['search/VehicleResource/VehicleId/773/all']);
+    assert.deepEqual(calls, ['search/VehicleResource/VehicleId/773/20']);
   });
 
   test('falls back to a unique normalized vehicle-number match when the ID differs', async () => {
@@ -57,13 +60,35 @@ describe('VehicleResource identity lookup', () => {
 
   test('supports lookup by vehicle number alone', async () => {
     apiClient.get = async <T>(path: string): Promise<T> => {
-      assert.equal(String(path), 'search/VehicleResource/VehicleNumber/BA-09-KHA-5555/all');
+      assert.equal(String(path), 'search/VehicleResource/VehicleNumber/BA-09-KHA-5555/20');
       return JSON.parse(JSON.stringify([resource('resource-774', '774', 'BA-09-KHA-5555')]));
     };
 
     const result = await readVehicleResource('', 'BA-09-KHA-5555');
 
     assert.equal(result.innerContent.VehicleId, '774');
+  });
+
+  test('reads and updates the exact reconciled cache resource when its ID is supplied', async () => {
+    const calls: string[] = [];
+    apiClient.get = async <T>(path: string): Promise<T> => {
+      calls.push(String(path));
+      return resource('cache-774', 'new-tqms-id', 'BA-09-KHA-5555') as T;
+    };
+    apiClient.put = async <T>(path: string): Promise<T> => {
+      calls.push(String(path));
+      return undefined as T;
+    };
+
+    await updateVehicleTags('new-tqms-id', 'BA-09-KHA-5555', {
+      managementTags: ['sangh'],
+      customTags: [],
+    }, 'cache-774');
+
+    assert.deepEqual(calls, [
+      'read/VehicleResource/cache-774',
+      'update/VehicleResource/cache-774',
+    ]);
   });
 
   test('falls back to the VehicleResource list when field searches miss an existing bill vehicle', async () => {
@@ -196,7 +221,7 @@ describe('VehicleResource identity lookup', () => {
       if (path === 'search/VehicleResource/isBlacklisted/true/all') {
         return JSON.parse(JSON.stringify([[oldSnapshot], 1]));
       }
-      assert.equal(path, 'read/VehicleResource/all');
+      assert.equal(path, 'search/VehicleResource/VehicleId/36002/20');
       return JSON.parse(JSON.stringify([[currentSnapshot], 1]));
     };
 
@@ -214,12 +239,12 @@ describe('VehicleResource identity lookup', () => {
     assert.equal(updatedResource.id, '6341');
   });
 
-  test('hides a historical blacklist after the current resource explicitly removes it', async () => {
-    const historicalResource = resource('6305', '36002', 'Ga Pra-15-23-KHA-5555');
-    const oldSnapshot = {
-      ...historicalResource,
+  test('reads blacklisted vehicles directly without triggering N+1 VehicleId refetches', async () => {
+    const calledPaths: string[] = [];
+    const blacklistedResource = {
+      ...resource('6305', '36002', 'Ga Pra-15-23-KHA-5555'),
       inner_content: {
-        ...historicalResource.inner_content,
+        ...resource('6305', '36002', 'Ga Pra-15-23-KHA-5555').inner_content,
         isBlacklisted: true,
         metadata: {
           isBlacklisted: true,
@@ -228,25 +253,18 @@ describe('VehicleResource identity lookup', () => {
         },
       },
     };
-    const currentResourceBase = resource('6341', '36002', 'Ga Pra-15-23-KHA-5555');
-    const currentResource = {
-      ...currentResourceBase,
-      inner_content: {
-        ...currentResourceBase.inner_content,
-        isBlacklisted: false,
-      },
-    };
     apiClient.get = async <T>(path: string): Promise<T> => {
-      if (path === 'search/VehicleResource/isBlacklisted/true/all') {
-        return JSON.parse(JSON.stringify([[oldSnapshot], 1]));
-      }
-      assert.equal(path, 'read/VehicleResource/all');
-      return JSON.parse(JSON.stringify([[oldSnapshot, currentResource], 2]));
+      calledPaths.push(path);
+      assert.equal(path, 'search/VehicleResource/isBlacklisted/true/all');
+      return JSON.parse(JSON.stringify([[blacklistedResource], 1]));
     };
 
     const records = await fetchVehicleBlacklist();
 
-    assert.deepEqual(records, []);
+    assert.equal(records.length, 1);
+    assert.equal(records[0].id, '6305');
+    assert.equal(records[0].isBlacklisted, true);
+    assert.deepEqual(calledPaths, ['search/VehicleResource/isBlacklisted/true/all']);
   });
 
   test('writes blacklist status where the blacklist search can find it', async () => {

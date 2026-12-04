@@ -81,12 +81,17 @@ function textValue(record: Record<string, unknown> | null, ...keys: string[]): s
   return '';
 }
 
-function categoryForVehicleType(vehicleType: string, categories: VehicleTypeRecord[]): string {
-  const key = normalizeReportKey(vehicleType);
-  if (!key) return 'वर्ग उपलब्ध छैन';
-  return categories.find((category) =>
-    category.vehicleTypes.some((type) => normalizeReportKey(type) === key),
-  )?.category ?? 'वर्गीकृत नभएको';
+function buildVehicleCategoryMap(categories: VehicleTypeRecord[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const category of categories) {
+    for (const type of category.vehicleTypes) {
+      const key = normalizeReportKey(type);
+      if (key && !map.has(key)) {
+        map.set(key, category.category);
+      }
+    }
+  }
+  return map;
 }
 
 function getRoutePermit(receipt: ReceiptRecord) {
@@ -103,14 +108,19 @@ function getRoutePermit(receipt: ReceiptRecord) {
 }
 
 function makeRows(receipts: ReceiptRecord[], categories: VehicleTypeRecord[]): VehicleIncomeRow[] {
+  const categoryByTypeKey = buildVehicleCategoryMap(categories);
   return receipts.map((receipt) => {
     const bill = receipt.bill.content;
     const routePermit = getRoutePermit(receipt);
     const operator = asRecord(asRecord(receipt.resourceContent)?.vehicle);
     const paidAmount = receipt.status === 'PAID' ? receipt.totalAmount : 0;
+    const typeKey = normalizeReportKey(bill.vehicle.vehicleType);
+    const resolvedCategory = !typeKey
+      ? 'वर्ग उपलब्ध छैन'
+      : categoryByTypeKey.get(typeKey) ?? 'वर्गीकृत नभएको';
     return {
       receipt,
-      category: categoryForVehicleType(bill.vehicle.vehicleType, categories),
+      category: resolvedCategory,
       vehicleType: bill.vehicle.vehicleType || '—',
       route: routePermit.route || '—',
       routePermitExpiry: routePermit.expiry || '—',
@@ -266,14 +276,23 @@ export function VehicleCategoryReportPage() {
     receipts: receiptsQuery.records,
     selectedFiscalYear: filters.fiscalYear,
   }), [billingRules.config.feeHeads, billingRules.config.fiscalYears, filters.fiscalYear, receiptsQuery.records]);
-  const categories = Array.from(new Set(vehicleTypeQuery.records.map((record) => record.category)))
-    .sort((first, second) => first.localeCompare(second, 'ne'));
-  const availableTypes = Array.from(new Set(vehicleTypeQuery.records
-    .filter((record) => categoryFilter === 'all' || record.category === categoryFilter)
-    .flatMap((record) => record.vehicleTypes)))
-    .sort((first, second) => first.localeCompare(second, 'ne'));
-  const reportRows = useMemo(() => makeRows(receiptsQuery.records, vehicleTypeQuery.records), [receiptsQuery.records, vehicleTypeQuery.records]);
-  const allFilteredRows = reportRows.filter((row) => {
+  const categories = useMemo(
+    () => Array.from(new Set(vehicleTypeQuery.records.map((record) => record.category)))
+      .sort((first, second) => first.localeCompare(second, 'ne')),
+    [vehicleTypeQuery.records],
+  );
+  const availableTypes = useMemo(
+    () => Array.from(new Set(vehicleTypeQuery.records
+      .filter((record) => categoryFilter === 'all' || record.category === categoryFilter)
+      .flatMap((record) => record.vehicleTypes)))
+      .sort((first, second) => first.localeCompare(second, 'ne')),
+    [categoryFilter, vehicleTypeQuery.records],
+  );
+  const reportRows = useMemo(
+    () => makeRows(receiptsQuery.records, vehicleTypeQuery.records),
+    [receiptsQuery.records, vehicleTypeQuery.records],
+  );
+  const allFilteredRows = useMemo(() => reportRows.filter((row) => {
     const receipt = row.receipt;
     const date = receipt.billingDate;
     const hasSelectedFeeHead = filters.feeHead === 'all'
@@ -286,14 +305,17 @@ export function VehicleCategoryReportPage() {
       && (vehicleTypeFilter === 'all' || row.vehicleType === vehicleTypeFilter)
       && (!filters.dateFrom || date >= filters.dateFrom)
       && (!filters.dateTo || date <= filters.dateTo);
-  });
+  }), [categoryFilter, filters.branch, filters.dateFrom, filters.dateTo, filters.feeHead, filters.fiscalYear, reportRows, validDateRange, vehicleTypeFilter]);
   const pageCount = Math.max(1, Math.ceil(allFilteredRows.length / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const pageRows = allFilteredRows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const pageTotals = getRowTotals(pageRows);
-  const filteredTotals = getRowTotals(allFilteredRows);
+  const pageRows = useMemo(
+    () => allFilteredRows.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [allFilteredRows, currentPage, pageSize],
+  );
+  const pageTotals = useMemo(() => getRowTotals(pageRows), [pageRows]);
+  const filteredTotals = useMemo(() => getRowTotals(allFilteredRows), [allFilteredRows]);
   const error = receiptsQuery.error || vehicleTypeQuery.loadError;
-  const isLoading = receiptsQuery.isLoading || vehicleTypeQuery.isLoading;
+  const isLoading = (receiptsQuery.isLoading && receiptsQuery.records.length === 0) || vehicleTypeQuery.isLoading;
 
   const updateReportFilter = (key: keyof IncomeReportFilters, value: string) => {
     updateFilter(key, value);
@@ -305,34 +327,40 @@ export function VehicleCategoryReportPage() {
     setVehicleTypeFilter('all');
     setPage(1);
   };
-  const exportRows = allFilteredRows.map((row) => ({
-    vehicleNumber: row.receipt.vehicleNumber,
-    vehicleType: row.vehicleType,
-    route: row.route,
-    routePermitExpiry: row.routePermitExpiry,
-    ownerName: row.ownerName,
-    operatorName: row.operatorName,
-    note: row.receipt.bill.content.note,
-    receiptNumber: row.receipt.receiptNumber,
-    membershipIncome: row.membershipIncome,
-    otherIncome: row.otherIncome,
-    total: row.total,
-    periodMonths: row.receipt.bill.content.billingMonths,
-    paymentMethod: row.receipt.paymentMethod,
-    billingDate: row.receipt.billingDate,
-    periodStart: row.receipt.bill.content.periodStart,
-    periodEnd: row.receipt.bill.content.periodEnd,
-  }));
-  const exportTemplate = createVehicleCategoryReportTemplate({
-    header: header.details,
-    includeHeader,
+  const createExportContext = () => ({
+    rows: allFilteredRows.map((row) => ({
+      vehicleNumber: row.receipt.vehicleNumber,
+      vehicleType: row.vehicleType,
+      route: row.route,
+      routePermitExpiry: row.routePermitExpiry,
+      ownerName: row.ownerName,
+      operatorName: row.operatorName,
+      note: row.receipt.bill.content.note,
+      receiptNumber: row.receipt.receiptNumber,
+      membershipIncome: row.membershipIncome,
+      otherIncome: row.otherIncome,
+      total: row.total,
+      periodMonths: row.receipt.bill.content.billingMonths,
+      paymentMethod: row.receipt.paymentMethod,
+      billingDate: row.receipt.billingDate,
+      periodStart: row.receipt.bill.content.periodStart,
+      periodEnd: row.receipt.bill.content.periodEnd,
+    })),
+    template: createVehicleCategoryReportTemplate({
+      header: header.details,
+      includeHeader,
+    }),
   });
-  const exportCsv = () => exportReportExcel(exportTemplate, exportRows);
+  const exportCsv = () => {
+    const { template, rows } = createExportContext();
+    exportReportExcel(template, rows);
+  };
   const exportPdf = async () => {
     if (isExportingPdf) return;
     setIsExportingPdf(true);
     try {
-      await exportReportPdf(exportTemplate, exportRows);
+      const { template, rows } = createExportContext();
+      await exportReportPdf(template, rows);
     } catch (cause) {
       toast({
         title: 'PDF निर्यात सुरु गर्न सकिएन',

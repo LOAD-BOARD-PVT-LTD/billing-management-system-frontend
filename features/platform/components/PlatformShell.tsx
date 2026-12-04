@@ -17,27 +17,38 @@ export function PlatformShell({ children }: { children: ReactNode }) {
 	const { t } = useTranslations();
 	const router = useRouter();
 	const pathname = usePathname();
+	const isLoginRoute = pathname === '/platform/login';
 
 	useEffect(() => {
-		if (!authReady || isLoading) return;
+		if (isLoginRoute || !authReady || isLoading) return;
 		if (!isAuthenticated) {
-			router.replace('/login');
+			router.replace('/platform/login');
 		}
-	}, [authReady, isAuthenticated, isLoading, router]);
+	}, [authReady, isAuthenticated, isLoading, isLoginRoute, router]);
+
+	if (isLoginRoute) {
+		return (
+			<div className="platform-lodbod-theme min-h-screen bg-[#F7F8FB] text-[#111215]">
+				{children}
+			</div>
+		);
+	}
 
 	if (!authReady || isLoading || !isAuthenticated) {
 		return (
-			<LoadingSpinner
-				fullScreen
-				size="lg"
-				label={t('system.loading')}
-				description={t('system.loadingSubtitle')}
-			/>
+			<div className="platform-lodbod-theme min-h-screen bg-[#F7F8FB] text-[#111215]">
+				<LoadingSpinner
+					fullScreen
+					size="lg"
+					label={t('system.loading')}
+					description={t('system.loadingSubtitle')}
+				/>
+			</div>
 		);
 	}
 
 	return (
-		<div className="min-h-screen bg-[#f5f6fa] text-foreground">
+		<div className="platform-lodbod-theme min-h-screen bg-[#F7F8FB] text-[#111215]">
 			<div className="flex min-h-screen">
 				<PlatformSidebar collapsed={collapsed} mobileOpen={mobileOpen} onToggleCollapsed={() => setCollapsed((value) => !value)} onCloseMobile={() => setMobileOpen(false)} />
 				<div className="min-w-0 flex-1">

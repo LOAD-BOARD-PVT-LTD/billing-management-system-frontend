@@ -1,28 +1,35 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { administrationKeys } from '@/lib/query/query-keys';
+import { administrationKeys, bootstrapKeys } from '@/lib/query/query-keys';
 import { createBranch, fetchBranches, updateBranch } from '../api/branches.api';
 import type { BranchFields } from '../types/branch.types';
 
 const BRANCHES_QUERY_KEY = administrationKeys.branches();
 const EMPTY_BRANCHES: Awaited<ReturnType<typeof fetchBranches>> = [];
 
-export function useBranches() {
+export function useBranches(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: BRANCHES_QUERY_KEY,
     queryFn: fetchBranches,
-    staleTime: 5 * 60 * 1000,
-    gcTime: 30 * 60 * 1000,
+    enabled: options?.enabled ?? true,
+    staleTime: 30 * 60 * 1000,
+    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
   });
   const createMutation = useMutation({
     mutationFn: createBranch,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: BRANCHES_QUERY_KEY }),
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: BRANCHES_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
+    ]),
   });
   const updateMutation = useMutation({
     mutationFn: ({ id, fields }: { id: string; fields: BranchFields }) => updateBranch(id, fields),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: BRANCHES_QUERY_KEY }),
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: BRANCHES_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
+    ]),
   });
 
   return {

@@ -135,11 +135,14 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
     assert.equal(canAccessRoute('/platform/roles', cashier), false);
     assert.equal(canAccessRoute('/unknown/route', cashier), false);
 
-    const superAdmin = normalizePermissionsResponse({
-      role: 'Admin',
-      status: 'ACTIVE',
-      allow: { '*': ['*'] },
-    });
+    const superAdmin = normalizePermissionsResponse(
+      { role: 'Admin', status: 'INACTIVE', deny: { '*': ['*'] } },
+      { tenantId: 'loadboard-sthaniya', role: 'SuperAdmin' },
+    );
+    assert.equal(superAdmin.status, 'ACTIVE');
+    assert.deepEqual(superAdmin.allow, { '*': ['*'] });
+    assert.deepEqual(superAdmin.deny, {});
+    assert.equal(evaluatePermission(superAdmin, { resource: 'VehicleHistoryResource', action: 'ROLLBACK' }), true);
     assert.equal(canAccessRoute('/dashboard/notifications', superAdmin), true);
     assert.equal(canAccessRoute('/platform/roles', superAdmin), true);
     assert.equal(canAccessRoute('/platform/organizations/org-1/roles', superAdmin), true);

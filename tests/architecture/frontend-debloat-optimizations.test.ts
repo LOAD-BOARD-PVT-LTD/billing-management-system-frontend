@@ -1,0 +1,448 @@
+import { afterEach, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { QueryClient } from '@tanstack/react-query';
+
+import { seedBootstrapCaches } from '@/contexts/bootstrap-context';
+import { billingRulesApi } from '@/features/billing-rules/api/billingRulesApi';
+import { readVehicleManagementTags } from '@/features/billing/api/vehicle-resource.api';
+import type { BillingVehicle } from '@/features/billing/model/types';
+import { parseTqmsVehicleSearchMatches } from '@/features/billing/schemas/tqms-vehicle-search.schema';
+import { normalizeBootstrapPayload } from '@/features/bootstrap/api/bootstrap.api';
+import { normalizeDashboardOverviewPayload } from '@/features/dashboard/api/dashboard-overview.api';
+import { reconcileVehicleLookup } from '@/features/reconciliation/utils/reconciliation-helpers';
+import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
+import { normalizeVehicleCompliancePayload } from '@/features/vehicle/api/vehicles-projected.api';
+import { hasSufficientDocumentCompliance } from '@/features/vehicle/compliance/utils/arrears-table-helpers';
+import { fetchBatchTqmsVehicleCompliance } from '@/features/vehicle/tqms/api/tqms-vehicle-details.api';
+import { apiClient } from '@/lib/api/client';
+import { endpoints } from '@/lib/api/endpoints';
+import { accessKeys, administrationKeys, permissionsKeys, settingsKeys } from '@/lib/query/query-keys';
+import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
+
+describe('Frontend Debloat & Optimization Regressions', () => {
+  const originalGet = apiClient.get;
+  const originalPost = apiClient.post;
+
+  afterEach(() => {
+    apiClient.get = originalGet;
+    apiClient.post = originalPost;
+  });
+
+  test('normalizeBootstrapPayload detects partial vs complete branch payloads and seedBootstrapCaches seeds keys synchronously', () => {
+    const partialBootstrap = normalizeBootstrapPayload({
+      user: { id: '3', tenantId: 'loadboard-sthaniya', role: 'Admin' },
+      permissions: { id: 10, role: 'Admin', status: 'ACTIVE', allow: { BillResource: ['READ'] } },
+      access: { sthaniyaBranches: ['Loadboard sthaniya'], allBranches: false },
+      branches: [{ id: '10', code: 'LB-01', name: 'Loadboard sthaniya', status: 'ACTIVE' }],
+      fiscalYears: { current: '2083/84', selectable: ['2083/84', '2082/83'], archived: [] },
+      settingsResolved: {
+        schemaVersion: 1,
+        integrations: { tqms: { SanghBranch: 'Loadboard sthaniya' } },
+        billing: { vat: { enabled: true, rate: 13.32, billingEntityIds: ['1'] } },
+      },
+    });
+    assert.ok(partialBootstrap);
+    assert.equal(partialBootstrap.hasCompleteBranchDetails, false);
+
+    const queryClient = new QueryClient();
+    seedBootstrapCaches(queryClient, partialBootstrap, {
+      id: '3',
+      tenantId: 'loadboard-sthaniya',
+      role: 'Admin' as never,
+    });
+
+    assert.ok(queryClient.getQueryData(permissionsKeys.me('3', 'loadboard-sthaniya', 'Admin')));
+    assert.ok(queryClient.getQueryData(accessKeys.selectableBranches()));
+    assert.ok(queryClient.getQueryData(settingsKeys.resolved()));
+    assert.ok(queryClient.getQueryData(settingsKeys.resolvedGrouped()));
+    assert.ok(queryClient.getQueryData(settingsKeys.fiscalYearSelector()));
+    assert.equal(queryClient.getQueryData(administrationKeys.branches()), undefined);
+
+    const completeBootstrap = normalizeBootstrapPayload({
+      user: { id: '3', branchId: 10 },
+      branches: [{
+        id: '10',
+        code: 'LB-01',
+        name: 'Loadboard sthaniya',
+        allowManualReceiptAmountOverride: true,
+        status: 'ACTIVE',
+      }],
+      billingEntities: [
+        {
+          id: '1',
+          resource_name: 'BillingEntityResource',
+          inner_content: { Entity: 'Narayani Sangh', PAN: '123', Status: 'ACTIVE', Default: true },
+        },
+        {
+          id: '2',
+          entity: 'Secondary Entity',
+          status: 'ACTIVE',
+          isDefault: false,
+        },
+      ],
+      fiscalYears: { current: '2083/84', selectable: ['2083/84'], archived: [] },
+    });
+    assert.ok(completeBootstrap);
+    assert.equal(completeBootstrap.hasCompleteBranchDetails, true);
+    assert.equal(completeBootstrap.hasBillingEntities, true);
+    assert.equal(completeBootstrap.billingEntities.length, 2);
+    assert.equal(completeBootstrap.billingEntities[0]?.entity, 'Narayani Sangh');
+    assert.equal(completeBootstrap.billingEntities[0]?.isDefault, true);
+    assert.equal(completeBootstrap.billingEntities[1]?.entity, 'Secondary Entity');
+    seedBootstrapCaches(queryClient, completeBootstrap, {
+      id: '3',
+      tenantId: 'loadboard-sthaniya',
+      role: 'Admin' as never,
+    });
+    assert.equal((queryClient.getQueryData(administrationKeys.branches()) as unknown[])?.length, 1);
+    assert.equal((queryClient.getQueryData(administrationKeys.billingEntities()) as unknown[])?.length, 2);
+    queryClient.clear();
+  });
+
+  test('buildGroupedSettingsDocumentFromResolved maps bootstrap.settingsResolved cleanly while protecting secret writes', () => {
+    const doc = buildGroupedSettingsDocumentFromResolved({
+      schemaVersion: 1,
+      integrations: { tqms: { SanghBranch: 'Loadboard sthaniya' } },
+      billing: {
+        vat: { rate: 13.32, enabled: true, billingEntityIds: ['1', '2'] },
+        arrears: {
+          paidExpired: { enabled: true, billingRuleId: '117' },
+          monthlyPaid: { enabled: true, fiscalYear: '2083/84', billingRuleId: '146' },
+        },
+        linkedFeeRules: {
+          enabled: true,
+          rules: [{ id: 'r1', active: true, fiscalYear: '2083/84', sourceFeeHeadId: '137', linkedFeeHeadId: '135', oncePerFiscalYear: true }],
+        },
+      },
+      receipts: { cancellation: { hours: 24, enabled: false } },
+      vehicleManagement: { displacedTagging: { enabled: true } },
+    });
+
+    assert.ok(doc);
+    assert.equal(doc.resourceId, null);
+    assert.equal(doc.settings.SanghBranch, 'Loadboard sthaniya');
+    assert.equal(doc.settings.vat.enabled, true);
+    assert.equal(doc.settings.vat.rate, 13.32);
+    assert.equal(doc.settings.arrears.monthlyPaid.billingRuleId, '146');
+    assert.equal(doc.settings.linkedFeeRules.rules.length, 1);
+    assert.equal(doc.settings.displacedTagging.enabled, true);
+
+    const notificationHook = readWorkspaceFile('features', 'notifications', 'hooks', 'useNotificationSettings.ts');
+    assert.ok(notificationHook.includes('requireFullDocument: true'));
+  });
+
+  test('parseTqmsVehicleSearchMatches surfaces cache-only vehicles with valid bills and hides unbilled cache-only entries', async () => {
+    const mixedResult = parseTqmsVehicleSearchMatches({
+      Data: {
+        tqms_results: [],
+        cache_results: [
+          {
+            cache_id: 9396,
+            VehicleId: 35634,
+            VehicleType: 'Bulker 12 wheeler',
+            VehicleNumber: 'Ga Pra-02-001-JHA-2020',
+            Owners: [{ Name: 'Nabina', Phone: '9600000005' }],
+            is_in_billing: true,
+            is_in_tqms: false,
+            has_valid_bill: true,
+            valid_bill_resource_id: '330',
+            valid_bill_count: 1,
+          },
+          {
+            cache_id: 9999,
+            VehicleId: 99999,
+            VehicleType: 'Truck',
+            VehicleNumber: 'Ga Pra-02-001-JHA-9999',
+            Owners: [{ Name: 'Unbilled Owner', Phone: '9800000000' }],
+            is_in_billing: true,
+            is_in_tqms: false,
+            has_valid_bill: false,
+          },
+        ],
+      },
+    }, 'JHA');
+
+    assert.equal(mixedResult.length, 1);
+    assert.equal(mixedResult[0]?.tqmsVehicle.vehicleNumber, 'Ga Pra-02-001-JHA-2020');
+    assert.equal(mixedResult[0]?.isInTqms, false);
+    assert.equal(mixedResult[0]?.hasValidBill, true);
+    assert.equal(mixedResult[0]?.validBillResourceId, '330');
+
+    const reconciliation = await reconcileVehicleLookup('Ga Pra-02-001-JHA-2020', {
+      preloadedMatch: mixedResult[0],
+      receipts: [],
+    });
+    assert.equal(reconciliation.type, 'MATCHED');
+    if (reconciliation.type === 'MATCHED') {
+      assert.equal(reconciliation.billingVehicle.cacheId, '9396');
+      assert.equal(reconciliation.diffs.length, 0);
+    }
+  });
+
+  test('readVehicleManagementTags avoids network fetch when resourceContent carries metadata', async () => {
+    let fetchCount = 0;
+    apiClient.get = async <T>(): Promise<T> => {
+      fetchCount += 1;
+      return [{
+        id: '7426',
+        resource_name: 'VehicleResource',
+        inner_content: {
+          VehicleId: '35867',
+          VehicleNumber: 'GA-12-GA-12',
+          metadata: { tags: ['swoyam'] },
+        },
+      }] as T;
+    };
+
+    const cachedVehicle = {
+      id: '7426',
+      cacheId: '7426',
+      vehicleResourceId: '7426',
+      tqmsVehicleId: '35867',
+      vehicleNumber: 'GA-12-GA-12',
+      resourceContent: { metadata: { tags: ['sangh', 'blacklisted'] } },
+    } as unknown as BillingVehicle;
+
+    const tagsFromCache = await readVehicleManagementTags(cachedVehicle);
+    assert.deepEqual(tagsFromCache, ['sangh']);
+    assert.equal(fetchCount, 0);
+
+    const forcedTags = await readVehicleManagementTags(cachedVehicle, { forceNetwork: true });
+    assert.deepEqual(forcedTags, ['swoyam']);
+    assert.equal(fetchCount, 1);
+  });
+
+  test('projected compliance rows mark view and complianceHydrated to short-circuit client TQMS fan-out', () => {
+    const page = normalizeVehicleCompliancePayload({
+      total: 1,
+      rows: [{
+        vehicleId: '101',
+        vehicleNumber: 'GA-1-KHA-1001',
+        vehicleType: 'Bus',
+        ownerName: 'Ram',
+        phone: '9800000000',
+        receiptNumber: 'R-1',
+        billingDate: '2083-01-01',
+        expiryDate: '',
+        complianceHydrated: true,
+        complianceStatus: 'unknown',
+      }],
+    }, { view: 'insurance' });
+
+    assert.ok(page);
+    assert.equal(page.view, 'insurance');
+    assert.equal(page.rows[0]?.complianceHydrated, true);
+    assert.equal(hasSufficientDocumentCompliance(page.rows[0]!, 'insurance'), true);
+  });
+
+  test('source regression guards honor all user debloat decisions (#1, #2, #3, #6.1, proxy, compliance race)', () => {
+    const registryPage = readWorkspaceFile('features', 'vehicle', 'tqms', 'components', 'TqmsMemberRegistryPage.tsx');
+    assert.equal(registryPage.includes('usePrefetchVehicleDetail'), false);
+    assert.equal(registryPage.includes('onRowMouseEnter'), false);
+
+    const receiptList = readWorkspaceFile('features', 'receipts', 'components', 'ReceiptList.tsx');
+    assert.equal(receiptList.includes('smsTemplatesQuery'), false);
+    assert.ok(receiptList.includes('onPrefetchReceipt={(receipt) => prefetchBill(receipt.id)}'));
+    assert.ok(receiptList.includes('includeFilterOptions'));
+
+    const tqmsSearchHook = readWorkspaceFile('features', 'billing', 'hooks', 'useTqmsVehicleSearch.ts');
+    assert.ok(tqmsSearchHook.includes('const MIN_QUERY_LENGTH = 1;'));
+    assert.ok(tqmsSearchHook.includes('staleTime: 60 * 1000'));
+
+    const generalBilling = readWorkspaceFile('features', 'billing', 'components', 'create-bill', 'GeneralBillingWorkspace.tsx');
+    assert.ok(generalBilling.includes('useBillsList'));
+
+    const compliancePage = readWorkspaceFile('features', 'vehicle', 'compliance', 'components', 'VehicleCompliancePage.tsx');
+    assert.ok(compliancePage.includes('isPlaceholderData'));
+    assert.ok(compliancePage.includes('!isStaleProjectedView'));
+
+    const proxyRoute = readWorkspaceFile('app', 'backend-api', '[...path]', 'route.ts');
+    assert.ok(proxyRoute.includes("'accept-encoding'"));
+    assert.ok(proxyRoute.includes("'content-encoding'"));
+    assert.ok(proxyRoute.includes("joinedPath.startsWith('tqms/sync')"));
+    assert.ok(proxyRoute.includes("headers['accept-encoding'] = 'identity'"));
+    assert.equal(proxyRoute.includes('Buffer.concat'), false);
+
+    assert.ok(tqmsSearchHook.includes('const DEBOUNCE_MS = 250;'));
+    assert.ok(compliancePage.includes('rows: isStaleProjectedView ? [] : pageRows'));
+
+    const syncProvider = readWorkspaceFile('provider', 'tenant-organization-sync.tsx');
+    assert.ok(syncProvider.includes('enabled: isAuthenticated && !bootstrapLoading'));
+
+    const tenantContext = readWorkspaceFile('contexts', 'tenant-context.tsx');
+    assert.ok(tenantContext.includes('extractBootstrapUserBranchId'));
+
+    const billingWorkspace = readWorkspaceFile('features', 'billing', 'components', 'create-bill', 'BillingWorkspace.tsx');
+    assert.ok(billingWorkspace.includes('useActiveBillingRules('));
+    assert.ok(billingWorkspace.includes('useFiscalYearManagement('));
+
+    const mappingHook = readWorkspaceFile('features', 'billing', 'hooks', 'useVehicleCategoryMapping.ts');
+    assert.ok(mappingHook.includes('vehicle.vehicleCategoryId'));
+
+    assert.equal(generalBilling.includes('useFiscalYearManagement('), true);
+    assert.equal(generalBilling.includes('useBillingRules('), false);
+  });
+
+  test('fetchBatchTqmsVehicleCompliance normalizes camelCase & PascalCase rows and falls back safely on 404', async () => {
+    apiClient.post = async <T>(_path: string, body?: unknown): Promise<T> => {
+      assert.deepEqual(body, { vehicleNumbers: ['GA-1-KHA-1001', 'GA-1-KHA-1002'], documentType: 'insurance' });
+      return {
+        items: [
+          {
+            vehicleNumber: 'GA-1-KHA-1001',
+            compliance: {
+              insurance: {
+                company: 'Neco Insurance',
+                expiryBs: '2084-01-01',
+              },
+            },
+          },
+          {
+            VehicleNumber: 'GA-1-KHA-1002',
+            Compliance: {
+              Insurance: {
+                Company: 'Shikhar Insurance',
+                ExpiryBs: '2084-02-01',
+              },
+            },
+          },
+        ],
+      } as T;
+    };
+
+    const hydrated = await fetchBatchTqmsVehicleCompliance(
+      ['GA-1-KHA-1001', 'GA-1-KHA-1002'],
+      'insurance',
+    );
+    assert.ok(hydrated);
+    assert.equal(hydrated.get('GA-1-KHA-1001')?.Compliance?.Insurance?.Company, 'Neco Insurance');
+    assert.equal(hydrated.get('GA-1-KHA-1002')?.Compliance?.Insurance?.Company, 'Shikhar Insurance');
+
+    apiClient.post = async () => {
+      throw new Error('Request failed (404): Not Found');
+    };
+    const missing = await fetchBatchTqmsVehicleCompliance(['GA-1-KHA-1001'], 'insurance');
+    assert.equal(missing, null);
+  });
+
+  test('parseTqmsVehicleSearchMatches preserves optional vehicleCategoryId and vehicleCategoryName', () => {
+    const matches = parseTqmsVehicleSearchMatches({
+      Data: {
+        tqms_results: [{
+          VehicleId: 35867,
+          VehicleTypeId: 12,
+          vehicleCategoryId: '9',
+          vehicleCategoryName: 'Mini Bus',
+          VehicleType: 'Mini Bus TQMS',
+          VehicleNumber: 'GA-12-GA-12',
+          Owners: [{ Name: 'Sita', Phone: '9800000001' }],
+        }],
+        cache_results: [],
+      },
+    }, 'GA-12');
+
+    assert.equal(matches[0]?.tqmsVehicle.tqmsVehicleTypeId, '12');
+    assert.equal(matches[0]?.tqmsVehicle.vehicleCategoryId, '9');
+    assert.equal(matches[0]?.tqmsVehicle.vehicleCategoryName, 'Mini Bus');
+  });
+
+  test('billingRulesApi.listActive queries billing-rules/active without extra SettingResource fetch when groupedSettings cached', async () => {
+    const requestedUrls: string[] = [];
+    const groupedSettings = buildGroupedSettingsDocumentFromResolved({
+      schemaVersion: 1,
+      billing: { vat: { enabled: false, rate: 0, billingEntityIds: [] } },
+    });
+    assert.ok(groupedSettings);
+
+    apiClient.get = async <T>(url: string): Promise<T> => {
+      requestedUrls.push(url);
+      if (url.startsWith('billing-rules/active')) {
+        return {
+          fiscalYear: '2083/84',
+          total: 2,
+          items: [
+            {
+              id: '501',
+              resource_name: 'BillingRuleResource',
+              inner_content: {
+                resourceType: 'FEE_HEAD',
+                name: 'वार्षिक शुल्क',
+                code: 'ANNUAL',
+                displayOrder: 1,
+                fiscalYear: '2083/84',
+                status: 'ACTIVE',
+              },
+            },
+            {
+              id: '502',
+              resource_name: 'BillingRuleResource',
+              inner_content: {
+                resourceType: 'BILLING_RULE',
+                feeHead: { id: '501', name: 'वार्षिक शुल्क' },
+                fiscalYear: '2083/84',
+                billingEntityId: '1',
+                scope: 'COMMON',
+                vehicleCategoryId: null,
+                frequency: 'ONE_TIME',
+                period: null,
+                validity: 'SAME_DAY',
+                amount: 1000,
+                status: 'ACTIVE',
+              },
+            },
+          ],
+        } as T;
+      }
+      throw new Error(`Unexpected GET call: ${url}`);
+    };
+
+    const doc = await billingRulesApi.listActive('2083/84', { groupedSettings });
+    assert.deepEqual(requestedUrls, ['billing-rules/active?fiscalYear=2083%2F84']);
+    assert.equal(doc.config.feeHeads.length, 1);
+    assert.equal(doc.config.rules.length, 1);
+
+    apiClient.get = async <T>(url: string): Promise<T> => {
+      requestedUrls.push(url);
+      if (url.startsWith('billing-rules/active')) {
+        return { fiscalYear: '2083/84', total: 0, items: [] } as T;
+      }
+      throw new Error(`Unexpected GET call: ${url}`);
+    };
+    const emptyDoc = await billingRulesApi.listActive('2083/84', { groupedSettings });
+    assert.equal(emptyDoc.config.rules.length, 0);
+
+    apiClient.get = async <T>(url: string): Promise<T> => {
+      requestedUrls.push(url);
+      if (url.startsWith('billing-rules/active')) {
+        throw new Error('Request failed (404): Not Found');
+      }
+      if (url.startsWith('read/BillingRuleResource/all')) {
+        return [] as T;
+      }
+      throw new Error(`Unexpected GET call: ${url}`);
+    };
+    const fallbackDoc = await billingRulesApi.listActive('2083/84', { groupedSettings });
+    assert.equal(fallbackDoc.config.rules.length, 0);
+    assert.ok(requestedUrls.some((url) => url === 'read/BillingRuleResource/all'));
+  });
+
+  test('dashboard overview preserves isOther + vehicleBreakdownTotalTypes and supports fullBreakdown param', () => {
+    const overview = normalizeDashboardOverviewPayload({
+      fiscalYear: '2083/84',
+      kpis: { totalMembers: 100 },
+      vehicleBreakdownTotalTypes: 42,
+      vehicleBreakdown: [
+        { label: 'बस', count: 50 },
+        { label: 'अन्य', count: 25, isOther: true },
+      ],
+    });
+    assert.ok(overview);
+    assert.equal(overview.vehicleBreakdownTotalTypes, 42);
+    assert.equal(overview.allVehicleSegments[1]?.isOther, true);
+    assert.equal(
+      endpoints.dashboard.overview({ fiscalYear: '2083/84', fullBreakdown: true }),
+      'dashboard/overview?fiscalYear=2083%2F84&fullBreakdown=true',
+    );
+  });
+});

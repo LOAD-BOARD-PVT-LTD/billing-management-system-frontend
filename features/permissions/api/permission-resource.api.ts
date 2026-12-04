@@ -1,7 +1,7 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
 import { isNotFoundError } from '@/lib/api/errors';
-import { unwrapResourceRows } from '@/lib/api/resource-utils';
+import { asRecord, parseJsonIfString, unwrapResourceRows } from '@/lib/api/resource-utils';
 import {
   permissionCheckRequestSchema,
   permissionCheckResponseSchema,
@@ -24,7 +24,10 @@ import {
 } from '@/features/permissions/utils/normalize-permissions';
 import type { User } from '@/types/auth';
 
-export async function fetchMyPermissions(
+const inFlightMyPermissions = new Map<string, Promise<NormalizedPermissions>>();
+let inFlightPermissionCatalog: Promise<PermissionCatalog> | null = null;
+
+async function requestMyPermissions(
   user?: Pick<User, 'tenantId' | 'role' | 'branchIds'> | null,
 ): Promise<NormalizedPermissions> {
   try {
@@ -39,15 +42,58 @@ export async function fetchMyPermissions(
   }
 }
 
+export async function fetchMyPermissions(
+  user?: Pick<User, 'tenantId' | 'role' | 'branchIds'> | null,
+): Promise<NormalizedPermissions> {
+  const key = `${user?.tenantId ?? ''}:${user?.role ?? ''}:${(user?.branchIds ?? []).join(',')}`;
+  const existing = inFlightMyPermissions.get(key);
+  if (existing) {
+    return existing;
+  }
+
+  const request = requestMyPermissions(user).finally(() => {
+    inFlightMyPermissions.delete(key);
+  });
+  inFlightMyPermissions.set(key, request);
+  return request;
+}
+
 export async function fetchPermissionCatalog(): Promise<PermissionCatalog> {
-  const response = await apiClient.get<unknown>(endpoints.permissions.catalog);
-  return normalizePermissionCatalog(response);
+  if (inFlightPermissionCatalog) {
+    return inFlightPermissionCatalog;
+  }
+
+  inFlightPermissionCatalog = apiClient.get<unknown>(endpoints.permissions.catalog)
+    .then(normalizePermissionCatalog)
+    .finally(() => {
+      inFlightPermissionCatalog = null;
+    });
+  return inFlightPermissionCatalog;
+}
+
+function extractRolePolicyRows(payload: unknown): unknown[] {
+  const parsed = parseJsonIfString(payload);
+  const record = asRecord(parsed);
+  if (record) {
+    const nested = record.policies ?? record.permissions;
+    if (Array.isArray(nested)) {
+      return nested;
+    }
+    if (record.data && typeof record.data === 'object' && !Array.isArray(record.data)) {
+      const dataRecord = asRecord(record.data);
+      const deepNested = dataRecord?.policies ?? dataRecord?.permissions;
+      if (Array.isArray(deepNested)) {
+        return deepNested;
+      }
+    }
+  }
+  return unwrapResourceRows(parsed);
 }
 
 export async function listRolePolicies(tenantId?: string): Promise<RolePermissionPolicy[]> {
   try {
     const response = await apiClient.get<unknown>(endpoints.permissions.list(tenantId));
-    return unwrapResourceRows(response)
+    return extractRolePolicyRows(response)
       .map(normalizeRolePolicy)
       .filter((policy): policy is RolePermissionPolicy => policy !== null);
   } catch (error) {

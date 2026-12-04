@@ -2,11 +2,34 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, Building2, CircleAlert } from 'lucide-react';
+import { useState } from 'react';
+import {
+  ArrowLeft,
+  Building2,
+  CheckCircle2,
+  Edit3,
+  GitBranch,
+  Link2,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { PLATFORM_PREVIEW_NOTICE, PLATFORM_PREVIEW_ORGANIZATIONS, type PreviewOrganization } from '@/features/platform/model/preview-data';
+import { useToast } from '@/components/ui/use-toast';
+import { useOrganization } from '@/contexts/organization-context';
+import type { BillingEntityFields } from '@/features/administration/billing-entities/types/billing-entity.types';
+import { AuditLogsConsole } from '@/features/audit/components/AuditLogsConsole';
+import { PermissionManagementConsole } from '@/features/permissions';
+import { OrganizationFormDialog } from '@/features/platform/components/OrganizationFormDialog';
+import { PlatformFeatureManagement } from '@/features/platform/components/PlatformFeatureManagement';
+import { usePlatformOverview } from '@/features/platform/hooks/usePlatformOverview';
+import type {
+  PlatformFeatureFlag,
+  PlatformOrganizationSummary,
+} from '@/features/platform/types/platform.types';
+import type { GroupedSettingsContent } from '@/features/settings/api/grouped-settings.api';
 import { cn } from '@/utils/cn';
 
 const organizationSections = [
@@ -19,86 +42,502 @@ const organizationSections = [
   { label: 'Integrations', segment: 'integrations' },
   { label: 'Security', segment: 'security' },
   { label: 'Audit Logs', segment: 'audit-logs' },
-];
+] as const;
 
-type OrganizationView = 'overview' | 'features' | 'configuration' | 'users' | 'roles' | 'branches' | 'integrations' | 'security' | 'audit-logs';
+type OrganizationView =
+  | 'overview'
+  | 'features'
+  | 'configuration'
+  | 'users'
+  | 'roles'
+  | 'branches'
+  | 'integrations'
+  | 'security'
+  | 'audit-logs';
 
-function PreviewIntegrationNotice({ title }: { title: string }) {
-  return (
-    <Card className="rounded-lg border-dashed border-border bg-white p-6 shadow-none">
-      <div className="mx-auto flex max-w-lg flex-col items-center text-center">
-        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-50 text-amber-700"><CircleAlert className="h-5 w-5" aria-hidden="true" /></span>
-        <h2 className="mt-3 text-sm font-semibold">{title} is not connected</h2>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">This project has no platform tenant API for this section. The screen is intentionally read-only until the backend contract is available.</p>
-      </div>
-    </Card>
-  );
-}
-
-function OrganizationOverview({ organization }: { organization: PreviewOrganization }) {
+function OrganizationOverview({
+  organization,
+  features,
+}: {
+  organization: PlatformOrganizationSummary;
+  features: readonly PlatformFeatureFlag[];
+}) {
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(18rem,0.8fr)]">
-      <Card className="rounded-lg border-border/80 p-4 shadow-none">
-        <h2 className="text-sm font-semibold">Organization identity</h2>
+      <Card className="rounded-xl border-border/80 bg-white p-5 shadow-none">
+        <h2 className="text-sm font-semibold">Organization Identity</h2>
         <dl className="mt-4 grid gap-4 sm:grid-cols-2">
-          <div><dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Identifier</dt><dd className="mt-1 text-sm font-medium">{organization.identifier}</dd></div>
-          <div><dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Subscription plan</dt><dd className="mt-1 text-sm font-medium">{organization.plan}</dd></div>
-          <div><dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Created</dt><dd className="mt-1 text-sm font-medium">{organization.createdAt}</dd></div>
-          <div><dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Status</dt><dd className="mt-1 text-sm font-medium">{organization.status.toLowerCase()}</dd></div>
+          <div>
+            <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Organization Name</dt>
+            <dd className="mt-1 text-sm font-medium">{organization.name}</dd>
+          </div>
+          <div>
+            <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">PAN Number</dt>
+            <dd className="mt-1 text-sm font-medium">{organization.panNumber || '—'}</dd>
+          </div>
+          <div>
+            <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Registration No.</dt>
+            <dd className="mt-1 text-sm font-medium">{organization.registrationNumber || '—'}</dd>
+          </div>
+          <div>
+            <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Contact Person</dt>
+            <dd className="mt-1 text-sm font-medium">{organization.contactPerson || '—'}</dd>
+          </div>
+          <div>
+            <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Email</dt>
+            <dd className="mt-1 text-sm font-medium">{organization.email || '—'}</dd>
+          </div>
+          <div>
+            <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Phone / Hotline</dt>
+            <dd className="mt-1 text-sm font-medium">
+              {[organization.phoneNumber, organization.hotlineNumber].filter(Boolean).join(' · ') || '—'}
+            </dd>
+          </div>
+          <div className="sm:col-span-2">
+            <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Address</dt>
+            <dd className="mt-1 text-sm font-medium">{organization.address || '—'}</dd>
+          </div>
         </dl>
       </Card>
-      <Card className="rounded-lg border-border/80 p-4 shadow-none">
-        <h2 className="text-sm font-semibold">Platform footprint</h2>
+
+      <Card className="rounded-xl border-border/80 bg-white p-5 shadow-none">
+        <h2 className="text-sm font-semibold">Live Tenant Footprint</h2>
         <div className="mt-4 grid grid-cols-2 gap-3">
-          <div className="rounded-md bg-slate-50 p-3"><p className="text-[10px] text-muted-foreground">Users</p><p className="mt-1 text-xl font-semibold tabular-nums">{organization.users}</p></div>
-          <div className="rounded-md bg-slate-50 p-3"><p className="text-[10px] text-muted-foreground">Branches</p><p className="mt-1 text-xl font-semibold tabular-nums">{organization.branches}</p></div>
+          <div className="rounded-lg bg-slate-50 p-3">
+            <p className="text-[10px] text-muted-foreground">Branches</p>
+            <p className="mt-1 text-xl font-semibold tabular-nums">
+              {organization.activeBranchCount}/{organization.branchCount}
+            </p>
+          </div>
+          <div className="rounded-lg bg-slate-50 p-3">
+            <p className="text-[10px] text-muted-foreground">Users</p>
+            <p className="mt-1 text-xl font-semibold tabular-nums">
+              {organization.activeUserCount}/{organization.userCount}
+            </p>
+          </div>
+          <div className="rounded-lg bg-slate-50 p-3">
+            <p className="text-[10px] text-muted-foreground">RBAC Policies</p>
+            <p className="mt-1 text-xl font-semibold tabular-nums">{organization.rolePolicies.length}</p>
+          </div>
+          <div className="rounded-lg bg-slate-50 p-3">
+            <p className="text-[10px] text-muted-foreground">Active Modules</p>
+            <p className="mt-1 text-xl font-semibold tabular-nums">{organization.enabledFeatureCount}</p>
+          </div>
         </div>
-        <p className="mt-3 text-[10px] text-muted-foreground">Counts are illustrative preview values.</p>
       </Card>
-      <Card className="rounded-lg border-border/80 p-4 shadow-none xl:col-span-2">
-        <div className="flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Enabled feature sample</h2><p className="mt-0.5 text-xs text-muted-foreground">Illustrative entitlements for this organization</p></div><Badge variant="outline" size="sm">Preview</Badge></div>
-        <div className="mt-4 flex flex-wrap gap-2">{organization.features.map((feature) => <span key={feature} className="rounded-md border border-border bg-slate-50 px-2.5 py-1 text-xs">{feature}</span>)}</div>
+
+      <Card className="rounded-xl border-border/80 bg-white p-5 shadow-none xl:col-span-2">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold">Enabled Module Entitlements</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">Live modules synced from SettingResource</p>
+          </div>
+          <Link href="/platform/feature-management" className="text-xs font-medium text-[#EA5A29] hover:text-[#CE4522]">
+            Manage features
+          </Link>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {features.map((feature) => (
+            <span
+              key={feature.id}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs',
+                feature.enabled
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-border bg-slate-50 text-muted-foreground',
+              )}
+            >
+              <CheckCircle2 className={cn('h-3.5 w-3.5', feature.enabled ? 'text-emerald-600' : 'text-slate-300')} aria-hidden="true" />
+              {feature.label}
+            </span>
+          ))}
+        </div>
       </Card>
     </div>
   );
 }
 
-function OrganizationSection({ view }: { view: Exclude<OrganizationView, 'overview'> }) {
-  const section = organizationSections.find((item) => item.segment === view);
-  return <PreviewIntegrationNotice title={section?.label ?? 'Organization administration'} />;
+function OrganizationBranchesSection({ organization }: { organization: PlatformOrganizationSummary }) {
+  return (
+    <Card className="overflow-hidden rounded-xl border-border/80 bg-white shadow-none">
+      <div className="flex items-center justify-between border-b border-border p-4">
+        <div className="flex items-center gap-2">
+          <GitBranch className="h-4 w-4 text-[#EA5A29]" aria-hidden="true" />
+          <h2 className="text-sm font-semibold">Assigned Branches ({organization.branches.length})</h2>
+        </div>
+        <Button asChild size="xs" variant="outline">
+          <Link href="/dashboard/branches">Open Branch Management</Link>
+        </Button>
+      </div>
+      <div className="max-h-[65vh] overflow-auto">
+        <table className="w-full min-w-[680px] text-left text-xs">
+          <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground">
+            <tr>
+              <th className="px-4 py-2.5 font-medium">Branch</th>
+              <th className="px-3 py-2.5 font-medium">Code</th>
+              <th className="px-3 py-2.5 font-medium">Contact Person</th>
+              <th className="px-3 py-2.5 font-medium">Phone</th>
+              <th className="px-3 py-2.5 font-medium">Status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {organization.branches.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">
+                  No branches assigned to this organization yet.
+                </td>
+              </tr>
+            ) : (
+              organization.branches.map((branch) => (
+                <tr key={branch.id} className="hover:bg-slate-50/70">
+                  <td className="px-4 py-2.5">
+                    <p className="font-medium">{branch.name}</p>
+                    <p className="text-[10px] text-muted-foreground">{branch.address || '—'}</p>
+                  </td>
+                  <td className="px-3 py-2.5 font-mono text-[11px]">{branch.code || '—'}</td>
+                  <td className="px-3 py-2.5">{branch.contactPerson || '—'}</td>
+                  <td className="px-3 py-2.5">{branch.phone || '—'}</td>
+                  <td className="px-3 py-2.5">
+                    <Badge variant={branch.status === 'ACTIVE' ? 'default' : 'outline'} size="sm">
+                      {branch.status}
+                    </Badge>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+function OrganizationUsersSection({ organization }: { organization: PlatformOrganizationSummary }) {
+  return (
+    <Card className="overflow-hidden rounded-xl border-border/80 bg-white shadow-none">
+      <div className="flex items-center justify-between border-b border-border p-4">
+        <div className="flex items-center gap-2">
+          <Users className="h-4 w-4 text-[#EA5A29]" aria-hidden="true" />
+          <h2 className="text-sm font-semibold">Tenant Users ({organization.users.length})</h2>
+        </div>
+        <Button asChild size="xs" variant="outline">
+          <Link href="/dashboard/users">Manage Users</Link>
+        </Button>
+      </div>
+      <div className="max-h-[65vh] overflow-auto">
+        <table className="w-full min-w-[680px] text-left text-xs">
+          <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground">
+            <tr>
+              <th className="px-4 py-2.5 font-medium">User</th>
+              <th className="px-3 py-2.5 font-medium">Email</th>
+              <th className="px-3 py-2.5 font-medium">Role</th>
+              <th className="px-3 py-2.5 font-medium">Branch</th>
+              <th className="px-3 py-2.5 font-medium">Status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {organization.users.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">
+                  No users assigned to this organization&apos;s branches.
+                </td>
+              </tr>
+            ) : (
+              organization.users.map((user) => (
+                <tr key={user.id} className="hover:bg-slate-50/70">
+                  <td className="px-4 py-2.5 font-medium">{user.name || '—'}</td>
+                  <td className="px-3 py-2.5 text-muted-foreground">{user.email}</td>
+                  <td className="px-3 py-2.5">
+                    <Badge variant="outline" size="sm">{user.role}</Badge>
+                  </td>
+                  <td className="px-3 py-2.5 text-muted-foreground">{user.branchName || user.branchId || 'Global'}</td>
+                  <td className="px-3 py-2.5">{user.status ?? 'Active'}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+function OrganizationConfigSection({ settings }: { settings?: GroupedSettingsContent }) {
+  return (
+    <Card className="rounded-xl border-border/80 bg-white p-5 shadow-none">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold">Tenant Configuration Summary</h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">Resolved from SettingResource grouped document</p>
+        </div>
+        <Button asChild size="xs" variant="outline">
+          <Link href="/dashboard/settings">Open Full Settings</Link>
+        </Button>
+      </div>
+      <dl className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="rounded-lg bg-slate-50 p-3">
+          <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">TQMS Sangh Branch</dt>
+          <dd className="mt-1 text-sm font-medium">{settings?.SanghBranch || 'Not scoped'}</dd>
+        </div>
+        <div className="rounded-lg bg-slate-50 p-3">
+          <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">VAT Configuration</dt>
+          <dd className="mt-1 text-sm font-medium">
+            {settings?.vat.enabled ? `Enabled (${settings.vat.rate}%)` : 'Disabled'}
+          </dd>
+        </div>
+        <div className="rounded-lg bg-slate-50 p-3">
+          <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Receipt Cancel Window</dt>
+          <dd className="mt-1 text-sm font-medium">
+            {settings?.receiptCancelWindow.enabled ? `${settings.receiptCancelWindow.hours} hours` : 'Unrestricted'}
+          </dd>
+        </div>
+        <div className="rounded-lg bg-slate-50 p-3">
+          <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Fiscal Year Selector</dt>
+          <dd className="mt-1 text-sm font-medium">
+            -{settings?.fiscalYear.selector.yearsBack ?? 4} / +{settings?.fiscalYear.selector.yearsForward ?? 1} years
+          </dd>
+        </div>
+        <div className="rounded-lg bg-slate-50 p-3">
+          <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">SMS Provider</dt>
+          <dd className="mt-1 text-sm font-medium">
+            {settings?.smsSettings.enabled ? `${settings.smsSettings.provider.toUpperCase()} (Active)` : 'Disabled'}
+          </dd>
+        </div>
+        <div className="rounded-lg bg-slate-50 p-3">
+          <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Displaced Tagging</dt>
+          <dd className="mt-1 text-sm font-medium">
+            {settings?.displacedTagging.enabled ? 'Enabled' : 'Disabled'}
+          </dd>
+        </div>
+      </dl>
+    </Card>
+  );
+}
+
+function OrganizationSecuritySection({
+  organization,
+  settings,
+}: {
+  organization: PlatformOrganizationSummary;
+  settings?: GroupedSettingsContent;
+}) {
+  return (
+    <Card className="rounded-xl border-border/80 bg-white p-5 shadow-none">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+          <h2 className="text-sm font-semibold">Security & RBAC Posture</h2>
+        </div>
+        <Button asChild size="xs" variant="outline">
+          <Link href="/platform/roles">Manage RBAC Policies</Link>
+        </Button>
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <div className="rounded-lg border border-border/70 p-3">
+          <p className="text-[11px] text-muted-foreground">Matched Role Policies</p>
+          <p className="mt-1 text-xl font-semibold tabular-nums">{organization.rolePolicies.length}</p>
+        </div>
+        <div className="rounded-lg border border-border/70 p-3">
+          <p className="text-[11px] text-muted-foreground">Audit-Required Rules</p>
+          <p className="mt-1 text-xl font-semibold tabular-nums">
+            {organization.rolePolicies.reduce((sum, policy) => sum + policy.requireAudit.length, 0)}
+          </p>
+        </div>
+        <div className="rounded-lg border border-border/70 p-3">
+          <p className="text-[11px] text-muted-foreground">Cancel Time Guard</p>
+          <p className="mt-1 text-xl font-semibold">
+            {settings?.receiptCancelWindow.enabled ? `${settings.receiptCancelWindow.hours}h` : 'Off'}
+          </p>
+        </div>
+      </div>
+      {organization.rolePolicies.length > 0 ? (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {organization.rolePolicies.map((policy) => (
+            <Badge key={policy.id || `${policy.tenantId}:${policy.role}`} variant="outline" className="text-xs">
+              {policy.role} · {policy.status}
+            </Badge>
+          ))}
+        </div>
+      ) : null}
+    </Card>
+  );
 }
 
 export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
   const params = useParams<{ organizationId: string }>();
-  const organizationId = params.organizationId;
-  const organization = PLATFORM_PREVIEW_ORGANIZATIONS.find((item) => item.id === organizationId);
+  const organizationId = decodeURIComponent(params.organizationId ?? '');
+  const { setActiveOrganization } = useOrganization();
+  const { toast } = useToast();
+  const {
+    organizations,
+    features,
+    groupedSettings,
+    isLoading,
+    isSavingOrganization,
+    updateOrganization,
+  } = usePlatformOverview();
+  const [editOpen, setEditOpen] = useState(false);
+
+  const organization = organizations.find((item) => item.id === organizationId);
+
+  if (isLoading) {
+    return (
+      <div className="space-y-4">
+        <div className="h-24 animate-pulse rounded-xl bg-white" />
+        <div className="h-64 animate-pulse rounded-xl bg-white" />
+      </div>
+    );
+  }
 
   if (!organization) {
-    return <PreviewIntegrationNotice title="Organization record" />;
+    return (
+      <Card className="rounded-xl border-dashed border-border bg-white p-8 text-center shadow-none">
+        <Building2 className="mx-auto h-8 w-8 text-muted-foreground/60" aria-hidden="true" />
+        <h1 className="mt-3 text-base font-semibold">Organization not found</h1>
+        <p className="mt-1 text-xs text-muted-foreground">
+          No BillingEntityResource record matched ID &ldquo;{organizationId}&rdquo;.
+        </p>
+        <Button asChild size="sm" variant="outline" className="mt-4">
+          <Link href="/platform/organizations">Back to Organizations</Link>
+        </Button>
+      </Card>
+    );
   }
+
+  const handleApplyContext = () => {
+    setActiveOrganization(organization.id, {
+      organizationId: organization.id,
+      nameNepali: organization.name,
+      officeAddress: organization.address || undefined,
+      panNumber: organization.panNumber || undefined,
+      registrationNumber: organization.registrationNumber || undefined,
+      contactEmail: organization.email || undefined,
+      contactPhone: organization.phoneNumber || organization.hotlineNumber || undefined,
+      website: organization.website || undefined,
+    });
+    toast({
+      title: 'Organization context switched',
+      description: `${organization.name} is now active for document branding.`,
+    });
+  };
+
+  const handleSaveEdit = async (fields: BillingEntityFields) => {
+    await updateOrganization(organization.id, fields);
+    toast({
+      title: 'Organization updated',
+      description: `${fields.entity} changes saved.`,
+    });
+    setEditOpen(false);
+  };
 
   return (
     <div className="space-y-5">
       <div>
-        <Link href="/platform/organizations" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />Organizations</Link>
+        <Link
+          href="/platform/organizations"
+          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          Organizations
+        </Link>
         <div className="mt-3 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div className="flex min-w-0 items-center gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-violet-100 text-violet-700"><Building2 className="h-5 w-5" aria-hidden="true" /></span><div className="min-w-0"><h1 className="truncate text-xl font-semibold">{organization.name}</h1><p className="text-xs text-muted-foreground">{organization.identifier} · {organization.plan}</p></div></div>
-          <span className="w-fit rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-medium text-amber-800">Preview record · {organization.status.toLowerCase()}</span>
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#FFF6F0] text-[#EA5A29]">
+              <Building2 className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate text-xl font-semibold">{organization.name}</h1>
+                <Badge variant={organization.status === 'ACTIVE' ? 'default' : 'outline'} size="sm">
+                  {organization.status}
+                </Badge>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {organization.identifier} · {organization.address || 'Address not set'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={handleApplyContext}>
+              Use Active Context
+            </Button>
+            <Button type="button" size="sm" className="gap-1.5" onClick={() => setEditOpen(true)}>
+              <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+              Edit Organization
+            </Button>
+          </div>
         </div>
       </div>
 
       <nav aria-label="Organization administration" className="overflow-x-auto border-b border-border">
         <div className="flex min-w-max gap-1">
           {organizationSections.map((section) => {
-            const href = `/platform/organizations/${organizationId}${section.segment ? `/${section.segment}` : ''}`;
+            const href = `/platform/organizations/${encodeURIComponent(organization.id)}${section.segment ? `/${section.segment}` : ''}`;
             const active = view === (section.segment || 'overview');
-            return <Link key={section.label} href={href} aria-current={active ? 'page' : undefined} className={cn('border-b-2 border-transparent px-3 py-2 text-xs text-muted-foreground hover:text-foreground', active && 'border-violet-600 font-medium text-violet-700')}>{section.label}</Link>;
+            return (
+              <Link
+                key={section.label}
+                href={href}
+                aria-current={active ? 'page' : undefined}
+                className={cn(
+                  'border-b-2 border-transparent px-3 py-2 text-xs text-muted-foreground hover:text-foreground',
+                  active && 'border-[#EA5A29] font-medium text-[#EA5A29]',
+                )}
+              >
+                {section.label}
+              </Link>
+            );
           })}
         </div>
       </nav>
 
-      <div role="note" className="flex items-start gap-2 rounded-md border border-amber-300/70 bg-amber-50 px-3 py-2 text-xs text-amber-950"><CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><span>{PLATFORM_PREVIEW_NOTICE}</span></div>
-      {view === 'overview' ? <OrganizationOverview organization={organization} /> : <OrganizationSection view={view} />}
+      {view === 'overview' ? <OrganizationOverview organization={organization} features={features} /> : null}
+      {view === 'features' ? <PlatformFeatureManagement compact /> : null}
+      {view === 'configuration' ? <OrganizationConfigSection settings={groupedSettings?.settings} /> : null}
+      {view === 'users' ? <OrganizationUsersSection organization={organization} /> : null}
+      {view === 'roles' ? <PermissionManagementConsole /> : null}
+      {view === 'branches' ? <OrganizationBranchesSection organization={organization} /> : null}
+      {view === 'integrations' ? (
+        <Card className="rounded-xl border-border/80 bg-white p-5 shadow-none">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Link2 className="h-4 w-4 text-[#EA5A29]" aria-hidden="true" />
+              <h2 className="text-sm font-semibold">Tenant Integrations</h2>
+            </div>
+            <Button asChild size="xs" variant="outline">
+              <Link href="/platform/integrations">Open Integrations Console</Link>
+            </Button>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div className="rounded-lg bg-slate-50 p-3">
+              <p className="text-[11px] text-muted-foreground">TQMS Sangh Branch</p>
+              <p className="mt-1 text-sm font-medium">{groupedSettings?.settings.SanghBranch || 'All branches'}</p>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-3">
+              <p className="text-[11px] text-muted-foreground">SMS Notification Gateway</p>
+              <p className="mt-1 text-sm font-medium">
+                {groupedSettings?.settings.smsSettings.enabled
+                  ? `${groupedSettings.settings.smsSettings.provider.toUpperCase()} · Active`
+                  : 'Disabled'}
+              </p>
+            </div>
+          </div>
+        </Card>
+      ) : null}
+      {view === 'security' ? (
+        <OrganizationSecuritySection organization={organization} settings={groupedSettings?.settings} />
+      ) : null}
+      {view === 'audit-logs' ? <AuditLogsConsole /> : null}
+
+      <OrganizationFormDialog
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        initialValues={organization.rawEntity}
+        mode="edit"
+        isSaving={isSavingOrganization}
+        onSubmit={handleSaveEdit}
+      />
     </div>
   );
 }

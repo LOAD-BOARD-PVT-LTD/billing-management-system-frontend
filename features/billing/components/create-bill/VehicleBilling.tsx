@@ -90,7 +90,7 @@ export const VehicleBilling = memo(function VehicleBilling({
 		[branch.name, branch.code].some((value) => value.trim().toLocaleLowerCase() === vehicleBranch),
 	);
 	const assignedBranch = activeBranches.find((branch) => branch.id === assignedBranchId);
-	const branchValue = selectedBranchId || assignedBranch?.id || matchedBranch?.id || '';
+	const branchValue = selectedBranchId || assignedBranch?.id || matchedBranch?.id || activeBranches[0]?.id || '';
 	const selectedBranch = activeBranches.find((branch) => branch.id === branchValue);
 	const toDateValue = (date: Date | undefined) => (date
 		? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`

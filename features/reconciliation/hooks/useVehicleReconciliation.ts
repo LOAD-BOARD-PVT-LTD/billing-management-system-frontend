@@ -1,10 +1,8 @@
-import { useState, useCallback } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { BillingVehicle } from '@/features/billing/model/types';
 import type { TqmsVehicleSearchMatch } from '@/features/billing/schemas/tqms-vehicle-search.schema';
-import {
-	updateVehicleResource,
-	type VehicleResourceDocument,
-} from '@/features/billing/api/vehicle-resource.api';
+import type { VehicleResourceDocument } from '@/features/billing/api/vehicle-resource.api';
 import type {
 	ReconciliationFieldDiff,
 	ReconciliationLookupResult,
@@ -12,13 +10,12 @@ import type {
 	OwnerChangeType,
 } from '../types/reconciliation.types';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
+import { reconcileVehicleLookup } from '../utils/reconciliation-helpers';
+import { invalidateVehicleReconciliationCaches } from '../utils/reconciliation-cache';
 import {
-	prepareNewMemberPayload,
-	prepareOwnerChangePayload,
-	prepareTqmsUpdatePayload,
-	reconcileVehicleLookup,
-	recordReconciledVehicleSnapshot,
-} from '../utils/reconciliation-helpers';
+	executeReconciliationDecision,
+	type ReconciliationAttemptCheckpoint,
+} from '../utils/reconciliation-decision';
 
 export type ReconcileLookupOptions = {
 	signal?: AbortSignal;
@@ -39,9 +36,12 @@ export type ApplyDecisionOptions = {
 };
 
 export function useVehicleReconciliation() {
+	const queryClient = useQueryClient();
 	const [isReconciling, setIsReconciling] = useState(false);
 	const [isApplying, setIsApplying] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const checkpointsRef = useRef<Map<string, ReconciliationAttemptCheckpoint>>(new Map());
+	const isApplyingRef = useRef(false);
 
 	const reconcileLookup = useCallback(
 		async (
@@ -51,7 +51,11 @@ export function useVehicleReconciliation() {
 			setIsReconciling(true);
 			setError(null);
 			try {
-				return await reconcileVehicleLookup(vehicleNumber, options);
+				const result = await reconcileVehicleLookup(vehicleNumber, options);
+				if (result.type === 'MATCHED' && result.cacheUpdated) {
+					await invalidateVehicleReconciliationCaches(queryClient);
+				}
+				return result;
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : 'सवारी खोज तथा प्रमाणीकरणमा समस्या आयो।';
 				setError(msg);
@@ -60,125 +64,26 @@ export function useVehicleReconciliation() {
 				setIsReconciling(false);
 			}
 		},
-		[],
+		[queryClient],
 	);
 
 	const applyDecision = useCallback(
-		async ({
-			option,
-			ownerChangeType,
-			reason,
-			performedBy,
-			billingVehicle,
-			tqmsVehicle,
-			billingResource,
-			diffs,
-		}: ApplyDecisionOptions): Promise<BillingVehicle> => {
+		async (options: ApplyDecisionOptions): Promise<BillingVehicle> => {
+			if (isApplyingRef.current) {
+				throw new Error('निर्णय सुरक्षित हुँदैछ, कृपया प्रतीक्षा गर्नुहोस्।');
+			}
+			isApplyingRef.current = true;
 			setIsApplying(true);
 			setError(null);
 
 			try {
-				if ((option === null || option === 'KEEP_BILLING') && !ownerChangeType) {
-					return { ...billingVehicle, vehicleResourceId: billingResource.id };
-				}
-
-				if (option === null || option === 'KEEP_BILLING') {
-					if (!ownerChangeType) return billingVehicle;
-					const { innerContent, externalContent } = prepareOwnerChangePayload(
-						billingResource,
-						tqmsVehicle,
-						diffs,
-						ownerChangeType,
-						performedBy,
-						reason,
-					);
-					await updateVehicleResource(billingResource, innerContent, externalContent);
-					recordReconciledVehicleSnapshot({
-						cacheId: billingResource.id,
-						tqmsVehicleId: tqmsVehicle.tqmsVehicleId || billingVehicle.tqmsVehicleId,
-						innerContent,
-						externalContent,
-					});
-					return {
-						...billingVehicle,
-						vehicleResourceId: billingResource.id,
-						ownerName: tqmsVehicle.ownerName,
-						operatorName: tqmsVehicle.operatorName,
-						phone: tqmsVehicle.phone,
-						ownerAddress: tqmsVehicle.ownerAddress,
-						branch: tqmsVehicle.branch,
-						resourceContent: {
-							...billingVehicle.resourceContent,
-							Owners: tqmsVehicle.resourceContent.Owners ?? tqmsVehicle.resourceContent.owners,
-						},
-					};
-				}
-
-				if (option === 'UPDATE_TQMS') {
-					const { innerContent, externalContent } = prepareTqmsUpdatePayload(
-						billingResource,
-						tqmsVehicle,
-						diffs,
-						performedBy,
-						reason,
-						ownerChangeType,
-					);
-					await updateVehicleResource(billingResource, innerContent, externalContent);
-					recordReconciledVehicleSnapshot({
-						cacheId: billingResource.id,
-						tqmsVehicleId: tqmsVehicle.tqmsVehicleId || billingVehicle.tqmsVehicleId,
-						innerContent,
-						externalContent,
-					});
-					const ownersApplied = ownerChangeType !== null;
-					return {
-						...tqmsVehicle,
-						...(ownersApplied ? {} : {
-							ownerName: billingVehicle.ownerName,
-							operatorName: billingVehicle.operatorName,
-							phone: billingVehicle.phone,
-							ownerAddress: billingVehicle.ownerAddress,
-							resourceContent: {
-								...tqmsVehicle.resourceContent,
-								Owners: innerContent.Owners ?? billingVehicle.resourceContent.Owners ?? billingVehicle.resourceContent.owners,
-							},
-						}),
-						id: billingResource.id,
-						vehicleResourceId: billingResource.id,
-						smsPhone: billingVehicle.smsPhone || tqmsVehicle.smsPhone,
-					};
-				}
-
-				if (option === 'CREATE_NEW_MEMBER') {
-					const { innerContent, externalContent } = prepareNewMemberPayload(
-						billingResource,
-						tqmsVehicle,
-						diffs,
-						performedBy,
-						reason,
-					);
-					await updateVehicleResource(billingResource, innerContent, externalContent);
-					recordReconciledVehicleSnapshot({
-						cacheId: billingResource.id,
-						tqmsVehicleId: tqmsVehicle.tqmsVehicleId || billingVehicle.tqmsVehicleId,
-						innerContent,
-						externalContent,
-					});
-
-					return {
-						...tqmsVehicle,
-						id: billingResource.id,
-						vehicleResourceId: billingResource.id,
-						smsPhone: tqmsVehicle.smsPhone || billingVehicle.smsPhone,
-					};
-				}
-
-				throw new Error('अमान्य विकल्प चयन गरियो।');
+				return await executeReconciliationDecision(options, checkpointsRef.current);
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : 'निर्णय सुरक्षित गर्न सकिएन।';
 				setError(msg);
 				throw err;
 			} finally {
+				isApplyingRef.current = false;
 				setIsApplying(false);
 			}
 		},

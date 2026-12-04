@@ -1,5 +1,5 @@
-import { PlatformModulePage } from '@/features/platform/components/PlatformModulePage';
+import { PlatformIntegrationsConsole } from '@/features/platform/components/PlatformIntegrationsConsole';
 
 export default function PlatformIntegrationsPage() {
-  return <PlatformModulePage title="Integrations" description="Review platform-wide service connections and integration health." />;
+  return <PlatformIntegrationsConsole />;
 }

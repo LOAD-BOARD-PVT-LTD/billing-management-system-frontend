@@ -71,6 +71,7 @@ export function buildReceiptExportCsv(
 export function createReceiptsExportTemplate(
   columns: ReceiptColumnId[],
   fiscalYear: string,
+  organizationName: string = organizationConfig.nameNepali,
 ): ReportExportTemplate<ReceiptRecord> {
   return {
     id: 'receipts-list',
@@ -78,7 +79,7 @@ export function createReceiptsExportTemplate(
     sheetName: 'रसिद सूची',
     orientation: 'landscape',
     header: {
-      organizationName: organizationConfig.nameNepali,
+      organizationName,
       title: 'रसिद सूची',
       rightMeta: fiscalYear && fiscalYear !== 'all' ? `आर्थिक वर्ष: ${toNepaliDigits(fiscalYear)}` : undefined,
     },

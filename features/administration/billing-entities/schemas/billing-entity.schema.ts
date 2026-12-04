@@ -34,10 +34,68 @@ function parseSerializedJson(value: unknown): unknown {
   }
 }
 
+function readOptionalString(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return '';
+}
+
+function readBooleanFlag(value: unknown): boolean {
+  return value === true || value === 1 || value === 'true';
+}
+
+function normalizeBillingEntityReadContent(raw: unknown): unknown {
+  const parsed = parseSerializedJson(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed;
+  const record = parsed as Record<string, unknown>;
+  const entityName = readOptionalString(
+    record.Entity ?? record.entity ?? record.name ?? record.organizationName,
+  );
+  const statusRaw = readOptionalString(record.Status ?? record.status).toUpperCase();
+  const isDefault = readBooleanFlag(record.Default)
+    || readBooleanFlag(record.isDefault)
+    || readBooleanFlag(record.is_default)
+    || readBooleanFlag(record.default);
+
+  return {
+    Entity: entityName,
+    'Registration Number': readOptionalString(record['Registration Number'] ?? record.registrationNumber ?? record.registration_number),
+    'PAN number': readOptionalString(record['PAN number'] ?? record.panNumber ?? record.pan_number),
+    'Contact Person': readOptionalString(record['Contact Person'] ?? record.contactPerson ?? record.contact_person),
+    Email: readOptionalString(record.Email ?? record.email),
+    'Phone Number': readOptionalString(record['Phone Number'] ?? record.phoneNumber ?? record.phone_number ?? record.phone),
+    'Hotline Number': readOptionalString(record['Hotline Number'] ?? record.hotlineNumber ?? record.hotline_number),
+    Website: readOptionalString(record.Website ?? record.website),
+    Address: readOptionalString(record.Address ?? record.address),
+    Status: statusRaw === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
+    Default: isDefault,
+    isDefault,
+    is_default: isDefault,
+    default: isDefault,
+  };
+}
+
+const billingEntityReadFieldsSchema = z.object({
+  Entity: z.string().trim().min(1, 'Entity name is required.'),
+  'Registration Number': z.string().trim(),
+  'PAN number': z.string().trim(),
+  'Contact Person': z.string().trim(),
+  Email: z.string().trim(),
+  'Phone Number': z.string().trim(),
+  'Hotline Number': z.string().trim(),
+  Website: z.string().trim(),
+  Address: z.string().trim(),
+  Status: z.enum(['ACTIVE', 'INACTIVE']),
+  Default: z.boolean().default(false),
+  isDefault: z.boolean().optional(),
+  is_default: z.boolean().optional(),
+  default: z.boolean().optional(),
+});
+
 const billingEntityResourceSchema = z.object({
   id: z.union([z.number(), z.string().trim().min(1)]),
-  resource_name: z.literal('BillingEntityResource'),
-  inner_content: z.preprocess(parseSerializedJson, billingEntityFieldsSchema),
+  resource_name: z.literal('BillingEntityResource').optional(),
+  inner_content: z.preprocess(normalizeBillingEntityReadContent, billingEntityReadFieldsSchema),
   external_content: z.unknown().nullable().optional(),
 });
 
@@ -125,7 +183,15 @@ function getResourceList(value: unknown): unknown[] {
 }
 
 export function parseBillingEntityList(value: unknown): BillingEntityRecord[] {
-  return getResourceList(value).map(parseBillingEntity);
+  const parsedList: BillingEntityRecord[] = [];
+  for (const row of getResourceList(value)) {
+    try {
+      parsedList.push(parseBillingEntity(row));
+    } catch {
+      // Skip corrupt/empty rows so valid billing entities render cleanly.
+    }
+  }
+  return parsedList;
 }
 
 export const DUPLICATE_BILLING_ENTITY_NAME_ERROR =

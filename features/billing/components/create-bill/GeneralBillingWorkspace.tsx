@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { FileText, Plus, Trash2 } from 'lucide-react';
 
 import { SearchableCombobox } from '@/components/ui/SearchableCombobox';
@@ -9,17 +9,20 @@ import { Input } from '@/components/ui/input';
 import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAuth } from '@/contexts/auth-context';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
-import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
+import { useFiscalYearManagement } from '@/features/settings/hooks/useFiscalYearManagement';
 import { useVatSettings } from '@/features/settings/hooks/useVatSettings';
 import { useCreateBill } from '@/features/billing/hooks/useCreateBill';
 import type { BillCustomer, BillDetails, SavedBill } from '@/features/billing/model/bill.types';
 import { PrintableBillReceipt } from '@/features/receipts/components/PrintableBillReceipt';
+import { useBillsList } from '@/features/receipts/hooks/use-bills-list';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
-import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { DEFAULT_COMPANY_BRANDING } from '@/shared/document-generation/components/CompanyBranding';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
 import { BillingTotalsSummary } from '@/features/billing/components/create-bill/BillingTotalsSummary';
 import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
@@ -36,17 +39,50 @@ function dateToIso(date: Date) {
 
 export function GeneralBillingWorkspace() {
   const { user: authUser } = useAuth();
+  const { isProjectedApiEnabled } = useBootstrapContext();
   const { records: users } = useUsers();
-  const billingRules = useBillingRules();
+  const fiscalYearManagement = useFiscalYearManagement();
   const vatSettings = useVatSettings();
   const { records: branches, isLoading: isLoadingBranches, loadError: branchError } = useBranches();
   const { records: billingEntities, isLoading: isLoadingEntities, error: entityError } = useBillingEntities();
   const createBill = useCreateBill();
-  const { records: receiptRecords, isLoading: isLoadingReceipts, error: receiptError } = useReceipts();
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [isCustomerSearchOpen, setIsCustomerSearchOpen] = useState(false);
+  const debouncedCustomerSearch = useDebouncedValue(customerSearch, 250);
+  const customerLookupEnabled = isCustomerSearchOpen || customerSearch.trim().length > 0;
+  const projectedCustomerBillsQuery = useBillsList(
+    {
+      page: 1,
+      pageSize: 15,
+      search: debouncedCustomerSearch.trim() || undefined,
+      includeFilterOptions: false,
+    },
+    isProjectedApiEnabled && customerLookupEnabled,
+  );
+  const shouldRunLegacyReceipts = customerLookupEnabled && (
+    !isProjectedApiEnabled || (!projectedCustomerBillsQuery.isLoading && !projectedCustomerBillsQuery.data)
+  );
+  const {
+    records: legacyReceiptRecords,
+    isLoading: isLoadingLegacyReceipts,
+    error: legacyReceiptError,
+  } = useReceipts({
+    enabled: shouldRunLegacyReceipts,
+  });
+  const useProjectedCustomerLookup = Boolean(isProjectedApiEnabled && projectedCustomerBillsQuery.data);
+  const receiptRecords = useProjectedCustomerLookup
+    ? (projectedCustomerBillsQuery.data?.rows ?? [])
+    : legacyReceiptRecords;
+  const isLoadingReceipts = useProjectedCustomerLookup
+    ? (projectedCustomerBillsQuery.isLoading || projectedCustomerBillsQuery.isFetching)
+    : ((isProjectedApiEnabled && customerLookupEnabled && projectedCustomerBillsQuery.isLoading) || isLoadingLegacyReceipts);
+  const receiptError = useProjectedCustomerLookup
+    ? (projectedCustomerBillsQuery.error instanceof Error ? projectedCustomerBillsQuery.error.message : null)
+    : legacyReceiptError;
 
   const activeBranches = branches.filter((branch) => branch.status === 'ACTIVE');
   const activeEntities = billingEntities.filter((entity) => entity.status === 'ACTIVE');
-  const openBillingFiscalYears = billingRules.config.fiscalYears.filter((year) => year.status === 'ACTIVE');
+  const openBillingFiscalYears = fiscalYearManagement.billingFiscalYears;
   const defaultFiscalYear = openBillingFiscalYears.find((year) => year.isDefault) ?? openBillingFiscalYears[0];
   const currentUser = users.find((item) => item.email.toLowerCase() === authUser?.email.toLowerCase());
 
@@ -56,8 +92,6 @@ export function GeneralBillingWorkspace() {
     address: '',
     panNumber: '',
   });
-  const [customerSearch, setCustomerSearch] = useState('');
-  const [isCustomerSearchOpen, setIsCustomerSearchOpen] = useState(false);
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [selectedFiscalYearId, setSelectedFiscalYearId] = useState('');
   const [selectedEntityId, setSelectedEntityId] = useState('');
@@ -72,9 +106,16 @@ export function GeneralBillingWorkspace() {
   const [formError, setFormError] = useState<string | null>(null);
   const [savedBill, setSavedBill] = useState<SavedBill | null>(null);
 
-  const selectedBranch = activeBranches.find((branch) => branch.id === selectedBranchId);
-  const availableEntities = selectedBranch?.billingEntityIds.length
+  const assignedBranch = activeBranches.find((branch) => branch.id === currentUser?.branchId);
+  const effectiveBranchId = activeBranches.some((branch) => branch.id === selectedBranchId)
+    ? selectedBranchId
+    : assignedBranch?.id ?? activeBranches[0]?.id ?? '';
+  const selectedBranch = activeBranches.find((branch) => branch.id === effectiveBranchId);
+  const branchMatchedEntities = selectedBranch?.billingEntityIds.length
     ? activeEntities.filter((entity) => selectedBranch.billingEntityIds.includes(entity.id))
+    : [];
+  const availableEntities = branchMatchedEntities.length > 0
+    ? branchMatchedEntities
     : activeEntities;
   const resolvedEntityId = availableEntities.some((entity) => entity.id === selectedEntityId)
     ? selectedEntityId
@@ -90,16 +131,11 @@ export function GeneralBillingWorkspace() {
     billingEntityIds: vatSettings.settings?.billingEntityIds ?? [],
   });
 
-  const branding = useMemo(
-    () => savedBill ? resolveBillBranding(savedBill, billingEntities) : {},
-    [savedBill, billingEntities],
-  );
-
   if (savedBill) {
     return (
       <PrintableBillReceipt
         bill={savedBill}
-        branding={branding}
+        branding={DEFAULT_COMPANY_BRANDING}
         backLabel="अर्को सामान्य बिल"
         onBack={() => {
           setSavedBill(null);
@@ -137,7 +173,7 @@ export function GeneralBillingWorkspace() {
 
   const handleCreateBill = async () => {
     const name = customer.name.trim();
-    const branch = activeBranches.find((item) => item.id === selectedBranchId);
+    const branch = activeBranches.find((item) => item.id === effectiveBranchId);
     const entity = availableEntities.find((item) => item.id === resolvedEntityId);
     const validCharges = charges.map((charge) => ({
       ...charge,
@@ -162,7 +198,7 @@ export function GeneralBillingWorkspace() {
       return;
     }
     if (!selectedFiscalYear) {
-      setFormError(billingRules.error ?? 'सक्रिय आर्थिक वर्ष उपलब्ध छैन।');
+      setFormError(fiscalYearManagement.error ?? 'सक्रिय आर्थिक वर्ष उपलब्ध छैन।');
       return;
     }
     if (validCharges.length === 0 || validCharges.some((charge) => (
@@ -292,7 +328,7 @@ export function GeneralBillingWorkspace() {
         <div className="grid gap-4 md:grid-cols-3">
           <label className="space-y-1 text-sm font-medium">
             शाखा <span className="text-destructive">*</span>
-            <Select value={selectedBranchId} onValueChange={(value) => { setSelectedBranchId(value); setSelectedEntityId(''); setFormError(null); }} disabled={isLoadingBranches || Boolean(branchError)}>
+            <Select value={effectiveBranchId} onValueChange={(value) => { setSelectedBranchId(value); setSelectedEntityId(''); setFormError(null); }} disabled={isLoadingBranches || Boolean(branchError)}>
               <SelectTrigger><SelectValue placeholder={isLoadingBranches ? 'शाखा लोड हुँदैछ...' : 'बिलिङ शाखा छान्नुहोस्'} /></SelectTrigger>
               <SelectContent>
                 {activeBranches.map((branch) => <SelectItem key={branch.id} value={branch.id}>{branch.name} ({branch.code})</SelectItem>)}
@@ -305,10 +341,10 @@ export function GeneralBillingWorkspace() {
             <Select
               value={selectedFiscalYear?.id ?? ''}
               onValueChange={(value) => { setSelectedFiscalYearId(value); setFormError(null); }}
-              disabled={billingRules.isLoading || openBillingFiscalYears.length <= 1}
+              disabled={fiscalYearManagement.isLoading || openBillingFiscalYears.length <= 1}
             >
               <SelectTrigger aria-label="वित्तीय वर्ष छान्नुहोस्">
-                <SelectValue placeholder={billingRules.isLoading ? 'वित्तीय वर्ष लोड हुँदैछ...' : 'वित्तीय वर्ष छान्नुहोस्'}>
+                <SelectValue placeholder={fiscalYearManagement.isLoading ? 'वित्तीय वर्ष लोड हुँदैछ...' : 'वित्तीय वर्ष छान्नुहोस्'}>
                   {selectedFiscalYear ? formatFiscalYearForDisplay(selectedFiscalYear.name) : null}
                 </SelectValue>
               </SelectTrigger>
@@ -386,7 +422,7 @@ export function GeneralBillingWorkspace() {
             vatEnabled={vatSettings.settings?.enabled === true}
             vatApplicable={vat.vatApplicable}
           />
-          <Button type="button" onClick={() => void handleCreateBill()} disabled={createBill.isSaving || isLoadingBranches || isLoadingEntities || billingRules.isLoading || vatSettings.isLoading || Boolean(vatSettings.error)} loading={createBill.isSaving} leftIcon={<FileText className="size-4" />}>
+          <Button type="button" onClick={() => void handleCreateBill()} disabled={createBill.isSaving || isLoadingBranches || isLoadingEntities || fiscalYearManagement.isLoading || vatSettings.isLoading || Boolean(vatSettings.error)} loading={createBill.isSaving} leftIcon={<FileText className="size-4" />}>
             बिल बनाउनुहोस्
           </Button>
         </footer>

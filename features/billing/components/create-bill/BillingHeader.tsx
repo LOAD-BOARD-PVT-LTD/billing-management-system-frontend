@@ -22,6 +22,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useToast } from '@/components/ui/use-toast';
 import { getOptionalTqmsUrl } from '@/lib/config/tqms';
+import { searchTqmsVehicleMatches } from '@/features/vehicle/tqms/api/tqms-vehicle-search.api';
 import { useTqmsVehicleSearch } from '@/features/billing/hooks/useTqmsVehicleSearch';
 import { useUpdateBillingVehiclePhone } from '@/features/billing/hooks/useUpdateBillingVehiclePhone';
 import {
@@ -54,10 +55,10 @@ type BillingHeaderProps = {
 	onSmsPhoneChange: (phone: string) => void;
 	onVehicleResourceStatusChange: (vehicleId: string | null) => void;
 	onOpenOwnerSelect?: () => void;
-	loadReceipts: () => Promise<ReceiptRecord[]>;
-	onPendingVehicleCacheSync?: (
-		pending: { billingResource: VehicleResourceDocument; tqmsVehicle: BillingVehicle } | null,
-	) => void;
+	loadReceipts: (
+		vehicle?: BillingVehicle,
+		alternate?: { vehicleNumber?: string; vehicleId?: string },
+	) => Promise<ReceiptRecord[]>;
 	onReconciliationRequired?: (data: {
 		billingVehicle: BillingVehicle;
 		tqmsVehicle: BillingVehicle;
@@ -75,7 +76,6 @@ export const BillingHeader = memo(function BillingHeader({
 	onVehicleResourceStatusChange,
 	onOpenOwnerSelect,
 	loadReceipts,
-	onPendingVehicleCacheSync,
 	onReconciliationRequired,
 }: BillingHeaderProps) {
 	const canSelectDhaniOwner = selectedVehicle
@@ -121,7 +121,7 @@ export const BillingHeader = memo(function BillingHeader({
 		setManagementTags([]);
 		setIsLoadingManagementTags(true);
 		setManagementTagsError(null);
-		void readVehicleManagementTags(selectedVehicle)
+		void readVehicleManagementTags(selectedVehicle, { forceNetwork: managementTagsRetry > 0 })
 			.then((tags) => {
 				if (isCurrent) setManagementTags(tags);
 			})
@@ -166,15 +166,36 @@ export const BillingHeader = memo(function BillingHeader({
 		setIsOpen(false);
 
 		try {
-			const billingHistory = await loadReceipts();
-			const result = await reconcileLookup(vehicle.vehicleNumber, {
-				...(searchMatch ? { preloadedMatch: searchMatch } : {}),
-				fallbackSmsPhone: vehicle.smsPhone,
+			let resolvedMatch = searchMatch;
+			if (!resolvedMatch) {
+				const searchMatches = await searchTqmsVehicleMatches(vehicle.vehicleNumber);
+				const normalizedTarget = vehicle.vehicleNumber.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+				resolvedMatch = searchMatches.find((candidate) => (
+					candidate.tqmsVehicle.vehicleNumber.trim().replace(/\s+/gu, ' ').toLocaleLowerCase() === normalizedTarget
+				)) ?? searchMatches[0];
+				if (!resolvedMatch) {
+					throw new Error(`सवारी नम्बर "${vehicle.vehicleNumber.trim()}" TQMS मा फेला परेन।`);
+				}
+			}
+
+			const resolvedVehicle = resolvedMatch.tqmsVehicle;
+			if (resolvedVehicle.vehicleNumber !== vehicle.vehicleNumber) {
+				setQuery(resolvedVehicle.vehicleNumber);
+			}
+			const alternateTarget = resolvedMatch.cacheVehicle
+				? {
+						vehicleNumber: resolvedMatch.cacheVehicle.vehicleNumber,
+						vehicleId: resolvedMatch.cacheVehicle.tqmsVehicleId,
+					}
+				: undefined;
+			const billingHistory = await loadReceipts(resolvedVehicle, alternateTarget);
+			const result = await reconcileLookup(resolvedVehicle.vehicleNumber, {
+				preloadedMatch: resolvedMatch,
+				fallbackSmsPhone: resolvedVehicle.smsPhone,
 				receipts: billingHistory,
 			});
 
 			if (result.type === 'RESOURCE_MISSING') {
-				onPendingVehicleCacheSync?.(null);
 				onVehicleResourceStatusChange(result.tqmsVehicle.tqmsVehicleId);
 				if (result.tqmsVehicle.id !== selectedVehicle?.id) onSelectVehicle(result.tqmsVehicle);
 				toast({
@@ -188,20 +209,20 @@ export const BillingHeader = memo(function BillingHeader({
 
 			if (result.type === 'MATCHED') {
 				onVehicleResourceStatusChange(null);
-				onPendingVehicleCacheSync?.(
-					result.needsCacheSync && result.tqmsVehicle
-						? { billingResource: result.billingResource, tqmsVehicle: result.tqmsVehicle }
-						: null,
-				);
 				const vehicleToSelect = result.billingVehicle;
-				if (vehicleToSelect && (result.needsCacheSync || vehicleToSelect.id !== selectedVehicle?.id)) {
+				if (vehicleToSelect && (result.cacheUpdated || vehicleToSelect.id !== selectedVehicle?.id)) {
 					onSelectVehicle(vehicleToSelect);
+				}
+				if (resolvedMatch.isInTqms === false && resolvedMatch.hasValidBill) {
+					toast({
+						title: 'TQMS मा भेटिएन · मान्य बिल अभिलेखबाट लोड गरियो',
+						description: `सवारी नम्बर "${resolvedVehicle.vehicleNumber}" हाल TQMS मा नभए पनि मान्य बिल (#${resolvedMatch.validBillResourceId}) उपलब्ध भएकाले अभिलेख देखाइएको छ।`,
+					});
 				}
 				return;
 			}
 
 			if (result.type === 'RECONCILIATION_REQUIRED') {
-				onPendingVehicleCacheSync?.(null);
 				onVehicleResourceStatusChange(null);
 				onReconciliationRequired?.({
 					billingVehicle: result.billingVehicle,
@@ -223,7 +244,6 @@ export const BillingHeader = memo(function BillingHeader({
 	const handleClear = () => {
 		setQuery('');
 		setIsOpen(false);
-		onPendingVehicleCacheSync?.(null);
 		onClearSelection();
 	};
 
@@ -286,7 +306,9 @@ export const BillingHeader = memo(function BillingHeader({
 								<span className="block truncate font-medium">{match.tqmsVehicle.vehicleNumber}</span>
 								<span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
 									{match.tqmsVehicle.vehicleType} · {match.tqmsVehicle.ownerName}
-									{match.cacheVehicle ? ' · बिलिङमा अभिलेख छ' : ''}
+									{match.isInTqms === false && match.hasValidBill
+										? ' · TQMS मा भेटिएन · मान्य बिल अभिलेख उपलब्ध'
+										: match.cacheVehicle ? ' · बिलिङमा अभिलेख छ' : ''}
 								</span>
 							</span>
 							{isSelected && (

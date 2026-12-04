@@ -1,3 +1,4 @@
+import { normalizeFiscalYear } from '@/features/billing-rules/utils/fee-head-name-validation';
 import {
   asSettingRecord,
   fetchGroupedSettingsDocument,
@@ -76,7 +77,7 @@ export function validateLinkedFeeRules(settings: LinkedFeeRulesSettings): void {
     if (rule.sourceFeeHeadId === rule.linkedFeeHeadId) {
       throw new Error('स्रोत शुल्क र जोडिने शुल्क एउटै हुन मिल्दैन।');
     }
-    const pairKey = `${rule.fiscalYear}:${rule.sourceFeeHeadId}:${rule.linkedFeeHeadId}`;
+    const pairKey = `${normalizeFiscalYear(rule.fiscalYear)}:${rule.sourceFeeHeadId.trim()}:${rule.linkedFeeHeadId.trim()}`;
     if (seenPairs.has(pairKey)) {
       throw new Error('एउटै आर्थिक वर्षमा उस्तै जोडिएको शुल्क नियम दोहोरिएको छ।');
     }

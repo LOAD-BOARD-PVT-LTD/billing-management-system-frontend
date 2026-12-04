@@ -1,5 +1,6 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { fetchAllResourceRows } from '@/lib/api/stream-resource';
 import {
   DUPLICATE_BILLING_ENTITY_NAME_ERROR,
   findDuplicateBillingEntityByName,
@@ -27,8 +28,8 @@ async function fetchExistingBillingEntitiesForCheck(): Promise<BillingEntityReco
 }
 
 export async function fetchBillingEntities(): Promise<BillingEntityRecord[]> {
-  const payload = await apiClient.get<unknown>(endpoints.resources.billingEntity.list());
-  return parseBillingEntityList(payload);
+  const rows = await fetchAllResourceRows(endpoints.resources.billingEntity);
+  return parseBillingEntityList(rows);
 }
 
 export async function createBillingEntity(fields: BillingEntityFields): Promise<BillingEntityRecord> {

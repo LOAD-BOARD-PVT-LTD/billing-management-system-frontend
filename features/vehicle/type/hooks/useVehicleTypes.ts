@@ -13,13 +13,14 @@ import { vehicleTypeKeys } from '@/lib/query/query-keys';
 
 const EMPTY_VEHICLE_TYPES: VehicleTypeRecord[] = [];
 
-export function useVehicleTypes() {
+export function useVehicleTypes(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: vehicleTypeKeys.lists(),
     queryFn: fetchVehicleTypes,
-    staleTime: 5 * 60 * 1000,
-    gcTime: 30 * 60 * 1000,
+    enabled: options?.enabled ?? true,
+    staleTime: 60 * 60 * 1000,
+    gcTime: 60 * 60 * 1000,
   });
 
   const createMutation = useMutation({

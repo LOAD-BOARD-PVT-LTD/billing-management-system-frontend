@@ -5,10 +5,11 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 import { formatReceiptDate } from '@/features/receipts/utils/receipt-date';
 import type { ReceiptColumnId } from '@/features/receipts/utils/receipt-table-columns';
-import { formatCurrency, toNepaliDigits } from '@/utils/numbers';
+import { formatCurrency, toEnglishDigits, toNepaliDigits } from '@/utils/numbers';
 
 interface ReceiptTableProps {
 	rows: ReceiptRecord[];
+	
 	visibleColumns: ReceiptColumnId[];
 	sortColumn: string;
 	sortDirection: SortDirection;
@@ -21,6 +22,7 @@ interface ReceiptTableProps {
 	onCorrect: (receipt: ReceiptRecord, correction: import('@/features/receipts/api/bill-resource.api').ReceiptCorrection, reason: string) => Promise<void>;
 	canCancel: (receipt: ReceiptRecord) => boolean;
 	cancelUnavailableReason: (receipt: ReceiptRecord) => string | undefined;
+	onPrefetchReceipt?: (receipt: ReceiptRecord) => void;
 	isLoading?: boolean;
 }
 
@@ -28,12 +30,12 @@ function heading(label: string, id: string, sortColumn: string, sortDirection: S
 	return <DataTableColumnHeader label={label} sortDirection={sortColumn === id ? sortDirection : null} onSortChange={(direction) => onSort(id, direction)} />;
 }
 
-export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, onSort, onPrint, printingReceiptId, onDownload, onSendSms, onCancel, onCorrect, canCancel, cancelUnavailableReason, isLoading = false }: ReceiptTableProps) {
+export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, onSort, onPrint, printingReceiptId, onDownload, onSendSms, onCancel, onCorrect, canCancel, cancelUnavailableReason, onPrefetchReceipt, isLoading = false }: ReceiptTableProps) {
 	const allColumns: Record<ReceiptColumnId, DataTableColumn<ReceiptRecord>> = {
 		receiptNumber: {
 			id: 'receiptNumber',
 			header: heading('रसिद नम्बर', 'receiptNumber', sortColumn, sortDirection, onSort),
-			cell: (receipt) => <span className={`whitespace-nowrap font-medium ${receipt.status === 'CANCELLED' ? 'text-red-600 line-through decoration-red-600 decoration-2' : ''}`}>{toNepaliDigits(receipt.receiptNumber)}</span>,
+			cell: (receipt) => <span className={`whitespace-nowrap font-medium ${receipt.status === 'CANCELLED' ? 'text-red-600 line-through decoration-red-600 decoration-2' : ''}`}>{toEnglishDigits(receipt.receiptNumber)}</span>,
 			headerClassName: 'min-w-32',
 		},
 		vehicleNumber: {
@@ -56,7 +58,7 @@ export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, 
 		finalDigits: {
 			id: 'finalDigits',
 			header: heading('अन्तिम अङ्क', 'finalDigits', sortColumn, sortDirection, onSort),
-			cell: (receipt) => <span className="whitespace-nowrap font-medium tabular-nums">{toNepaliDigits(receipt.finalDigits)}</span>,
+			cell: (receipt) => <span className="whitespace-nowrap font-medium tabular-nums">{toEnglishDigits(receipt.finalDigits)}</span>,
 			cellClassName: 'whitespace-nowrap',
 		},
 		customer: {
@@ -82,7 +84,7 @@ export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, 
 		},
 		paymentDate: {
 			id: 'paymentDate',
-			header: heading('भु. मिति (बाट)', 'paymentDate', sortColumn, sortDirection, onSort),
+			header: heading('भु. मिति', 'paymentDate', sortColumn, sortDirection, onSort),
 			cell: (receipt) => <span className="whitespace-nowrap">{formatReceiptDate(receipt.billingDate)}</span>,
 			cellClassName: 'whitespace-nowrap',
 		},
@@ -139,6 +141,7 @@ export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, 
 			columns={columns}
 			data={rows}
 			getRowId={(receipt) => receipt.id}
+			onRowMouseEnter={onPrefetchReceipt}
 			isLoading={isLoading}
 			ariaLabel="रसिद सूची"
 			loadingLabel="रसिदहरू लोड हुँदैछन्..."

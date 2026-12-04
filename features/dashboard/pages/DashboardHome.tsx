@@ -1,20 +1,22 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useMemo, useState } from 'react';
 import { RefreshCw, Sparkles } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { CollectionSummary } from '@/features/dashboard/components/CollectionSummary';
 import { DashboardMetrics } from '@/features/dashboard/components/DashboardMetrics';
-import { IncomeTrendChart } from '@/features/dashboard/components/IncomeTrendChart';
 import { QuickActions } from '@/features/dashboard/components/QuickActions';
 import { RecentBillingTable } from '@/features/dashboard/components/RecentBillingTable';
 import { SystemActivity } from '@/features/dashboard/components/SystemActivity';
-import { VehicleBreakdown } from '@/features/dashboard/components/VehicleBreakdown';
-import { dashboardData } from '@/features/dashboard/data/dashboard-data';
+import { dashboardData, type DashboardMetric } from '@/features/dashboard/data/dashboard-data';
+import { useDashboardOverview } from '@/features/dashboard/hooks/useDashboardOverview';
 import { useDashboardStatistics } from '@/features/dashboard/hooks/useDashboardStatistics';
+import { useUrlQueryState } from '@/hooks/use-url-query-state';
 import {
   buildAllVehicleTypeSegments,
   buildCollectionSummaryData,
@@ -36,12 +38,37 @@ import { useVehicleBlacklist } from '@/features/vehicle/blacklist/hooks/useVehic
 import { Role } from '@/types/auth';
 import { formatFiscalYearForDisplay, generateNepaliFiscalYearOptions } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
+const IncomeTrendChart = dynamic(
+  () => import('@/features/dashboard/components/IncomeTrendChart').then((mod) => mod.IncomeTrendChart),
+  {
+    ssr: false,
+    loading: () => <div className="h-[340px] animate-pulse rounded-xl border border-border/70 bg-muted/30" />,
+  },
+);
+
+const VehicleBreakdown = dynamic(
+  () => import('@/features/dashboard/components/VehicleBreakdown').then((mod) => mod.VehicleBreakdown),
+  {
+    ssr: false,
+    loading: () => <div className="h-[340px] animate-pulse rounded-xl border border-border/70 bg-muted/30" />,
+  },
+);
+
 export function DashboardHome() {
   const { user, hasRole } = useAuth();
+  const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
   const displayName = user?.name || user?.email || 'सदस्य';
-  const roleLabel = hasRole(Role.Admin) ? 'प्रशासक' : 'कर्मचारी';
+  const roleLabel = hasRole(Role.SuperAdmin)
+    ? 'सुपर प्रशासक'
+    : hasRole(Role.Admin)
+      ? 'प्रशासक'
+      : 'कर्मचारी';
 
-  const { fiscalYears: managedFiscalYears, reload: reloadFiscalYears } = useFiscalYearManagement();
+  const {
+    fiscalYears: managedFiscalYears,
+    isLoading: fiscalYearsLoading,
+    reload: reloadFiscalYears,
+  } = useFiscalYearManagement();
   const generatedFiscalYears = useMemo(() => generateNepaliFiscalYearOptions({
     yearsBack: 3,
     yearsForward: 1,
@@ -49,55 +76,96 @@ export function DashboardHome() {
 
   const fiscalYearOptions = useMemo(() => {
     const unique = new Set<string>([
+      ...(bootstrap?.fiscalYears?.selectableYears ?? []),
       ...managedFiscalYears.map((fy) => fy.id || fy.name).filter(Boolean),
       ...generatedFiscalYears,
     ]);
     return Array.from(unique);
-  }, [generatedFiscalYears, managedFiscalYears]);
+  }, [bootstrap?.fiscalYears?.selectableYears, generatedFiscalYears, managedFiscalYears]);
 
   const defaultFiscalYear = managedFiscalYears.find((fy) => fy.isDefault)?.id
     ?? managedFiscalYears.find((fy) => fy.status === 'ACTIVE')?.id
+    ?? bootstrap?.fiscalYears?.currentFiscalYear
     ?? fiscalYearOptions[0]
     ?? '';
-  const [selectedFiscalYearOverride, setSelectedFiscalYearOverride] = useState('');
-  const fiscalYear = selectedFiscalYearOverride || defaultFiscalYear;
 
-  const statsQuery = useDashboardStatistics(fiscalYear);
-  const receiptsQuery = useReceipts();
-  const membersQuery = useMembers();
-  const blacklistQuery = useVehicleBlacklist();
-  const vehiclesQuery = useMemberVehicles();
+  const { state: queryState, setQueryValues } = useUrlQueryState({ fiscalYear: '' });
+  const fiscalYear = queryState.fiscalYear || defaultFiscalYear;
+  const setSelectedFiscalYearOverride = (value: string) => {
+    setQueryValues({ fiscalYear: value });
+  };
+
+  const hasBootstrapFiscalYears = Boolean(bootstrap?.fiscalYears?.currentFiscalYear);
+  const fiscalYearReady = !bootstrapLoading && (!fiscalYearsLoading || hasBootstrapFiscalYears) && Boolean(fiscalYear);
+  const [showFullBreakdown, setShowFullBreakdown] = useState(false);
+
+  const overviewQuery = useDashboardOverview(
+    fiscalYear || undefined,
+    undefined,
+    isProjectedApiEnabled && fiscalYearReady,
+  );
+  const projectedOverview = isProjectedApiEnabled ? (overviewQuery.data ?? null) : null;
+  const overviewHasTruncatedBreakdown = Boolean(
+    projectedOverview
+    && (
+      projectedOverview.allVehicleSegments.some((segment) => segment.isOther)
+      || (projectedOverview.vehicleBreakdownTotalTypes ?? 0) > projectedOverview.allVehicleSegments.length
+    ),
+  );
+  const fullOverviewQuery = useDashboardOverview(
+    fiscalYear || undefined,
+    undefined,
+    isProjectedApiEnabled && fiscalYearReady && showFullBreakdown && overviewHasTruncatedBreakdown,
+    true,
+  );
+  const shouldRunLegacy = fiscalYearReady && (
+    !isProjectedApiEnabled || (!overviewQuery.isLoading && !overviewQuery.data)
+  );
+
+  const statsQuery = useDashboardStatistics(fiscalYear, shouldRunLegacy);
+  const receiptsQuery = useReceipts({
+    fiscalYear: fiscalYear || undefined,
+    enabled: shouldRunLegacy,
+  });
+  const membersQuery = useMembers({ enabled: shouldRunLegacy });
+  const blacklistQuery = useVehicleBlacklist({ enabled: shouldRunLegacy });
+  const vehiclesQuery = useMemberVehicles(shouldRunLegacy);
 
   const memberCalculation = useMemo(
-    () => calculateMembers(
-      receiptsQuery.records,
-      managedFiscalYears,
-      fiscalYear,
-      membersQuery.memberResources,
-      blacklistQuery.records,
-      vehiclesQuery.vehicles,
-    ),
+    () => (shouldRunLegacy
+      ? calculateMembers(
+          receiptsQuery.records,
+          managedFiscalYears,
+          fiscalYear,
+          membersQuery.memberResources,
+          blacklistQuery.records,
+          vehiclesQuery.vehicles,
+        )
+      : { records: [], counts: { total: 0, active: 0, new: 0, inactive: 0, displaced: 0, blacklisted: 0, nonMemberBlacklisted: 0 } }),
     [
       blacklistQuery.records,
       fiscalYear,
       managedFiscalYears,
       membersQuery.memberResources,
       receiptsQuery.records,
+      shouldRunLegacy,
       vehiclesQuery.vehicles,
     ],
   );
 
   const fiscalYearReceipts = useMemo(
-    () => filterReceiptsByFiscalYear(receiptsQuery.records, fiscalYear),
-    [fiscalYear, receiptsQuery.records],
+    () => (shouldRunLegacy ? filterReceiptsByFiscalYear(receiptsQuery.records, fiscalYear) : []),
+    [fiscalYear, receiptsQuery.records, shouldRunLegacy],
   );
 
-  const { statistics, isFallback } = useMemo(
+  const legacyStatsResult = useMemo(
     () => resolveMemberStatisticsWithFallback(statsQuery.statistics, memberCalculation.counts),
     [memberCalculation.counts, statsQuery.statistics],
   );
+  const statistics = projectedOverview?.statistics ?? legacyStatsResult.statistics;
+  const isFallback = projectedOverview ? false : legacyStatsResult.isFallback;
 
-  const kpiMetrics = useMemo(
+  const legacyKpiMetrics = useMemo(
     () => buildDashboardKpiMetrics({
       statistics,
       blacklistedCount: memberCalculation.counts.blacklisted,
@@ -106,37 +174,68 @@ export function DashboardHome() {
     [fiscalYearReceipts, memberCalculation.counts.blacklisted, statistics],
   );
 
-  const incomeTrend = useMemo(
+  const kpiMetrics: DashboardMetric[] = useMemo(
+    () => (projectedOverview
+      ? [
+          { title: 'कुल सदस्य', value: projectedOverview.statistics.members, icon: 'members', href: '/dashboard/members' },
+          { title: 'सक्रिय सदस्यहरू', value: projectedOverview.statistics.activeMembers, icon: 'activeMembers', href: '/dashboard/members' },
+          { title: 'नयाँ सदस्यता', value: projectedOverview.statistics.newSubscriptions, icon: 'newSubscriptions', href: '/dashboard/members' },
+          { title: 'निष्क्रिय सदस्यहरू', value: projectedOverview.statistics.inactiveMembers, icon: 'inactiveMembers', href: '/dashboard/members' },
+          { title: 'विस्थापित सदस्यहरू', value: projectedOverview.statistics.displacedMembers, icon: 'displacedMembers', href: '/dashboard/members' },
+          { title: 'कालोसूची सवारी', value: projectedOverview.blacklistedCount, icon: 'blacklistedMembers', href: '/dashboard/vehicle-blacklist' },
+          { title: 'कुल आम्दानी', value: projectedOverview.totalIncome, icon: 'income', href: '/dashboard/income-report' },
+          { title: 'भुक्तानी रसिद', value: projectedOverview.paidReceiptsCount, icon: 'vehicles', href: '/dashboard/receipts' },
+        ]
+      : legacyKpiMetrics),
+    [legacyKpiMetrics, projectedOverview],
+  );
+
+  const legacyIncomeTrend = useMemo(
     () => buildIncomeTrendData(fiscalYearReceipts),
     [fiscalYearReceipts],
   );
+  const incomeTrend = useMemo(
+    () => (projectedOverview
+      ? {
+          points: projectedOverview.incomeTrend,
+          totalIncome: projectedOverview.totalIncome,
+          growthPct: projectedOverview.growthPct,
+        }
+      : legacyIncomeTrend),
+    [legacyIncomeTrend, projectedOverview],
+  );
 
-  const vehicleBreakdown = useMemo(
+  const legacyVehicleBreakdown = useMemo(
     () => buildVehicleBreakdownData(memberCalculation.records, vehiclesQuery.vehicles),
     [memberCalculation.records, vehiclesQuery.vehicles],
   );
+  const vehicleBreakdown = projectedOverview?.vehicleBreakdown ?? legacyVehicleBreakdown;
 
-  const allVehicleSegments = useMemo(
+  const legacyAllVehicleSegments = useMemo(
     () => buildAllVehicleTypeSegments(memberCalculation.records, vehiclesQuery.vehicles),
     [memberCalculation.records, vehiclesQuery.vehicles],
   );
+  const allVehicleSegments = projectedOverview?.allVehicleSegments ?? legacyAllVehicleSegments;
 
-  const recentBillings = useMemo(
+  const legacyRecentBillings = useMemo(
     () => buildRecentBillingsData(fiscalYearReceipts, 6),
     [fiscalYearReceipts],
   );
+  const recentBillings = projectedOverview?.recentBillings ?? legacyRecentBillings;
 
-  const feeHeadSummary = useMemo(
+  const legacyFeeHeadSummary = useMemo(
     () => buildCollectionSummaryData(fiscalYearReceipts, 6),
     [fiscalYearReceipts],
   );
+  const feeHeadSummary = projectedOverview?.feeHeadSummary ?? legacyFeeHeadSummary;
 
-  const paymentMethodSummary = useMemo(
+  const legacyPaymentMethodSummary = useMemo(
     () => buildPaymentMethodSummaryData(fiscalYearReceipts),
     [fiscalYearReceipts],
   );
+  const paymentMethodSummary = projectedOverview?.paymentMethodSummary ?? legacyPaymentMethodSummary;
 
-  const systemActivities = useMemo(
+  const legacySystemActivities = useMemo(
     () => buildSystemActivityData({
       fiscalYearReceipts,
       inactiveCount: statistics.inactiveMembers,
@@ -145,14 +244,27 @@ export function DashboardHome() {
     }),
     [fiscalYear, fiscalYearReceipts, memberCalculation.counts.blacklisted, statistics.inactiveMembers],
   );
+  const systemActivities = projectedOverview?.systemActivities ?? legacySystemActivities;
 
-  const isAnyLoading = statsQuery.isLoading
-    && receiptsQuery.isLoading
-    && membersQuery.isLoading;
+  const isAnyLoading = isProjectedApiEnabled
+    ? (bootstrapLoading || !fiscalYearReady || (overviewQuery.isLoading && !overviewQuery.data))
+    : (bootstrapLoading || !fiscalYearReady || (
+        statsQuery.isLoading
+        && !statsQuery.statistics
+        && receiptsQuery.records.length === 0
+        && membersQuery.memberResources.length === 0
+      ));
 
-  const isRefreshing = statsQuery.isLoading || receiptsQuery.isLoading || membersQuery.isLoading;
+  const isRefreshing = overviewQuery.isFetching || statsQuery.isLoading || receiptsQuery.isLoading || membersQuery.isLoading;
 
   const handleRefreshAll = () => {
+    if (isProjectedApiEnabled && overviewQuery.data) {
+      void Promise.allSettled([
+        overviewQuery.refetch(),
+        reloadFiscalYears(),
+      ]);
+      return;
+    }
     void Promise.allSettled([
       statsQuery.reload(),
       receiptsQuery.reload(),
@@ -236,7 +348,14 @@ export function DashboardHome() {
           totalIncome={incomeTrend.totalIncome}
           growthPct={incomeTrend.growthPct}
         />
-        <VehicleBreakdown vehicles={vehicleBreakdown} allVehicles={allVehicleSegments} />
+        <VehicleBreakdown
+          vehicles={vehicleBreakdown}
+          allVehicles={fullOverviewQuery.data?.allVehicleSegments ?? allVehicleSegments}
+          totalTypesCount={projectedOverview?.vehicleBreakdownTotalTypes}
+          hasMoreTypes={overviewHasTruncatedBreakdown}
+          isLoadingFullList={fullOverviewQuery.isFetching}
+          onExpandedChange={setShowFullBreakdown}
+        />
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(280px,0.85fr)]">

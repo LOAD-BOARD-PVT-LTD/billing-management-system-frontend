@@ -1,0 +1,354 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createElement } from 'react';
+
+import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
+import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
+import type { UserRecord } from '@/features/administration/users/types/user.types';
+import type { AuditTrailEntry } from '@/features/audit/types/audit.types';
+import type { RolePermissionPolicy } from '@/features/permissions/types/permission.types';
+import { LodbodBrandLogo } from '@/features/platform/components/LodbodBrandLogo';
+import { PlatformTruckArtScene } from '@/features/platform/components/PlatformTruckArtScene';
+import {
+  deriveActivityTimeline,
+  derivePlatformFeatures,
+  derivePlatformKpis,
+  derivePlatformOrganizations,
+} from '@/features/platform/utils/derive-platform-tenants';
+import { DEFAULT_GROUPED_SETTINGS } from '@/features/settings/api/grouped-settings.api';
+import { assertNoForbiddenPatterns, readWorkspaceFile } from '@/tests/helpers/source-assertions';
+import { assertContainsText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
+
+const sampleEntities: BillingEntityRecord[] = [
+  {
+    id: '2',
+    entity: 'Alpha Transport Sangh',
+    registrationNumber: 'REG-200',
+    panNumber: '600000002',
+    contactPerson: 'Sita Rai',
+    email: 'alpha@example.org',
+    phoneNumber: '057-520200',
+    hotlineNumber: '',
+    website: '',
+    address: 'Birgunj',
+    status: 'ACTIVE',
+    isDefault: false,
+  },
+  {
+    id: '1',
+    entity: 'Narayani Transport Association',
+    registrationNumber: 'REG-100',
+    panNumber: '600000001',
+    contactPerson: 'Ram Thapa',
+    email: 'narayani@example.org',
+    phoneNumber: '057-520100',
+    hotlineNumber: '9800000001',
+    website: 'https://narayani.example.org',
+    address: 'Hetauda',
+    status: 'ACTIVE',
+    isDefault: true,
+  },
+];
+
+const sampleBranches: BranchRecord[] = [
+  {
+    id: 'b1',
+    name: 'Hetauda Main',
+    code: 'MAIN',
+    address: 'Hetauda',
+    phone: '057-520100',
+    contactPerson: 'Ram',
+    billingEntityIds: ['1'],
+    allowManualReceiptAmountOverride: false,
+    status: 'ACTIVE',
+  },
+  {
+    id: 'b2',
+    name: 'Unassigned Legacy Branch',
+    code: 'LEG',
+    address: 'Chitwan',
+    phone: '',
+    contactPerson: '',
+    billingEntityIds: [],
+    allowManualReceiptAmountOverride: false,
+    status: 'INACTIVE',
+  },
+  {
+    id: 'b3',
+    name: 'Birgunj Branch',
+    code: 'BRJ',
+    address: 'Birgunj',
+    phone: '051-520200',
+    contactPerson: 'Sita',
+    billingEntityIds: ['2'],
+    allowManualReceiptAmountOverride: false,
+    status: 'ACTIVE',
+  },
+];
+
+const sampleUsers: UserRecord[] = [
+  { id: 'u1', name: 'Admin', email: 'admin@example.org', role: 'Admin', status: 'Active', branchId: 'b1' },
+  { id: 'u2', name: 'Cashier', email: 'cashier@example.org', role: 'Cashier', status: 'Inactive', branchId: null },
+  { id: 'u3', name: 'Branch Operator', email: 'op@example.org', role: 'Operator', status: 'Active', branchId: 'b3' },
+];
+
+const samplePolicies: RolePermissionPolicy[] = [
+  {
+    id: 'p1',
+    schemaVersion: '1.0',
+    tenantId: 'default',
+    role: 'Admin',
+    status: 'ACTIVE',
+    branchIds: [],
+    allow: { '*': ['*'] },
+    deny: {},
+    requireAudit: [],
+  },
+  {
+    id: 'p2',
+    schemaVersion: '1.0',
+    tenantId: 'default',
+    role: 'Operator',
+    status: 'ACTIVE',
+    branchIds: ['b3'],
+    allow: { BillResource: ['CREATE', 'READ'] },
+    deny: {},
+    requireAudit: [],
+  },
+];
+
+describe('Multi-tenant Platform Dashboard (Real API Aggregation & Clean Source)', () => {
+  test('derivePlatformFeatures reflects real SettingResource module states', () => {
+    const features = derivePlatformFeatures({
+      ...DEFAULT_GROUPED_SETTINGS,
+      SanghBranch: 'Hetauda',
+      vat: { enabled: true, rate: 13, billingEntityIds: ['1'] },
+      smsSettings: { ...DEFAULT_GROUPED_SETTINGS.smsSettings, enabled: true, provider: 'samayasms' },
+    });
+
+    assert.equal(features.length, 8);
+    assert.equal(features.find((f) => f.id === 'vat')?.enabled, true);
+    assert.equal(features.find((f) => f.id === 'vat')?.detail, '13% rate');
+    assert.equal(features.find((f) => f.id === 'sms-gateway')?.enabled, true);
+    assert.equal(features.find((f) => f.id === 'sms-gateway')?.detail, 'SAMAYASMS');
+    assert.equal(features.find((f) => f.id === 'tqms-sync')?.enabled, true);
+    assert.equal(features.find((f) => f.id === 'tqms-sync')?.detail, 'Hetauda');
+    assert.equal(features.find((f) => f.id === 'linked-fee-rules')?.enabled, false);
+  });
+
+  test('derivePlatformOrganizations links branches, users, and policies accurately and sorts primary first', () => {
+    const orgs = derivePlatformOrganizations({
+      entities: sampleEntities,
+      branches: sampleBranches,
+      users: sampleUsers,
+      policies: samplePolicies,
+      settings: DEFAULT_GROUPED_SETTINGS,
+    });
+
+    assert.equal(orgs.length, 2);
+    // Primary default entity sorts first
+    assert.equal(orgs[0]?.id, '1');
+    assert.equal(orgs[0]?.name, 'Narayani Transport Association');
+    // Unassigned branch & unassigned user fall back to primary entity
+    assert.equal(orgs[0]?.branchCount, 2);
+    assert.equal(orgs[0]?.activeBranchCount, 1);
+    assert.equal(orgs[0]?.userCount, 2);
+    assert.equal(orgs[0]?.activeUserCount, 1);
+    assert.equal(orgs[0]?.rolePolicies.length, 1);
+
+    assert.equal(orgs[1]?.id, '2');
+    assert.equal(orgs[1]?.branchCount, 1);
+    assert.equal(orgs[1]?.userCount, 1);
+    assert.equal(orgs[1]?.rolePolicies.length, 2);
+  });
+
+  test('derivePlatformKpis and deriveActivityTimeline normalize live summary and audit logs', () => {
+    const features = derivePlatformFeatures({
+      ...DEFAULT_GROUPED_SETTINGS,
+      vat: { enabled: true, rate: 13, billingEntityIds: ['1'] },
+    });
+    const organizations = derivePlatformOrganizations({
+      entities: sampleEntities,
+      branches: sampleBranches,
+      users: sampleUsers,
+      policies: samplePolicies,
+      settings: DEFAULT_GROUPED_SETTINGS,
+    });
+
+    const kpis = derivePlatformKpis({
+      organizations,
+      branches: sampleBranches,
+      users: sampleUsers,
+      policies: samplePolicies,
+      features,
+      auditSummary: {
+        totalEvents: 42,
+        todayEvents: 7,
+        uniqueActors: 3,
+        uniqueResources: 4,
+        byAction: [],
+        byResource: [],
+      },
+      dashboardStats: {
+        members: 200,
+        activeMembers: 165,
+        newSubscriptions: 20,
+        inactiveMembers: 25,
+        displacedMembers: 10,
+      },
+    });
+
+    assert.equal(kpis.totalOrganizations, 2);
+    assert.equal(kpis.activeOrganizations, 2);
+    assert.equal(kpis.totalBranches, 3);
+    assert.equal(kpis.activeBranches, 2);
+    assert.equal(kpis.totalUsers, 3);
+    assert.equal(kpis.activeUsers, 2);
+    assert.equal(kpis.activePolicies, 2);
+    assert.equal(kpis.totalAuditEvents, 42);
+    assert.equal(kpis.activeMembers, 165);
+
+    const auditEntries: AuditTrailEntry[] = [
+      {
+        id: 'aud-1',
+        action: 'CREATE',
+        resourceName: 'BillingEntityResource',
+        resourceId: '1',
+        actorName: 'Ram Thapa',
+        actorEmail: 'admin@example.org',
+        actorRole: 'Admin',
+        actorId: 'u1',
+        tenantId: 'default',
+        branchId: 'b1',
+        branchName: 'Hetauda Main',
+        ipAddress: '127.0.0.1',
+        timestamp: '2026-12-01T08:00:00Z',
+        summary: 'Created organization',
+        raw: {},
+      },
+      {
+        id: 'aud-2',
+        action: 'DELETE',
+        resourceName: 'BillResource',
+        resourceId: '99',
+        actorName: '',
+        actorEmail: '',
+        actorRole: '',
+        actorId: '',
+        tenantId: '',
+        branchId: '',
+        branchName: '',
+        ipAddress: '',
+        timestamp: '',
+        summary: '',
+        raw: {},
+      },
+    ];
+
+    const timeline = deriveActivityTimeline(auditEntries);
+    assert.equal(timeline.length, 2);
+    assert.equal(timeline[0]?.tone, 'emerald');
+    assert.equal(timeline[0]?.actor, 'Ram Thapa');
+    assert.equal(timeline[1]?.tone, 'rose');
+    assert.equal(timeline[1]?.actor, 'System');
+    assert.equal(timeline[1]?.summary, 'BillResource #99');
+  });
+
+  test('platform components remove all preview mock references and retain sticky-header & pagination contracts', () => {
+    assert.equal(
+      fs.existsSync(path.join(process.cwd(), 'features', 'platform', 'model', 'preview-data.ts')),
+      false,
+      'preview-data.ts mock file should be deleted',
+    );
+
+    const filesToCheck = [
+      ['features', 'platform', 'components', 'PlatformDashboard.tsx'],
+      ['features', 'platform', 'components', 'OrganizationDirectory.tsx'],
+      ['features', 'platform', 'components', 'OrganizationWorkspace.tsx'],
+      ['features', 'platform', 'components', 'PlatformSidebar.tsx'],
+      ['features', 'platform', 'components', 'PlatformHeader.tsx'],
+    ] as const;
+
+    for (const segments of filesToCheck) {
+      const source = readWorkspaceFile(...segments);
+      const label = segments.join('/');
+      assertNoForbiddenPatterns(
+        source,
+        ['PLATFORM_PREVIEW_ORGANIZATIONS', 'PLATFORM_PREVIEW_NOTICE', 'preview-data'],
+        label,
+      );
+    }
+
+    const dashboardSource = readWorkspaceFile('features', 'platform', 'components', 'PlatformDashboard.tsx');
+    assert.ok(dashboardSource.includes('usePlatformOverview'));
+    assert.ok(dashboardSource.includes('DataTablePagination'));
+    assert.ok(dashboardSource.includes('sticky top-0'));
+
+    const directorySource = readWorkspaceFile('features', 'platform', 'components', 'OrganizationDirectory.tsx');
+    assert.ok(directorySource.includes('usePlatformOverview'));
+    assert.ok(directorySource.includes('DataTablePagination'));
+    assert.ok(directorySource.includes('sticky top-0'));
+  });
+
+  test('LodbodBrandLogo and PlatformTruckArtScene render orange & black truck branding and animations', () => {
+    const lightLogo = renderComponentHtml(
+      createElement(LodbodBrandLogo, { variant: 'light', subtitle: 'Control Plane' }),
+    );
+    assertContainsText(lightLogo, 'LOD');
+    assertContainsText(lightLogo, 'BOD');
+    assertContainsText(lightLogo, '#EA5A29');
+    assertContainsText(lightLogo, '#111215');
+
+    const darkLogo = renderComponentHtml(
+      createElement(LodbodBrandLogo, { variant: 'dark' }),
+    );
+    assertContainsText(darkLogo, 'LOD');
+    assertContainsText(darkLogo, 'BOD');
+    assertContainsText(darkLogo, 'text-white');
+
+    const heroScene = renderComponentHtml(
+      createElement(PlatformTruckArtScene, { variant: 'hero' }),
+    );
+    assertContainsText(heroScene, 'LODBOD');
+    assertContainsText(heroScene, 'animate-lodbod-wheel');
+    assertContainsText(heroScene, 'animate-lodbod-road');
+    assertContainsText(heroScene, 'animate-lodbod-bob');
+
+    const bannerScene = renderComponentHtml(
+      createElement(PlatformTruckArtScene, { variant: 'banner' }),
+    );
+    assertContainsText(bannerScene, 'LODBOD');
+    assertContainsText(bannerScene, 'animate-lodbod-glide');
+  });
+
+  test('Platform admin login route, shell routing, and Lodbod orange-black theme replace violet across all platform components', () => {
+    const loginRoutePath = path.join(process.cwd(), 'app', '(platform)', 'platform', 'login', 'page.tsx');
+    assert.equal(fs.existsSync(loginRoutePath), true, '/platform/login route page must exist');
+
+    const loginRouteSource = readWorkspaceFile('app', '(platform)', 'platform', 'login', 'page.tsx');
+    assert.ok(loginRouteSource.includes('PlatformAdminLoginPage'));
+
+    const loginPageSource = readWorkspaceFile('features', 'platform', 'components', 'PlatformAdminLoginPage.tsx');
+    assert.ok(loginPageSource.includes('PlatformTruckArtScene'));
+    assert.ok(loginPageSource.includes('/platform/dashboard'));
+    assert.ok(loginPageSource.includes('#EA5A29'));
+
+    const shellSource = readWorkspaceFile('features', 'platform', 'components', 'PlatformShell.tsx');
+    assert.ok(shellSource.includes("pathname === '/platform/login'"));
+    assert.ok(shellSource.includes("router.replace('/platform/login')"));
+    assert.ok(shellSource.includes('platform-lodbod-theme'));
+
+    const dashboardSource = readWorkspaceFile('features', 'platform', 'components', 'PlatformDashboard.tsx');
+    assert.ok(dashboardSource.includes('PlatformTruckArtScene'));
+    assert.ok(dashboardSource.includes('#EA5A29'));
+
+    const platformComponentsDir = path.join(process.cwd(), 'features', 'platform', 'components');
+    const componentFiles = fs.readdirSync(platformComponentsDir).filter((file) => file.endsWith('.tsx'));
+    for (const file of componentFiles) {
+      const source = readWorkspaceFile('features', 'platform', 'components', file);
+      assertNoForbiddenPatterns(source, ['violet-', 'indigo-'], `features/platform/components/${file}`);
+    }
+  });
+});

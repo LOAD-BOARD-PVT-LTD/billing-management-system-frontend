@@ -1,5 +1,6 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { fetchAllResourceRows } from '@/lib/api/stream-resource';
 import type { VatSettings } from '@/features/settings/api/vat-settings.api';
 import type { LinkedFeeRule, LinkedFeeRulesSettings } from '@/features/settings/api/linked-fee-rules.api';
 import type { ReceiptCancelWindow } from '@/features/settings/api/receipt-cancel-window.api';
@@ -163,11 +164,6 @@ export function extractResponseResourceId(value: unknown): string | null {
     if (nestedId) return nestedId;
   }
   return null;
-}
-
-function isMissingSettingResourceError(error: unknown): boolean {
-  return error instanceof Error
-    && /^Request failed \(404\)/u.test(error.message);
 }
 
 function normalizeBranch(value: unknown): string {
@@ -482,16 +478,8 @@ function buildMigratedSettingsFromLegacyRows(
 }
 
 export async function fetchSettingRows(errorMessage?: string): Promise<JsonRecord[]> {
-  let payload: unknown;
-  try {
-    payload = await apiClient.get<unknown>(endpoints.resources.setting.list());
-  } catch (error) {
-    if (isMissingSettingResourceError(error)) {
-      return [];
-    }
-    throw error;
-  }
-  return extractSettingRows(payload, errorMessage);
+  const rows = await fetchAllResourceRows(endpoints.resources.setting);
+  return extractSettingRows(rows, errorMessage);
 }
 
 export function findGroupedSettingRecord(
@@ -516,6 +504,21 @@ export function findGroupedSettingRecord(
   }
 
   return { resourceId: grouped[0].resourceId, settings: grouped[0].settings };
+}
+
+export function buildGroupedSettingsDocumentFromResolved(
+  resolved: JsonRecord | null | undefined,
+): GroupedSettingsDocument | null {
+  const record = resolved ?? null;
+  if (!record || !isGroupedSettingContent(record)) {
+    return null;
+  }
+  return {
+    resourceId: null,
+    settings: mergeGroupedContent(record),
+    rawRecords: [],
+    needsMigration: false,
+  };
 }
 
 export async function fetchGroupedSettingsDocument(sanghBranch?: string): Promise<GroupedSettingsDocument> {

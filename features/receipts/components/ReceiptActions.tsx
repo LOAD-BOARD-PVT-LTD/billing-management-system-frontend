@@ -212,7 +212,7 @@ export function ReceiptActions({
 						<MessageSquareText className="size-4" aria-hidden="true" />
 					</ActionButton>
 				) : null}
-				<Can resource="BillResource" action="DELETE">
+				<Can resource="BillResource" action="CANCEL">
 					<ActionButton
 						label={receipt.status !== 'PAID' ? 'भुक्तानी भएको रसिद मात्र रद्द गर्न मिल्छ' : canCancel ? 'रसिद रद्द' : cancelUnavailableReason ?? 'रसिद रद्द गर्न मिल्दैन'}
 						destructive

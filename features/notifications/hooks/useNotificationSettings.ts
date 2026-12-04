@@ -20,7 +20,7 @@ import {
 
 export function useNotificationSettings() {
   const invalidateSettings = useInvalidateSettingsCache();
-  const query = useGroupedSettingsQuery(selectNotificationSettings);
+  const query = useGroupedSettingsQuery(selectNotificationSettings, { requireFullDocument: true });
 
   const saveMutation = useMutation({
     mutationFn: async (settings: SmsTemplatesSettings) => {

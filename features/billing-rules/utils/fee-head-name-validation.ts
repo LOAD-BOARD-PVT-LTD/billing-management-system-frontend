@@ -1,4 +1,4 @@
-import type { FeeHead } from '@/features/billing-rules/model/types';
+import type { FeeHead, FiscalYear } from '@/features/billing-rules/model/types';
 import { formatNepaliFiscalYearLabel } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
 export type FiscalYearIdentityResolver = (value: string | null) => string;
@@ -7,6 +7,7 @@ export function normalizeFeeHeadName(name: string): string {
   return name
     .normalize('NFC')
     .replace(/[\u200B-\u200D\uFEFF]/gu, '')
+    .replace(/[०-९]/gu, (digit) => String('०१२३४५६७८९'.indexOf(digit)))
     .trim()
     .replace(/\s+/gu, ' ')
     .toLocaleLowerCase();
@@ -42,6 +43,31 @@ export function normalizeFiscalYear(
   const trimmed = resolved.trim();
   if (!trimmed) return '';
   return canonicalizeFiscalYearText(trimmed) ?? trimmed;
+}
+
+export function buildFiscalYearIdentityResolver(
+  fiscalYears: readonly FiscalYear[],
+): FiscalYearIdentityResolver {
+  const identityByAlias = new Map<string, string>();
+  for (const year of fiscalYears) {
+    const codeIdentity = year.code ? canonicalizeFiscalYearText(year.code) : null;
+    const nameIdentity = year.name ? canonicalizeFiscalYearText(year.name) : null;
+    const idIdentity = year.id ? canonicalizeFiscalYearText(year.id) : null;
+    const identity = codeIdentity ?? nameIdentity ?? idIdentity ?? year.id;
+    for (const alias of [year.id, year.code, year.name, identity]) {
+      if (alias) {
+        identityByAlias.set(String(alias).trim(), identity);
+      }
+    }
+  }
+
+  return (value: string | null): string => {
+    if (!value) return '';
+    const trimmed = String(value).trim();
+    return identityByAlias.get(trimmed)
+      ?? canonicalizeFiscalYearText(trimmed)
+      ?? trimmed;
+  };
 }
 
 export function buildFeeHeadIdentityKey(

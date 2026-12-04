@@ -41,7 +41,7 @@ export function useFiscalYearManagement() {
     },
     onSuccess: async () => {
       await invalidateSettings();
-      await queryClient.invalidateQueries({ queryKey: billingRulesKeys.config() });
+      await queryClient.invalidateQueries({ queryKey: billingRulesKeys.all });
     },
   });
 

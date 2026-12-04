@@ -37,7 +37,7 @@ export function usePrintReceipt() {
 		try {
 			const blob = await createReceiptPdfBlob(receipt.bill, copies, {
 				voided: receipt.status === 'CANCELLED',
-				branding: resolveBillBranding(receipt.bill, billingEntities),
+				branding: resolveBillBranding(receipt.bill, billingEntities, organization),
 				branches: organization.branches,
 				copyNumberStart: receipt.printedCopyCount + 1,
 			});

@@ -21,10 +21,37 @@ function parseJson(value: unknown): unknown {
   }
 }
 
+function readOptionalText(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return '';
+}
+
+function normalizeBranchReadContent(raw: unknown): unknown {
+  const parsed = parseJson(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed;
+  const record = parsed as Record<string, unknown>;
+  const name = readOptionalText(record.name ?? record.branchName ?? record.BranchName);
+  const code = readOptionalText(record.code ?? record.BranchCode ?? record.branchCode) || name;
+  const statusRaw = readOptionalText(record.status).toUpperCase();
+  return {
+    name,
+    code,
+    address: readOptionalText(record.address),
+    phone: readOptionalText(record.phone),
+    contactPerson: readOptionalText(record.contactPerson ?? record.contact_person),
+    billingEntityIds: Array.isArray(record.billingEntityIds) ? record.billingEntityIds : [],
+    allowManualReceiptAmountOverride: Boolean(
+      record.allowManualReceiptAmountOverride ?? record.allow_manual_receipt_amount_override,
+    ),
+    status: statusRaw === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
+  };
+}
+
 const branchResourceSchema = z.object({
   id: z.union([z.number(), z.string().trim().min(1)]),
-  resource_name: z.literal('BranchResource'),
-  inner_content: z.preprocess(parseJson, branchContentSchema),
+  resource_name: z.literal('BranchResource').optional(),
+  inner_content: z.preprocess(normalizeBranchReadContent, branchContentSchema),
   external_content: z.unknown().nullable().optional(),
 });
 
@@ -96,5 +123,13 @@ function resourceList(value: unknown): unknown[] {
 }
 
 export function parseBranchList(value: unknown): BranchRecord[] {
-  return resourceList(value).map(parseBranch);
+  const parsedList: BranchRecord[] = [];
+  for (const row of resourceList(value)) {
+    try {
+      parsedList.push(parseBranch(row));
+    } catch {
+      // Skip malformed/empty historical rows so valid branches still load cleanly.
+    }
+  }
+  return parsedList;
 }

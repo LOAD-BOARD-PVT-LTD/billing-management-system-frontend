@@ -1,5 +1,6 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { isNotFoundError } from '@/lib/api/errors';
 
 import type { TqmsVehicleTypeOption } from '@/features/vehicle/mappings/tqms-vehicle-type/types/tqms-vehicle-type.types';
 
@@ -110,5 +111,20 @@ export async function fetchTqmsVehicleTypes(): Promise<TqmsVehicleTypeOption[]> 
 }
 
 export async function syncTqmsVehicleTypes(): Promise<unknown> {
-  return apiClient.get<unknown>(endpoints.tqms.syncVehicleTypes);
+  try {
+    const streamed = await apiClient.get<unknown>(endpoints.tqms.streamSync(100, 8), {
+      headers: {
+        Accept: 'application/x-ndjson, text/event-stream, application/json',
+      },
+    });
+    if (Array.isArray(streamed) && streamed.length > 0) {
+      return streamed[streamed.length - 1];
+    }
+    return streamed;
+  } catch (error) {
+    if (!isNotFoundError(error)) {
+      throw error;
+    }
+    return apiClient.get<unknown>(endpoints.tqms.syncVehicleTypes);
+  }
 }

@@ -1,12 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useOrganization } from '@/contexts/organization-context';
 
 export interface UseColumnPreferencesOptions<TColumnId extends string> {
   storageKey: string;
   validIds: readonly TColumnId[];
   defaultColumns: readonly TColumnId[];
   requiredColumns: readonly TColumnId[];
+  tenantScope?: string | null;
+}
+
+export function resolveColumnStorageKey(storageKey: string, tenantId?: string | null): string {
+  const trimmedTenantId = typeof tenantId === 'string' ? tenantId.trim() : '';
+  return trimmedTenantId ? `${storageKey}::tenant:${trimmedTenantId}` : storageKey;
 }
 
 export function validateColumnSelection<TColumnId extends string>(
@@ -30,14 +37,20 @@ export function useColumnPreferences<TColumnId extends string>({
   validIds,
   defaultColumns,
   requiredColumns,
+  tenantScope,
 }: UseColumnPreferencesOptions<TColumnId>) {
+  const { organizationId } = useOrganization();
+  const scopedKey = resolveColumnStorageKey(storageKey, tenantScope ?? organizationId);
   const [visibleColumns, setVisibleColumns] = useState<TColumnId[]>(() => [...defaultColumns]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
       try {
-        const stored = window.localStorage.getItem(storageKey);
-        if (!stored) return;
+        const stored = window.localStorage.getItem(scopedKey);
+        if (!stored) {
+          setVisibleColumns([...defaultColumns]);
+          return;
+        }
         const parsed = validateColumnSelection(
           JSON.parse(stored) as unknown,
           validIds,
@@ -48,14 +61,14 @@ export function useColumnPreferences<TColumnId extends string>({
         }
       } catch {
         try {
-          window.localStorage.removeItem(storageKey);
+          window.localStorage.removeItem(scopedKey);
         } catch {
           // Ignore storage cleanup errors when storage is restricted.
         }
       }
     }, 0);
     return () => window.clearTimeout(timeout);
-  }, [requiredColumns, storageKey, validIds]);
+  }, [defaultColumns, requiredColumns, scopedKey, validIds]);
 
   const applyColumns = useCallback(
     (columns: TColumnId[]) => {
@@ -63,12 +76,12 @@ export function useColumnPreferences<TColumnId extends string>({
       if (!valid) return;
       setVisibleColumns(valid);
       try {
-        window.localStorage.setItem(storageKey, JSON.stringify(valid));
+        window.localStorage.setItem(scopedKey, JSON.stringify(valid));
       } catch {
         // Keep the applied columns for this session if storage is unavailable.
       }
     },
-    [requiredColumns, storageKey, validIds],
+    [requiredColumns, scopedKey, validIds],
   );
 
   const resetColumns = useCallback(

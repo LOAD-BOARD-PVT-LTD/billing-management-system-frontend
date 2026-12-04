@@ -9,6 +9,10 @@ import {
   getUserFormErrorMessages,
   UserForm,
 } from '@/features/administration/users/components/UserForm';
+import {
+  buildPolicyInputFromAccessDraft,
+  extractUserAccessPermissionsDraft,
+} from '@/features/administration/users/components/UserPermissionConfigPanel';
 import { userUpdateSchema, parseUser } from '@/features/administration/users/schemas/user.schema';
 import type { UserRecord } from '@/features/administration/users/types/user.types';
 import {
@@ -126,13 +130,21 @@ describe('User form validation, role normalization, and modal popup', () => {
     assertContainsText(editHtml, 'परिवर्तन सेभ गर्नुहोस्');
   });
 
-  it('renders both Create User and Edit User forms inside a modal Dialog popup in UsersPage', () => {
+  it('renders Create User and Edit User forms inline inside UsersPage while hiding the user list', () => {
     const source = readWorkspaceFile('features', 'administration', 'users', 'components', 'UsersPage.tsx');
-    assert.ok(source.includes('<Dialog'));
-    assert.ok(source.includes('open={formDialogOpen}'));
-    assert.ok(source.includes('<DialogContent'));
+    assert.ok(source.includes('{isFormViewOpen ? ('));
+    assert.ok(source.includes('<Card className="overflow-hidden">'));
     assert.ok(source.includes('<UserForm'));
-    assert.equal(source.includes('{(createOpen || editingUser) && (\n        <Card'), false);
+    assert.ok(source.includes('सूचीमा फर्कनुहोस्'));
+    assert.equal(source.includes('open={formDialogOpen}'), false);
+    assert.equal(source.includes('open={isFormViewOpen}'), false);
+
+    const listBranchStart = source.indexOf(') : (');
+    const formBranchSource = source.slice(source.indexOf('{isFormViewOpen ? ('), listBranchStart);
+    assert.equal(formBranchSource.includes('<UserFilters'), false);
+    assert.equal(formBranchSource.includes('<UsersTable'), false);
+    assert.equal(formBranchSource.includes('<DataTablePagination'), false);
+
     assert.ok(source.includes('reloadBranches()'));
     assert.ok(source.includes('handleRefresh'));
     assert.ok(source.includes('stats.thirdRoleLabel'));
@@ -220,5 +232,214 @@ describe('User form validation, role normalization, and modal popup', () => {
     assertContainsText(tableHtml, 'कहिल्यै लगइन छैन');
     assertContainsText(tableHtml, 'ROLE');
     assertContainsText(tableHtml, 'कार्य');
+  });
+
+  it('renders इमेल, नाम, पासवर्ड, भूमिका (Role), and शाखा (Branch) inside the Profile tab in create and edit modes', () => {
+    const createHtml = renderComponentHtml(
+      createElement(UserForm, {
+        isSaving: false,
+        branches: sampleBranches,
+        isLoadingBranches: false,
+        branchesError: null,
+        onSubmit: async () => {},
+        onCancel: () => {},
+      }),
+    );
+
+    assertContainsText(createHtml, 'प्रोफाइल');
+    assertContainsText(createHtml, 'पहुँच');
+    assertContainsText(createHtml, 'इमेल');
+    assertContainsText(createHtml, 'नाम');
+    assertContainsText(createHtml, 'पासवर्ड');
+    assertContainsText(createHtml, 'भूमिका (Role)');
+    assertContainsText(createHtml, 'शाखा (Branch)');
+
+    const editHtml = renderComponentHtml(
+      createElement(UserForm, {
+        user: {
+          id: 'u-edit',
+          name: 'Ram Thapa',
+          email: 'ram@example.org',
+          role: 'Operator',
+          status: 'Active',
+          branchId: '10',
+        },
+        isSaving: false,
+        branches: sampleBranches,
+        isLoadingBranches: false,
+        branchesError: null,
+        onSubmit: async () => {},
+        onUpdate: async () => {},
+        onCancel: () => {},
+      }),
+    );
+
+    assertContainsText(editHtml, 'इमेल');
+    assertContainsText(editHtml, 'नाम');
+    assertContainsText(editHtml, 'पासवर्ड');
+    assertContainsText(editHtml, 'भूमिका (Role)');
+    assertContainsText(editHtml, 'शाखा (Branch)');
+  });
+
+  it('renders Invoice-repair-access and Vehicle Change cleanly inside the Access tab', () => {
+    const accessHtml = renderComponentHtml(
+      createElement(UserForm, {
+        user: {
+          id: 'u-acc',
+          name: 'Operator One',
+          email: 'op@example.org',
+          role: 'Operator',
+          status: 'Active',
+          branchId: '10',
+        },
+        defaultTab: 'access',
+        isSaving: false,
+        branches: sampleBranches,
+        isLoadingBranches: false,
+        branchesError: null,
+        tenantId: 'loadboard-sthaniya',
+        permissionPolicies: [
+          {
+            id: 'pol-op',
+            schemaVersion: '1.0',
+            tenantId: 'loadboard-sthaniya',
+            role: 'Operator',
+            status: 'ACTIVE',
+            branchIds: ['10'],
+            allow: {
+              BillResource: ['READ', 'UPDATE', 'REPAIR_INVOICE'],
+              VehicleResource: ['READ', 'CONFIRM_NUMBER_CHANGE'],
+            },
+            deny: {
+              BillResource: ['DELETE'],
+            },
+            requireAudit: ['BillResource:REPAIR_INVOICE', 'VehicleResource:CONFIRM_NUMBER_CHANGE'],
+          },
+        ],
+        onSubmit: async () => {},
+        onUpdate: async () => {},
+        onCancel: () => {},
+      }),
+    );
+
+    assertContainsText(accessHtml, 'रसिद सुधार पहुँच');
+    assertContainsText(accessHtml, 'सवारी नम्बर परिवर्तन पुष्टि');
+    assertContainsText(accessHtml, 'सवारी नम्बर परिवर्तन पुष्टि गर्ने अधिकार दिनुहोस्');
+    assertContainsText(accessHtml, 'हेर्ने (Read)');
+    assertContainsText(accessHtml, 'सुधार (Update)');
+    assertContainsText(accessHtml, 'रद्द (Void)');
+    assertContainsText(accessHtml, 'हटाउने (Delete)');
+    assertContainsText(accessHtml, 'मुख्य कार्यालय');
+    assertExcludesText(accessHtml, 'PermissionResource');
+    assertExcludesText(accessHtml, 'VehicleResource:CONFIRM_NUMBER_CHANGE');
+
+    const usersPageSource = readWorkspaceFile('features', 'administration', 'users', 'components', 'UsersPage.tsx');
+    assert.ok(usersPageSource.includes('useRolePermissionPolicy'));
+    assert.ok(usersPageSource.includes('getRolePolicy'));
+    assert.equal(usersPageSource.includes('endpoints.resources.permission'), false);
+    assert.equal(usersPageSource.includes('PermissionResource अद्यावधिक भयो'), false);
+  });
+
+  it('extracts and builds PermissionResource payloads for Invoice-repair-access and Vehicle Change while preserving unrelated resources', () => {
+    const existingPolicy = {
+      id: 'pol-11',
+      schemaVersion: '1.0',
+      tenantId: 'loadboard-sthaniya',
+      role: 'Operator',
+      status: 'ACTIVE' as const,
+      branchIds: ['10'],
+      allow: {
+        BillResource: ['CREATE', 'READ', 'PRINT', 'DELETE'],
+        MemberResource: ['READ', 'UPDATE'],
+        ReportResource: ['READ'],
+        VehicleResource: ['READ', 'BLACKLIST'],
+      },
+      deny: {
+        BillResource: ['DELETE'],
+      },
+      requireAudit: ['MemberResource:CHANGE_OWNER'],
+    };
+
+    const extracted = extractUserAccessPermissionsDraft(existingPolicy, '10');
+    assert.equal(extracted.invoiceRepair.read, true);
+    assert.equal(extracted.invoiceRepair.update, false);
+    assert.equal(extracted.invoiceRepair.void, false);
+    // Explicit deny overrides allow for BillResource:DELETE
+    assert.equal(extracted.invoiceRepair.delete, false);
+    assert.equal(extracted.invoiceRepair.scope, 'branch');
+    assert.equal(extracted.invoiceRepair.branchId, '10');
+    assert.equal(extracted.vehicleChange.confirmNumberChange, false);
+
+    // Turning Read OFF forces Update, Void, and Delete OFF in built policy payload
+    const readOffPayload = buildPolicyInputFromAccessDraft(
+      existingPolicy,
+      {
+        ...extracted,
+        dirty: true,
+        invoiceRepair: {
+          ...extracted.invoiceRepair,
+          read: false,
+          update: true,
+          void: true,
+          delete: true,
+          scope: 'organization',
+        },
+        vehicleChange: {
+          confirmNumberChange: true,
+        },
+      },
+      { tenantId: 'loadboard-sthaniya', role: 'Operator', fallbackBranchId: '10' },
+    );
+
+    assert.deepEqual(readOffPayload.branchIds, []);
+    assert.deepEqual(readOffPayload.allow.BillResource, ['CREATE', 'PRINT']);
+    assert.deepEqual(readOffPayload.deny.BillResource, ['DELETE']);
+    assert.deepEqual(readOffPayload.allow.MemberResource, ['READ', 'UPDATE']);
+    assert.deepEqual(readOffPayload.allow.ReportResource, ['READ']);
+    assert.deepEqual(readOffPayload.allow.VehicleResource, ['READ', 'BLACKLIST', 'CONFIRM_NUMBER_CHANGE']);
+    assert.ok(readOffPayload.requireAudit.includes('MemberResource:CHANGE_OWNER'));
+    assert.ok(readOffPayload.requireAudit.includes('VehicleResource:CONFIRM_NUMBER_CHANGE'));
+    assert.equal(readOffPayload.requireAudit.includes('BillResource:REPAIR_INVOICE'), false);
+
+    // Granting Update + Void + Delete with branch scope updates allow/deny/requireAudit cleanly
+    const fullRepairPayload = buildPolicyInputFromAccessDraft(
+      existingPolicy,
+      {
+        ...extracted,
+        dirty: true,
+        invoiceRepair: {
+          read: true,
+          update: true,
+          void: true,
+          delete: true,
+          scope: 'branch',
+          branchId: '10',
+          preservedMultiBranchIds: [],
+        },
+        vehicleChange: {
+          confirmNumberChange: false,
+        },
+      },
+      { tenantId: 'loadboard-sthaniya', role: 'Operator', fallbackBranchId: '10' },
+    );
+
+    assert.deepEqual(fullRepairPayload.branchIds, [10]);
+    assert.ok(fullRepairPayload.allow.BillResource?.includes('CREATE'));
+    assert.ok(fullRepairPayload.allow.BillResource?.includes('PRINT'));
+    assert.ok(fullRepairPayload.allow.BillResource?.includes('READ'));
+    assert.ok(fullRepairPayload.allow.BillResource?.includes('UPDATE'));
+    assert.ok(fullRepairPayload.allow.BillResource?.includes('CORRECT'));
+    assert.ok(fullRepairPayload.allow.BillResource?.includes('REPAIR_INVOICE'));
+    assert.ok(fullRepairPayload.allow.BillResource?.includes('VOID'));
+    assert.ok(fullRepairPayload.allow.BillResource?.includes('CANCEL'));
+    assert.ok(fullRepairPayload.allow.BillResource?.includes('DELETE'));
+    assert.equal(fullRepairPayload.deny.BillResource, undefined);
+    assert.ok(fullRepairPayload.requireAudit.includes('BillResource:CORRECT'));
+    assert.ok(fullRepairPayload.requireAudit.includes('BillResource:REPAIR_INVOICE'));
+    assert.ok(fullRepairPayload.requireAudit.includes('BillResource:VOID'));
+    assert.ok(fullRepairPayload.requireAudit.includes('BillResource:CANCEL'));
+    assert.ok(fullRepairPayload.requireAudit.includes('BillResource:DELETE'));
+    assert.deepEqual(fullRepairPayload.allow.MemberResource, ['READ', 'UPDATE']);
+    assert.deepEqual(fullRepairPayload.allow.VehicleResource, ['READ', 'BLACKLIST']);
   });
 });

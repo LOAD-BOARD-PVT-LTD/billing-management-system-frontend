@@ -1,12 +1,15 @@
 export const MEMBER_COLUMN_OPTIONS = [
   { id: 'vehicleId', label: 'सदस्य नं.', defaultVisible: true, required: true },
-  { id: 'member', label: 'नाम / सम्पर्क', defaultVisible: true, required: false },
-  { id: 'vehicle', label: 'सवारी नं.', defaultVisible: true, required: false },
+  { id: 'member', label: 'नाम', defaultVisible: true, required: true },
+  { id: 'vehicle', label: 'सवारी नं.', defaultVisible: true, required: true },
   { id: 'vehicleType', label: 'सवारी प्रकार', defaultVisible: true, required: false },
-  { id: 'status', label: 'स्थिति', defaultVisible: true, required: false },
-  { id: 'lastPayment', label: 'अन्तिम बिल', defaultVisible: true, required: false },
-  { id: 'branch', label: 'शाखा', defaultVisible: true, required: false },
-  { id: 'actions', label: 'कार्य', defaultVisible: true, required: true },
+  { id: 'status', label: 'स्थिति', defaultVisible: true, required: true },
+  { id: 'tags', label: 'ट्याग', defaultVisible: true, required: false },
+  { id: 'lastPayment', label: 'समाप्ति मिति', defaultVisible: true, required: true },
+  { id: 'phone', label: 'फोन नम्बर', defaultVisible: false, required: false },
+  { id: 'email', label: 'इमेल', defaultVisible: false, required: false },
+  { id: 'address', label: 'ठेगाना', defaultVisible: false, required: false },
+  { id: 'registrationDate', label: 'दर्ता मिति', defaultVisible: false, required: false },
 ] as const;
 
 export type MemberColumnId = (typeof MEMBER_COLUMN_OPTIONS)[number]['id'];

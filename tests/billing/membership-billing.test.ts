@@ -9,7 +9,7 @@ import {
 } from '@/features/billing/schemas/tqms-vehicle-search.schema';
 import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
 import { findDuplicateBillItems } from '@/features/billing/utils/duplicate-bill-check';
-import { buildBillResourceContent } from '@/features/billing/api/bill-resource.api';
+import { buildBillResourceContent, createBill } from '@/features/billing/api/bill-resource.api';
 import { ensureVehicleResourceId } from '@/features/billing/api/vehicle-resource.api';
 import { getBillValidationMessages } from '@/features/billing/utils/bill-validation';
 import {
@@ -91,11 +91,50 @@ describe('2. Membership Billing Flow & Rules', () => {
       };
 
       const vehicles = await searchTqmsVehicles('Ba 1 Ja 1234');
-      assert.deepEqual(capturedPayload, { vehicle_number: 'Ba 1 Ja 1234', status: 'ACTIVE' });
+      assert.deepEqual(capturedPayload, { page: 1, page_size: 20, vehicle_number: 'Ba 1 Ja 1234', status: 'ACTIVE' });
       assert.equal(vehicles.length, 1);
       assert.equal(vehicles[0].vehicleNumber, 'Ba 1 Ja 1234');
       assert.equal(vehicles[0].ownerName, 'Ram Bahadur');
       assert.equal(vehicles[0].branch, 'Kathmandu');
+    });
+
+    test('keeps the Nepali query for the API and matches English digits in returned TQMS vehicle numbers', async () => {
+      let capturedPayload: unknown;
+      apiClient.post = async <T>(_url: string, body?: unknown): Promise<T> => {
+        capturedPayload = body;
+        return {
+          Code: 200,
+          Message: 'Success',
+          Data: {
+            Paging: { Page: 1, PageSize: 20, TotalItems: 2, TotalPages: 1 },
+            cache_results: [],
+            tqms_results: [
+              {
+                VehicleId: 35592,
+                VehicleNumber: 'State-5-E-RR-0122',
+                NormalizedVehicleNumber: 'State-5-E-RR-0122',
+                VehicleType: 'Container 12 wheeler 21 ton',
+                Owners: [{ Name: 'Owner A', SanghBranch: 'Loadboard sthaniya' }],
+              },
+              {
+                VehicleId: 27650,
+                VehicleNumber: 'Province-3-54-012-CA-456',
+                NormalizedVehicleNumber: 'Province-3-54-012-CA-456',
+                VehicleType: '4 wheel gadi',
+                Owners: [{ Name: 'Owner B', SanghBranch: 'Loadboard sthaniya' }],
+              },
+            ],
+          },
+        } as T;
+      };
+
+      const vehicles = await searchTqmsVehicles('०१२');
+
+      assert.deepEqual(capturedPayload, { page: 1, page_size: 20, vehicle_number: '०१२', status: 'ACTIVE' });
+      assert.deepEqual(
+        vehicles.map((vehicle) => vehicle.vehicleNumber),
+        ['State-5-E-RR-0122', 'Province-3-54-012-CA-456'],
+      );
     });
 
     test('pairs cached billing data with current TQMS data by vehicle ID', () => {
@@ -266,6 +305,29 @@ describe('2. Membership Billing Flow & Rules', () => {
       assert.equal(chosenFirst.operatorName, 'Second Dhani');
       assert.equal(chosenFirst.phone, '9800000001');
       assert.equal(chosenFirst.ownerAddress, 'Birgunj');
+    });
+
+    test('falls back to top-level sanghBranch when owner SanghBranch is null or owners are empty', () => {
+      const vehicles = parseTqmsVehicleSearchResponse([
+        {
+          VehicleId: 'V301',
+          VehicleNumber: 'BA-5-KHA-8282',
+          VehicleType: 'Truck',
+          sanghBranch: 'Loadboard sthaniya',
+          Owners: [{ Name: 'Owner One', SanghBranch: null }],
+        },
+        {
+          VehicleId: 'V302',
+          VehicleNumber: 'BA-5-KHA-8283',
+          VehicleType: 'Truck',
+          SanghBranch: 'Birgunj',
+          Owners: [],
+        },
+      ], 'BA-5-KHA');
+
+      assert.equal(vehicles.length, 2);
+      assert.equal(vehicles[0].branch, 'Loadboard sthaniya');
+      assert.equal(vehicles[1].branch, 'Birgunj');
     });
 
     test('requires dhani owner selection only when there are more than two owners', () => {
@@ -584,6 +646,19 @@ describe('2. Membership Billing Flow & Rules', () => {
     });
 
     test('enforces manual amount override permission based on branch setting', () => {
+      const standardRuleItem: BillingLine = {
+        ...validItems[0],
+        ruleId: 'L1',
+      };
+      const standardMessages = getBillValidationMessages({
+        ...baseValidationInput,
+        details: { ...validDetails, allowManualReceiptAmountOverride: false },
+        items: [standardRuleItem],
+        subtotal: 1000,
+        ruleAmounts: { L1: 1000 },
+      });
+      assert.deepEqual(standardMessages, []);
+
       const manualItem: BillingLine = {
         id: 'L1',
         title: 'Special Fee',
@@ -887,10 +962,11 @@ describe('2. Membership Billing Flow & Rules', () => {
       assert.equal('operatorName' in payload.vehicle, false);
     });
 
-    test('includes billing vehicleResourceId in BillResource top-level and vehicle object while keeping vehicle.id as tqmsVehicleId', () => {
+    test('includes billing vehicleResourceId and cacheId in BillResource top-level and vehicle object while keeping vehicle.id as tqmsVehicleId', async () => {
       const baseVehicle: BillingVehicle = {
         id: '6490',
         vehicleResourceId: '6490',
+        cacheId: '6490',
         tqmsVehicleId: '36064',
         tqmsVehicleTypeId: 'T1',
         vehicleNumber: 'Ba 3 Kha 5558',
@@ -940,12 +1016,57 @@ describe('2. Membership Billing Flow & Rules', () => {
         note: '',
       });
       assert.equal(withResourceId.vehicleResourceId, '6490');
+      assert.equal(withResourceId.cacheId, '6490');
       assert.equal(withResourceId.vehicle.vehicleResourceId, '6490');
+      assert.equal(withResourceId.vehicle.cacheId, '6490');
       assert.equal(withResourceId.vehicle.id, '36064');
+
+      const withDistinctIds = buildBillResourceContent({
+        billingType: 'MEMBERSHIP',
+        vehicle: { ...baseVehicle, vehicleResourceId: '8821', cacheId: '6490' },
+        details: baseDetails,
+        items: [],
+        subtotal: 0,
+        discount: 0,
+        paymentMethod: 'नगद',
+        note: '',
+      });
+      assert.equal(withDistinctIds.vehicleResourceId, '8821');
+      assert.equal(withDistinctIds.cacheId, '6490');
+      assert.equal(withDistinctIds.vehicle.vehicleResourceId, '8821');
+      assert.equal(withDistinctIds.vehicle.cacheId, '6490');
+
+      const onlyVehicleResourceId = buildBillResourceContent({
+        billingType: 'MEMBERSHIP',
+        vehicle: { ...baseVehicle, vehicleResourceId: '7711', cacheId: undefined },
+        details: baseDetails,
+        items: [],
+        subtotal: 0,
+        discount: 0,
+        paymentMethod: 'नगद',
+        note: '',
+      });
+      assert.equal(onlyVehicleResourceId.vehicleResourceId, '7711');
+      assert.equal(onlyVehicleResourceId.cacheId, '7711');
+      assert.equal(onlyVehicleResourceId.vehicle.cacheId, '7711');
+
+      const onlyCacheId = buildBillResourceContent({
+        billingType: 'MEMBERSHIP',
+        vehicle: { ...baseVehicle, vehicleResourceId: undefined, cacheId: '5511' },
+        details: baseDetails,
+        items: [],
+        subtotal: 0,
+        discount: 0,
+        paymentMethod: 'नगद',
+        note: '',
+      });
+      assert.equal(onlyCacheId.vehicleResourceId, '5511');
+      assert.equal(onlyCacheId.cacheId, '5511');
+      assert.equal(onlyCacheId.vehicle.vehicleResourceId, '5511');
 
       const withoutResourceId = buildBillResourceContent({
         billingType: 'MEMBERSHIP',
-        vehicle: { ...baseVehicle, id: '36064', vehicleResourceId: undefined },
+        vehicle: { ...baseVehicle, id: '36064', vehicleResourceId: undefined, cacheId: undefined },
         details: baseDetails,
         items: [],
         subtotal: 0,
@@ -954,8 +1075,39 @@ describe('2. Membership Billing Flow & Rules', () => {
         note: '',
       });
       assert.equal('vehicleResourceId' in withoutResourceId, false);
+      assert.equal('cacheId' in withoutResourceId, false);
       assert.equal('vehicleResourceId' in withoutResourceId.vehicle, false);
+      assert.equal('cacheId' in withoutResourceId.vehicle, false);
       assert.equal(withoutResourceId.vehicle.id, '36064');
+
+      let postedPath = '';
+      let postedBody: Record<string, unknown> | null = null;
+      apiClient.post = async <T>(reqPath: string, body?: unknown): Promise<T> => {
+        postedPath = reqPath;
+        postedBody = body as Record<string, unknown>;
+        return { id: 901 } as T;
+      };
+
+      const saved = await createBill({
+        billingType: 'MEMBERSHIP',
+        vehicle: { ...baseVehicle, vehicleResourceId: '8821', cacheId: '6490' },
+        details: baseDetails,
+        items: [],
+        subtotal: 500,
+        discount: 0,
+        paymentMethod: 'नगद',
+        note: '',
+      });
+      assert.equal(saved.id, '901');
+      assert.equal(postedPath, 'create/BillResource');
+      assert.equal((postedBody as Record<string, unknown> | null)?.resource_name, 'BillResource');
+      const inner = (postedBody as { inner_content?: Record<string, unknown> } | null)?.inner_content;
+      assert.equal(inner?.vehicleResourceId, '8821');
+      assert.equal(inner?.cacheId, '6490');
+      const innerVehicle = inner?.vehicle as Record<string, unknown> | undefined;
+      assert.equal(innerVehicle?.id, '36064');
+      assert.equal(innerVehicle?.vehicleResourceId, '8821');
+      assert.equal(innerVehicle?.cacheId, '6490');
     });
 
     test('ensureVehicleResourceId creates a VehicleResource when missing so new bills track vehicleResourceId', async () => {

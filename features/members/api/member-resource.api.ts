@@ -1,5 +1,7 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { logger } from '@/lib/observability/logger';
+import { fetchAllResourceRows } from '@/lib/api/stream-resource';
 import {
   readVehicleAttachments,
   updateVehicleAttachments,
@@ -93,18 +95,36 @@ function isMissingResources(error: unknown): boolean {
     && /Request failed \(404\).*(?:No resources found for resource name|No resources found for search query)/iu.test(error.message);
 }
 
-export async function fetchMemberResources(signal?: AbortSignal): Promise<MemberResourceRecord[]> {
-  let payload: unknown;
-  try {
-    payload = await apiClient.get<unknown>(endpoints.resources.member.list(), { signal });
-  } catch (error) {
-    if (isMissingResources(error)) return [];
-    throw error;
+function parseMemberResourcesSafely(rows: readonly unknown[]): MemberResourceRecord[] {
+  const parsed: MemberResourceRecord[] = [];
+  let skippedCount = 0;
+  let sampleError = '';
+  for (const row of rows) {
+    try {
+      parsed.push(parseMemberResource(row));
+    } catch (error) {
+      skippedCount += 1;
+      if (!sampleError && error instanceof Error) {
+        sampleError = error.message;
+      }
+    }
   }
-  return unwrapRows(payload).map(parseMemberResource);
+  if (skippedCount > 0) {
+    logger.warn('Skipped incomplete MemberResource rows missing vehicleId or id', {
+      skippedCount,
+      totalCount: rows.length,
+      sampleError,
+    });
+  }
+  return parsed;
 }
 
-export async function searchMemberResources(field: string, value: string, limit: number | 'all' = 'all'): Promise<MemberResourceRecord[]> {
+export async function fetchMemberResources(signal?: AbortSignal): Promise<MemberResourceRecord[]> {
+  const payload = await fetchAllResourceRows(endpoints.resources.member, { signal });
+  return parseMemberResourcesSafely(unwrapRows(payload));
+}
+
+export async function searchMemberResources(field: string, value: string, limit = 50): Promise<MemberResourceRecord[]> {
   let payload: unknown;
   try {
     payload = await apiClient.get<unknown>(endpoints.resources.member.search(field, value, limit));
@@ -112,7 +132,7 @@ export async function searchMemberResources(field: string, value: string, limit:
     if (isMissingResources(error)) return [];
     throw error;
   }
-  return unwrapRows(payload).map(parseMemberResource);
+  return parseMemberResourcesSafely(unwrapRows(payload));
 }
 
 export async function tagMemberDisplaced(input: MemberResourceInput): Promise<void> {
@@ -123,36 +143,43 @@ export async function tagMemberDisplaced(input: MemberResourceInput): Promise<vo
     reason: input.reason,
     taggedAt: input.taggedAt,
     performedBy: input.performedBy,
-  });
+  }, input.vehicleResourceId);
 }
 
 export async function removeMemberDisplaced(
-  record: Pick<MemberResourceInput, 'vehicleId' | 'vehicleNumber'>,
+  record: Pick<MemberResourceInput, 'vehicleId' | 'vehicleNumber' | 'vehicleResourceId'>,
 ): Promise<void> {
   const vehicleId = record.vehicleId.trim();
   if (!vehicleId) throw new Error('A TQMS vehicle ID is required to remove the displaced tag.');
-  await updateVehicleDisplacement(vehicleId, record.vehicleNumber, { isDisplaced: false });
+  await updateVehicleDisplacement(
+    vehicleId,
+    record.vehicleNumber,
+    { isDisplaced: false },
+    record.vehicleResourceId,
+  );
 }
 
 export async function readMemberAttachments(
   vehicleId: string,
   vehicleNumber: string,
+  vehicleResourceId?: string,
 ): Promise<StoredFileReference[]> {
   const normalizedVehicleId = vehicleId.trim();
   if (!normalizedVehicleId && !vehicleNumber.trim()) {
     throw new Error('A TQMS vehicle ID or vehicle number is required to read member attachments.');
   }
-  return readVehicleAttachments(normalizedVehicleId, vehicleNumber);
+  return readVehicleAttachments(normalizedVehicleId, vehicleNumber, vehicleResourceId);
 }
 
 export async function updateMemberAttachments(
   vehicleId: string,
   vehicleNumber: string,
   attachments: readonly StoredFileReference[],
+  vehicleResourceId?: string,
 ): Promise<void> {
   const normalizedVehicleId = vehicleId.trim();
   if (!normalizedVehicleId && !vehicleNumber.trim()) {
     throw new Error('A TQMS vehicle ID or vehicle number is required to update member attachments.');
   }
-  await updateVehicleAttachments(normalizedVehicleId, vehicleNumber, attachments);
+  await updateVehicleAttachments(normalizedVehicleId, vehicleNumber, attachments, vehicleResourceId);
 }

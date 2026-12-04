@@ -97,15 +97,15 @@ export function IncomeTrendChart({
             })}
             <path d={areaPath} fill="url(#income-area-fill)" />
             <path d={linePath} fill="none" stroke="var(--primary, #315D78)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-            {points.map((point) => (
-              <g key={point.label}>
+            {points.map((point, index) => (
+              <g key={`${point.label}-${index}`}>
                 <circle cx={point.x} cy={point.y} r={point.amount > 0 ? 3.5 : 2} fill="white" stroke="var(--primary, #315D78)" strokeWidth="2">
                   <title>{`${point.label}: रु ${formatCurrency(point.amount)}`}</title>
                 </circle>
               </g>
             ))}
-            {points.map((point) => (
-              <text key={`${point.label}-label`} x={point.x} y={chartHeight - 8} textAnchor="middle" className="fill-muted-foreground" fontSize="9.5">
+            {points.map((point, index) => (
+              <text key={`${point.label}-label-${index}`} x={point.x} y={chartHeight - 8} textAnchor="middle" className="fill-muted-foreground" fontSize="9.5">
                 {point.label}
               </text>
             ))}

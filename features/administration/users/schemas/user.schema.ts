@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { Role } from '@/types/auth';
 import type { UserFields, UserRecord, UserUpdateFields } from '../types/user.types';
 
 export const userFormSchema = z.object({
@@ -7,7 +6,7 @@ export const userFormSchema = z.object({
   email: z.string().trim().email('मान्य इमेल ठेगाना लेख्नुहोस्।').max(254, 'इमेल ठेगाना धेरै लामो भयो।'),
   password: z.string().min(8, 'पासवर्ड कम्तीमा ८ वर्णको हुनुपर्छ।').max(128, 'पासवर्ड १२८ वर्णभन्दा लामो हुन मिल्दैन।'),
   confirmPassword: z.string().min(1, 'पासवर्ड पुष्टि गर्नुहोस्।'),
-  role: z.enum([Role.Admin, Role.User, Role.Operator], { message: 'भूमिका छान्नुहोस्।' }),
+  role: z.string().trim().min(1, 'भूमिका छान्नुहोस्।'),
   branchId: z.string().trim().min(1, 'शाखा छान्नुहोस्।'),
   status: z.enum(['Active', 'Inactive']),
 }).superRefine((fields, context) => {
@@ -25,7 +24,7 @@ export const userUpdateSchema = z.object({
   email: z.string().trim().email('मान्य इमेल ठेगाना लेख्नुहोस्।').max(254, 'इमेल ठेगाना धेरै लामो भयो।'),
   password: z.string().max(128, 'पासवर्ड १२८ वर्णभन्दा लामो हुन मिल्दैन।').optional(),
   confirmPassword: z.string().optional(),
-  role: z.enum([Role.Admin, Role.User, Role.Operator], { message: 'भूमिका छान्नुहोस्।' }),
+  role: z.string().trim().min(1, 'भूमिका छान्नुहोस्।'),
   branchId: z.string().trim().min(1, 'शाखा छान्नुहोस्।'),
   status: z.enum(['Active', 'Inactive']),
 }).superRefine((fields, context) => {

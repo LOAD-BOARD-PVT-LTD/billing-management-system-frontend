@@ -19,6 +19,12 @@ export type MemberTransactionCandidate = {
   transactions: MemberTransactionRow[];
 };
 
+export function isReportableMemberTransactionReceipt(
+  receipt: Pick<ReceiptRecord, 'billingType' | 'status'>,
+): boolean {
+  return receipt.billingType === 'MEMBERSHIP' && receipt.status !== 'CANCELLED';
+}
+
 function firstValue(...values: Array<string | null | undefined>): string {
   return values.find((value) => Boolean(value?.trim()))?.trim() ?? '';
 }
@@ -156,7 +162,8 @@ export function buildMemberTransactionCandidates(
   const grouped = new Map<string, ReceiptRecord[]>();
 
   receipts
-    .filter((receipt) => receipt.billingType === 'MEMBERSHIP' && normalizeReportKey(receipt.vehicleNumber))
+    .filter((receipt) => isReportableMemberTransactionReceipt(receipt)
+      && normalizeReportKey(receipt.vehicleNumber))
     .forEach((receipt) => {
       const key = normalizeReportKey(receipt.vehicleNumber);
       const vehicleReceipts = grouped.get(key) ?? [];

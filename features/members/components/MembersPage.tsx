@@ -1,15 +1,28 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/auth-context';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
+import { useOrganization } from '@/contexts/organization-context';
 import { useMembers } from '@/features/members/hooks/use-members';
+import { useMembersCounts, useMembersProjectedList } from '@/features/members/hooks/use-members-projected';
+import { useMembersDirectory } from '@/features/members/hooks/use-members-directory';
 import { useMemberVehicles } from '@/features/members/hooks/use-member-vehicles';
 import { useMemberColumns } from '@/features/members/hooks/use-member-columns';
+import {
+  formatVehicleTagLabel,
+  readVehicleTags,
+  updateVehicleTags,
+  type VehicleEditableTags,
+  type VehicleManagementTag,
+} from '@/features/billing/api/vehicle-resource.api';
+import { resolveMembersWithDirectory } from '@/features/members/api/members-directory.api';
 import type { MemberListRecord } from '@/features/members/model/member';
 import { calculateMembers } from '@/features/members/utils/member-calculations';
 import { exportMembers } from '@/features/members/utils/export-members';
@@ -19,6 +32,10 @@ import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import { useVehicleBlacklist } from '@/features/vehicle/blacklist/hooks/useVehicleBlacklist';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
 import { useTqmsVehicleTypes } from '@/features/vehicle/mappings/tqms-vehicle-type/hooks/useTqmsVehicleTypes';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { useUrlQueryState } from '@/hooks/use-url-query-state';
+import { memberKeys } from '@/lib/query/member-keys';
+import { billingKeys, dashboardKeys, vehicleBlacklistKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
 
 import { MembersDialogs } from '@/features/members/components/MembersDialogs';
 import { MembersHeader } from '@/features/members/components/MembersHeader';
@@ -30,47 +47,62 @@ import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali
 import { toNepaliDigits } from '@/utils/numbers';
 
 const DEFAULT_PAGE_SIZE = 10;
+const VALID_MEMBER_TABS: readonly MemberTab[] = ['all', 'active', 'new', 'inactive', 'displaced', 'blacklisted'];
+
+function parseMemberTab(raw: string): MemberTab {
+  return (VALID_MEMBER_TABS as readonly string[]).includes(raw) ? (raw as MemberTab) : 'all';
+}
 
 export function MembersPage() {
   const { toast } = useToast();
   const { user } = useAuth();
+  const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
+  const { organization } = useOrganization();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { visibleColumns, applyColumns } = useMemberColumns();
-  const { records: receipts, isLoading: receiptsLoading, error: receiptsError, reload: reloadReceipts } = useReceipts();
+
+  const { state: queryState, setQueryValues } = useUrlQueryState({
+    tab: 'all',
+    fiscalYear: '',
+    search: '',
+    page: '1',
+    pageSize: String(DEFAULT_PAGE_SIZE),
+  });
+  const tab = parseMemberTab(queryState.tab);
+  const fiscalYearOverride = queryState.fiscalYear;
+  const page = Math.max(1, Number.parseInt(queryState.page, 10) || 1);
+  const pageSize = Math.max(1, Number.parseInt(queryState.pageSize, 10) || DEFAULT_PAGE_SIZE);
+  const [search, setSearch] = useState(queryState.search);
+  const debouncedSearch = useDebouncedValue(search, 300);
+  const syncedUrlSearchRef = useRef(queryState.search);
+
+  useEffect(() => {
+    if (queryState.search !== syncedUrlSearchRef.current) {
+      syncedUrlSearchRef.current = queryState.search;
+      setSearch(queryState.search);
+    }
+  }, [queryState.search]);
+
+  useEffect(() => {
+    const trimmed = debouncedSearch.trim();
+    if (trimmed !== syncedUrlSearchRef.current) {
+      syncedUrlSearchRef.current = trimmed;
+      setQueryValues({ search: trimmed, page: '1' });
+    }
+  }, [debouncedSearch, setQueryValues]);
+
+  const setTab = (nextTab: MemberTab) => setQueryValues({ tab: nextTab, page: '1' });
+  const setFiscalYearOverride = (nextFiscalYear: string) => setQueryValues({ fiscalYear: nextFiscalYear, page: '1' });
+  const setPage = (nextPage: number) => setQueryValues({ page: String(Math.max(1, nextPage)) });
+  const setPageSize = (nextSize: number) => setQueryValues({ pageSize: String(Math.max(1, nextSize)), page: '1' });
+
   const {
     fiscalYears,
     isLoading: fiscalYearsLoading,
     error: fiscalYearsError,
     reload: reloadFiscalYears,
   } = useFiscalYearManagement();
-  const {
-    records: blacklistedVehicles,
-    isLoading: blacklistLoading,
-    error: blacklistError,
-    reload: reloadBlacklist,
-    createMemberRecord,
-    isSaving: blacklistSaving,
-  } = useVehicleBlacklist();
-  const {
-    memberResources,
-    isLoading: memberResourcesLoading,
-    error: memberResourcesError,
-    reload: reloadMemberResources,
-    tagDisplaced,
-    removeDisplaced,
-    isSaving: memberSaving,
-  } = useMembers();
-  const {
-    vehicles: memberVehicles,
-    isLoading: memberVehiclesLoading,
-    error: memberVehiclesError,
-    reload: reloadMemberVehicles,
-  } = useMemberVehicles();
-  const billingVehicleTypesQuery = useVehicleTypes();
-  const tqmsVehicleTypesQuery = useTqmsVehicleTypes(true);
-  const { enabled: displacedTaggingEnabled } = useDisplacedTaggingSetting();
-  const billingVehicleTypes = billingVehicleTypesQuery.records;
-  const tqmsVehicleTypes = tqmsVehicleTypesQuery.data;
 
   const sortedFiscalYears = useMemo(
     () => [...fiscalYears].sort((left, right) => right.startDate.localeCompare(left.startDate)),
@@ -79,26 +111,109 @@ export function MembersPage() {
   const defaultFiscalYear = sortedFiscalYears.find((year) => year.isDefault)
     ?? sortedFiscalYears.find((year) => year.status === 'ACTIVE')
     ?? sortedFiscalYears[0];
-  const [fiscalYearOverride, setFiscalYearOverride] = useState('');
-  const fiscalYear = fiscalYearOverride || defaultFiscalYear?.id || '';
+  const fiscalYear = fiscalYearOverride || defaultFiscalYear?.id || bootstrap?.fiscalYears?.currentFiscalYear || '';
   const selectedFiscalYear = sortedFiscalYears.find((year) => year.id === fiscalYear);
-  const [tab, setTab] = useState<MemberTab>('all');
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const apiFiscalYear = selectedFiscalYear?.code?.trim()
+    || selectedFiscalYear?.name?.trim()
+    || fiscalYear
+    || undefined;
+  const hasBootstrapFiscalYears = Boolean(bootstrap?.fiscalYears?.currentFiscalYear);
+  const fiscalYearReady = !bootstrapLoading && (!fiscalYearsLoading || hasBootstrapFiscalYears) && Boolean(apiFiscalYear);
+
+  const countsQuery = useMembersCounts(apiFiscalYear, isProjectedApiEnabled && fiscalYearReady);
+  const projectedListQuery = useMembersProjectedList({
+    tab,
+    fiscalYear: apiFiscalYear,
+    search: debouncedSearch.trim() || undefined,
+    page,
+    pageSize,
+  }, isProjectedApiEnabled && fiscalYearReady);
+
+  const useProjectedMembers = Boolean(isProjectedApiEnabled && countsQuery.data && projectedListQuery.data);
+  const shouldRunLegacy = fiscalYearReady && (
+    !isProjectedApiEnabled
+    || (!countsQuery.isLoading && !projectedListQuery.isLoading && (!countsQuery.data || !projectedListQuery.data))
+  );
+
+  const { records: receipts, isLoading: receiptsLoading, error: receiptsError, reload: reloadReceipts } = useReceipts({
+    enabled: shouldRunLegacy,
+  });
+  const {
+    records: blacklistedVehicles,
+    isLoading: blacklistLoading,
+    error: blacklistError,
+    reload: reloadBlacklist,
+    createMemberRecord,
+    removeMemberRecord,
+    isSaving: blacklistSaving,
+  } = useVehicleBlacklist({ enabled: shouldRunLegacy });
+  const {
+    memberResources,
+    isLoading: memberResourcesLoading,
+    error: memberResourcesError,
+    reload: reloadMemberResources,
+    tagDisplaced,
+    removeDisplaced,
+    isSaving: memberSaving,
+  } = useMembers({ enabled: shouldRunLegacy });
+  const {
+    vehicles: memberVehicles,
+    isLoading: memberVehiclesLoading,
+    error: memberVehiclesError,
+    reload: reloadMemberVehicles,
+  } = useMemberVehicles(shouldRunLegacy);
+  const billingVehicleTypesQuery = useVehicleTypes({ enabled: shouldRunLegacy });
+  const tqmsVehicleTypesQuery = useTqmsVehicleTypes(shouldRunLegacy);
+  const { enabled: displacedTaggingEnabled } = useDisplacedTaggingSetting();
+  const billingVehicleTypes = billingVehicleTypesQuery.records;
+  const tqmsVehicleTypes = tqmsVehicleTypesQuery.data;
+
   const [detail, setDetail] = useState<MemberListRecord | null>(null);
   const [tagTarget, setTagTarget] = useState<MemberListRecord | null>(null);
   const [blacklistTarget, setBlacklistTarget] = useState<MemberListRecord | null>(null);
+  const [removeBlacklistTarget, setRemoveBlacklistTarget] = useState<MemberListRecord | null>(null);
   const [removeTarget, setRemoveTarget] = useState<MemberListRecord | null>(null);
+  const [memberTagsByVehicleId, setMemberTagsByVehicleId] = useState<Record<string, string[]>>({});
+  const [isSavingTags, setIsSavingTags] = useState(false);
+
+  const {
+    summary: membersDirectorySummary,
+    category: membersDirectoryCategory,
+    isLoading: membersDirectoryLoading,
+    reload: reloadMembersDirectory,
+  } = useMembersDirectory({
+    tab,
+    fiscalYear: apiFiscalYear,
+    enabled: fiscalYearReady && shouldRunLegacy,
+  });
 
   const calculation = useMemo(
-    () => calculateMembers(receipts, fiscalYears, fiscalYear, memberResources, blacklistedVehicles, memberVehicles),
-    [receipts, fiscalYears, fiscalYear, memberResources, blacklistedVehicles, memberVehicles],
+    () => (shouldRunLegacy
+      ? calculateMembers(receipts, fiscalYears, fiscalYear, memberResources, blacklistedVehicles, memberVehicles)
+      : {
+          records: [],
+          counts: { total: 0, active: 0, new: 0, inactive: 0, displaced: 0, blacklisted: 0, nonMemberBlacklisted: 0 },
+        }),
+    [shouldRunLegacy, receipts, fiscalYears, fiscalYear, memberResources, blacklistedVehicles, memberVehicles],
   );
   const vehicleDetailsById = useMemo(
     () => new Map(memberVehicles.map((vehicle) => [vehicle.vehicleId, vehicle])),
     [memberVehicles],
   );
+  const { tqmsTypeById, tqmsTypeByNameOrCode } = useMemo(() => {
+    const byId = new Map<string, (typeof tqmsVehicleTypes)[number]>();
+    const byNameOrCode = new Map<string, (typeof tqmsVehicleTypes)[number]>();
+    for (const type of tqmsVehicleTypes) {
+      const normalizedId = type.id.trim().toLocaleLowerCase();
+      if (normalizedId && !byId.has(normalizedId)) byId.set(normalizedId, type);
+      for (const candidate of [type.name, type.code]) {
+        const key = candidate?.trim().toLocaleLowerCase();
+        if (key && !byNameOrCode.has(key)) byNameOrCode.set(key, type);
+      }
+    }
+    return { tqmsTypeById: byId, tqmsTypeByNameOrCode: byNameOrCode };
+  }, [tqmsVehicleTypes]);
+
   const billingTypeByTqmsId = useMemo(() => {
     const categories = new Map<string, string>();
     for (const category of billingVehicleTypes) {
@@ -114,67 +229,236 @@ export function MembersPage() {
     );
   }, [billingVehicleTypes, tqmsVehicleTypes]);
   const memberRecords = useMemo(
-    () => calculation.records.map((record) => {
-      const vehicle = vehicleDetailsById.get(record.vehicleId);
-      const tqmsType = vehicle?.tqmsVehicleTypeId
-        ? tqmsVehicleTypes.find((type) => type.id.trim().toLocaleLowerCase() === vehicle.tqmsVehicleTypeId.trim().toLocaleLowerCase())
-        : tqmsVehicleTypes.find((type) => [type.name, type.code].some(
-          (value) => value.trim().toLocaleLowerCase() === vehicle?.tqmsVehicleType.trim().toLocaleLowerCase(),
-        ));
-      return {
-        ...record,
-        tqmsVehicleType: tqmsType?.name || vehicle?.tqmsVehicleType || record.tqmsVehicleType,
-        vehicleType: tqmsType
-          ? billingTypeByTqmsId.get(tqmsType.id.trim().toLocaleLowerCase()) ?? ''
-          : '',
-        sanchalakName: vehicle?.sanchalakName || record.ownerName,
-        sawariDhaniName: vehicle?.sawariDhaniName || record.ownerName,
-        ownerCount: vehicle?.ownerCount ?? 1,
-        ownerName: vehicle?.sawariDhaniName || record.ownerName,
-        phone: vehicle?.phone || record.phone,
-        address: vehicle?.address || record.address,
-      };
-    }),
-    [billingTypeByTqmsId, calculation.records, tqmsVehicleTypes, vehicleDetailsById],
+    () => (shouldRunLegacy
+      ? calculation.records.map((record) => {
+          const vehicle = vehicleDetailsById.get(record.vehicleId);
+          const tqmsType = vehicle?.tqmsVehicleTypeId
+            ? tqmsTypeById.get(vehicle.tqmsVehicleTypeId.trim().toLocaleLowerCase())
+            : vehicle?.tqmsVehicleType
+              ? tqmsTypeByNameOrCode.get(vehicle.tqmsVehicleType.trim().toLocaleLowerCase())
+              : undefined;
+          return {
+            ...record,
+            tqmsVehicleType: tqmsType?.name || vehicle?.tqmsVehicleType || record.tqmsVehicleType,
+            vehicleType: tqmsType
+              ? billingTypeByTqmsId.get(tqmsType.id.trim().toLocaleLowerCase()) ?? ''
+              : '',
+            sanchalakName: vehicle?.sanchalakName || record.ownerName,
+            sawariDhaniName: vehicle?.sawariDhaniName || record.ownerName,
+            ownerCount: vehicle?.ownerCount ?? 1,
+            ownerName: vehicle?.sawariDhaniName || record.ownerName,
+            phone: vehicle?.phone || record.phone,
+            email: vehicle?.email || record.email || '',
+            address: vehicle?.address || record.address,
+            registrationDate: record.registrationDate || record.periodStart || record.billingDate || '',
+            tags: memberTagsByVehicleId[record.vehicleId] ?? vehicle?.tags ?? record.tags ?? [],
+          };
+        })
+      : []),
+    [billingTypeByTqmsId, calculation.records, memberTagsByVehicleId, shouldRunLegacy, tqmsTypeById, tqmsTypeByNameOrCode, vehicleDetailsById],
   );
-  const combinedError = receiptsError || fiscalYearsError || blacklistError || memberResourcesError
-    || memberVehiclesError || billingVehicleTypesQuery.loadError || tqmsVehicleTypesQuery.loadError;
-  const isLoading = receiptsLoading || fiscalYearsLoading || blacklistLoading || memberResourcesLoading
-    || memberVehiclesLoading || billingVehicleTypesQuery.isLoading || tqmsVehicleTypesQuery.isLoading;
+  const legacyDirectory = useMemo(
+    () => (useProjectedMembers
+      ? { counts: countsQuery.data?.counts ?? calculation.counts, records: [] as MemberListRecord[] }
+      : resolveMembersWithDirectory({
+          tab,
+          calculatedRecords: memberRecords,
+          calculatedCounts: calculation.counts,
+          vehicleDetailsById,
+          summary: membersDirectorySummary,
+          category: membersDirectoryCategory,
+        })),
+    [
+      calculation.counts,
+      countsQuery.data?.counts,
+      memberRecords,
+      membersDirectoryCategory,
+      membersDirectorySummary,
+      tab,
+      useProjectedMembers,
+      vehicleDetailsById,
+    ],
+  );
+  const resolvedCounts = (useProjectedMembers && countsQuery.data)
+    ? countsQuery.data.counts
+    : legacyDirectory.counts;
+  const tabRecords = useMemo(
+    () => (useProjectedMembers ? [] : legacyDirectory.records),
+    [legacyDirectory.records, useProjectedMembers],
+  );
+  const projectedError = isProjectedApiEnabled
+    ? ((countsQuery.error instanceof Error ? countsQuery.error.message : null)
+      || (projectedListQuery.error instanceof Error ? projectedListQuery.error.message : null))
+    : null;
+  const combinedError = useProjectedMembers
+    ? (projectedError || fiscalYearsError)
+    : (receiptsError || fiscalYearsError || blacklistError || memberResourcesError
+      || memberVehiclesError || billingVehicleTypesQuery.loadError || tqmsVehicleTypesQuery.loadError);
+  const isLoading = useProjectedMembers
+    ? (countsQuery.isLoading || (projectedListQuery.isLoading && !projectedListQuery.data))
+    : ((isProjectedApiEnabled && (countsQuery.isLoading || projectedListQuery.isLoading))
+      || (tabRecords.length === 0 && (
+        membersDirectoryLoading
+        || memberVehiclesLoading
+        || receiptsLoading
+        || fiscalYearsLoading
+        || blacklistLoading
+        || memberResourcesLoading
+        || billingVehicleTypesQuery.isLoading
+        || tqmsVehicleTypesQuery.isLoading
+      )));
+  const deferredSearch = useDeferredValue(search);
+  const sortedSearchableRecords = useMemo(
+    () => [...tabRecords]
+      .sort((left, right) => left.ownerName.localeCompare(right.ownerName, 'ne'))
+      .map((record) => ({
+        record,
+        searchText: [
+          record.memberNumber,
+          record.vehicleId,
+          record.ownerName,
+          record.sanchalakName,
+          record.sawariDhaniName,
+          record.phone,
+          record.email,
+          record.address,
+          record.vehicleNumber,
+          record.vehicleType,
+          record.tqmsVehicleType,
+          ...(record.tags ?? []).flatMap((tag) => [tag, formatVehicleTagLabel(tag)]),
+        ].filter(Boolean).join(' ').toLocaleLowerCase(),
+      })),
+    [tabRecords],
+  );
   const filteredRecords = useMemo(() => {
-    const normalizedSearch = search.trim().toLocaleLowerCase();
-    return memberRecords
-      .filter((record) => {
-        if (tab === 'active') return record.isActive;
-        if (tab === 'new') return record.isNew;
-        if (tab === 'displaced') return record.isDisplaced;
-        if (tab === 'blacklisted') return record.isBlacklisted;
-        if (tab === 'inactive') return !record.isActive && !record.isDisplaced && !record.isBlacklisted;
-        return true;
-      })
-      .filter((record) => !normalizedSearch || [
-        record.memberNumber,
-        record.vehicleId,
-        record.ownerName,
-        record.phone,
-        record.vehicleNumber,
-        record.vehicleType,
-        record.tqmsVehicleType,
-        record.branchName,
-      ].join(' ').toLocaleLowerCase().includes(normalizedSearch))
-      .sort((left, right) => left.ownerName.localeCompare(right.ownerName, 'ne'));
-  }, [memberRecords, search, tab]);
-  const pageCount = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
+    if (useProjectedMembers && projectedListQuery.data) {
+      return projectedListQuery.data.rows.map((row) => (
+        memberTagsByVehicleId[row.vehicleId]
+          ? { ...row, tags: memberTagsByVehicleId[row.vehicleId] }
+          : row
+      ));
+    }
+    const normalizedSearch = deferredSearch.trim().toLocaleLowerCase();
+    if (!normalizedSearch) {
+      return sortedSearchableRecords.map((entry) => entry.record);
+    }
+    return sortedSearchableRecords
+      .filter((entry) => entry.searchText.includes(normalizedSearch))
+      .map((entry) => entry.record);
+  }, [deferredSearch, memberTagsByVehicleId, projectedListQuery.data, sortedSearchableRecords, useProjectedMembers]);
+  const totalFilteredCount = useProjectedMembers && projectedListQuery.data
+    ? projectedListQuery.data.total
+    : filteredRecords.length;
+  const pageCount = Math.max(1, Math.ceil(totalFilteredCount / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const pageRecords = filteredRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-  const reload = () => Promise.all([
-    reloadReceipts(),
-    reloadFiscalYears(),
-    reloadBlacklist(),
-    reloadMemberResources(),
-    reloadMemberVehicles(),
-  ]);
+  const pageRecords = useMemo(() => {
+    const baseSlice = useProjectedMembers && projectedListQuery.data
+      ? projectedListQuery.data.rows
+      : filteredRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+    return baseSlice.map((row) => (
+      memberTagsByVehicleId[row.vehicleId]
+        ? { ...row, tags: memberTagsByVehicleId[row.vehicleId] }
+        : row
+    ));
+  }, [currentPage, filteredRecords, memberTagsByVehicleId, pageSize, projectedListQuery.data, useProjectedMembers]);
+  const reload = () => {
+    if (useProjectedMembers) {
+      return Promise.all([
+        countsQuery.refetch(),
+        projectedListQuery.refetch(),
+        reloadFiscalYears(),
+      ]);
+    }
+    return Promise.all([
+      reloadReceipts(),
+      reloadFiscalYears(),
+      reloadBlacklist(),
+      reloadMemberResources(),
+      reloadMemberVehicles(),
+      reloadMembersDirectory(),
+    ]);
+  };
   const resetPage = () => setPage(1);
+
+  const invalidateMemberQueries = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: memberKeys.all }),
+      queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
+      queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.all }),
+      queryClient.invalidateQueries({ queryKey: vehicleResourceKeys.all }),
+    ]);
+  };
+
+  const handleLoadMemberTags = async (record: MemberListRecord): Promise<VehicleEditableTags> => {
+    const tags = await queryClient.fetchQuery({
+      queryKey: [...vehicleResourceKeys.detail(record.vehicleId), 'tags'],
+      queryFn: () => readVehicleTags(
+        record.vehicleId,
+        record.vehicleNumber,
+        record.vehicleResourceId || record.cacheId,
+      ),
+      staleTime: 60_000,
+      gcTime: typeof window === 'undefined' ? Infinity : 10 * 60 * 1000,
+    });
+    setMemberTagsByVehicleId((prev) => ({
+      ...prev,
+      [record.vehicleId]: tags.allTags,
+    }));
+    return tags;
+  };
+
+  const handleSaveMemberTags = async (
+    record: MemberListRecord,
+    next: { managementTags: VehicleManagementTag[]; customTags: string[] },
+  ): Promise<VehicleEditableTags> => {
+    setIsSavingTags(true);
+    try {
+      const saved = await updateVehicleTags(
+        record.vehicleId,
+        record.vehicleNumber,
+        next,
+        record.vehicleResourceId || record.cacheId,
+      );
+      setMemberTagsByVehicleId((prev) => ({
+        ...prev,
+        [record.vehicleId]: saved.allTags,
+      }));
+      queryClient.setQueryData(
+        [...vehicleResourceKeys.detail(record.vehicleId), 'tags'],
+        saved,
+      );
+      toast({ title: 'ट्याग सुरक्षित भयो।' });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: memberKeys.all }),
+        queryClient.invalidateQueries({ queryKey: vehicleResourceKeys.all }),
+        queryClient.invalidateQueries({ queryKey: billingKeys.all }),
+      ]);
+      return saved;
+    } catch (error) {
+      toast({
+        title: 'ट्याग सुरक्षित गर्न सकिएन',
+        description: error instanceof Error ? error.message : 'पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
+      throw error;
+    } finally {
+      setIsSavingTags(false);
+    }
+  };
+
+  const handleQuickRemoveTag = async (record: MemberListRecord, tagToRemove: string) => {
+    try {
+      const current = await handleLoadMemberTags(record);
+      const nextManagement = current.managementTags.filter((tag) => tag !== tagToRemove);
+      const nextCustom = current.customTags.filter((tag) => tag !== tagToRemove);
+      await handleSaveMemberTags(record, {
+        managementTags: nextManagement,
+        customTags: nextCustom,
+      });
+    } catch {
+      // Errors are surfaced via toast inside handleSaveMemberTags or fallback below.
+    }
+  };
 
   const handleTagDisplaced = async (record: MemberListRecord, reason: string) => {
     if (!displacedTaggingEnabled) return;
@@ -182,12 +466,14 @@ export function MembersPage() {
       await tagDisplaced({
         vehicleId: record.vehicleId,
         vehicleNumber: record.vehicleNumber,
+        vehicleResourceId: record.vehicleResourceId || record.cacheId,
         reason,
         taggedAt: new Date().toISOString(),
         performedBy: user?.email ?? null,
       });
       toast({ title: 'विस्थापित ट्याग लगाइयो।' });
       setTagTarget(null);
+      await invalidateMemberQueries();
     } catch (error) {
       toast({
         title: 'विस्थापित ट्याग लगाउन सकिएन',
@@ -203,9 +489,11 @@ export function MembersPage() {
       await removeDisplaced({
         vehicleId: record.vehicleId,
         vehicleNumber: record.vehicleNumber,
+        vehicleResourceId: record.vehicleResourceId || record.cacheId,
       });
       toast({ title: 'विस्थापित ट्याग हटाइयो।' });
       setRemoveTarget(null);
+      await invalidateMemberQueries();
     } catch (error) {
       toast({
         title: 'विस्थापित ट्याग हटाउन सकिएन',
@@ -220,12 +508,14 @@ export function MembersPage() {
       await createMemberRecord({
         vehicleId: record.vehicleId,
         vehicleNumber: record.vehicleNumber,
+        vehicleResourceId: record.vehicleResourceId || record.cacheId,
         blacklistedReason: reason,
         at: new Date().toISOString(),
         performedBy: user?.email ?? null,
       });
       toast({ title: 'सदस्य सवारी कालोसूचीमा राखियो।' });
       setBlacklistTarget(null);
+      await invalidateMemberQueries();
     } catch (error) {
       toast({
         title: 'सवारीलाई कालोसूचीमा राख्न सकिएन',
@@ -235,19 +525,46 @@ export function MembersPage() {
     }
   };
 
+  const handleRemoveBlacklist = async (record: MemberListRecord) => {
+    try {
+      await removeMemberRecord({
+        vehicleId: record.vehicleId,
+        vehicleNumber: record.vehicleNumber,
+        vehicleResourceId: record.vehicleResourceId || record.cacheId,
+        performedBy: user?.email ?? null,
+      });
+      toast({ title: 'सवारीलाई कालोसूचीबाट हटाइयो।' });
+      setRemoveBlacklistTarget(null);
+      await invalidateMemberQueries();
+    } catch (error) {
+      toast({
+        title: 'सवारीलाई कालोसूचीबाट हटाउन सकिएन',
+        description: error instanceof Error ? error.message : 'पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
+    }
+  };
+
+  const resolvedDetail = useMemo(
+    () => (detail
+      ? { ...detail, tags: memberTagsByVehicleId[detail.vehicleId] ?? detail.tags }
+      : null),
+    [detail, memberTagsByVehicleId],
+  );
+
   return (
     <section className="space-y-5">
-      <MembersHeader fiscalYearName={defaultFiscalYear ? formatFiscalYearForDisplay(defaultFiscalYear.code ?? defaultFiscalYear.name) : 'आर्थिक वर्ष'} />
+      <MembersHeader fiscalYearName={defaultFiscalYear ? formatFiscalYearForDisplay(defaultFiscalYear.code ?? defaultFiscalYear.name) : (bootstrap?.fiscalYears?.currentFiscalYear ? formatFiscalYearForDisplay(bootstrap.fiscalYears.currentFiscalYear) : 'आर्थिक वर्ष')} />
       <MembersTabs
-        counts={calculation.counts}
+        counts={resolvedCounts}
         selected={tab}
         onSelect={(selectedTab) => { setTab(selectedTab); resetPage(); }}
       />
-      {calculation.counts.nonMemberBlacklisted > 0 ? (
+      {resolvedCounts.nonMemberBlacklisted > 0 ? (
         <div className="flex justify-end">
           <Button asChild type="button" variant="link" size="sm" className="h-auto px-0 text-sm">
             <Link href="/dashboard/vehicle-blacklist">
-              थप {toNepaliDigits(calculation.counts.nonMemberBlacklisted)} गैर-सदस्य गाडीहरू हेर्नुहोस्
+              थप {toNepaliDigits(resolvedCounts.nonMemberBlacklisted)} गैर-सदस्य गाडीहरू हेर्नुहोस्
             </Link>
           </Button>
         </div>
@@ -257,27 +574,27 @@ export function MembersPage() {
           fiscalYears={sortedFiscalYears}
           fiscalYear={fiscalYear}
           fiscalYearName={selectedFiscalYear ? formatFiscalYearForDisplay(selectedFiscalYear.code ?? selectedFiscalYear.name) : 'आर्थिक वर्ष'}
-          totalCount={calculation.counts.total}
-          visibleCount={filteredRecords.length}
+          totalCount={resolvedCounts.total}
+          visibleCount={totalFilteredCount}
           search={search}
           isLoading={isLoading}
           canExport={filteredRecords.length > 0}
           visibleColumns={visibleColumns}
           onSearchChange={(value) => { setSearch(value); resetPage(); }}
           onFiscalYearChange={(value) => { setFiscalYearOverride(value); resetPage(); }}
-          onExport={() => exportMembers(filteredRecords)}
+          onExport={() => exportMembers(filteredRecords, organization.nameNepali)}
           onReload={() => { void reload(); }}
           onColumnsChange={applyColumns}
         />
         <MembersTable
           records={pageRecords}
           isLoading={isLoading}
-          isSaving={memberSaving || blacklistSaving || memberResourcesLoading}
+          isSaving={memberSaving || blacklistSaving || memberResourcesLoading || isSavingTags}
           displacedTaggingEnabled={displacedTaggingEnabled}
           error={combinedError}
           page={currentPage}
           pageSize={pageSize}
-          total={filteredRecords.length}
+          total={totalFilteredCount}
           visibleColumns={visibleColumns}
           onPageChange={setPage}
           onPageSizeChange={(size) => {
@@ -288,24 +605,35 @@ export function MembersPage() {
           onTagDisplaced={setTagTarget}
           onRemoveDisplaced={setRemoveTarget}
           onTagBlacklist={setBlacklistTarget}
+          onRemoveBlacklist={setRemoveBlacklistTarget}
+          onLoadTags={handleLoadMemberTags}
+          onSaveTags={handleSaveMemberTags}
+          onQuickRemoveTag={handleQuickRemoveTag}
           onOpenBlacklist={() => router.push('/dashboard/vehicle-blacklist')}
           onRetry={() => { void reload(); }}
         />
       </Card>
       <MembersDialogs
-        key={`${displacedTaggingEnabled}:${tagTarget?.vehicleId ?? ''}:${blacklistTarget?.vehicleId ?? ''}`}
-        detail={detail}
+        key={`${displacedTaggingEnabled}:${tagTarget?.vehicleId ?? ''}:${blacklistTarget?.vehicleId ?? ''}:${removeBlacklistTarget?.vehicleId ?? ''}`}
+        detail={resolvedDetail}
         tagTarget={displacedTaggingEnabled ? tagTarget : null}
         blacklistTarget={blacklistTarget}
+        removeBlacklistTarget={removeBlacklistTarget}
         removeTarget={displacedTaggingEnabled ? removeTarget : null}
         isSaving={memberSaving || blacklistSaving}
         onCloseDetail={() => setDetail(null)}
         onCloseTag={() => setTagTarget(null)}
         onCloseBlacklist={() => setBlacklistTarget(null)}
+        onCloseRemoveBlacklist={() => setRemoveBlacklistTarget(null)}
         onCloseRemove={() => setRemoveTarget(null)}
         onConfirmTag={handleTagDisplaced}
         onConfirmBlacklist={handleTagBlacklist}
+        onConfirmRemoveBlacklist={handleRemoveBlacklist}
         onConfirmRemove={handleRemoveDisplaced}
+        onRequestRemoveBlacklist={(record) => {
+          setDetail(null);
+          setRemoveBlacklistTarget(record);
+        }}
         onOpenBlacklist={() => router.push('/dashboard/vehicle-blacklist')}
       />
     </section>

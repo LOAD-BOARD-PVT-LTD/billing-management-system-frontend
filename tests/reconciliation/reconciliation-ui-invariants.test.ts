@@ -118,7 +118,7 @@ describe('Reconciliation UI Layer Invariants', () => {
     }
   });
 
-  it('allows immediate first receipt generation without popup when TQMS details changed before any receipt exists', async () => {
+  it('updates the member immediately without popup when TQMS details changed before any receipt exists', async () => {
     const mock = mockApiClient({
       post: async <T>(): Promise<T> => ({
         Data: {
@@ -137,13 +137,14 @@ describe('Reconciliation UI Layer Invariants', () => {
           }],
         },
       } as T),
+      put: async <T>(): Promise<T> => undefined as T,
     });
     restoreApi = mock.restore;
 
     const result = await reconcileVehicleLookup('Province-5-25-32-JA-1001', { receipts: [] });
     assert.equal(result.type, 'MATCHED');
     if (result.type === 'MATCHED') {
-      assert.equal(result.needsCacheSync, true);
+      assert.equal(result.cacheUpdated, true);
       assert.equal(result.billingVehicle.vehicleType, 'Tipper');
       assert.equal(result.billingVehicle.ownerName, 'Edited Owner');
     }

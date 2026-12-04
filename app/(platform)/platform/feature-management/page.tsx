@@ -1,5 +1,5 @@
-import { PlatformModulePage } from '@/features/platform/components/PlatformModulePage';
+import { PlatformFeatureManagement } from '@/features/platform/components/PlatformFeatureManagement';
 
 export default function FeatureManagementPage() {
-  return <PlatformModulePage title="Feature Management" description="Manage the platform feature catalog and organization entitlements." />;
+  return <PlatformFeatureManagement />;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Eye, EyeOff, ShieldCheck, UserRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -9,14 +9,31 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
+import type {
+  PermissionCatalogResource,
+  RolePermissionPolicy,
+} from '@/features/permissions/types/permission.types';
 import { Role } from '@/types/auth';
 import { userFormSchema, userUpdateSchema } from '../schemas/user.schema';
-import type { UserFields, UserRecord, UserUpdateFields } from '../types/user.types';
+import type {
+  UserFields,
+  UserPermissionPolicyUpdate,
+  UserRecord,
+  UserUpdateFields,
+} from '../types/user.types';
+import {
+  buildPolicyInputFromAccessDraft,
+  extractUserAccessPermissionsDraft,
+  findRolePermissionPolicy,
+  UserPermissionConfigPanel,
+  type UserAccessPermissionsDraft,
+} from './UserPermissionConfigPanel';
 import { t } from '@/utils/translations';
 
 type UserFormValues = UserFields & { confirmPassword: string };
 type UserFormField = keyof UserFormValues;
 type UserFormErrors = Partial<Record<UserFormField, string>>;
+type UserFormTab = 'profile' | 'access';
 
 const EMPTY_USER: UserFormValues = {
   name: '',
@@ -45,7 +62,7 @@ export function getUserFormErrorMessages(errors: UserFormErrors): string[] {
 export function buildInitialUserFormValues(user?: UserRecord): UserFormValues {
   if (!user) return EMPTY_USER;
   const normalizedRole = user.role.trim().toLowerCase();
-  const knownRole = [Role.Admin, Role.User, Role.Operator].find(
+  const knownRole = [Role.SuperAdmin, Role.Admin, Role.User, Role.Operator, Role.Cashier].find(
     (role) => role.toLowerCase() === normalizedRole,
   );
   return {
@@ -68,12 +85,21 @@ function errorsFromIssues(issues: Array<{ path: PropertyKey[]; message: string }
   }, {});
 }
 
+const EMPTY_POLICIES: readonly RolePermissionPolicy[] = [];
+
 export function UserForm({
   user,
   isSaving,
   branches,
   isLoadingBranches,
   branchesError,
+  tenantId = 'default',
+  permissionPolicies = EMPTY_POLICIES,
+  isLoadingPermissions = false,
+  permissionsError = null,
+  canManagePermissions = true,
+  defaultTab = 'profile',
+  onRoleChange,
   onSubmit,
   onUpdate,
   onCancel,
@@ -83,25 +109,77 @@ export function UserForm({
   branches: BranchRecord[];
   isLoadingBranches: boolean;
   branchesError: string | null;
-  onSubmit: (fields: UserFields) => Promise<void>;
-  onUpdate?: (fields: UserUpdateFields) => Promise<void>;
+  tenantId?: string;
+  permissionCatalog?: readonly PermissionCatalogResource[];
+  permissionPolicies?: readonly RolePermissionPolicy[];
+  isLoadingPermissions?: boolean;
+  permissionsError?: string | null;
+  canManagePermissions?: boolean;
+  defaultTab?: UserFormTab;
+  onRoleChange?: (role: string) => void;
+  onSubmit: (fields: UserFields, permissionUpdate?: UserPermissionPolicyUpdate) => Promise<void>;
+  onUpdate?: (fields: UserUpdateFields, permissionUpdate?: UserPermissionPolicyUpdate) => Promise<void>;
   onCancel: () => void;
 }) {
   const [form, setForm] = useState<UserFormValues>(() => buildInitialUserFormValues(user));
   const [errors, setErrors] = useState<UserFormErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  const [activeTab, setActiveTab] = useState('profile');
+  const [activeTab, setActiveTab] = useState<UserFormTab>(defaultTab === 'access' ? 'access' : 'profile');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [accessDraftOverride, setAccessDraftOverride] = useState<{
+    role: string;
+    draft: UserAccessPermissionsDraft;
+  } | null>(null);
+
   const availableBranches = branches.filter((branch) => (
     branch.status === 'ACTIVE' || String(branch.id) === String(user?.branchId ?? '')
   ));
-  const roleOptions = [
-    { value: Role.Admin, label: t('roles.admin') },
-    { value: Role.User, label: t('roles.operator') },
-    { value: Role.Operator, label: 'Operator' },
-  ];
+
+  const roleOptions = useMemo(() => {
+    const base = [
+      { value: Role.Admin as string, label: t('roles.admin') },
+      { value: Role.User as string, label: t('roles.operator') },
+      { value: Role.Operator as string, label: 'Operator' },
+      { value: Role.Cashier as string, label: 'Cashier' },
+    ];
+    const seen = new Set(base.map((item) => item.value.toLowerCase()));
+    for (const policy of permissionPolicies) {
+      const roleName = policy.role.trim();
+      if (roleName && !seen.has(roleName.toLowerCase())) {
+        seen.add(roleName.toLowerCase());
+        base.push({ value: roleName, label: roleName });
+      }
+    }
+    if (form.role && !seen.has(form.role.toLowerCase())) {
+      base.push({ value: form.role, label: form.role });
+    }
+    return base;
+  }, [form.role, permissionPolicies]);
+
+  const selectedRoleLabel = useMemo(
+    () => roleOptions.find((option) => option.value === form.role)?.label ?? form.role,
+    [form.role, roleOptions],
+  );
+
+  const activeExistingPolicy = useMemo(
+    () => findRolePermissionPolicy(permissionPolicies, form.role, tenantId),
+    [form.role, permissionPolicies, tenantId],
+  );
+
+  const accessDraft = useMemo(
+    () => (
+      accessDraftOverride && accessDraftOverride.role === form.role
+        ? accessDraftOverride.draft
+        : extractUserAccessPermissionsDraft(activeExistingPolicy, form.branchId)
+    ),
+    [accessDraftOverride, activeExistingPolicy, form.branchId, form.role],
+  );
+
+  const activeAccessCount =
+    (accessDraft.invoiceRepair.read ? 1 : 0)
+    + (accessDraft.vehicleChange.confirmNumberChange ? 1 : 0);
 
   const update = <K extends UserFormField>(key: K, value: UserFormValues[K]) => {
     const next = { ...form, [key]: value };
@@ -115,18 +193,29 @@ export function UserForm({
     }
   };
 
+  const buildPermissionUpdate = (): UserPermissionPolicyUpdate | undefined => {
+    if (!canManagePermissions || !accessDraft.dirty) return undefined;
+    return {
+      policyId: accessDraft.policyId ?? activeExistingPolicy?.id,
+      input: buildPolicyInputFromAccessDraft(activeExistingPolicy, accessDraft, {
+        tenantId,
+        role: form.role,
+        fallbackBranchId: form.branchId,
+      }),
+    };
+  };
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setHasSubmitted(true);
     setSubmitError(null);
     try {
+      const permissionUpdate = buildPermissionUpdate();
       if (user) {
         const result = userUpdateSchema.safeParse(form);
         if (!result.success) {
-          const nextErrors = errorsFromIssues(result.error.issues);
-          setErrors(nextErrors);
-          if (nextErrors.role || nextErrors.branchId || nextErrors.status) setActiveTab('access');
-          else setActiveTab('profile');
+          setErrors(errorsFromIssues(result.error.issues));
+          setActiveTab('profile');
           return;
         }
         if (!onUpdate) throw new Error('User update is not available.');
@@ -137,14 +226,12 @@ export function UserForm({
           role: result.data.role,
           branchId: result.data.branchId,
           status: result.data.status,
-        });
+        }, permissionUpdate);
       } else {
         const result = userFormSchema.safeParse(form);
         if (!result.success) {
-          const nextErrors = errorsFromIssues(result.error.issues);
-          setErrors(nextErrors);
-          if (nextErrors.role || nextErrors.branchId || nextErrors.status) setActiveTab('access');
-          else setActiveTab('profile');
+          setErrors(errorsFromIssues(result.error.issues));
+          setActiveTab('profile');
           return;
         }
         await onSubmit({
@@ -154,7 +241,7 @@ export function UserForm({
           role: result.data.role,
           branchId: result.data.branchId,
           status: result.data.status,
-        });
+        }, permissionUpdate);
       }
     } catch (cause) {
       setSubmitError(cause instanceof Error ? cause.message : t(user ? 'users.updateFailed' : 'users.createFailed'));
@@ -170,13 +257,19 @@ export function UserForm({
   return (
     <form noValidate onSubmit={(event) => void submit(event)} className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6">
-        <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value === 'access' ? 'access' : 'profile')}>
           <TabsList className="h-auto w-full justify-start gap-1 rounded-none border-b border-border bg-transparent p-0">
             <TabsTrigger value="profile" className="gap-2 rounded-b-none px-4 py-2.5 data-[state=active]:border-b-2 data-[state=active]:border-primary data-[state=active]:shadow-none">
               <UserRound className="h-4 w-4" aria-hidden="true" />{t('users.tabs.profile')}
             </TabsTrigger>
             <TabsTrigger value="access" className="gap-2 rounded-b-none px-4 py-2.5 data-[state=active]:border-b-2 data-[state=active]:border-primary data-[state=active]:shadow-none">
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />{t('users.tabs.access')}
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              <span>{t('users.tabs.access')}</span>
+              {activeAccessCount > 0 ? (
+                <span className="inline-flex size-5 items-center justify-center rounded-full bg-primary/15 text-[11px] font-semibold text-primary">
+                  {activeAccessCount}
+                </span>
+              ) : null}
             </TabsTrigger>
           </TabsList>
 
@@ -184,7 +277,7 @@ export function UserForm({
             <div className="mb-5 border-b border-border/70 pb-4">
               <h2 className="text-sm font-semibold">{t('users.profilePanelTitle')}</h2>
               <p className="mt-1 text-xs text-muted-foreground">
-                {user ? t('users.passwordUpdateHint') : 'प्रयोगकर्ताको नाम, इमेल र लगइन पासवर्ड राख्नुहोस्।'}
+                {t('users.profilePanelDesc')}
               </p>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -202,6 +295,7 @@ export function UserForm({
                 />
                 {fieldError('email')}
               </div>
+
               <div className="space-y-1.5">
                 <Label htmlFor="user-name">{t('users.fields.name')}</Label>
                 <Input
@@ -215,6 +309,7 @@ export function UserForm({
                 />
                 {fieldError('name')}
               </div>
+
               <div className="space-y-1.5">
                 <Label htmlFor="user-password">{user ? t('users.newPassword') : t('users.fields.password')}</Label>
                 <div className="relative">
@@ -245,6 +340,7 @@ export function UserForm({
                 </div>
                 {errors.password ? fieldError('password') : <p id="user-password-hint" className="text-xs text-muted-foreground">{user ? t('users.passwordUpdateHint') : t('users.passwordHint')}</p>}
               </div>
+
               <div className="space-y-1.5">
                 <Label htmlFor="user-confirm-password">पासवर्ड पुष्टि</Label>
                 <div className="relative">
@@ -273,26 +369,19 @@ export function UserForm({
                 </div>
                 {fieldError('confirmPassword')}
               </div>
-            </div>
-          </TabsContent>
 
-          <TabsContent value="access" className="mt-4 rounded-xl border border-border/80 bg-card p-4 sm:p-5">
-            <div className="mb-5 flex flex-col gap-3 border-b border-border/70 pb-4 sm:flex-row sm:items-start sm:justify-between">
-              <div>
-                <h2 className="text-sm font-semibold">{t('users.profilePanelTitle')}</h2>
-                <p className="mt-1 text-xs text-muted-foreground">{t('users.profilePanelDesc')}</p>
-              </div>
-              <span className="inline-flex w-fit rounded-full border border-border bg-muted/50 px-2.5 py-1 text-xs font-medium">
-                {roleOptions.find((option) => option.value === form.role)?.label}
-              </span>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="user-role">{t('users.fields.role')}</Label>
-                <Select value={form.role} onValueChange={(value) => {
-                  const role = roleOptions.find((option) => option.value === value);
-                  if (role) update('role', role.value);
-                }}>
+                <Select
+                  value={form.role}
+                  onValueChange={(value) => {
+                    const role = roleOptions.find((option) => option.value === value);
+                    if (role) {
+                      update('role', role.value);
+                      onRoleChange?.(role.value);
+                    }
+                  }}
+                >
                   <SelectTrigger id="user-role" aria-invalid={Boolean(errors.role)} aria-describedby={errors.role ? 'user-role-error' : undefined}>
                     <SelectValue placeholder="भूमिका छान्नुहोस्" />
                   </SelectTrigger>
@@ -301,8 +390,8 @@ export function UserForm({
                   </SelectContent>
                 </Select>
                 {fieldError('role')}
-                <p className="text-xs text-muted-foreground">भूमिकाले प्रणालीमा प्रयोगकर्ताको access स्तर निर्धारण गर्छ।</p>
               </div>
+
               <div className="space-y-1.5">
                 <Label htmlFor="user-branch">{t('users.fields.branch')}</Label>
                 <Select value={form.branchId} onValueChange={(value) => update('branchId', value)} disabled={isLoadingBranches || availableBranches.length === 0}>
@@ -322,7 +411,8 @@ export function UserForm({
                   ? <p role="alert" className="text-xs text-destructive">{t('users.noBranches')}</p>
                   : null}
               </div>
-              <label htmlFor="user-status" className="flex cursor-pointer items-center gap-3 rounded-lg border border-border px-3 py-3 sm:col-span-2">
+
+              <label htmlFor="user-status" className="flex cursor-pointer items-center gap-3 rounded-lg border border-border px-3 py-2.5 sm:col-span-2">
                 <Checkbox
                   id="user-status"
                   checked={form.status === 'Active'}
@@ -331,9 +421,24 @@ export function UserForm({
                 <span className="text-sm font-medium">{t('users.fields.isActive')}</span>
               </label>
             </div>
-            <p className="mt-4 rounded-lg bg-muted/50 px-3 py-2 text-xs leading-5 text-muted-foreground">
-              Admin, User र Operator उपलब्ध प्रणाली roles हुन्। यो फारमले custom permission/API access थप्दैन।
-            </p>
+          </TabsContent>
+
+          <TabsContent value="access" className="mt-4">
+            <UserPermissionConfigPanel
+              tenantId={tenantId}
+              selectedRole={form.role}
+              selectedRoleLabel={selectedRoleLabel}
+              fallbackBranchId={form.branchId}
+              branches={availableBranches}
+              existingPolicy={activeExistingPolicy}
+              isLoadingPermissions={isLoadingPermissions}
+              permissionsError={permissionsError}
+              canManagePermissions={canManagePermissions}
+              draft={accessDraft}
+              onChangeDraft={(nextDraft) => {
+                setAccessDraftOverride({ role: form.role, draft: nextDraft });
+              }}
+            />
           </TabsContent>
         </Tabs>
 

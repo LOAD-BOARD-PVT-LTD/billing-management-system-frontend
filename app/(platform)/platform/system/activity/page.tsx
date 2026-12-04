@@ -1,5 +1,5 @@
-import { PlatformModulePage } from '@/features/platform/components/PlatformModulePage';
+import { AuditLogsConsole } from '@/features/audit/components/AuditLogsConsole';
 
 export default function SystemActivityPage() {
-  return <PlatformModulePage title="System Activity" description="Review platform-level operational activity." />;
+  return <AuditLogsConsole />;
 }

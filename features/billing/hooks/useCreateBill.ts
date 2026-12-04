@@ -2,27 +2,29 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@/components/ui/use-toast';
-import { useOrganization } from '@/contexts/organization-context';
-import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
+import { organizationConfig } from '@/constants/organization';
 import { createBill } from '@/features/billing/api/bill-resource.api';
 import type { CreateBillInput } from '@/features/billing/model/bill.types';
 import { archiveGeneratedBillPdf } from '@/features/receipts/services/receipt-pdf-archive';
-import { receiptsKeys } from '@/lib/query/query-keys';
-import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
+import {
+  billsV1Keys,
+  dashboardKeys,
+  receiptsKeys,
+  reportsKeys,
+} from '@/lib/query/query-keys';
+import { DEFAULT_COMPANY_BRANDING } from '@/shared/document-generation/components/CompanyBranding';
 
 export function useCreateBill() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const { organization } = useOrganization();
-  const { records: billingEntities } = useBillingEntities();
 
   const mutation = useMutation({
     mutationFn: async (input: CreateBillInput) => {
       const savedBill = await createBill(input);
       try {
         return await archiveGeneratedBillPdf(savedBill, {
-          branding: resolveBillBranding(savedBill, billingEntities),
-          branches: organization.branches,
+          branding: DEFAULT_COMPANY_BRANDING,
+          branches: organizationConfig.branches,
         });
       } catch (err) {
         toast({
@@ -33,7 +35,14 @@ export function useCreateBill() {
         return savedBill;
       }
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: receiptsKeys.lists() }),
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: receiptsKeys.all }),
+      queryClient.invalidateQueries({ queryKey: ['bills'] }),
+      queryClient.invalidateQueries({ queryKey: ['members'] }),
+      queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
+      queryClient.invalidateQueries({ queryKey: reportsKeys.all }),
+      queryClient.invalidateQueries({ queryKey: billsV1Keys.all }),
+    ]),
   });
 
   return {

@@ -59,11 +59,15 @@ export function buildBillResourceContent(input: CreateBillInput): BillResourcePa
 		: distinctOperatorName(input.vehicle.ownerName, input.vehicle.operatorName);
 	const vehicleResourceId = input.billingType === 'GENERAL'
 		? ''
-		: input.vehicle.vehicleResourceId?.trim() || '';
+		: input.vehicle.vehicleResourceId?.trim() || input.vehicle.cacheId?.trim() || '';
+	const cacheId = input.billingType === 'GENERAL'
+		? ''
+		: input.vehicle.cacheId?.trim() || vehicleResourceId || '';
 	const attachments = input.attachments ? dedupeFileReferences(input.attachments) : [];
 	return {
 		billingType: input.billingType ?? 'MEMBERSHIP',
 		...(vehicleResourceId ? { vehicleResourceId } : {}),
+		...(cacheId ? { cacheId } : {}),
 		...(createdBy ? { createdBy } : {}),
 		...(input.billingType === 'GENERAL'
 			? { customer: input.customer }
@@ -71,6 +75,7 @@ export function buildBillResourceContent(input: CreateBillInput): BillResourcePa
 				vehicle: {
 					id: input.vehicle.tqmsVehicleId,
 					...(vehicleResourceId ? { vehicleResourceId } : {}),
+					...(cacheId ? { cacheId } : {}),
 					vehicleNumber: input.vehicle.vehicleNumber,
 					vehicleType: input.vehicle.vehicleType,
 					ownerName: input.vehicle.ownerName,

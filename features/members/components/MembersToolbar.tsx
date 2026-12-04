@@ -60,7 +60,7 @@ export function MembersToolbar({
             className="pl-9"
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="सदस्य खोज्नुहोस् (नाम, नं., सवारी नं.)..."
+            placeholder="सदस्य खोज्नुहोस् (नाम, नं., सवारी नं., ट्याग)..."
             aria-label="सदस्य खोज्नुहोस्"
           />
         </div>

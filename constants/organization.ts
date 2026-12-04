@@ -8,6 +8,14 @@ export interface OrganizationConfig {
   nameNepali: string;
   nameEnglish: string;
   logoUrl?: string;
+  officeAddress?: string;
+  regionalOfficeText?: string;
+  organizationPurpose?: string;
+  panNumber?: string;
+  registrationNumber?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  website?: string;
   primaryColor?: string;
   secondaryColor?: string;
   accentColor?: string;
@@ -29,8 +37,9 @@ export const organizationThemeDefaults = {
 } as const;
 
 export const organizationConfig = {
-  nameNepali: 'नारायणी यातायात व्यवसायी संघ',
-  nameEnglish: 'Narayani Internal Billing',
+  nameNepali: process.env.NEXT_PUBLIC_ORG_NAME_NEPALI?.trim() || 'नारायणी यातायात व्यवसायी संघ',
+  nameEnglish: process.env.NEXT_PUBLIC_ORG_NAME_ENGLISH?.trim() || 'Narayani Internal Billing',
+  logoUrl: process.env.NEXT_PUBLIC_ORG_LOGO_URL?.trim() || undefined,
   ...organizationThemeDefaults,
   currencySymbol: 'Rs.',
   branches: [

@@ -40,7 +40,7 @@ export function useDownloadReceipt() {
 			if (!blob) {
 				blob = await createReceiptPdfBlob(receipt.bill, 1, {
 					voided: receipt.status === 'CANCELLED',
-					branding: resolveBillBranding(receipt.bill, billingEntities),
+					branding: resolveBillBranding(receipt.bill, billingEntities, organization),
 					branches: organization.branches,
 					showCopyLabel: false,
 				});

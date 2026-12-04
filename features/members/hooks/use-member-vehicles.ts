@@ -6,7 +6,7 @@ import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branc
 import { useTqmsSanghBranchFilter } from '@/features/settings/hooks/useTqmsSanghBranchFilter';
 import { useVehicleResourceList } from '@/features/vehicle/hooks/useVehicleResourceList';
 
-export function useMemberVehicles() {
+export function useMemberVehicles(enabled = true) {
   const branchFilter = useTqmsSanghBranchFilter();
   const selectVehicles = useCallback(
     (payload: unknown) => parseMemberVehicleDetails(payload)
@@ -14,13 +14,14 @@ export function useMemberVehicles() {
     [branchFilter.branchName],
   );
   const query = useVehicleResourceList(selectVehicles, {
-    enabled: !branchFilter.isLoading && !branchFilter.error,
+    enabled: enabled && !branchFilter.error,
     staleTime: Infinity,
   });
 
+  const vehicles = query.data ?? [];
   return {
-    vehicles: query.data ?? [],
-    isLoading: branchFilter.isLoading || query.isLoading,
+    vehicles,
+    isLoading: (branchFilter.isLoading || query.isLoading) && vehicles.length === 0,
     isRefreshing: query.isFetching && !query.isLoading,
     lastSyncedAt: query.dataUpdatedAt ? new Date(query.dataUpdatedAt) : null,
     error: branchFilter.error ?? (query.error instanceof Error ? query.error.message : null),

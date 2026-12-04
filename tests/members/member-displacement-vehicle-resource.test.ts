@@ -50,7 +50,7 @@ describe('Member displacement is stored in VehicleResource metadata', () => {
 			performedBy: 'admin@example.com',
 		});
 
-		assert.equal(readPath, 'search/VehicleResource/VehicleId/V1/all');
+		assert.equal(readPath, 'search/VehicleResource/VehicleId/V1/20');
 		assert.equal(updatedPath, 'update/VehicleResource/vehicle-resource-1');
 		const innerContent = updatedBody?.inner_content as Record<string, unknown>;
 		const metadata = innerContent.metadata as Record<string, unknown>;

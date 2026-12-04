@@ -72,7 +72,7 @@ describe('VehicleResource owner phone update', () => {
 			phone: '9811111111',
 		});
 
-		assert.equal(readPath, 'search/VehicleResource/VehicleId/V1/all');
+		assert.equal(readPath, 'search/VehicleResource/VehicleId/V1/20');
 		assert.equal(updatedPath, 'update/VehicleResource/resource-1');
 		assert.deepEqual(
 			(updatedBody?.inner_content as { Owners: Array<Record<string, unknown>> }).Owners.map((owner) => owner.Phone),

@@ -1,16 +1,24 @@
 export type ResourceId = string | number;
 
+export type QueryParamsRecord = Record<string, string | number | boolean | undefined | null>;
+
 export interface ResourceEndpoints {
-  list: () => string;
+  list: (fields?: readonly string[]) => string;
+  streamRead: (
+    batchSize?: number | 'none',
+    offset?: number | 'none' | 'all',
+    batchCount?: number | 'all' | 'none',
+    fields?: readonly string[],
+  ) => string;
   read: (id: ResourceId) => string;
   create: () => string;
   update: (id: ResourceId) => string;
   delete: (id: ResourceId) => string;
   search: (field: string, value: string, limit?: number | 'all') => string;
-  streamSearch: (field?: string, value?: string, limit?: number, offset?: number) => string;
+  streamSearch: (field: string, value: string, limit?: number, offset?: number) => string;
 }
 
-function buildQueryString(params?: Record<string, string | number | boolean | undefined | null>): string {
+function buildQueryString(params?: QueryParamsRecord): string {
   if (!params) return '';
   const searchParams = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -22,26 +30,40 @@ function buildQueryString(params?: Record<string, string | number | boolean | un
   return query ? `?${query}` : '';
 }
 
+function buildFieldsQuery(fields?: readonly string[]): string {
+  if (!fields || fields.length === 0) return '';
+  const cleaned = fields.map((field) => field.trim()).filter(Boolean);
+  return cleaned.length > 0 ? `?fields=${encodeURIComponent(cleaned.join(','))}` : '';
+}
+
 export function resourceEndpoints(resourceName: string): ResourceEndpoints {
   const pathName = encodeURIComponent(resourceName);
 
   return {
-    list: () => `read/${pathName}/all`,
+    list: (fields) => `read/${pathName}/all${buildFieldsQuery(fields)}`,
+    streamRead: (batchSize = 100, offset = 'none', batchCount = 'all', fields) => `${[
+      'streams',
+      'read',
+      pathName,
+      encodeURIComponent(String(batchSize)),
+      encodeURIComponent(String(offset)),
+      encodeURIComponent(String(batchCount)),
+    ].join('/')}${buildFieldsQuery(fields)}`,
     read: (id) => `read/${pathName}/${encodeURIComponent(String(id))}`,
     create: () => `create/${pathName}`,
     update: (id) => `update/${pathName}/${encodeURIComponent(String(id))}`,
     delete: (id) => `delete/${pathName}/${encodeURIComponent(String(id))}`,
-    search: (field, value, limit = 'all') => [
+    search: (field, value, limit = 50) => [
       'search',
-      encodeURIComponent(resourceName),
+      pathName,
       encodeURIComponent(field),
       encodeURIComponent(value),
       encodeURIComponent(String(limit)),
     ].join('/'),
-    streamSearch: (field = 'all', value = 'all', limit = 50, offset = 0) => [
+    streamSearch: (field, value, limit = 100, offset = 0) => [
       'streams',
       'search',
-      encodeURIComponent(resourceName),
+      pathName,
       encodeURIComponent(field),
       encodeURIComponent(value),
       encodeURIComponent(String(limit)),
@@ -99,6 +121,19 @@ export const endpoints = {
     me: 'access/me',
     byUser: (userId: ResourceId) => `access/user/${encodeURIComponent(String(userId))}`,
     createPermission: 'access/permission',
+    branches: 'access/branches',
+    userBranches: (userId: ResourceId) => `access/user/${encodeURIComponent(String(userId))}/branches`,
+  },
+  migrations: {
+    run: 'migrations/run',
+  },
+  lodbod: {
+    vehicleBillingDetails: 'integrations/lodbod/v1/vehicles/billing-details',
+    submitPaymentReceipt: 'integrations/lodbod/v1/payments/vehicle-receipts',
+    paymentReceiptStatus: (paymentRef: string) => (
+      `integrations/lodbod/v1/payments/${encodeURIComponent(paymentRef)}/vehicle-receipts`
+    ),
+    allPaymentReceiptStatuses: 'integrations/lodbod/v1/payments/all/vehicle-receipts',
   },
   permissions: {
     catalog: 'permissions/catalog',
@@ -113,7 +148,14 @@ export const endpoints = {
     seedDefaults: 'permissions/seed-defaults',
     repair: 'permissions/repair',
   },
+  billingRules: {
+    active: (params?: { fiscalYear?: string; resourceType?: string; includeInactive?: boolean }) => (
+      `billing-rules/active${buildQueryString(params)}`
+    ),
+  },
   bills: {
+    list: (params?: QueryParamsRecord) => `bills/list${buildQueryString(params)}`,
+    byVehicle: (params?: QueryParamsRecord) => `bills/by-vehicle${buildQueryString(params)}`,
     create: 'bills/create',
     modify: (billId: ResourceId) => `bills/modify/${encodeURIComponent(String(billId))}`,
     delete: (billId: ResourceId) => `bills/delete/${encodeURIComponent(String(billId))}`,
@@ -174,6 +216,9 @@ export const endpoints = {
     ),
   },
   vehicles: {
+    list: (params?: QueryParamsRecord) => `vehicles/list${buildQueryString(params)}`,
+    owners: (params?: QueryParamsRecord) => `vehicles/owners${buildQueryString(params)}`,
+    complianceArrears: (params?: QueryParamsRecord) => `vehicles/compliance/arrears${buildQueryString(params)}`,
     historyList: 'vehicles/history',
     historyRecord: 'vehicles/history/record',
     historyByIdentifier: (identifier: string) => `vehicles/history/${encodeURIComponent(identifier)}`,
@@ -192,6 +237,7 @@ export const endpoints = {
     vehicleDocuments: (vehicleNumber: string) => (
       `tqms/vehicle_documents/${encodeURIComponent(vehicleNumber)}`
     ),
+    batchCompliance: 'tqms/vehicles/batch-compliance',
     vehicleTypes: 'read_all/VehicleTypes',
     syncVehicleTypes: 'tqms/sync',
     syncWithConcurrency: (concurrency = 8) => `tqms/sync/${encodeURIComponent(String(concurrency))}`,
@@ -200,11 +246,22 @@ export const endpoints = {
     ),
     vehiclesStatus: 'get_vehicles_tqms',
   },
+  bootstrap: 'bootstrap',
+  platform: {
+    overview: 'platform/overview',
+  },
   dashboard: {
+    overview: (params?: { fiscalYear?: string; branch?: string; fullBreakdown?: boolean }) => (
+      `dashboard/overview${buildQueryString(params)}`
+    ),
     statistics: (fiscalYear?: string) => fiscalYearEndpoint('dashboard/statistics', fiscalYear),
     members: memberStatisticEndpoints('dashboard/members'),
   },
-  members: memberStatisticEndpoints('members'),
+  members: {
+    ...memberStatisticEndpoints('members'),
+    counts: (params?: { fiscalYear?: string }) => `members/counts${buildQueryString(params)}`,
+    list: (params?: QueryParamsRecord) => `members/list${buildQueryString(params)}`,
+  },
   internal: {
     globalSearch: (query: string) => `/api/search?q=${encodeURIComponent(query)}`,
   },

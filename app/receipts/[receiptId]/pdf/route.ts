@@ -3,6 +3,7 @@ import https from 'node:https';
 import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import { endpoints } from '@/lib/api/endpoints';
+import { extractStreamRows, parseStreamedPayload } from '@/lib/api/stream-resource';
 import { parseBillResource } from '@/features/receipts/api/bill-resource.api';
 import { createReceiptPdfBytes } from '@/features/receipts/services/receipt-pdf-generator';
 import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
@@ -151,11 +152,7 @@ async function fetchBackendJson(
 
   let data: unknown = null;
   if (response.text) {
-    try {
-      data = JSON.parse(response.text) as unknown;
-    } catch {
-      data = response.text;
-    }
+    data = parseStreamedPayload(response.text);
   }
   return { status: response.status, data };
 }
@@ -165,18 +162,10 @@ function extractBrandingEntities(payload: unknown): Array<{
   registrationNumber: string;
   panNumber: string;
 }> {
-  const rows = Array.isArray(payload)
-    ? payload
-    : payload && typeof payload === 'object'
-      ? (
-        (payload as Record<string, unknown>).data
-        ?? (payload as Record<string, unknown>).items
-        ?? (payload as Record<string, unknown>).results
-        ?? []
-      )
-      : [];
-
-  if (!Array.isArray(rows)) return [];
+  const rows = extractStreamRows(payload);
+  if (rows.length === 0 && payload && typeof payload === 'object' && !Array.isArray(payload)) {
+    rows.push(payload);
+  }
 
   const entities: Array<{ id: string; registrationNumber: string; panNumber: string }> = [];
   for (const row of rows) {
@@ -286,7 +275,11 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
 
     let branding = {};
     try {
-      const entityResponse = await fetchBackendJson(endpoints.resources.billingEntity.list(), callerAuthHeader);
+      const entityId = receipt.bill.content.items.find((item) => item.billingEntityId)?.billingEntityId;
+      const entityEndpoint = entityId
+        ? endpoints.resources.billingEntity.read(entityId)
+        : endpoints.resources.billingEntity.list();
+      const entityResponse = await fetchBackendJson(entityEndpoint, callerAuthHeader);
       if (entityResponse.status >= 200 && entityResponse.status < 300) {
         const entities = extractBrandingEntities(entityResponse.data);
         branding = resolveBillBranding(receipt.bill, entities);

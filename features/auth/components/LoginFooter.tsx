@@ -11,7 +11,7 @@ export function LoginFooter() {
 
   return (
     <motion.div
-      className="text-center"
+      className="space-y-1.5 text-center"
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: 0.5, duration: 0.4 }}

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { AlertCircle, CheckCircle2, Clock3, Database, Download, RefreshCw } from 'lucide-react';
 
-import { organizationConfig } from '@/constants/organization';
+import { useOrganization } from '@/contexts/organization-context';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
 import { exportReportExcel, type ReportExportTemplate } from '@/shared/report-export';
@@ -28,14 +28,18 @@ function formatSyncDate(value: string): string {
     : new Intl.DateTimeFormat('ne-NP', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 
-function downloadSkippedRecords(records: TqmsSkippedRecord[], headings: string[]): void {
+function downloadSkippedRecords(
+  records: TqmsSkippedRecord[],
+  headings: string[],
+  organizationName: string,
+): void {
   const template: ReportExportTemplate<TqmsSkippedRecord> = {
     id: 'tqms-skipped-records',
     filename: 'tqms-skipped-records',
     sheetName: 'TQMS Skipped',
     orientation: 'landscape',
     header: {
-      organizationName: organizationConfig.nameNepali,
+      organizationName,
       title: 'TQMS Sync Skipped Records',
     },
     columns: [
@@ -55,6 +59,7 @@ function downloadSkippedRecords(records: TqmsSkippedRecord[], headings: string[]
 
 export function TqmsDataSyncControl() {
   const { t } = useTranslations();
+  const { organization } = useOrganization();
   const { toast } = useToast();
   const { vehicles, isLoading: isVehiclesLoading, error: vehiclesError, reload: reloadVehicles } = useMemberVehicles();
   const { isSyncing, sync } = useTqmsVehicleTypes(false);
@@ -93,7 +98,7 @@ export function TqmsDataSyncControl() {
         t('billing.tqmsSnapshotSyncCitizenshipNo'),
         t('billing.tqmsSnapshotSyncRegistrationStatus'),
         t('billing.tqmsSnapshotSyncSkippedReason'),
-      ]);
+      ], organization.nameNepali);
     } catch (error) {
       toast({
         title: t('billing.tqmsSnapshotSyncExportSkippedFailed'),

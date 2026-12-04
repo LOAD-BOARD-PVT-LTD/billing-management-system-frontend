@@ -297,7 +297,9 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     assert.ok(new TextDecoder().decode(generateReportExcelBytes(receiptsTemplate, [receipt])).includes('BA PRA-06-001-KA-0033'));
 
     const membersTemplate = createMembersExportTemplate();
-    assert.ok(membersTemplate.columns.length === 12);
+    assert.ok(membersTemplate.columns.length === 15);
+    assert.equal(membersTemplate.columns.some((c) => c.id === 'tags'), true);
+    assert.equal(membersTemplate.columns.some((c) => c.id === 'branchName'), false);
 
     const blacklistTemplate = createVehicleBlacklistExportTemplate();
     assert.ok(blacklistTemplate.columns.length === 8);

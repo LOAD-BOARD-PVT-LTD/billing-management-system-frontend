@@ -1,15 +1,26 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Download, RefreshCw } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Download,
+  ExternalLink,
+  Eye,
+  FileText,
+  MessageSquare,
+  RefreshCw,
+} from 'lucide-react';
 import Link from 'next/link';
-import { organizationConfig } from '@/constants/organization';
-import { exportReportExcel, type ReportExportTemplate } from '@/shared/report-export';
+import { useOrganization } from '@/contexts/organization-context';
+import { exportReportExcel, exportReportPdf, type ReportExportTemplate } from '@/shared/report-export';
 import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Select,
   SelectContent,
@@ -25,16 +36,27 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useAuth } from '@/contexts/auth-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
-import type { MemberVehicleDetails, VehicleDocumentPeriod } from '@/features/members/api/member-vehicle.api';
 import { useMemberVehicles } from '@/features/members/hooks/use-member-vehicles';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
-import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 import { buildReportBranchOptions } from '@/features/reports/utils/report-filter-options';
-import { useArrearsRuleSettings } from '@/features/vehicle/compliance/hooks/useArrearsRuleSettings';
+import {
+  ArrearsDetailDialog,
+  ArrearsReceiptDialog,
+  ArrearsSmsDialog,
+} from '@/features/vehicle/compliance/components/ArrearsActionModals';
 import { VehicleComplianceFilters } from '@/features/vehicle/compliance/components/VehicleComplianceFilters';
+import { useArrearsRuleSettings } from '@/features/vehicle/compliance/hooks/useArrearsRuleSettings';
+import { usePageTqmsCompliance } from '@/features/vehicle/compliance/hooks/usePageTqmsCompliance';
+import {
+  DEFAULT_ARREARS_FILTERS,
+  matchesUnpaidAge,
+  normalizeComplianceDate,
+  type ArrearsFiltersState,
+} from '@/features/vehicle/compliance/utils/arrears-filters';
 import {
   getArrearsListRows,
   matchesArrearsBranch,
@@ -42,24 +64,32 @@ import {
   type ArrearsView,
 } from '@/features/vehicle/compliance/utils/arrears-list';
 import {
-  DEFAULT_ARREARS_FILTERS,
-  matchesUnpaidAge,
-  normalizeComplianceDate,
-  type ArrearsFiltersState,
-  type ComplianceStatusFilter,
-} from '@/features/vehicle/compliance/utils/arrears-filters';
-import {
-  formatTqmsDateToBs,
-  parseTqmsDateToGregorian,
-} from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
+  DOCUMENT_STATUS_LABELS,
+  formatArrearsDateBs,
+  formatArrearsReceiptNumber,
+  getArrearsOwnerDisplayLines,
+  getDocumentComplianceStatus,
+  getDocumentDetailColumnMeta,
+  getDocumentDetailDisplay,
+  mergeArrearsRowWithTqmsDetails,
+  resolveDocumentPeriodForRow,
+  sortArrearsRows,
+  type ArrearsSortColumn,
+  type ArrearsSortDirection,
+  type DocumentComplianceStatus,
+  type DocumentViewKey,
+} from '@/features/vehicle/compliance/utils/arrears-table-helpers';
+import { useVehicleComplianceProjectedList } from '@/features/vehicle/hooks/useVehiclesProjected';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { useUrlQueryState } from '@/hooks/use-url-query-state';
 import { toNepaliDigits } from '@/utils/numbers';
 
 const DEFAULT_PAGE_SIZE = 25;
 const DOCUMENT_OPTIONS = [
   { value: 'insurance', label: 'बीमा' },
   { value: 'bluebook', label: 'ब्लुबुक' },
-  { value: 'routePermit', label: 'रुट परमिट' },
   { value: 'checkPass', label: 'जाँचपास' },
+  { value: 'routePermit', label: 'रुट परमिट' },
 ] as const;
 
 const VIEW_OPTIONS: { value: ArrearsView; label: string }[] = [
@@ -70,104 +100,215 @@ const VIEW_OPTIONS: { value: ArrearsView; label: string }[] = [
   ...DOCUMENT_OPTIONS,
 ];
 
-type DocumentStatus = Exclude<ComplianceStatusFilter, 'all'>;
-
-const DOCUMENT_LABELS: Record<Extract<ArrearsView, 'insurance' | 'bluebook' | 'routePermit' | 'checkPass'>, string> = {
-  insurance: 'बीमा',
-  bluebook: 'ब्लुबुक',
-  routePermit: 'रुट परमिट',
-  checkPass: 'जाँचपास',
-};
-
-const STATUS_LABELS: Record<DocumentStatus, string> = {
-  expired: 'म्याद सकियो',
-  valid: 'वैध',
-  unknown: 'जाँच आवश्यक',
-};
-
-function expiryDate(period: VehicleDocumentPeriod): Date | null {
-  return parseTqmsDateToGregorian(period.expiryAd) ?? parseTqmsDateToGregorian(period.expiryBs);
-}
-
-function documentStatus(period: VehicleDocumentPeriod): DocumentStatus {
-  const expiry = expiryDate(period);
-  if (!expiry) return 'unknown';
-
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  expiry.setHours(0, 0, 0, 0);
-  return expiry < today ? 'expired' : 'valid';
-}
-
-function documentPeriod(
-  vehicle: MemberVehicleDetails,
-  key: Extract<ArrearsView, 'insurance' | 'bluebook' | 'routePermit' | 'checkPass'>,
-) {
-  return vehicle.compliance[key];
-}
-
-function formatExpiry(value: string): string {
-  return formatTqmsDateToBs(value, value, { fallback: value ? toNepaliDigits(value.replaceAll('-', '/')) : '—' });
-}
-
-function ExpiryCell({ period }: { period: VehicleDocumentPeriod }) {
-  const status = documentStatus(period);
-  const bsDate = formatTqmsDateToBs(period.expiryBs, period.expiryAd, { fallback: '' });
-  const statusVariant = status === 'expired' ? 'destructive' : status === 'valid' ? 'secondary' : 'outline';
+function DocumentStatusBadge({ status }: { status: DocumentComplianceStatus }) {
+  const pillClassName =
+    status === 'valid'
+      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+      : status === 'expired'
+        ? 'border-destructive/20 bg-destructive/10 text-destructive'
+        : 'border-border/70 bg-muted text-muted-foreground';
 
   return (
-    <div className="flex min-w-24 flex-col items-start gap-1">
-      <span className="whitespace-nowrap text-xs tabular-nums">
-        {bsDate ? `वि.सं. ${bsDate}` : 'मिति छैन'}
-      </span>
-      <Badge variant={statusVariant} className="h-5 px-1.5 text-[10px]">
-        {STATUS_LABELS[status]}
-      </Badge>
-    </div>
+    <Badge
+      variant="outline"
+      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${pillClassName}`}
+    >
+      {DOCUMENT_STATUS_LABELS[status]}
+    </Badge>
   );
 }
 
-function downloadArrearsCsv(rows: ArrearsListRow[], view: ArrearsView) {
+function SortableHeaderButton({
+  label,
+  column,
+  activeColumn,
+  direction,
+  onToggle,
+}: {
+  label: string;
+  column: ArrearsSortColumn;
+  activeColumn: ArrearsSortColumn;
+  direction: ArrearsSortDirection;
+  onToggle: (column: ArrearsSortColumn) => void;
+}) {
+  const isActive = activeColumn === column;
+  const Icon = isActive
+    ? direction === 'asc'
+      ? ArrowUp
+      : ArrowDown
+    : ArrowUpDown;
+
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(column)}
+      className="inline-flex items-center gap-1 text-left font-medium text-foreground/90 transition-colors hover:text-foreground"
+    >
+      <span>{label}</span>
+      <Icon
+        aria-hidden="true"
+        className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-foreground' : 'text-muted-foreground/70'}`}
+      />
+    </button>
+  );
+}
+
+function downloadArrearsReport(
+  format: 'excel' | 'pdf',
+  rows: ArrearsListRow[],
+  view: ArrearsView,
+  organizationName: string,
+  documentKey: DocumentViewKey | null,
+) {
+  const detailMeta = documentKey ? getDocumentDetailColumnMeta(documentKey) : null;
+  const viewLabel = VIEW_OPTIONS.find((option) => option.value === view)?.label ?? 'सदस्यता';
+  const baseColumns: ReportExportTemplate<ArrearsListRow>['columns'] = [
+    { id: 'serial', label: 'क्र.सं.', width: 32, align: 'center', pdfValue: (_r, i) => toNepaliDigits(i + 1), excelValue: (_r, i) => i + 1 },
+    { id: 'vehicleNumber', label: 'सवारी नम्बर', width: 85, pdfValue: (r) => r.vehicleNumber || '-' },
+    { id: 'vehicleType', label: 'सवारी प्रकार', width: 65, pdfValue: (r) => r.vehicleType || '-' },
+    { id: 'ownerName', label: 'धनीको नाम', width: 100, pdfValue: (r) => r.ownerName || '-' },
+    { id: 'operatorName', label: 'संचालक', width: 95, pdfValue: (r) => r.operatorName || '-' },
+    { id: 'phone', label: 'फोन नम्बर', width: 65, pdfValue: (r) => r.phone || '-' },
+  ];
+
+  const trailingColumns: ReportExportTemplate<ArrearsListRow>['columns'] = documentKey && detailMeta
+    ? [
+        {
+          id: 'expiryDate',
+          label: 'म्याद मिति',
+          width: 65,
+          align: 'center',
+          pdfValue: (r) => {
+            const period = resolveDocumentPeriodForRow(r, documentKey);
+            return formatArrearsDateBs(period?.expiryBs || period?.expiryAd || r.expiryDate);
+          },
+        },
+        {
+          id: 'documentDetail',
+          label: detailMeta.header,
+          width: 95,
+          pdfValue: (r) => {
+            const period = resolveDocumentPeriodForRow(r, documentKey);
+            return getDocumentDetailDisplay(period, documentKey).primary;
+          },
+        },
+        {
+          id: 'status',
+          label: 'स्थिति',
+          width: 55,
+          align: 'center',
+          pdfValue: (r) => {
+            const period = resolveDocumentPeriodForRow(r, documentKey);
+            return DOCUMENT_STATUS_LABELS[getDocumentComplianceStatus(period, r.documentStatus)];
+          },
+        },
+      ]
+    : [
+        { id: 'receiptNumber', label: 'अन्तिम बिल नं.', width: 60, pdfValue: (r) => formatArrearsReceiptNumber(r.receiptNumber) },
+        { id: 'billingDate', label: 'अन्तिम बिल मिति', width: 65, align: 'center', pdfValue: (r) => formatArrearsDateBs(r.billingDate) },
+        { id: 'expiryDate', label: 'सम्म मिति', width: 65, align: 'center', pdfValue: (r) => formatArrearsDateBs(r.expiryDate) },
+      ];
+
   const template: ReportExportTemplate<ArrearsListRow> = {
     id: `bakyauda-myad-${view}`,
     filename: `bakyauda-myad-${view}`,
     sheetName: 'बक्यौता म्याद सूची',
     orientation: 'landscape',
     header: {
-      organizationName: organizationConfig.nameNepali,
-      title: 'बक्यौता / म्याद समाप्त सवारी सूची',
+      organizationName,
+      title: `बक्यौता / म्याद समाप्त सवारी सूची (${viewLabel})`,
     },
-    columns: [
-      { id: 'serial', label: 'सि.नं.', width: 32, align: 'center', pdfValue: (_r, i) => toNepaliDigits(i + 1), excelValue: (_r, i) => i + 1 },
-      { id: 'vehicleNumber', label: 'सवारी नम्बर', width: 85, pdfValue: (r) => r.vehicleNumber || '-' },
-      { id: 'vehicleType', label: 'सवारी प्रकार', width: 65, pdfValue: (r) => r.vehicleType || '-' },
-      { id: 'ownerName', label: 'धनीको नाम', width: 100, pdfValue: (r) => r.ownerName || '-' },
-      { id: 'operatorName', label: 'संचालक', width: 95, pdfValue: (r) => r.operatorName || '-' },
-      { id: 'phone', label: 'फोन नम्बर', width: 65, pdfValue: (r) => r.phone || '-' },
-      { id: 'receiptNumber', label: 'रसिद नम्बर', width: 60, pdfValue: (r) => r.receiptNumber || '-' },
-      { id: 'billingDate', label: 'भुक्तानी मिति', width: 65, align: 'center', pdfValue: (r) => r.billingDate || '-' },
-      { id: 'expiryDate', label: 'म्याद', width: 65, align: 'center', pdfValue: (r) => r.expiryDate || '-' },
-    ],
+    columns: [...baseColumns, ...trailingColumns],
     summaryFooter: (list) => [{ label: `जम्मा सवारी: ${toNepaliDigits(list.length)} वटा` }],
   };
+
+  if (format === 'pdf') {
+    exportReportPdf(template, rows);
+    return;
+  }
   exportReportExcel(template, rows);
+}
+
+function parseArrearsView(raw: string): ArrearsView {
+  return VIEW_OPTIONS.some((option) => option.value === raw) ? (raw as ArrearsView) : 'membership';
 }
 
 export function VehicleCompliancePage() {
   const { user: authUser } = useAuth();
+  const { isProjectedApiEnabled } = useBootstrapContext();
+  const { organization } = useOrganization();
   const branchesQuery = useBranches();
   const usersQuery = useUsers();
-  const { vehicles, branchFilter, isLoading, isRefreshing, lastSyncedAt, error, reload } = useMemberVehicles();
-  const receiptsQuery = useReceipts();
   const arrearsSettingsQuery = useArrearsRuleSettings();
-  const [viewType, setViewType] = useState<ArrearsView>('membership');
+
+  const { state: queryState, setQueryValues } = useUrlQueryState({
+    view: 'membership',
+    page: '1',
+    pageSize: String(DEFAULT_PAGE_SIZE),
+  });
+  const viewType = parseArrearsView(queryState.view);
+  const setViewType = (nextView: ArrearsView) => setQueryValues({ view: nextView, page: '1' });
+  const page = Math.max(1, Number.parseInt(queryState.page, 10) || 1);
+  const setPage = (nextPage: number) => setQueryValues({ page: String(Math.max(1, nextPage)) });
+  const pageSize = Math.max(1, Number.parseInt(queryState.pageSize, 10) || DEFAULT_PAGE_SIZE);
+  const setPageSize = (nextSize: number) => setQueryValues({ pageSize: String(Math.max(1, nextSize)), page: '1' });
+
   const [filters, setFilters] = useState(DEFAULT_ARREARS_FILTERS);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [sortColumn, setSortColumn] = useState<ArrearsSortColumn>('vehicleNumber');
+  const [sortDirection, setSortDirection] = useState<ArrearsSortDirection>('asc');
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [detailRow, setDetailRow] = useState<ArrearsListRow | null>(null);
+  const [receiptRow, setReceiptRow] = useState<ArrearsListRow | null>(null);
+  const [smsRows, setSmsRows] = useState<ArrearsListRow[] | null>(null);
+
+  const debouncedSearch = useDebouncedValue(filters.search, 300);
+  const isDocumentView = ['insurance', 'bluebook', 'routePermit', 'checkPass'].includes(viewType);
+  const documentKey = isDocumentView ? (viewType as DocumentViewKey) : null;
+
+  const projectedQuery = useVehicleComplianceProjectedList({
+    view: viewType,
+    branch: filters.branch !== 'all' ? filters.branch : undefined,
+    complianceStatus: !isDocumentView && filters.statusFilter !== 'all' ? filters.statusFilter : undefined,
+    overdueAge: filters.unpaidAge !== 'all' ? filters.unpaidAge : undefined,
+    phoneFilter: filters.phoneFilter !== 'all' ? filters.phoneFilter : undefined,
+    vehicleType: filters.vehicleType !== 'all' ? filters.vehicleType : undefined,
+    dateFrom: filters.dateFrom || undefined,
+    dateTo: filters.dateTo || undefined,
+    search: debouncedSearch.trim() || undefined,
+    sortBy: sortColumn,
+    sortOrder: sortDirection,
+    page,
+    pageSize,
+  }, isProjectedApiEnabled);
+  const isStaleProjectedView = Boolean(
+    projectedQuery.isPlaceholderData
+    || (projectedQuery.data?.view && projectedQuery.data.view !== viewType),
+  );
+  const useProjected = Boolean(isProjectedApiEnabled && projectedQuery.data);
+  const shouldRunLegacy = !isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data);
+
+  const {
+    vehicles,
+    branchFilter,
+    isLoading: legacyLoading,
+    isRefreshing: legacyRefreshing,
+    lastSyncedAt,
+    error: legacyError,
+    reload: legacyReload,
+  } = useMemberVehicles(shouldRunLegacy);
+  const receiptsQuery = useReceipts({ enabled: shouldRunLegacy });
 
   const scopedVehicles = vehicles;
-  const isDocumentView = ['insurance', 'bluebook', 'routePermit', 'checkPass'].includes(viewType);
-  const documentKey = isDocumentView ? viewType as keyof typeof DOCUMENT_LABELS : null;
+  const isLoadingList = useProjected
+    ? ((projectedQuery.isLoading && !projectedQuery.data) || arrearsSettingsQuery.isLoading)
+    : ((isProjectedApiEnabled && projectedQuery.isLoading) || legacyLoading || receiptsQuery.isLoading || arrearsSettingsQuery.isLoading);
+  const isRefreshingList = useProjected ? projectedQuery.isFetching : legacyRefreshing;
+  const reloadList = useProjected ? () => projectedQuery.refetch() : legacyReload;
+  const combinedError = useProjected
+    ? ((projectedQuery.error instanceof Error ? projectedQuery.error.message : null) || arrearsSettingsQuery.error)
+    : (legacyError || receiptsQuery.error || arrearsSettingsQuery.error);
+  const listRuleDisabled = (viewType === 'paidExpired' && !arrearsSettingsQuery.settings?.paidExpired.enabled)
+    || (viewType === 'monthlyPaid' && !arrearsSettingsQuery.settings?.monthlyPaid.enabled);
 
   const vehicleTypes = useMemo(
     () => [...new Set(scopedVehicles.map((vehicle) => vehicle.tqmsVehicleType).filter(Boolean))]
@@ -184,24 +325,31 @@ export function VehicleCompliancePage() {
     [authUser, branchesQuery.records, receiptsQuery.records, usersQuery.records],
   );
 
-  const listRows = useMemo(() => getArrearsListRows({
-    view: viewType,
-    vehicles: scopedVehicles,
-    receipts: receiptsQuery.records,
-    paidExpiredRuleId: arrearsSettingsQuery.settings?.paidExpired.billingRuleId ?? '',
-    monthlyFiscalYear: arrearsSettingsQuery.settings?.monthlyPaid.fiscalYear ?? '',
-    monthlyRuleId: arrearsSettingsQuery.settings?.monthlyPaid.billingRuleId ?? '',
-    branchFilter,
-  }), [
+  const listRows = useMemo(() => (shouldRunLegacy
+    ? getArrearsListRows({
+        view: viewType,
+        vehicles: scopedVehicles,
+        receipts: receiptsQuery.records,
+        paidExpiredRuleId: arrearsSettingsQuery.settings?.paidExpired.billingRuleId ?? '',
+        monthlyFiscalYear: arrearsSettingsQuery.settings?.monthlyPaid.fiscalYear ?? '',
+        monthlyRuleId: arrearsSettingsQuery.settings?.monthlyPaid.billingRuleId ?? '',
+        branchFilter,
+      })
+    : []), [
     arrearsSettingsQuery.settings,
     branchFilter,
     receiptsQuery.records,
     scopedVehicles,
+    shouldRunLegacy,
     viewType,
   ]);
+
   const filteredRows = useMemo(() => {
+    if (useProjected && projectedQuery.data) {
+      return sortArrearsRows(projectedQuery.data.rows, sortColumn, sortDirection);
+    }
     const term = filters.search.trim().toLocaleLowerCase();
-    return listRows
+    const matched = listRows
       .filter((row) => !term || [
         row.vehicleNumber,
         row.vehicleType,
@@ -220,19 +368,159 @@ export function VehicleCompliancePage() {
       })
       .filter((row) => isDocumentView || matchesUnpaidAge(row.expiryDate, filters.unpaidAge))
       .filter((row) => {
-        if (!isDocumentView || filters.statusFilter === 'all') return true;
-        const period = row.vehicle && documentKey ? documentPeriod(row.vehicle, documentKey) : null;
-        return period ? documentStatus(period) === filters.statusFilter : filters.statusFilter === 'unknown';
-      })
-      .sort((left, right) => left.vehicleNumber.localeCompare(right.vehicleNumber, 'ne'));
-  }, [documentKey, filters, isDocumentView, listRows]);
+        if (!isDocumentView || filters.statusFilter === 'all' || !documentKey) return true;
+        const period = resolveDocumentPeriodForRow(row, documentKey);
+        return getDocumentComplianceStatus(period, row.documentStatus) === filters.statusFilter;
+      });
 
-  const pageCount = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+    return sortArrearsRows(matched, sortColumn, sortDirection);
+  }, [documentKey, filters, isDocumentView, listRows, projectedQuery.data, sortColumn, sortDirection, useProjected]);
+
+  const totalRowsCount = useProjected && projectedQuery.data ? projectedQuery.data.total : filteredRows.length;
+  const pageCount = Math.max(1, Math.ceil(totalRowsCount / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const pageRows = filteredRows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const pageRows = useMemo(
+    () => (
+      useProjected && projectedQuery.data
+        ? filteredRows
+        : filteredRows.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+    ),
+    [currentPage, filteredRows, pageSize, projectedQuery.data, useProjected],
+  );
+
+  const tqmsCompliance = usePageTqmsCompliance({
+    rows: isStaleProjectedView ? [] : pageRows,
+    documentKey,
+    enabled: isDocumentView && !isLoadingList && !listRuleDisabled && !isStaleProjectedView,
+  });
+
+  const displayPageRows = useMemo(() => {
+    if (!isDocumentView || !documentKey) {
+      return pageRows;
+    }
+
+    const hydrated = pageRows.map((row) => (
+      mergeArrearsRowWithTqmsDetails(
+        row,
+        documentKey,
+        tqmsCompliance.detailsByVehicle.get(row.vehicleNumber.trim()),
+      )
+    ));
+
+    const statusFiltered = filters.statusFilter === 'all'
+      ? hydrated
+      : hydrated.filter((row) => {
+          if (tqmsCompliance.loadingVehicles.has(row.vehicleNumber.trim())) {
+            return false;
+          }
+          const period = resolveDocumentPeriodForRow(row, documentKey);
+          return getDocumentComplianceStatus(period, row.documentStatus) === filters.statusFilter;
+        });
+
+    if (sortColumn === 'expiryDate') {
+      return sortArrearsRows(statusFiltered, 'expiryDate', sortDirection);
+    }
+
+    return statusFiltered;
+  }, [
+    documentKey,
+    filters.statusFilter,
+    isDocumentView,
+    pageRows,
+    sortColumn,
+    sortDirection,
+    tqmsCompliance.detailsByVehicle,
+    tqmsCompliance.loadingVehicles,
+  ]);
+
+  const exportRows = useMemo(() => {
+    if (!isDocumentView || !documentKey) {
+      return filteredRows;
+    }
+
+    const hydrated = filteredRows.map((row) => (
+      mergeArrearsRowWithTqmsDetails(
+        row,
+        documentKey,
+        tqmsCompliance.detailsByVehicle.get(row.vehicleNumber.trim()),
+      )
+    ));
+
+    const statusFiltered = filters.statusFilter === 'all'
+      ? hydrated
+      : hydrated.filter((row) => {
+          const period = resolveDocumentPeriodForRow(row, documentKey);
+          return getDocumentComplianceStatus(period, row.documentStatus) === filters.statusFilter;
+        });
+
+    if (sortColumn === 'expiryDate') {
+      return sortArrearsRows(statusFiltered, 'expiryDate', sortDirection);
+    }
+
+    return statusFiltered;
+  }, [
+    documentKey,
+    filteredRows,
+    filters.statusFilter,
+    isDocumentView,
+    sortColumn,
+    sortDirection,
+    tqmsCompliance.detailsByVehicle,
+  ]);
+
+  const toggleSort = (column: ArrearsSortColumn) => {
+    if (sortColumn === column) {
+      setSortDirection((current) => (current === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortColumn(column);
+      setSortDirection('asc');
+    }
+    setPage(1);
+  };
+
+  const allPageSelected = displayPageRows.length > 0 && displayPageRows.every((row) => selectedKeys.has(row.key));
+
+  const toggleAllOnPage = (checked: boolean) => {
+    setSelectedKeys((current) => {
+      const next = new Set(current);
+      for (const row of displayPageRows) {
+        if (checked) next.add(row.key);
+        else next.delete(row.key);
+      }
+      return next;
+    });
+  };
+
+  const toggleRowSelection = (rowKey: string, checked: boolean) => {
+    setSelectedKeys((current) => {
+      const next = new Set(current);
+      if (checked) next.add(rowKey);
+      else next.delete(rowKey);
+      return next;
+    });
+  };
+
+  const selectedPageRows = displayPageRows.filter((row) => selectedKeys.has(row.key));
+
+  const handleViewChange = (nextView: ArrearsView) => {
+    const nextIsDoc = ['insurance', 'bluebook', 'checkPass', 'routePermit'].includes(nextView);
+    if (nextIsDoc && (sortColumn === 'receiptNumber' || sortColumn === 'billingDate')) {
+      setSortColumn('vehicleNumber');
+      setSortDirection('asc');
+    } else if (!nextIsDoc && sortColumn === 'expiryDate') {
+      setSortColumn('vehicleNumber');
+      setSortDirection('asc');
+    }
+    setSelectedKeys(new Set());
+    setViewType(nextView);
+  };
 
   const clearFilters = () => {
     setFilters(DEFAULT_ARREARS_FILTERS);
+    if (sortColumn === 'expiryDate') {
+      setSortColumn('vehicleNumber');
+      setSortDirection('asc');
+    }
     setViewType('membership');
     setPage(1);
   };
@@ -249,29 +537,33 @@ export function VehicleCompliancePage() {
     setFilters((current) => ({ ...current, [key]: value }));
     setPage(1);
   };
-  const isLoadingList = isLoading || receiptsQuery.isLoading || arrearsSettingsQuery.isLoading;
-  const combinedError = error || receiptsQuery.error || arrearsSettingsQuery.error;
-  const listRuleDisabled = (viewType === 'paidExpired' && !arrearsSettingsQuery.settings?.paidExpired.enabled)
-    || (viewType === 'monthlyPaid' && !arrearsSettingsQuery.settings?.monthlyPaid.enabled);
+  const isRefreshing = isRefreshingList || (isDocumentView && tqmsCompliance.isHydratingAny);
+  const reload = async () => {
+    await reloadList();
+    if (isDocumentView) {
+      await tqmsCompliance.refetchAll();
+    }
+  };
   const viewLabel = VIEW_OPTIONS.find((option) => option.value === viewType)?.label ?? 'सदस्यता';
+  const documentDetailMeta = documentKey ? getDocumentDetailColumnMeta(documentKey) : null;
 
   return (
     <section className="space-y-3 pb-5">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">बक्यौता / म्याद सूची</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            सदस्यता बक्यौता र सवारी कागजातको म्याद हेर्नुहोस्।
+          <p className="mt-1 text-sm text-muted-foreground" aria-live="polite">
+            कुल रेकर्ड: {toNepaliDigits(totalRowsCount)}
+            {lastSyncedAt ? ` · अन्तिम sync ${lastSyncedAt.toLocaleString('ne-NP')}` : ''}
+            {filters.branch !== 'all' ? ` · ${filters.branch}` : ''}
+            {isDocumentView && tqmsCompliance.isHydratingAny ? ' · TQMS कागजात जाँच हुँदैछ...' : ''}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <span className="hidden text-xs text-muted-foreground sm:inline">हेर्ने प्रकार</span>
           <Select
             value={viewType}
-            onValueChange={(value) => {
-              setViewType(value as ArrearsView);
-              setPage(1);
-            }}
+            onValueChange={(value) => handleViewChange(value as ArrearsView)}
           >
             <SelectTrigger className="h-9 min-w-48" aria-label="सूची हेर्ने प्रकार">
               <SelectValue />
@@ -287,11 +579,22 @@ export function VehicleCompliancePage() {
             variant="outline"
             size="sm"
             className="h-9 gap-2"
-            onClick={() => downloadArrearsCsv(filteredRows, viewType)}
-            disabled={filteredRows.length === 0}
+            onClick={() => downloadArrearsReport('excel', exportRows, viewType, organization.nameNepali, documentKey)}
+            disabled={exportRows.length === 0}
           >
             <Download aria-hidden="true" className="size-4" />
             Excel निर्यात
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 gap-2"
+            onClick={() => downloadArrearsReport('pdf', exportRows, viewType, organization.nameNepali, documentKey)}
+            disabled={exportRows.length === 0}
+          >
+            <FileText aria-hidden="true" className="size-4" />
+            PDF निर्यात
           </Button>
           <Button
             type="button"
@@ -318,29 +621,42 @@ export function VehicleCompliancePage() {
         onClear={clearFilters}
       />
 
-      <Card className="space-y-3 overflow-hidden rounded-lg border-border/80 p-3 shadow-sm sm:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="font-semibold">{viewLabel} सूची</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground" aria-live="polite">
-              {toNepaliDigits(filteredRows.length)} सवारी
-              {lastSyncedAt ? ` · अन्तिम sync ${lastSyncedAt.toLocaleString('ne-NP')}` : ''}
-              {filters.branch !== 'all' ? ` · ${filters.branch}` : ''}
-            </p>
+      {selectedPageRows.length > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
+          <span className="font-medium text-foreground">
+            {toNepaliDigits(selectedPageRows.length)} सवारी छानिएका छन्
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="xs"
+              className="gap-1.5"
+              onClick={() => setSmsRows(selectedPageRows)}
+            >
+              <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+              SMS पठाउनुहोस्
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => setSelectedKeys(new Set())}
+            >
+              छनौट हटाउनुहोस्
+            </Button>
           </div>
-          {isDocumentView && documentKey ? (
-            <span className="text-xs text-muted-foreground">{DOCUMENT_LABELS[documentKey]} म्याद</span>
-          ) : null}
         </div>
+      ) : null}
 
+      <Card className="overflow-hidden rounded-lg border-border/80 bg-white shadow-sm">
         {combinedError ? (
-          <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+          <p role="alert" className="m-4 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
             सूची विवरण लोड गर्न सकिएन: {combinedError}
           </p>
         ) : isLoadingList ? (
           <LoadingSpinner label="बक्यौता तथा म्याद विवरण लोड हुँदैछ" size="sm" className="justify-center py-8" />
         ) : listRuleDisabled ? (
-          <div className="rounded-md border border-dashed border-border bg-muted/30 px-4 py-8 text-center">
+          <div className="m-4 rounded-md border border-dashed border-border bg-muted/30 px-4 py-8 text-center">
             <p className="text-sm font-medium">{viewLabel} सूचीका लागि नियम सक्रिय छैन।</p>
             <p className="mt-1 text-xs text-muted-foreground">एडमिन सेटिङ्सबाट नियम सक्रिय गरी बिलिङ नियम छान्नुहोस्।</p>
             <Button asChild size="sm" variant="outline" className="mt-3">
@@ -348,78 +664,303 @@ export function VehicleCompliancePage() {
             </Button>
           </div>
         ) : (
-          <Table className="min-w-[900px]" containerClassName="rounded-md border-border">
-              <TableHeader>
-                <TableRow className="bg-muted/50 hover:bg-muted/50">
-                  <TableHead className="h-9 w-12 text-center">क्र.सं.</TableHead>
-                  <TableHead className="h-9">सवारी नम्बर</TableHead>
-                  <TableHead className="h-9">वाहन श्रेणी</TableHead>
-                  <TableHead className="h-9">धनीको नाम</TableHead>
-                  <TableHead className="h-9">फोन नम्बर</TableHead>
-                  {isDocumentView
-                    ? <TableHead className="h-9">{documentKey ? DOCUMENT_LABELS[documentKey] : ''} मिति</TableHead>
-                    : <>
-                      <TableHead className="h-9">रसिद नं.</TableHead>
-                      <TableHead className="h-9">भुक्तानी मिति</TableHead>
-                      <TableHead className="h-9">म्याद</TableHead>
-                    </>}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {pageRows.map((row, index) => (
-                  <TableRow key={row.key} className="align-middle">
-                    <TableCell className="py-2 text-center text-xs text-muted-foreground tabular-nums">
-                      {toNepaliDigits((currentPage - 1) * pageSize + index + 1)}
+          <Table className="min-w-[860px]" containerClassName="rounded-md border-border">
+            <TableHeader>
+              <TableRow className="bg-muted/40 hover:bg-muted/40">
+                <TableHead className="h-11 w-24 pl-4">
+                  <div className="flex items-center gap-2.5">
+                    <Checkbox
+                      checked={allPageSelected}
+                      onCheckedChange={(checked) => toggleAllOnPage(checked === true)}
+                      aria-label="यस पृष्ठका सबै सवारी छान्नुहोस्"
+                      className="rounded-full"
+                    />
+                    <span className="font-medium text-foreground/90">क्र.सं.</span>
+                  </div>
+                </TableHead>
+                <TableHead className="h-11 min-w-44">
+                  <SortableHeaderButton
+                    label="सवारी नम्बर"
+                    column="vehicleNumber"
+                    activeColumn={sortColumn}
+                    direction={sortDirection}
+                    onToggle={toggleSort}
+                  />
+                </TableHead>
+                <TableHead className="h-11 min-w-60">
+                  <SortableHeaderButton
+                    label="धनीको नाम"
+                    column="ownerName"
+                    activeColumn={sortColumn}
+                    direction={sortDirection}
+                    onToggle={toggleSort}
+                  />
+                </TableHead>
+                {isDocumentView && documentDetailMeta ? (
+                  <>
+                    <TableHead className="h-11 w-32">
+                      <SortableHeaderButton
+                        label="म्याद मिति"
+                        column="expiryDate"
+                        activeColumn={sortColumn}
+                        direction={sortDirection}
+                        onToggle={toggleSort}
+                      />
+                    </TableHead>
+                    <TableHead className="h-11 min-w-48 font-medium text-foreground/90">
+                      {documentDetailMeta.header}
+                    </TableHead>
+                    <TableHead className="h-11 w-28 font-medium text-foreground/90">
+                      स्थिति
+                    </TableHead>
+                  </>
+                ) : (
+                  <>
+                    <TableHead className="h-11 w-28">
+                      <SortableHeaderButton
+                        label="अन्तिम बिल नं."
+                        column="receiptNumber"
+                        activeColumn={sortColumn}
+                        direction={sortDirection}
+                        onToggle={toggleSort}
+                      />
+                    </TableHead>
+                    <TableHead className="h-11 w-32">
+                      <SortableHeaderButton
+                        label="अन्तिम बिल मिति"
+                        column="billingDate"
+                        activeColumn={sortColumn}
+                        direction={sortDirection}
+                        onToggle={toggleSort}
+                      />
+                    </TableHead>
+                    <TableHead className="h-11 w-32 font-medium text-foreground/90">
+                      सम्म मिति
+                    </TableHead>
+                  </>
+                )}
+                <TableHead className="h-11 pr-4 text-right font-medium text-foreground/90">
+                  कार्य
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {displayPageRows.map((row, index) => {
+                const isSelected = selectedKeys.has(row.key);
+                const ownerLines = getArrearsOwnerDisplayLines(row.ownerName, row.operatorName);
+                const serialNumber = toNepaliDigits((currentPage - 1) * pageSize + index + 1);
+                const isRowHydrating = Boolean(
+                  isDocumentView && tqmsCompliance.loadingVehicles.has(row.vehicleNumber.trim()),
+                );
+                const docPeriod = isDocumentView && documentKey
+                  ? resolveDocumentPeriodForRow(row, documentKey)
+                  : null;
+                const docStatus = isDocumentView && documentKey
+                  ? getDocumentComplianceStatus(docPeriod, row.documentStatus)
+                  : null;
+                const docDetail = isDocumentView && documentKey
+                  ? getDocumentDetailDisplay(docPeriod, documentKey)
+                  : null;
+                const expiryDisplay = isDocumentView
+                  ? formatArrearsDateBs(docPeriod?.expiryBs || docPeriod?.expiryAd || row.expiryDate)
+                  : formatArrearsDateBs(row.expiryDate);
+
+                return (
+                  <TableRow key={row.key} className="align-middle hover:bg-muted/20">
+                    <TableCell className="py-3.5 pl-4">
+                      <div className="flex items-center gap-2.5">
+                        <Checkbox
+                          checked={isSelected}
+                          onCheckedChange={(checked) => toggleRowSelection(row.key, checked === true)}
+                          aria-label={`${row.vehicleNumber || serialNumber} छान्नुहोस्`}
+                          className="rounded-full"
+                        />
+                        <span className="text-sm text-muted-foreground tabular-nums">
+                          {serialNumber}
+                        </span>
+                      </div>
                     </TableCell>
-                    <TableCell className="py-2 font-medium">{row.vehicleNumber || '—'}</TableCell>
-                    <TableCell className="py-2">{row.vehicleType || '—'}</TableCell>
-                    <TableCell className="py-2">
-                      {getMemberOwnerDisplayLines(row.ownerName, row.operatorName).map((ownerLine) => (
-                        <p key={`${ownerLine.label}:${ownerLine.name}`} className={ownerLine.label ? 'text-xs' : ''}>
-                          {ownerLine.label ? <span className="text-muted-foreground">{ownerLine.label} </span> : null}
-                          {ownerLine.name}
+                    <TableCell className="py-3.5">
+                      <p className="font-semibold leading-snug text-foreground">
+                        {row.vehicleNumber || '—'}
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {row.vehicleType || '—'}
+                      </p>
+                    </TableCell>
+                    <TableCell className="py-3.5">
+                      <div className="space-y-0.5">
+                        {ownerLines.map((ownerLine) => (
+                          <p key={`${ownerLine.label}:${ownerLine.name}`} className="text-sm leading-snug">
+                            {ownerLine.label ? (
+                              <span className="text-muted-foreground">{ownerLine.label} </span>
+                            ) : null}
+                            <span className="font-medium text-foreground">{ownerLine.name}</span>
+                          </p>
+                        ))}
+                        <p className="text-xs text-muted-foreground tabular-nums">
+                          {row.phone || '—'}
                         </p>
-                      ))}
+                      </div>
                     </TableCell>
-                    <TableCell className="py-2 whitespace-nowrap">{row.phone || '—'}</TableCell>
-                    {isDocumentView && row.vehicle && documentKey
-                      ? <TableCell className="py-2"><ExpiryCell period={documentPeriod(row.vehicle, documentKey)} /></TableCell>
-                      : <>
-                        <TableCell className="py-2">{row.receiptNumber || '—'}</TableCell>
-                        <TableCell className="py-2 whitespace-nowrap">{row.billingDate ? formatExpiry(row.billingDate) : '—'}</TableCell>
-                        <TableCell className="py-2 whitespace-nowrap">{row.expiryDate ? formatExpiry(row.expiryDate) : '—'}</TableCell>
-                      </>}
+                    {isDocumentView && docDetail && docStatus ? (
+                      isRowHydrating ? (
+                        <>
+                          <TableCell className="py-3.5 whitespace-nowrap">
+                            <span className="inline-block h-4 w-24 animate-pulse rounded bg-muted" aria-hidden="true" />
+                          </TableCell>
+                          <TableCell className="py-3.5">
+                            <span className="inline-block h-4 w-36 animate-pulse rounded bg-muted" aria-hidden="true" />
+                          </TableCell>
+                          <TableCell className="py-3.5 whitespace-nowrap">
+                            <Badge variant="outline" className="rounded-full border-border/70 bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                              जाँच हुँदैछ...
+                            </Badge>
+                          </TableCell>
+                        </>
+                      ) : (
+                        <>
+                          <TableCell className="py-3.5 whitespace-nowrap text-sm font-medium text-foreground tabular-nums">
+                            {expiryDisplay}
+                          </TableCell>
+                          <TableCell className="py-3.5 text-sm text-foreground">
+                            <div className="flex items-center gap-1.5">
+                              <div>
+                                <p className="font-normal leading-snug text-foreground">
+                                  {docDetail.primary}
+                                </p>
+                                {docDetail.secondary ? (
+                                  <p className="mt-0.5 text-xs text-muted-foreground">
+                                    {docDetail.secondary}
+                                  </p>
+                                ) : null}
+                              </div>
+                              {docDetail.downloadUrl ? (
+                                <a
+                                  href={docDetail.downloadUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  aria-label={`${row.vehicleNumber} कागजात खोल्नुहोस्`}
+                                  title="कागजात खोल्नुहोस्"
+                                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-primary hover:bg-primary/10"
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                                </a>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell className="py-3.5 whitespace-nowrap">
+                            <DocumentStatusBadge status={docStatus} />
+                          </TableCell>
+                        </>
+                      )
+                    ) : (
+                      <>
+                        <TableCell className="py-3.5 whitespace-nowrap text-sm font-medium text-foreground tabular-nums">
+                          {formatArrearsReceiptNumber(row.receiptNumber)}
+                        </TableCell>
+                        <TableCell className="py-3.5 whitespace-nowrap text-sm font-medium text-foreground tabular-nums">
+                          {formatArrearsDateBs(row.billingDate)}
+                        </TableCell>
+                        <TableCell className="py-3.5 whitespace-nowrap text-sm font-medium text-foreground tabular-nums">
+                          {expiryDisplay}
+                        </TableCell>
+                      </>
+                    )}
+                    <TableCell className="py-3.5 pr-4 text-right">
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`${row.vehicleNumber} विवरण हेर्नुहोस्`}
+                          title="विवरण हेर्नुहोस्"
+                          onClick={() => setDetailRow(row)}
+                        >
+                          <Eye className="h-4 w-4 text-foreground/80" aria-hidden="true" />
+                        </Button>
+                        {!isDocumentView ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`${row.vehicleNumber} रसिद हेर्नुहोस्`}
+                            title="रसिद हेर्नुहोस्"
+                            onClick={() => setReceiptRow(row)}
+                          >
+                            <FileText className="h-4 w-4 text-foreground/80" aria-hidden="true" />
+                          </Button>
+                        ) : null}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`${row.vehicleNumber} SMS पठाउनुहोस्`}
+                          title="SMS पठाउनुहोस्"
+                          onClick={() => setSmsRows([row])}
+                        >
+                          <MessageSquare className="h-4 w-4 text-foreground/80" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </TableCell>
                   </TableRow>
-                ))}
-                {pageRows.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={isDocumentView ? 6 : 8} className="h-24 text-center text-sm text-muted-foreground">
-                      {listRuleDisabled
-                        ? 'एडमिन सेटिङ्सबाट यस सूचीको नियम सक्रिय गर्नुहोस्।'
+                );
+              })}
+              {displayPageRows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="h-24 text-center text-sm text-muted-foreground">
+                    {listRuleDisabled
+                      ? 'एडमिन सेटिङ्सबाट यस सूचीको नियम सक्रिय गर्नुहोस्।'
+                      : isDocumentView && tqmsCompliance.isHydratingAny
+                        ? 'TQMS कागजात विवरण जाँच हुँदैछ...'
                         : 'फिल्टरसँग मिल्ने सवारी भेटिएन।'}
-                    </TableCell>
-                  </TableRow>
-                ) : null}
-              </TableBody>
-            </Table>
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
         )}
 
         {!isLoadingList && !combinedError && !listRuleDisabled ? (
-          <DataTablePagination
-            page={currentPage}
-            pageSize={pageSize}
-            total={filteredRows.length}
-            onPageChange={setPage}
-            onPageSizeChange={(size) => {
-              setPageSize(size);
-              setPage(1);
-            }}
-            labels={{
-              ariaLabel: 'सवारी सूची पृष्ठ',
-            }}
-          />
+          <div className="border-t border-border p-3">
+            <DataTablePagination
+              page={currentPage}
+              pageSize={pageSize}
+              total={totalRowsCount}
+              onPageChange={setPage}
+              onPageSizeChange={(size) => {
+                setPageSize(size);
+                setPage(1);
+              }}
+              labels={{
+                ariaLabel: 'सवारी सूची पृष्ठ',
+              }}
+            />
+          </div>
         ) : null}
       </Card>
+
+      <ArrearsDetailDialog
+        row={detailRow}
+        open={Boolean(detailRow)}
+        onOpenChange={(open) => {
+          if (!open) setDetailRow(null);
+        }}
+      />
+      <ArrearsReceiptDialog
+        row={receiptRow}
+        open={Boolean(receiptRow)}
+        onOpenChange={(open) => {
+          if (!open) setReceiptRow(null);
+        }}
+      />
+      <ArrearsSmsDialog
+        rows={smsRows ?? []}
+        open={Boolean(smsRows)}
+        onOpenChange={(open) => {
+          if (!open) setSmsRows(null);
+        }}
+      />
     </section>
   );
 }

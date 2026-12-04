@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowLeft, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, RefreshCw, ShieldAlert } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -12,6 +12,8 @@ export interface ForbiddenStateProps {
   backHref?: string;
   backLabel?: string;
   reason?: string | null;
+  onRetry?: () => void;
+  retryLabel?: string;
 }
 
 export function ForbiddenState({
@@ -20,6 +22,8 @@ export function ForbiddenState({
   backHref = '/dashboard',
   backLabel = 'ड्यासबोर्डमा फर्कनुहोस्',
   reason,
+  onRetry,
+  retryLabel = 'पुनः प्रयास गर्नुहोस्',
 }: ForbiddenStateProps) {
   return (
     <div className="flex min-h-[55vh] items-center justify-center p-4">
@@ -37,12 +41,20 @@ export function ForbiddenState({
               {reason}
             </p>
           ) : null}
-          <Button asChild variant="outline" size="sm" className="gap-2">
-            <Link href={backHref}>
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              {backLabel}
-            </Link>
-          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {onRetry ? (
+              <Button type="button" size="sm" className="gap-2" onClick={onRetry}>
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                {retryLabel}
+              </Button>
+            ) : null}
+            <Button asChild variant="outline" size="sm" className="gap-2">
+              <Link href={backHref}>
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                {backLabel}
+              </Link>
+            </Button>
+          </div>
         </CardContent>
       </Card>
     </div>

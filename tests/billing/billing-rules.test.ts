@@ -10,7 +10,8 @@ import { apiClient } from '@/lib/api/client';
 import type { BillingRuleConfig } from '@/features/billing-rules/model/types';
 import { assertUniqueFeeHeadNames, findDuplicateFeeHead } from '@/features/billing-rules/utils/fee-head-name-validation';
 import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
-import { billingRuleSchema, validateBillingRuleRecord } from '@/features/billing-rules/schemas/billingRuleSchema';
+import { billingRuleSchema, findCrossScopeFeeHeadRule, findDuplicateRule, validateBillingRuleConfig, validateBillingRuleRecord } from '@/features/billing-rules/schemas/billingRuleSchema';
+import { validateLinkedFeeRules } from '@/features/settings/api/linked-fee-rules.api';
 import {
   getPeriodForFrequency,
   getPeriodLabel,
@@ -1167,6 +1168,252 @@ describe('1. Billing Rule Configuration', () => {
       assert.equal(feeHead21?.fiscalYear, '2082/83');
       assert.ok(doc.config.fiscalYears.some((y) => y.id === '2082/83'));
       assert.ok(doc.config.fiscalYears.some((y) => y.id === 'legacy-unmapped-uuid'));
+    });
+  });
+
+  describe('Duplicate Billing Rules, Fee Heads, and Linked Fee Rules Prevention', () => {
+    const baseCommon = {
+      id: 'rule-common-1',
+      feeHeadId: 'fh-common',
+      fiscalYear: '2083/84',
+      billingEntityId: 'entity-1',
+      scope: 'COMMON' as const,
+      vehicleCategoryId: null,
+      frequency: 'ONE_TIME' as const,
+      period: null,
+      validity: 'SAME_DAY' as const,
+      amount: 500,
+      status: 'ACTIVE' as const,
+    };
+
+    const baseConfig: BillingRuleConfig = {
+      version: 1,
+      feeHeads: [
+        { id: 'fh-common', code: 'C1', fiscalYear: '2083/84', name: 'सदस्यता शुल्क', status: 'ACTIVE' },
+        { id: 'fh-veh', code: 'V1', fiscalYear: '2083/84', name: 'मासिक शुल्क', status: 'ACTIVE' },
+      ],
+      fiscalYears: [
+        { id: '2083/84', code: '2083/84', name: '2083/84', status: 'ACTIVE', isDefault: true, startDate: '', endDate: '' },
+        { id: '2084/85', code: '2084/85', name: '2084/85', status: 'ACTIVE', isDefault: false, startDate: '', endDate: '' },
+      ],
+      rules: [baseCommon],
+    };
+
+    test('blocks active Common Rules with same fiscalYear, feeHeadId, and billingEntityId regardless of frequency/validity/amount', () => {
+      assert.ok(findDuplicateRule([baseCommon], {
+        ...baseCommon,
+        id: 'rule-common-2',
+      }));
+
+      assert.ok(findDuplicateRule([baseCommon], {
+        ...baseCommon,
+        id: 'rule-common-3',
+        frequency: 'PERIODIC',
+        period: 'MONTH',
+        validity: 'END_OF_MONTH',
+        amount: 750,
+      }));
+
+      assert.ok(findDuplicateRule([baseCommon], {
+        ...baseCommon,
+        id: 'rule-common-4',
+        fiscalYear: '२०८३/८४',
+      }));
+    });
+
+    test('blocks identical INACTIVE duplicate rules while still permitting revised prices', () => {
+      const inactiveOld = {
+        ...baseCommon,
+        id: 'rule-old-500',
+        status: 'INACTIVE' as const,
+      };
+
+      assert.ok(findDuplicateRule([inactiveOld], {
+        ...inactiveOld,
+        id: 'rule-dup-inactive-500',
+      }));
+
+      assert.equal(
+        findDuplicateRule([inactiveOld], {
+          ...baseCommon,
+          id: 'rule-new-active-600',
+          amount: 600,
+        }),
+        null,
+      );
+    });
+
+    test('allows the same Fee Head across different Billing Entities or Fiscal Years', () => {
+      assert.equal(
+        findDuplicateRule([baseCommon], {
+          ...baseCommon,
+          id: 'rule-diff-entity',
+          billingEntityId: 'entity-2',
+        }),
+        null,
+      );
+      assert.equal(
+        findDuplicateRule([baseCommon], {
+          ...baseCommon,
+          id: 'rule-diff-fy',
+          fiscalYear: '2084/85',
+        }),
+        null,
+      );
+    });
+
+    test('blocks creating, editing, or cross-scope duplicating Common and Vehicle Type rules in billingRulesApi.save before API writes', async () => {
+      let writeCount = 0;
+      apiClient.post = async <T>(): Promise<T> => { writeCount += 1; return undefined as T; };
+      apiClient.put = async <T>(): Promise<T> => { writeCount += 1; return undefined as T; };
+
+      await assert.rejects(
+        () => billingRulesApi.save({
+          ...baseConfig,
+          rules: [
+            baseCommon,
+            { ...baseCommon, id: 'rule-common-dup', amount: 500 },
+          ],
+        }, baseConfig),
+        /समान विवरण भएको बिलिङ नियम पहिले नै छ।/u,
+      );
+      assert.equal(writeCount, 0);
+
+      const twoDistinctEntities: BillingRuleConfig = {
+        ...baseConfig,
+        rules: [
+          baseCommon,
+          { ...baseCommon, id: 'rule-common-e2', billingEntityId: 'entity-2' },
+        ],
+      };
+      await assert.rejects(
+        () => billingRulesApi.save({
+          ...twoDistinctEntities,
+          rules: [
+            baseCommon,
+            { ...baseCommon, id: 'rule-common-e2', billingEntityId: 'entity-1' },
+          ],
+        }, twoDistinctEntities),
+        /समान विवरण भएको बिलिङ नियम पहिले नै छ।/u,
+      );
+      assert.equal(writeCount, 0);
+
+      await assert.rejects(
+        () => billingRulesApi.save({
+          ...baseConfig,
+          rules: [
+            {
+              ...baseCommon,
+              id: 'rule-veh-1',
+              feeHeadId: 'fh-veh',
+              scope: 'VEHICLE_TYPE',
+              vehicleCategoryId: 'cat-1',
+            },
+            {
+              ...baseCommon,
+              id: 'rule-veh-2',
+              feeHeadId: 'fh-veh',
+              scope: 'VEHICLE_TYPE',
+              vehicleCategoryId: 'cat-1',
+              billingEntityId: 'entity-2',
+            },
+          ],
+        }, { ...baseConfig, rules: [] }),
+        /समान विवरण भएको बिलिङ नियम पहिले नै छ।/u,
+      );
+      assert.equal(writeCount, 0);
+
+      assert.ok(findCrossScopeFeeHeadRule([baseCommon], {
+        ...baseCommon,
+        id: 'rule-cross-scope',
+        fiscalYear: '२०८३/८४',
+        scope: 'VEHICLE_TYPE',
+        vehicleCategoryId: 'cat-1',
+      }));
+
+      const validation = validateBillingRuleConfig({
+        ...baseConfig,
+        rules: [baseCommon, { ...baseCommon, id: 'rule-common-dup' }],
+      });
+      assert.equal(validation.isValid, false);
+    });
+
+    test('allows deleting one legacy duplicate rule without failing diff-aware validation', async () => {
+      const deletedPaths: string[] = [];
+      apiClient.delete = async <T>(path: string): Promise<T> => {
+        deletedPaths.push(path);
+        return undefined as T;
+      };
+
+      const previousWithDup: BillingRuleConfig = {
+        ...baseConfig,
+        rules: [
+          baseCommon,
+          { ...baseCommon, id: 'rule-legacy-dup' },
+        ],
+      };
+
+      await billingRulesApi.save(baseConfig, previousWithDup);
+      assert.equal(deletedPaths.length, 1);
+      assert.ok(deletedPaths[0]?.includes('rule-legacy-dup'));
+    });
+
+    test('deduplicates concurrent identical rule creation requests in billingRulesApi.save', async () => {
+      let postCount = 0;
+      let releaseFirst: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+
+      apiClient.post = async <T>(_path: string, payload?: unknown): Promise<T> => {
+        postCount += 1;
+        await gate;
+        const body = payload as { inner_content: Record<string, unknown> };
+        return {
+          id: 950,
+          resource_name: 'BillingRuleResource',
+          inner_content: body.inner_content,
+        } as T;
+      };
+
+      const prevNoRules: BillingRuleConfig = { ...baseConfig, rules: [] };
+      const firstCreate = billingRulesApi.save({
+        ...prevNoRules,
+        rules: [{ ...baseCommon, id: 'click-1' }],
+      }, prevNoRules);
+      const secondCreate = billingRulesApi.save({
+        ...prevNoRules,
+        rules: [{ ...baseCommon, id: 'click-2' }],
+      }, prevNoRules);
+
+      await Promise.resolve();
+      releaseFirst();
+
+      const [r1, r2] = await Promise.all([firstCreate, secondCreate]);
+      assert.equal(postCount, 1);
+      assert.equal(r1.config.rules[0]?.id, '950');
+      assert.equal(r2.config.rules[0]?.id, '950');
+    });
+
+    test('normalizes Nepali digits in fee head names and fiscal year labels in Linked Fee Rules', () => {
+      assert.throws(
+        () => assertUniqueFeeHeadNames([
+          { id: 'fh-a', fiscalYear: '2083/84', name: 'शुल्क १', status: 'ACTIVE' },
+          { id: 'fh-b', fiscalYear: '2083/84', name: 'शुल्क 1', status: 'ACTIVE' },
+        ]),
+        /पहिले नै छ/u,
+      );
+
+      assert.throws(
+        () => validateLinkedFeeRules({
+          enabled: true,
+          rules: [
+            { id: 'l1', fiscalYear: '2083/84', sourceFeeHeadId: 'fh-1', linkedFeeHeadId: 'fh-2', active: true, oncePerFiscalYear: false },
+            { id: 'l2', fiscalYear: '२०८३/८४', sourceFeeHeadId: 'fh-1', linkedFeeHeadId: 'fh-2', active: true, oncePerFiscalYear: true },
+          ],
+        }),
+        /दोहोरिएको छ/u,
+      );
     });
   });
 });

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { EmptyState, type EmptyStateProps } from '@/components/feedback/EmptyState';
@@ -24,6 +24,7 @@ export interface DataTableProps<TData> {
 	columns: DataTableColumn<TData>[];
 	data: TData[];
 	getRowId?: (row: TData, index: number) => string | number;
+	onRowMouseEnter?: (row: TData) => void;
 	isLoading?: boolean;
 	loadingLabel?: string;
 	emptyState?: Omit<EmptyStateProps, 'className'>;
@@ -35,10 +36,31 @@ export interface DataTableProps<TData> {
 	footer?: ReactNode;
 }
 
+interface DataTableRowProps<TData> {
+	row: TData;
+	columns: DataTableColumn<TData>[];
+	onRowMouseEnter?: (row: TData) => void;
+}
+
+function DataTableRowInner<TData>({ row, columns, onRowMouseEnter }: DataTableRowProps<TData>) {
+	return (
+		<TableRow onMouseEnter={onRowMouseEnter ? () => onRowMouseEnter(row) : undefined}>
+			{columns.map((column) => (
+				<TableCell key={column.id} className={column.cellClassName}>
+					{column.cell(row)}
+				</TableCell>
+			))}
+		</TableRow>
+	);
+}
+
+const DataTableRow = memo(DataTableRowInner) as typeof DataTableRowInner;
+
 export function DataTable<TData>({
 	columns,
 	data,
 	getRowId,
+	onRowMouseEnter,
 	isLoading = false,
 	loadingLabel = 'Loading data...',
 	emptyState,
@@ -90,13 +112,12 @@ export function DataTable<TData>({
 						</TableRow>
 					) : (
 						data.map((row, index) => (
-							<TableRow key={getRowId?.(row, index) ?? index}>
-								{columns.map((column) => (
-									<TableCell key={column.id} className={column.cellClassName}>
-										{column.cell(row)}
-									</TableCell>
-								))}
-							</TableRow>
+							<DataTableRow
+								key={getRowId?.(row, index) ?? index}
+								row={row}
+								columns={columns}
+								onRowMouseEnter={onRowMouseEnter}
+							/>
 						))
 					)}
 				</TableBody>

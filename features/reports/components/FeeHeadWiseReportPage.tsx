@@ -191,22 +191,28 @@ export function FeeHeadWiseReportPage() {
     setPage(1);
   };
 
-  const exportRows = allRows.map((row) => ({
-    ...row,
-    operatorName: getOperatorName(row.receipt),
-  }));
-  const exportTemplate = createFeeHeadWiseReportTemplate({
-    header: header.details,
-    visibleFeeHeads,
-    allFeeHeads: billingRules.config.feeHeads,
-    includeHeader,
+  const createExportContext = () => ({
+    rows: allRows.map((row) => ({
+      ...row,
+      operatorName: getOperatorName(row.receipt),
+    })),
+    template: createFeeHeadWiseReportTemplate({
+      header: header.details,
+      visibleFeeHeads,
+      allFeeHeads: billingRules.config.feeHeads,
+      includeHeader,
+    }),
   });
-  const exportCsv = () => exportReportExcel(exportTemplate, exportRows);
+  const exportCsv = () => {
+    const { template, rows } = createExportContext();
+    exportReportExcel(template, rows);
+  };
   const exportPdf = async () => {
     if (isExportingPdf) return;
     setIsExportingPdf(true);
     try {
-      await exportReportPdf(exportTemplate, exportRows);
+      const { template, rows } = createExportContext();
+      await exportReportPdf(template, rows);
     } finally {
       setIsExportingPdf(false);
     }
@@ -217,7 +223,7 @@ export function FeeHeadWiseReportPage() {
     billingRules.load();
   };
   const error = receiptsQuery.error || billingRules.error;
-  const isLoading = receiptsQuery.isLoading || billingRules.isLoading;
+  const isLoading = (receiptsQuery.isLoading && receiptsQuery.records.length === 0) || billingRules.isLoading;
   const headerColumns = 7 + visibleFeeHeads.length;
 
   return (

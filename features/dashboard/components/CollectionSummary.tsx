@@ -30,8 +30,8 @@ export function CollectionSummary({
         </div>
       ) : (
         <ul className="space-y-3.5">
-          {items.map((item) => (
-            <li key={item.label}>
+          {items.map((item, index) => (
+            <li key={`${item.label}-${index}`}>
               <div className="mb-1.5 flex items-center justify-between gap-3 text-xs">
                 <span className="truncate font-medium text-foreground">{item.label}</span>
                 <span className="shrink-0 tabular-nums text-muted-foreground">

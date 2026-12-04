@@ -93,3 +93,95 @@ test('builds a zero-amount row for fee heads without an applicable rule, in conf
   assert.equal(items[1].amount, 250);
   assert.equal(items[1].ruleId, 'rule-2');
 });
+
+test('falls back to active default billing entity when rule billingEntityId is missing or inactive, while preserving explicit overrides', () => {
+  const feeHeads: FeeHead[] = [
+    { id: 'fee-1', fiscalYear: 'year-1', name: 'Late Fee', status: 'ACTIVE', displayOrder: 0 },
+    { id: 'fee-2', fiscalYear: 'year-1', name: 'Renewal Fee', status: 'ACTIVE', displayOrder: 1 },
+  ];
+  const rules: BillingRule[] = [
+    {
+      id: 'rule-orphaned',
+      feeHeadId: 'fee-1',
+      fiscalYear: 'year-1',
+      billingEntityId: '4',
+      scope: 'COMMON',
+      vehicleCategoryId: null,
+      frequency: 'ONE_TIME',
+      period: null,
+      validity: 'SAME_DAY',
+      amount: 700,
+      status: 'ACTIVE',
+    },
+    {
+      id: 'rule-inactive',
+      feeHeadId: 'fee-2',
+      fiscalYear: 'year-1',
+      billingEntityId: '99',
+      scope: 'COMMON',
+      vehicleCategoryId: null,
+      frequency: 'ONE_TIME',
+      period: null,
+      validity: 'SAME_DAY',
+      amount: 500,
+      status: 'ACTIVE',
+    },
+  ];
+  const billingEntities = [
+    {
+      id: '99',
+      entity: 'Old Inactive Entity',
+      registrationNumber: '',
+      panNumber: '',
+      contactPerson: '',
+      email: '',
+      phoneNumber: '',
+      hotlineNumber: '',
+      website: '',
+      address: '',
+      status: 'INACTIVE' as const,
+      isDefault: false,
+    },
+    {
+      id: '10',
+      entity: 'Narayani Default Entity',
+      registrationNumber: '',
+      panNumber: '',
+      contactPerson: '',
+      email: '',
+      phoneNumber: '',
+      hotlineNumber: '',
+      website: '',
+      address: '',
+      status: 'ACTIVE' as const,
+      isDefault: true,
+    },
+    {
+      id: '12',
+      entity: 'Secondary Active Entity',
+      registrationNumber: '',
+      panNumber: '',
+      contactPerson: '',
+      email: '',
+      phoneNumber: '',
+      hotlineNumber: '',
+      website: '',
+      address: '',
+      status: 'ACTIVE' as const,
+      isDefault: false,
+    },
+  ];
+
+  const items = buildFeeHeadBillingItems(feeHeads, rules, billingEntities, {
+    'rule-inactive': { entityId: '12', entity: 'Secondary Active Entity' },
+  });
+
+  assert.equal(items[0].entityId, '10');
+  assert.equal(items[0].entity, 'Narayani Default Entity');
+  assert.equal(items[1].entityId, '12');
+  assert.equal(items[1].entity, 'Secondary Active Entity');
+
+  const withoutEntities = buildFeeHeadBillingItems([feeHeads[0]], [rules[0]], [], {});
+  assert.equal(withoutEntities[0].entityId, '4');
+  assert.equal(withoutEntities[0].entity, '');
+});

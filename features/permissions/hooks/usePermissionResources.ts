@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createRolePolicy,
   fetchPermissionCatalog,
+  getRolePolicy,
   listRolePolicies,
   repairAccessControl,
   seedDefaultRolePolicies,
@@ -30,6 +31,7 @@ export function usePermissionResources(tenantId?: string) {
     queryKey: permissionsKeys.policies(tenantId),
     queryFn: () => listRolePolicies(tenantId),
     staleTime: 60 * 1000,
+    gcTime: typeof window === 'undefined' ? Infinity : 10 * 60 * 1000,
   });
 
   const invalidateAll = () => queryClient.invalidateQueries({ queryKey: permissionsKeys.all });
@@ -76,4 +78,21 @@ export function usePermissionResources(tenantId?: string) {
     seedDefaults: seedMutation.mutateAsync,
     repairAccess: repairMutation.mutateAsync,
   };
+}
+
+export function useRolePermissionPolicy(
+  tenantId: string | undefined,
+  role: string | undefined,
+  enabled = true,
+) {
+  const normalizedTenant = tenantId?.trim() || 'default';
+  const normalizedRole = role?.trim() || '';
+
+  return useQuery({
+    queryKey: permissionsKeys.byTenantRole(normalizedTenant, normalizedRole),
+    queryFn: () => getRolePolicy(normalizedTenant, normalizedRole),
+    enabled: enabled && Boolean(normalizedRole),
+    staleTime: 60 * 1000,
+    gcTime: typeof window === 'undefined' ? Infinity : 10 * 60 * 1000,
+  });
 }

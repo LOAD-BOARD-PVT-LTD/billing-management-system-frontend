@@ -2,9 +2,17 @@ import { Role, type LoginCredentials, type User } from '@/types/auth';
 import { endpoints } from '@/lib/api/endpoints';
 import { buildApiUrl } from '@/lib/api/request';
 import { authenticatedFetch } from '@/lib/authentication/authenticated-fetch';
-import { getAccessToken, removeAccessToken, setAccessToken } from './token-storage';
+import {
+  getAccessToken,
+  getStoredSanghBranch,
+  removeAccessToken,
+  setAccessToken,
+  setStoredSanghBranch,
+} from './token-storage';
 
 type BackendLoginResponse = {
+  id?: string | number;
+  name?: string;
   email: string;
   role: string;
   token: string;
@@ -15,8 +23,26 @@ type BackendLoginResponse = {
   branchId?: string | number;
   branch_id?: string | number;
   branchName?: string;
+  sanghBranch?: string;
+  SanghBranch?: string;
+  sangh_branch?: string;
+  permissionPolicy?: unknown;
+  permissionResource?: unknown;
+  allBranches?: boolean;
+  sthaniyaBranches?: unknown[];
+  canSelectAllBranches?: boolean;
   message?: string;
   error?: { message?: string };
+};
+
+export type LoginRequestResult = {
+  user: User;
+  embeddedPermissions?: unknown;
+  embeddedAccess?: {
+    sthaniyaBranches: unknown[];
+    allBranches: boolean;
+    canSelectAllBranches: boolean;
+  };
 };
 
 type JwtClaims = {
@@ -34,7 +60,9 @@ type JwtClaims = {
   branch_ids?: Array<string | number>;
   branchName?: string;
   branch_name?: string;
+  sanghBranch?: string;
   SanghBranch?: string;
+  sangh_branch?: string;
   exp?: number;
 };
 
@@ -44,6 +72,9 @@ export function normalizeRole(role: string): User['role'] {
     throw new Error('Account role is required.');
   }
   const normalized = trimmed.toLowerCase();
+  if (normalized === 'superadmin' || normalized === 'super_admin' || normalized === 'super-admin') {
+    return Role.SuperAdmin;
+  }
   if (normalized === 'admin') return Role.Admin;
   if (normalized === 'user') return Role.User;
   if (normalized === 'operator') return Role.Operator;
@@ -96,9 +127,10 @@ export function parseUserFromAccessToken(token: string | null): User | null {
 
     const userId = normalizeId(claims.userId ?? claims.user_id ?? (claims.sub !== email ? claims.sub : undefined));
     const tenantId = normalizeId(claims.tenantId ?? claims.tenant_id);
+    const sanghBranch = normalizeId(claims.sanghBranch ?? claims.SanghBranch ?? claims.sangh_branch);
     const branchId = normalizeId(claims.branchId ?? claims.branch_id);
     const branchIds = normalizeBranchIds(claims);
-    const branchName = (claims.branchName ?? claims.branch_name ?? claims.SanghBranch)?.trim() || undefined;
+    const branchName = (claims.branchName ?? claims.branch_name ?? sanghBranch)?.trim() || undefined;
 
     return {
       id: email,
@@ -107,6 +139,7 @@ export function parseUserFromAccessToken(token: string | null): User | null {
       email,
       role: normalizeRole(claims.role),
       ...(tenantId ? { tenantId } : {}),
+      ...(sanghBranch ? { sanghBranch } : {}),
       ...(branchId ? { branchId } : {}),
       ...(branchIds ? { branchIds } : {}),
       ...(branchName ? { branchName } : {}),
@@ -123,12 +156,22 @@ function userFromAccessToken(token = getAccessToken()): User | null {
     removeAccessToken();
     return null;
   }
+  if (!user.sanghBranch) {
+    const storedSanghBranch = getStoredSanghBranch();
+    if (storedSanghBranch) {
+      return {
+        ...user,
+        sanghBranch: storedSanghBranch,
+        ...(user.branchName ? {} : { branchName: storedSanghBranch }),
+      };
+    }
+  }
   return user;
 }
 
 export async function loginRequest(
   credentials: LoginCredentials,
-): Promise<{ user: User }> {
+): Promise<LoginRequestResult> {
   removeAccessToken();
 
   const response = await fetch(buildApiUrl(endpoints.auth.login), {
@@ -161,19 +204,38 @@ export async function loginRequest(
   }
 
   const fallbackTenantId = normalizeId(result.tenantId ?? result.tenant_id);
-  const fallbackUserId = normalizeId(result.userId ?? result.user_id);
+  const fallbackUserId = normalizeId(result.userId ?? result.user_id ?? result.id);
+  const fallbackName = result.name?.trim() || undefined;
   const fallbackBranchId = normalizeId(result.branchId ?? result.branch_id);
-  const fallbackBranchName = result.branchName?.trim() || undefined;
+  const responseSanghBranch = normalizeId(result.sanghBranch ?? result.SanghBranch ?? result.sangh_branch);
+  const resolvedSanghBranch = responseSanghBranch ?? parsedUser.sanghBranch;
+  setStoredSanghBranch(resolvedSanghBranch);
+  const fallbackBranchName = (result.branchName ?? resolvedSanghBranch)?.trim() || undefined;
 
   const user: User = {
     ...parsedUser,
+    ...(parsedUser.name ? {} : (fallbackName ? { name: fallbackName } : {})),
     ...(parsedUser.userId ? {} : (fallbackUserId ? { userId: fallbackUserId } : {})),
     ...(parsedUser.tenantId ? {} : (fallbackTenantId ? { tenantId: fallbackTenantId } : {})),
+    ...(resolvedSanghBranch ? { sanghBranch: resolvedSanghBranch } : {}),
     ...(parsedUser.branchId ? {} : (fallbackBranchId ? { branchId: fallbackBranchId } : {})),
     ...(parsedUser.branchName ? {} : (fallbackBranchName ? { branchName: fallbackBranchName } : {})),
   };
 
-  return { user };
+  const embeddedPermissions = result.permissionResource ?? result.permissionPolicy;
+  const embeddedAccess = Array.isArray(result.sthaniyaBranches) || result.allBranches !== undefined
+    ? {
+        sthaniyaBranches: Array.isArray(result.sthaniyaBranches) ? result.sthaniyaBranches : [],
+        allBranches: Boolean(result.allBranches),
+        canSelectAllBranches: Boolean(result.canSelectAllBranches ?? result.allBranches),
+      }
+    : undefined;
+
+  return {
+    user,
+    ...(embeddedPermissions ? { embeddedPermissions } : {}),
+    ...(embeddedAccess ? { embeddedAccess } : {}),
+  };
 }
 
 export async function currentUserRequest(): Promise<User | null> {

@@ -1,7 +1,17 @@
-import { apiClient } from '@/lib/api/client';
-import { endpoints } from '@/lib/api/endpoints';
-import { selectLatestVehicleResource } from '@/features/billing/api/vehicle-resource.api';
-import { resolveCanonicalBsDate } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
+import { fetchRawVehicleResources } from '@/features/vehicle/api/vehicle-resource-stream.api';
+import {
+  extractEditableVehicleTags,
+  selectLatestVehicleResource,
+} from '@/features/billing/api/vehicle-resource.api';
+import {
+  tqmsVehicleDocumentSchema,
+  type TqmsVehicleDocument,
+} from '@/features/billing/schemas/tqms-vehicle-details.schema';
+import {
+  pickLatestDocumentByType,
+  resolveCanonicalBsDate,
+} from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
+import { logger } from '@/lib/observability/logger';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -10,6 +20,12 @@ export type VehicleDocumentPeriod = {
   startAd: string;
   expiryBs: string;
   expiryAd: string;
+  company?: string;
+  policyNumber?: string;
+  policyType?: string;
+  route?: string;
+  documentId?: string;
+  downloadUrl?: string;
 };
 
 export type VehicleCompliance = {
@@ -21,6 +37,7 @@ export type VehicleCompliance = {
 
 export type MemberVehicleDetails = {
   vehicleId: string;
+  vehicleResourceId?: string;
   vehicleNumber: string;
   previousVehicleIds?: string[];
   previousVehicleNumbers?: string[];
@@ -32,12 +49,14 @@ export type MemberVehicleDetails = {
   sawariDhaniName: string;
   ownerCount: number;
   phone: string;
+  email?: string;
   address: string;
   identityNumber: string;
   isDisplaced: boolean;
   displacedReason: string;
   displacedAt: string;
   displacedBy: string | null;
+  tags?: string[];
   compliance: VehicleCompliance;
 };
 
@@ -61,15 +80,40 @@ function text(value: unknown): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
 }
 
-function period(value: unknown): VehicleDocumentPeriod {
+function period(value: unknown, fallbackDoc?: TqmsVehicleDocument): VehicleDocumentPeriod {
   const record = asRecord(value);
-  const startAd = text(record?.StartAd ?? record?.startAd);
-  const expiryAd = text(record?.ExpiryAd ?? record?.expiryAd);
+  const docRecord = asRecord(fallbackDoc);
+  const startAd = text(record?.StartAd ?? record?.startAd) || text(fallbackDoc?.Issued?.Ad);
+  const expiryAd = text(record?.ExpiryAd ?? record?.expiryAd) || text(fallbackDoc?.Expires?.Ad);
+  const startBs = resolveCanonicalBsDate(text(record?.StartBs ?? record?.startBs), startAd)
+    || resolveCanonicalBsDate(text(fallbackDoc?.Issued?.Bs), text(fallbackDoc?.Issued?.Ad));
+  const expiryBs = resolveCanonicalBsDate(text(record?.ExpiryBs ?? record?.expiryBs), expiryAd)
+    || resolveCanonicalBsDate(text(fallbackDoc?.Expires?.Bs), text(fallbackDoc?.Expires?.Ad));
+  const company = text(
+    record?.Company
+    ?? record?.company
+    ?? record?.InsuranceCompany
+    ?? record?.insuranceCompany
+    ?? docRecord?.Company
+    ?? docRecord?.company,
+  );
+  const policyNumber = text(record?.PolicyNumber ?? record?.policyNumber ?? docRecord?.PolicyNumber ?? docRecord?.policyNumber);
+  const policyType = text(record?.PolicyType ?? record?.policyType ?? docRecord?.PolicyType ?? docRecord?.policyType);
+  const route = text(record?.Route ?? record?.route ?? record?.RouteName ?? record?.routeName ?? docRecord?.Route ?? docRecord?.route);
+  const documentId = text(record?.DocumentId ?? record?.documentId ?? fallbackDoc?.DocumentId);
+  const downloadUrl = text(record?.DownloadUrl ?? record?.downloadUrl ?? fallbackDoc?.DownloadUrl);
+
   return {
-    startBs: resolveCanonicalBsDate(text(record?.StartBs ?? record?.startBs), startAd),
+    startBs,
     startAd,
-    expiryBs: resolveCanonicalBsDate(text(record?.ExpiryBs ?? record?.expiryBs), expiryAd),
+    expiryBs,
     expiryAd,
+    ...(company ? { company } : {}),
+    ...(policyNumber ? { policyNumber } : {}),
+    ...(policyType ? { policyType } : {}),
+    ...(route ? { route } : {}),
+    ...(documentId ? { documentId } : {}),
+    ...(downloadUrl ? { downloadUrl } : {}),
   };
 }
 
@@ -92,7 +136,13 @@ function rows(value: unknown): unknown[] {
   return [];
 }
 
+const parsedMemberVehicleCache = new WeakMap<object, MemberVehicleDetails>();
+
 export function parseMemberVehicleResource(value: unknown): MemberVehicleDetails {
+  if (typeof value === 'object' && value !== null) {
+    const cached = parsedMemberVehicleCache.get(value);
+    if (cached) return cached;
+  }
   const resource = asRecord(value);
   const content = asRecord(resource?.inner_content ?? resource?.innerContent);
   const externalContent = asRecord(resource?.external_content ?? resource?.externalContent);
@@ -142,20 +192,37 @@ export function parseMemberVehicleResource(value: unknown): MemberVehicleDetails
   );
   const bluebook = compliance?.Bluebook
     ?? compliance?.BlueBook
+    ?? compliance?.bluebook
+    ?? compliance?.blueBook
     ?? content?.Bluebook
     ?? content?.BlueBook
     ?? content?.bluebook
     ?? content?.blueBook
     ?? resource?.Bluebook
     ?? resource?.BlueBook;
+  const rawDocuments = content?.Documents
+    ?? content?.documents
+    ?? resource?.Documents
+    ?? resource?.documents;
+  const parsedDocuments: TqmsVehicleDocument[] = Array.isArray(rawDocuments)
+    ? rawDocuments.flatMap((entry) => {
+        const parsed = tqmsVehicleDocumentSchema.safeParse(entry);
+        return parsed.success ? [parsed.data] : [];
+      })
+    : [];
+  const insuranceDoc = pickLatestDocumentByType(parsedDocuments, 'INSURANCE_POLICY');
+  const checkPassDoc = pickLatestDocumentByType(parsedDocuments, 'CHECK_PASS');
+  const routePermitDoc = pickLatestDocumentByType(parsedDocuments, 'ROUTE_PERMIT');
+  const bluebookDoc = pickLatestDocumentByType(parsedDocuments, 'BLUEBOOK');
   const rawVehicleType = content?.VehicleType ?? content?.vehicleType;
   const vehicleTypeRecord = asRecord(rawVehicleType);
   const vehicleId = text(content?.VehicleId ?? content?.vehicleId);
   if (!resource || !content || !vehicleId) {
     throw new Error('VehicleResource is missing its billing vehicle ID or inner content.');
   }
-  return {
+  const parsedDetails: MemberVehicleDetails = {
     vehicleId,
+    vehicleResourceId: text(resource.id),
     vehicleNumber: text(content?.VehicleNumber ?? content?.vehicleNumber),
     previousVehicleIds,
     previousVehicleNumbers,
@@ -174,6 +241,7 @@ export function parseMemberVehicleResource(value: unknown): MemberVehicleDetails
     sawariDhaniName: text(mainOwner?.Name) || text(first?.Name),
     ownerCount: owners.length,
     phone: text(mainOwner?.Phone) || text(first?.Phone),
+    email: text(mainOwner?.Email ?? mainOwner?.email) || text(first?.Email ?? first?.email),
     address: text(mainOwner?.Address) || text(first?.Address),
     identityNumber: text(
       mainOwner?.CitizenshipNumber
@@ -184,13 +252,18 @@ export function parseMemberVehicleResource(value: unknown): MemberVehicleDetails
     displacedReason: text(metadata.displacedReason),
     displacedAt: text(metadata.displacedAt),
     displacedBy: text(metadata.displacedBy) || null,
+    tags: extractEditableVehicleTags(tags).allTags,
     compliance: {
-      insurance: period(compliance?.Insurance ?? compliance?.insurance),
-      checkPass: period(compliance?.CheckPass ?? compliance?.checkPass),
-      routePermit: period(compliance?.RoutePermit ?? compliance?.routePermit),
-      bluebook: period(bluebook),
+      insurance: period(compliance?.Insurance ?? compliance?.insurance, insuranceDoc),
+      checkPass: period(compliance?.CheckPass ?? compliance?.checkPass, checkPassDoc),
+      routePermit: period(compliance?.RoutePermit ?? compliance?.routePermit, routePermitDoc),
+      bluebook: period(bluebook, bluebookDoc),
     },
   };
+  if (typeof value === 'object' && value !== null) {
+    parsedMemberVehicleCache.set(value, parsedDetails);
+  }
+  return parsedDetails;
 }
 
 export function parseMemberVehicleDetails(payload: unknown): MemberVehicleDetails[] {
@@ -205,22 +278,32 @@ export function parseMemberVehicleDetails(payload: unknown): MemberVehicleDetail
     resourcesByVehicleId.set(vehicleId, resources);
   }
 
-  return [...resourcesByVehicleId.values()].map((resources) => {
-    const latest = resources.length === 1 ? resources[0] : selectLatestVehicleResource(resources);
-    if (!latest) throw new Error('Could not determine the current VehicleResource from its history records.');
-    return parseMemberVehicleResource(latest);
-  });
+  const parsedVehicles: MemberVehicleDetails[] = [];
+  let skippedCount = 0;
+  let sampleError = '';
+  for (const resources of resourcesByVehicleId.values()) {
+    try {
+      const latest = resources.length === 1 ? resources[0] : selectLatestVehicleResource(resources);
+      if (!latest) continue;
+      parsedVehicles.push(parseMemberVehicleResource(latest));
+    } catch (error) {
+      skippedCount += 1;
+      if (!sampleError && error instanceof Error) {
+        sampleError = error.message;
+      }
+    }
+  }
+  if (skippedCount > 0) {
+    logger.warn('Skipped incomplete VehicleResource rows during list parsing', {
+      skippedCount,
+      totalCount: resourcesByVehicleId.size,
+      sampleError,
+    });
+  }
+  return parsedVehicles;
 }
 
 export async function fetchMemberVehicleDetails(signal?: AbortSignal): Promise<MemberVehicleDetails[]> {
-  let payload: unknown;
-  try {
-    payload = await apiClient.get<unknown>(endpoints.resources.vehicle.list(), { signal });
-  } catch (error) {
-    if (error instanceof Error && /^Request failed \(404\):\s*No resources found for resource name\s*:?\s*VehicleResource\b/iu.test(error.message)) {
-      return [];
-    }
-    throw error;
-  }
+  const payload = await fetchRawVehicleResources(signal);
   return parseMemberVehicleDetails(payload);
 }

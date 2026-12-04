@@ -6,6 +6,7 @@ import { AlertCircle } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { useToast } from '@/components/ui/use-toast';
 import { useAuth } from '@/contexts/auth-context';
+import { useOrganization } from '@/contexts/organization-context';
 import type { VehicleBlacklistCreateInput } from '@/features/vehicle/blacklist/components/VehicleBlacklistCreateForm';
 import type { VehicleBlacklistRecord, VehicleStatusMetadata } from '@/features/vehicle/blacklist';
 import { useVehicleBlacklist } from '@/features/vehicle/blacklist/hooks/useVehicleBlacklist';
@@ -24,6 +25,7 @@ const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 export function VehicleBlacklistPage() {
   const { t } = useTranslations();
   const { user } = useAuth();
+  const { organization } = useOrganization();
   const { toast } = useToast();
   const { records, isLoading, isRefreshing, error, reload, createRecord, updateRecord, isSaving } = useVehicleBlacklist();
   const [search, setSearch] = useState('');
@@ -114,7 +116,7 @@ export function VehicleBlacklistPage() {
         isRefreshing={isRefreshing}
         onRefresh={() => void reload()}
         onSearchChange={(value) => { setSearch(value); setPage(1); }}
-        onExport={() => exportVehicleBlacklist(filteredRecords)}
+        onExport={() => exportVehicleBlacklist(filteredRecords, organization.nameNepali)}
       />
 
       {error ? (

@@ -13,6 +13,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
+import { Badge } from '@/components/ui/badge';
+import { formatVehicleTagLabel } from '@/features/billing/api/vehicle-resource.api';
 import type { MemberListRecord } from '@/features/members/model/member';
 import { MemberStatusBadge } from '@/features/members/components/MemberStatusBadge';
 import { formatDocumentNepaliDate } from '@/shared/document-generation/utils/format-date';
@@ -26,15 +28,19 @@ type MembersDialogsProps = {
   detail: MemberListRecord | null;
   tagTarget: MemberListRecord | null;
   blacklistTarget: MemberListRecord | null;
+  removeBlacklistTarget?: MemberListRecord | null;
   removeTarget: MemberListRecord | null;
   isSaving: boolean;
   onCloseDetail: () => void;
   onCloseTag: () => void;
   onCloseBlacklist: () => void;
+  onCloseRemoveBlacklist?: () => void;
   onCloseRemove: () => void;
   onConfirmTag: (record: MemberListRecord, reason: string) => Promise<void>;
   onConfirmBlacklist: (record: MemberListRecord, reason: string) => Promise<void>;
+  onConfirmRemoveBlacklist?: (record: MemberListRecord) => Promise<void>;
   onConfirmRemove: (record: MemberListRecord) => Promise<void>;
+  onRequestRemoveBlacklist?: (record: MemberListRecord) => void;
   onOpenBlacklist: () => void;
 };
 
@@ -42,15 +48,19 @@ export function MembersDialogs({
   detail,
   tagTarget,
   blacklistTarget,
+  removeBlacklistTarget = null,
   removeTarget,
   isSaving,
   onCloseDetail,
   onCloseTag,
   onCloseBlacklist,
+  onCloseRemoveBlacklist,
   onCloseRemove,
   onConfirmTag,
   onConfirmBlacklist,
+  onConfirmRemoveBlacklist,
   onConfirmRemove,
+  onRequestRemoveBlacklist,
   onOpenBlacklist,
 }: MembersDialogsProps) {
   const [reason, setReason] = useState('');
@@ -91,9 +101,22 @@ export function MembersDialogs({
                       : <ShieldOff className="size-4 text-muted-foreground" aria-hidden="true" />}
                     <span>{detail.isBlacklisted ? 'कालोसूचीमा रहेको' : 'कालोसूचीमा नरहेको'}</span>
                   </div>
-                  <Button type="button" size="sm" variant="outline" onClick={onOpenBlacklist}>
-                    कालोसूची व्यवस्थापन
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {detail.isBlacklisted && onRequestRemoveBlacklist ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        disabled={isSaving}
+                        onClick={() => onRequestRemoveBlacklist(detail)}
+                      >
+                        कालोसूची हटाउनुहोस्
+                      </Button>
+                    ) : null}
+                    <Button type="button" size="sm" variant="outline" onClick={onOpenBlacklist}>
+                      कालोसूची व्यवस्थापन
+                    </Button>
+                  </div>
                 </div>
                 <DetailItem label="सवारी नं." value={detail.vehicleNumber} />
                 <DetailItem label="बिलिङ सवारी ID" value={detail.vehicleId} />
@@ -121,6 +144,20 @@ export function MembersDialogs({
                     />
                   )}
                 />
+                {(detail.tags?.length ?? 0) > 0 ? (
+                  <DetailItem
+                    label="ट्यागहरू"
+                    value={(
+                      <span className="flex flex-wrap gap-1">
+                        {detail.tags?.map((tag) => (
+                          <Badge key={tag} variant="outline" className="text-[11px] font-normal">
+                            {formatVehicleTagLabel(tag)}
+                          </Badge>
+                        ))}
+                      </span>
+                    )}
+                  />
+                ) : null}
               </DetailSection>
 
               <DetailSection title="कागजात विवरण">
@@ -237,6 +274,29 @@ export function MembersDialogs({
               disabled={isSaving || !blacklistReason.trim()}
             >
               <ShieldAlert className="mr-2 size-4" aria-hidden="true" />कालोसूचीमा राख्नुहोस्
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={removeBlacklistTarget !== null} onOpenChange={(open) => { if (!open && !isSaving) onCloseRemoveBlacklist?.(); }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>कालोसूची ट्याग हटाउनुहोस्</DialogTitle>
+            <DialogDescription>
+              {removeBlacklistTarget?.ownerName} ({removeBlacklistTarget?.vehicleNumber}) लाई कालोसूचीबाट हटाउने हो?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onCloseRemoveBlacklist?.()} disabled={isSaving}>रद्द गर्नुहोस्</Button>
+            <Button
+              type="button"
+              variant="destructive"
+              loading={isSaving}
+              onClick={() => { if (removeBlacklistTarget && onConfirmRemoveBlacklist) void onConfirmRemoveBlacklist(removeBlacklistTarget); }}
+              disabled={isSaving || !onConfirmRemoveBlacklist}
+            >
+              <ShieldOff className="mr-2 size-4" aria-hidden="true" />कालोसूची हटाउनुहोस्
             </Button>
           </DialogFooter>
         </DialogContent>

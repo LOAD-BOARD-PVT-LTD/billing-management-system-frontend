@@ -1,5 +1,6 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { fetchAllResourceRows } from '@/lib/api/stream-resource';
 import type { BillingVehicle } from '@/features/billing/model/types';
 import type { VehiclePhoneUpdateInput } from '@/features/billing/schemas/vehicle-phone-update.schema';
 import { resolveTqmsVehicleOwners } from '@/features/billing/utils/resolve-tqms-vehicle-owners';
@@ -18,6 +19,63 @@ export type VehicleResourceDocument = {
 
 export const VEHICLE_MANAGEMENT_TAGS = ['swoyam', 'sangh'] as const;
 export type VehicleManagementTag = (typeof VEHICLE_MANAGEMENT_TAGS)[number];
+
+export const VEHICLE_MANAGEMENT_TAG_LABELS: Record<VehicleManagementTag, string> = {
+	swoyam: 'स्वयम्',
+	sangh: 'संघ',
+};
+
+export type VehicleEditableTags = {
+	managementTags: VehicleManagementTag[];
+	customTags: string[];
+	allTags: string[];
+};
+
+const MAX_CUSTOM_TAG_LENGTH = 40;
+
+export function isSystemVehicleTag(tag: string): boolean {
+	const normalized = tag.trim().toLowerCase();
+	return normalized === 'displaced' || normalized === 'blacklisted' || normalized.startsWith('sms:');
+}
+
+export function formatVehicleTagLabel(tag: string): string {
+	const normalized = tag.trim().toLowerCase();
+	if (normalized === 'swoyam' || normalized === 'sangh') {
+		return VEHICLE_MANAGEMENT_TAG_LABELS[normalized];
+	}
+	return tag.trim();
+}
+
+export function extractEditableVehicleTags(rawTags: readonly string[]): VehicleEditableTags {
+	const managementTagSet = new Set<VehicleManagementTag>();
+	const customTags: string[] = [];
+	const seenCustom = new Set<string>();
+	const managedTagNames = new Set<string>(VEHICLE_MANAGEMENT_TAGS);
+
+	for (const raw of rawTags) {
+		const trimmed = typeof raw === 'string' ? raw.trim() : '';
+		if (!trimmed) continue;
+		const lower = trimmed.toLowerCase();
+		if (lower === 'swoyam' || lower === 'sangh') {
+			managementTagSet.add(lower);
+			continue;
+		}
+		if (isSystemVehicleTag(trimmed) || managedTagNames.has(lower)) {
+			continue;
+		}
+		if (!seenCustom.has(lower)) {
+			seenCustom.add(lower);
+			customTags.push(trimmed);
+		}
+	}
+
+	const managementTags = VEHICLE_MANAGEMENT_TAGS.filter((tag) => managementTagSet.has(tag));
+	return {
+		managementTags,
+		customTags,
+		allTags: [...managementTags, ...customTags],
+	};
+}
 
 export type VehicleDisplacementInput = {
 	isDisplaced: boolean;
@@ -124,17 +182,19 @@ function extractResourceRows(payload: unknown): unknown[] {
 export async function readVehicleResource(
 	vehicleId: string,
 	vehicleNumber: string,
+	vehicleResourceId?: string,
 ): Promise<VehicleResourceDocument> {
 	const requestedVehicleId = vehicleId.trim();
 	const query = vehicleNumber.trim();
-	if (!requestedVehicleId && !query) {
+	const requestedResourceId = vehicleResourceId?.trim() ?? '';
+	if (!requestedVehicleId && !query && !requestedResourceId) {
 		throw new Error('A TQMS VehicleId or vehicle number is required to read VehicleResource.');
 	}
 
 	const readMatches = async (field: string, value: string): Promise<unknown[]> => {
 		try {
 			const payload = await apiClient.get<unknown>(
-				endpoints.resources.vehicle.search(field, value, 'all'),
+				endpoints.resources.vehicle.search(field, value, 20),
 			);
 			return extractResourceRows(payload);
 		} catch (error) {
@@ -180,46 +240,51 @@ export async function readVehicleResource(
 		return idMatches.length > 0 ? idMatches : numberMatches;
 	};
 
-	let idMatches: unknown[] = [];
-	if (requestedVehicleId) {
-		idMatches = (await readMatches('VehicleId', requestedVehicleId))
-			.filter((value) => getVehicleId(value) === requestedVehicleId);
-	}
-
-	let matches = idMatches;
-	if (idMatches.length !== 1 && query) {
-		const normalizedQuery = normalizeVehicleNumber(query);
-		const numberMatches = (await readMatches('VehicleNumber', query)).filter((value) => {
-			const content = getInnerContent(value);
-			return normalizeVehicleNumber(content?.VehicleNumber ?? content?.NormalizedVehicleNumber)
-				=== normalizedQuery;
+	let matches: unknown[];
+	if (requestedResourceId) {
+		const payload = await apiClient.get<unknown>(
+			endpoints.resources.vehicle.read(requestedResourceId),
+		);
+		matches = extractResourceRows(payload).filter((value) => {
+			const root = asRecord(unwrapResource(value));
+			return String(root?.id ?? '').trim() === requestedResourceId;
 		});
-		matches = resolveCandidates(idMatches, numberMatches);
-	}
-
-	if (matches.length === 0) {
-		let resources: unknown[] = [];
-		try {
-			const payload = await apiClient.get<unknown>(endpoints.resources.vehicle.list());
-			resources = extractResourceRows(payload);
-		} catch (error) {
-			if (!(error instanceof Error
-				&& /Request failed \(404\).*No resources found/iu.test(error.message))) {
-				throw error;
-			}
+		if (matches.length === 0) {
+			throw new Error(`VehicleResource ${requestedResourceId} was not found.`);
 		}
-		idMatches = requestedVehicleId
-			? resources.filter((value) => getVehicleId(value) === requestedVehicleId)
-			: [];
-		const normalizedQuery = normalizeVehicleNumber(query);
-		const numberMatches = query
-			? resources.filter((value) => {
+	} else {
+		let idMatches: unknown[] = [];
+		if (requestedVehicleId) {
+			idMatches = (await readMatches('VehicleId', requestedVehicleId))
+				.filter((value) => getVehicleId(value) === requestedVehicleId);
+		}
+
+		matches = idMatches;
+		if (idMatches.length !== 1 && query) {
+			const normalizedQuery = normalizeVehicleNumber(query);
+			const numberMatches = (await readMatches('VehicleNumber', query)).filter((value) => {
 				const content = getInnerContent(value);
 				return normalizeVehicleNumber(content?.VehicleNumber ?? content?.NormalizedVehicleNumber)
 					=== normalizedQuery;
-			})
-			: [];
-		matches = resolveCandidates(idMatches, numberMatches);
+			});
+			matches = resolveCandidates(idMatches, numberMatches);
+		}
+
+		if (matches.length === 0) {
+			const normalizedQuery = normalizeVehicleNumber(query);
+			const resources = await fetchAllResourceRows(endpoints.resources.vehicle);
+			idMatches = requestedVehicleId
+				? resources.filter((value) => getVehicleId(value) === requestedVehicleId)
+				: [];
+			const numberMatches = query
+				? resources.filter((value) => {
+					const content = getInnerContent(value);
+					return normalizeVehicleNumber(content?.VehicleNumber ?? content?.NormalizedVehicleNumber)
+						=== normalizedQuery;
+				})
+				: [];
+			matches = resolveCandidates(idMatches, numberMatches);
+		}
 	}
 
 	if (matches.length === 0) {
@@ -417,7 +482,11 @@ export async function updateVehicleSmsPhone(
 	vehicle: BillingVehicle,
 	input: VehiclePhoneUpdateInput,
 ): Promise<void> {
-	const resource = await readVehicleResource(vehicle.tqmsVehicleId, vehicle.vehicleNumber);
+	const resource = await readVehicleResource(
+		vehicle.tqmsVehicleId,
+		vehicle.vehicleNumber,
+		vehicle.vehicleResourceId || vehicle.cacheId,
+	);
 	const metadata = getVehicleMetadata(resource);
 	const ownersRaw = resource.innerContent.Owners ?? resource.innerContent.owners;
 	const firstOwner = Array.isArray(ownersRaw) ? asRecord(ownersRaw[0]) : null;
@@ -454,17 +523,100 @@ function getMetadataTags(metadata: Record<string, unknown>): string[] {
 	return tags.map((tag) => tag.trim()).filter(Boolean);
 }
 
-export async function readVehicleManagementTags(vehicle: BillingVehicle): Promise<VehicleManagementTag[]> {
-	const resource = await readVehicleResource(vehicle.tqmsVehicleId, vehicle.vehicleNumber);
-	const tags = new Set(getMetadataTags(getVehicleMetadata(resource)).map((tag) => tag.toLowerCase()));
-	return VEHICLE_MANAGEMENT_TAGS.filter((tag) => tags.has(tag));
+export async function readVehicleTags(
+	vehicleId: string,
+	vehicleNumber: string,
+	vehicleResourceId?: string,
+): Promise<VehicleEditableTags> {
+	const resource = await readVehicleResource(vehicleId, vehicleNumber, vehicleResourceId);
+	return extractEditableVehicleTags(getMetadataTags(getVehicleMetadata(resource)));
+}
+
+export async function updateVehicleTags(
+	vehicleId: string,
+	vehicleNumber: string,
+	input: { managementTags: VehicleManagementTag[]; customTags: string[] },
+	vehicleResourceId?: string,
+): Promise<VehicleEditableTags> {
+	const resource = await readVehicleResource(vehicleId, vehicleNumber, vehicleResourceId);
+	const metadata = getVehicleMetadata(resource);
+	const currentTags = getMetadataTags(metadata);
+	const preservedSystemTags = currentTags.filter((tag) => isSystemVehicleTag(tag));
+
+	const normalizedManagement = VEHICLE_MANAGEMENT_TAGS.filter((tag) => input.managementTags.includes(tag));
+	const seenCustom = new Set<string>();
+	const managedSet = new Set<string>(VEHICLE_MANAGEMENT_TAGS);
+	const sanitizedCustom: string[] = [];
+	for (const raw of input.customTags) {
+		const trimmed = raw.trim().slice(0, MAX_CUSTOM_TAG_LENGTH).trim();
+		if (!trimmed) continue;
+		const lower = trimmed.toLowerCase();
+		if (isSystemVehicleTag(trimmed) || managedSet.has(lower)) continue;
+		if (!seenCustom.has(lower)) {
+			seenCustom.add(lower);
+			sanitizedCustom.push(trimmed);
+		}
+	}
+
+	const nextTags = [...new Set([...preservedSystemTags, ...normalizedManagement, ...sanitizedCustom])];
+	await updateVehicleResource(
+		resource,
+		{
+			...resource.innerContent,
+			metadata: {
+				...metadata,
+				tags: nextTags,
+			},
+		},
+		resource.externalContent,
+	);
+
+	return {
+		managementTags: normalizedManagement,
+		customTags: sanitizedCustom,
+		allTags: [...normalizedManagement, ...sanitizedCustom],
+	};
+}
+
+export async function readVehicleManagementTags(
+	vehicle: BillingVehicle,
+	options?: { forceNetwork?: boolean },
+): Promise<VehicleManagementTag[]> {
+	const cachedContent = vehicle.resourceContent;
+	const hasCachedResourceSnapshot = Boolean(
+		!options?.forceNetwork
+		&& (vehicle.vehicleResourceId?.trim() || vehicle.cacheId?.trim())
+		&& cachedContent
+		&& (asRecord(cachedContent.metadata) !== null || Array.isArray(cachedContent.tags)),
+	);
+	if (hasCachedResourceSnapshot && cachedContent) {
+		try {
+			const mergedMetadata = {
+				...(Array.isArray(cachedContent.tags) ? { tags: cachedContent.tags } : {}),
+				...asRecord(cachedContent.metadata),
+			};
+			return extractEditableVehicleTags(getMetadataTags(mergedMetadata)).managementTags;
+		} catch {
+			// Fall back to live resource fetch if embedded tag metadata is malformed.
+		}
+	}
+	const tags = await readVehicleTags(
+		vehicle.tqmsVehicleId,
+		vehicle.vehicleNumber,
+		vehicle.vehicleResourceId || vehicle.cacheId,
+	);
+	return tags.managementTags;
 }
 
 export async function updateVehicleManagementTags(
 	vehicle: BillingVehicle,
 	managementTags: VehicleManagementTag[],
 ): Promise<void> {
-	const resource = await readVehicleResource(vehicle.tqmsVehicleId, vehicle.vehicleNumber);
+	const resource = await readVehicleResource(
+		vehicle.tqmsVehicleId,
+		vehicle.vehicleNumber,
+		vehicle.vehicleResourceId || vehicle.cacheId,
+	);
 	const metadata = getVehicleMetadata(resource);
 	const currentTags = getMetadataTags(metadata);
 	const managedTagSet = new Set<string>(VEHICLE_MANAGEMENT_TAGS);
@@ -489,11 +641,12 @@ export async function updateVehicleDisplacement(
 	vehicleId: string,
 	vehicleNumber: string,
 	input: VehicleDisplacementInput,
+	vehicleResourceId?: string,
 ): Promise<void> {
 	if (input.isDisplaced && !input.reason?.trim()) {
 		throw new Error('विस्थापितको कारण लेख्नुहोस्।');
 	}
-	const resource = await readVehicleResource(vehicleId, vehicleNumber);
+	const resource = await readVehicleResource(vehicleId, vehicleNumber, vehicleResourceId);
 	const metadata = {
 		...(Array.isArray(resource.innerContent.tags) ? { tags: resource.innerContent.tags } : {}),
 		...asRecord(resource.externalContent.metadata),
@@ -538,8 +691,9 @@ export async function updateVehicleDisplacement(
 export async function readVehicleAttachments(
 	vehicleId: string,
 	vehicleNumber: string,
+	vehicleResourceId?: string,
 ): Promise<StoredFileReference[]> {
-	const resource = await readVehicleResource(vehicleId, vehicleNumber);
+	const resource = await readVehicleResource(vehicleId, vehicleNumber, vehicleResourceId);
 	return extractResourceAttachments(getVehicleMetadata(resource), 'attachments');
 }
 
@@ -547,8 +701,9 @@ export async function updateVehicleAttachments(
 	vehicleId: string,
 	vehicleNumber: string,
 	attachments: readonly StoredFileReference[],
+	vehicleResourceId?: string,
 ): Promise<void> {
-	const resource = await readVehicleResource(vehicleId, vehicleNumber);
+	const resource = await readVehicleResource(vehicleId, vehicleNumber, vehicleResourceId);
 	const metadata = getVehicleMetadata(resource);
 	await updateVehicleResource(
 		resource,
@@ -563,8 +718,9 @@ export async function updateVehicleAttachments(
 export async function readVehicleInsuranceAttachments(
 	vehicleId: string,
 	vehicleNumber: string,
+	vehicleResourceId?: string,
 ): Promise<StoredFileReference[]> {
-	const resource = await readVehicleResource(vehicleId, vehicleNumber);
+	const resource = await readVehicleResource(vehicleId, vehicleNumber, vehicleResourceId);
 	return extractResourceAttachments(getVehicleMetadata(resource), 'insuranceAttachments');
 }
 
@@ -572,8 +728,9 @@ export async function updateVehicleInsuranceAttachments(
 	vehicleId: string,
 	vehicleNumber: string,
 	attachments: readonly StoredFileReference[],
+	vehicleResourceId?: string,
 ): Promise<void> {
-	const resource = await readVehicleResource(vehicleId, vehicleNumber);
+	const resource = await readVehicleResource(vehicleId, vehicleNumber, vehicleResourceId);
 	const metadata = getVehicleMetadata(resource);
 	await updateVehicleResource(
 		resource,

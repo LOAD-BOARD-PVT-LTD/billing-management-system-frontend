@@ -12,10 +12,10 @@ import {
 } from '@/features/settings/hooks/useGroupedSettings';
 import { billingKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
 
-export function useTqmsSanghBranchFilter() {
+export function useTqmsSanghBranchFilter(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
   const invalidateSettings = useInvalidateSettingsCache();
-  const query = useGroupedSettingsQuery(selectTqmsSanghBranchFilter);
+  const query = useGroupedSettingsQuery(selectTqmsSanghBranchFilter, options);
   const saveMutation = useMutation({
     mutationFn: async (branchName: string) => {
       if (!query.data) throw new Error('TQMS संघ शाखा फिल्टर सेटिङ लोड भएको छैन।');

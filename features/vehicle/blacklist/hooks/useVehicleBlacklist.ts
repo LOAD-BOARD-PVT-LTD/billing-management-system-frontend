@@ -5,49 +5,71 @@ import {
   createMemberVehicleBlacklist,
   createVehicleBlacklist,
   fetchVehicleBlacklist,
+  removeMemberVehicleBlacklist,
   updateVehicleBlacklist,
 } from '@/features/vehicle/blacklist/api/vehicle-blacklist.api';
-import { vehicleBlacklistKeys } from '@/lib/query/query-keys';
-import { useTqmsSanghBranchFilter } from '@/features/settings/hooks/useTqmsSanghBranchFilter';
+import { useTenantContext } from '@/contexts/tenant-context';
+import { memberKeys } from '@/lib/query/member-keys';
+import { dashboardKeys, vehicleBlacklistKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
 
-export function useVehicleBlacklist() {
+const BLACKLIST_STALE_TIME = 5 * 60 * 1000;
+
+export function useVehicleBlacklist(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
-  const branchFilter = useTqmsSanghBranchFilter();
+  const { sanghBranch } = useTenantContext();
+  const branchName = sanghBranch?.trim() ?? '';
   const query = useQuery({
-    queryKey: vehicleBlacklistKeys.list(branchFilter.branchName),
-    queryFn: ({ signal }) => fetchVehicleBlacklist(signal, branchFilter.branchName),
-    enabled: !branchFilter.isLoading && !branchFilter.error,
-    staleTime: 30 * 1000,
-    gcTime: 30 * 60 * 1000,
+    queryKey: vehicleBlacklistKeys.list(branchName),
+    queryFn: ({ signal }) => fetchVehicleBlacklist(signal, branchName),
+    enabled: options?.enabled ?? true,
+    staleTime: BLACKLIST_STALE_TIME,
+    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
   });
   const createMutation = useMutation({
     mutationFn: createVehicleBlacklist,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.list(branchFilter.branchName) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.list(branchName) }),
   });
   const createMemberMutation = useMutation({
     mutationFn: createMemberVehicleBlacklist,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.list(branchFilter.branchName) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.list(branchName) }),
   });
   const updateMutation = useMutation({
     mutationFn: updateVehicleBlacklist,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.list(branchFilter.branchName) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.list(branchName) }),
+  });
+  const removeMemberMutation = useMutation({
+    mutationFn: removeMemberVehicleBlacklist,
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.all }),
+        queryClient.invalidateQueries({ queryKey: memberKeys.all }),
+        queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
+        queryClient.invalidateQueries({ queryKey: vehicleResourceKeys.all }),
+      ]);
+    },
   });
 
   return {
     records: query.data ?? [],
-    isLoading: branchFilter.isLoading || query.isLoading,
+    isLoading: query.isLoading,
     isRefreshing: query.isFetching && !query.isLoading,
-    error: branchFilter.error ?? (query.error instanceof Error ? query.error.message : null),
+    error: query.error instanceof Error ? query.error.message : null,
     reload: query.refetch,
     ensureRecords: () => queryClient.fetchQuery({
-      queryKey: vehicleBlacklistKeys.list(branchFilter.branchName),
-      queryFn: ({ signal }) => fetchVehicleBlacklist(signal, branchFilter.branchName),
-      staleTime: 30 * 1000,
-      gcTime: 30 * 60 * 1000,
+      queryKey: vehicleBlacklistKeys.list(branchName),
+      queryFn: ({ signal }) => fetchVehicleBlacklist(signal, branchName),
+      staleTime: BLACKLIST_STALE_TIME,
+      gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
     }),
     createRecord: createMutation.mutateAsync,
     createMemberRecord: createMemberMutation.mutateAsync,
     updateRecord: updateMutation.mutateAsync,
-    isSaving: createMutation.isPending || createMemberMutation.isPending || updateMutation.isPending,
+    removeMemberRecord: removeMemberMutation.mutateAsync,
+    isSaving: (
+      createMutation.isPending
+      || createMemberMutation.isPending
+      || updateMutation.isPending
+      || removeMemberMutation.isPending
+    ),
   };
 }

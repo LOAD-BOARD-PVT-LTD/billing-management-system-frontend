@@ -1,5 +1,5 @@
-import { PlatformModulePage } from '@/features/platform/components/PlatformModulePage';
+import { PlatformSettingsConsole } from '@/features/platform/components/PlatformSettingsConsole';
 
 export default function PlatformSettingsPage() {
-  return <PlatformModulePage title="Platform Settings" description="Manage global platform configuration independently from organization settings." />;
+  return <PlatformSettingsConsole />;
 }

@@ -86,13 +86,17 @@ export function VehicleReconciliationView({
 		}
 
 		setValidationError(null);
-		await onConfirm(
-			selectedOption,
-			ownerChangeType,
-			reason.trim() || (ownerChangeType === 'OWNERSHIP_TRANSFER'
-				? 'TQMS अनुसार धनी परिवर्तन पुष्टि'
-				: ownerChangeType === 'NAME_CORRECTION' ? 'TQMS अनुसार धनीको नाम सच्याइयो' : ''),
-		);
+		try {
+			await onConfirm(
+				selectedOption,
+				ownerChangeType,
+				reason.trim() || (ownerChangeType === 'OWNERSHIP_TRANSFER'
+					? 'TQMS अनुसार धनी परिवर्तन पुष्टि'
+					: ownerChangeType === 'NAME_CORRECTION' ? 'TQMS अनुसार धनीको नाम सच्याइयो' : ''),
+			);
+		} catch (err) {
+			setValidationError(err instanceof Error ? err.message : 'निर्णय सुरक्षित गर्न सकिएन।');
+		}
 	};
 
 	return (
@@ -143,23 +147,34 @@ export function VehicleReconciliationView({
 					billingVehicle={billingVehicle}
 					tqmsVehicle={tqmsVehicle}
 					value={ownerChangeType}
+					isSubmitting={isSubmitting}
+					errorMessage={!changedVehicleDetails ? validationError : null}
 					onChange={(value) => {
 						setOwnerChangeType(value);
 						setValidationError(null);
 					}}
 					onCancel={onCancel}
 					onSave={() => {
-						if (!ownerChangeType) return;
-						setIsOwnerDecisionOpen(false);
-						if (!changedVehicleDetails) {
-							void onConfirm(
-								null,
-								ownerChangeType,
-								ownerChangeType === 'OWNERSHIP_TRANSFER'
-									? 'TQMS अनुसार धनी परिवर्तन पुष्टि'
-									: 'TQMS अनुसार धनीको नाम सच्याइयो',
-							);
+						if (!ownerChangeType || isSubmitting) return;
+						setValidationError(null);
+						if (changedVehicleDetails) {
+							setIsOwnerDecisionOpen(false);
+							return;
 						}
+						void (async () => {
+							try {
+								await onConfirm(
+									null,
+									ownerChangeType,
+									ownerChangeType === 'OWNERSHIP_TRANSFER'
+										? 'TQMS अनुसार धनी परिवर्तन पुष्टि'
+										: 'TQMS अनुसार धनीको नाम सच्याइयो',
+								);
+								setIsOwnerDecisionOpen(false);
+							} catch (err) {
+								setValidationError(err instanceof Error ? err.message : 'निर्णय सुरक्षित गर्न सकिएन।');
+							}
+						})();
 					}}
 				/>
 			) : null}

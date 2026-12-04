@@ -1028,8 +1028,9 @@ export const translations: Translations = {
         repairBranchRequired: 'Invoice repair access का लागि शाखा छान्नुहोस्।',
       },
       tabs: {
-        profile: 'Profile',
-        access: 'Access',
+        profile: 'प्रोफाइल',
+        permission: 'Permission',
+        access: 'पहुँच',
       },
       profilePanelTitle: 'प्रयोगकर्ता प्रोफाइल',
       profilePanelDesc: 'खाता, भूमिका, शाखा, र status यहाँबाट नियन्त्रण गर्नुहोस्।',
@@ -3887,6 +3888,7 @@ export const translations: Translations = {
       },
       tabs: {
         profile: 'Profile',
+        permission: 'Permission',
         access: 'Access',
       },
       profilePanelTitle: 'User profile',

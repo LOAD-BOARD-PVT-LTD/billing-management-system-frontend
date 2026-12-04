@@ -6,9 +6,14 @@ import { Button } from '@/components/ui/button';
 import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { useToast } from '@/components/ui/use-toast';
 import { useAuth } from '@/contexts/auth-context';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
+import {
+  exportServerIncomeReport,
+  type ServerReportQueryParams,
+} from '@/features/reports/api/reports-v1.api';
 import { IncomeReportColumnMenu } from '@/features/reports/components/IncomeReportColumnMenu';
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
 import { ReportHeader } from '@/features/reports/components/ReportHeader';
@@ -17,6 +22,7 @@ import { useIncomeReportColumns } from '@/features/reports/hooks/use-income-repo
 import { useIncomeReport } from '@/features/reports/hooks/use-income-report';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
+import { useReportFilterOptions, useServerIncomeReport } from '@/features/reports/hooks/useServerReports';
 import { buildAmdaniExportRows, createAmdaniReportTemplate } from '@/features/reports/templates/amdani-report.template';
 import { filterIncomeReportRows, getIncomeReportExportLabel, hasValidIncomeReportDateRange } from '@/features/reports/utils/income-report-filters';
 import {
@@ -25,6 +31,8 @@ import {
   buildReportFiscalYearOptions,
   buildReportUserOptions,
 } from '@/features/reports/utils/report-filter-options';
+import { useUrlQueryState } from '@/hooks/use-url-query-state';
+import { asRecord } from '@/lib/api/resource-utils';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import type { IncomeReportFilters as IncomeReportFilterValues, IncomeReportRow } from '@/features/reports/types/income-report';
 import type { SortDirection } from '@/components/data-tables/DataTableColumnHeader';
@@ -33,6 +41,79 @@ import { toNepaliDigits } from '@/utils/numbers';
 const DEFAULT_PAGE_SIZE = 15;
 const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 
+function readServerText(record: Record<string, unknown>, keys: readonly string[], fallback = ''): string {
+  for (const key of keys) {
+    const val = record[key];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+    if (typeof val === 'number' && Number.isFinite(val)) return String(val);
+  }
+  return fallback;
+}
+
+function readServerNumber(record: Record<string, unknown>, keys: readonly string[], fallback = 0): number {
+  for (const key of keys) {
+    const val = record[key];
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string' && val.trim()) {
+      const parsed = Number(val.trim());
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return fallback;
+}
+
+function normalizeServerIncomeRow(raw: unknown, index: number): IncomeReportRow | null {
+  const rec = asRecord(raw);
+  if (!rec) return null;
+  const receiptId = readServerText(rec, ['receiptId', 'billId', 'id']);
+  const receiptNumber = readServerText(rec, ['receiptNumber', 'billNumber', 'receiptNo']);
+  if (!receiptId && !receiptNumber) return null;
+  const billingTypeRaw = readServerText(rec, ['billingType'], 'MEMBERSHIP').toUpperCase();
+  const billingType: IncomeReportRow['billingType'] = billingTypeRaw === 'GENERAL' ? 'GENERAL' : 'MEMBERSHIP';
+  const statusRaw = readServerText(rec, ['status'], 'PAID').toUpperCase();
+  const status: IncomeReportRow['status'] = statusRaw === 'CANCELLED' ? 'CANCELLED' : statusRaw === 'PENDING' ? 'PENDING' : 'PAID';
+  const totalAmount = readServerNumber(rec, ['receiptTotal', 'totalAmount', 'amount']);
+  return {
+    id: readServerText(rec, ['id'], receiptId || receiptNumber || String(index)),
+    receiptId: receiptId || receiptNumber || String(index),
+    billingType,
+    receiptNumber,
+    paymentDate: readServerText(rec, ['paymentDate', 'paidAt', 'billingDate']),
+    billingDate: readServerText(rec, ['billingDate', 'paymentDate']),
+    periodStart: readServerText(rec, ['periodStart', 'fromDate']),
+    periodEnd: readServerText(rec, ['periodEnd', 'toDate']),
+    billingMonths: readServerNumber(rec, ['billingMonths', 'months'], 0),
+    customerName: readServerText(rec, ['customerName', 'ownerName', 'memberName']),
+    operatorName: readServerText(rec, ['operatorName']),
+    vehicleNumber: readServerText(rec, ['vehicleNumber']),
+    vehicleType: readServerText(rec, ['vehicleType']),
+    branchName: readServerText(rec, ['branchName', 'branch']),
+    userName: readServerText(rec, ['userName', 'collectedBy']),
+    fiscalYear: readServerText(rec, ['fiscalYear']),
+    paymentMethod: readServerText(rec, ['paymentMethod']),
+    note: readServerText(rec, ['note', 'remarks']),
+    feeHeadId: readServerText(rec, ['feeHeadId']),
+    feeTitle: readServerText(rec, ['feeTitle', 'feeHeads']),
+    billingEntity: readServerText(rec, ['billingEntity']),
+    amount: readServerNumber(rec, ['amount'], totalAmount),
+    membershipIncome: readServerNumber(rec, ['membershipIncome']),
+    otherIncome: readServerNumber(rec, ['otherIncome']),
+    receiptTotal: totalAmount,
+    status,
+  };
+}
+
+function triggerServerBlobDownload(blob: Blob, filename: string) {
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
 function sortValue(row: IncomeReportRow, column: IncomeReportSortKey): string | number {
   const value = row[column];
   return typeof value === 'number' ? value : String(value ?? '');
@@ -40,25 +121,70 @@ function sortValue(row: IncomeReportRow, column: IncomeReportSortKey): string | 
 
 export function IncomeReportPage() {
   const { user: authUser } = useAuth();
+  const { isProjectedApiEnabled } = useBootstrapContext();
   const branchesQuery = useBranches();
   const usersQuery = useUsers();
   const billingRules = useBillingRules();
-  const { rows, receipts, isLoading, error, reload } = useIncomeReport();
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
   const header = useReportHeaderDetails('दैनिक आम्दानी', filters.dateFrom, filters.dateTo);
   const { visibleColumns, applyColumns } = useIncomeReportColumns();
   const { toast } = useToast();
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const { state: queryState, setQueryValues } = useUrlQueryState({
+    page: '1',
+    pageSize: String(DEFAULT_PAGE_SIZE),
+  });
+  const page = Math.max(1, Number.parseInt(queryState.page, 10) || 1);
+  const setPage = (nextPage: number) => setQueryValues({ page: String(Math.max(1, nextPage)) });
+  const pageSize = Math.max(1, Number.parseInt(queryState.pageSize, 10) || DEFAULT_PAGE_SIZE);
+  const setPageSize = (nextSize: number) => setQueryValues({ pageSize: String(Math.max(1, nextSize)), page: '1' });
   const [includeHeaderDetails, setIncludeHeaderDetails] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [sortColumn, setSortColumn] = useState<IncomeReportSortKey>('paymentDate');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const validDateRange = hasValidIncomeReportDateRange(filters);
 
+  const serverQueryParams: ServerReportQueryParams = useMemo(() => ({
+    page,
+    pageSize,
+    fiscalYear: filters.fiscalYear !== 'all' ? filters.fiscalYear : undefined,
+    branch: filters.branch !== 'all' ? filters.branch : undefined,
+    user: filters.user !== 'all' ? filters.user : undefined,
+    billType: filters.billType !== 'all' ? filters.billType : undefined,
+    feeHead: filters.feeHead !== 'all' ? filters.feeHead : undefined,
+    dateFrom: filters.dateFrom || undefined,
+    dateTo: filters.dateTo || undefined,
+    dateBasis: filters.dateBasis,
+  }), [filters, page, pageSize]);
+
+  const filterOptionsQuery = useReportFilterOptions(isProjectedApiEnabled);
+  const serverQuery = useServerIncomeReport(serverQueryParams, isProjectedApiEnabled && validDateRange);
+
+  const serverIncomeRows = useMemo(
+    () => (serverQuery.data?.rows ?? [])
+      .map((entry, idx) => normalizeServerIncomeRow(entry, idx))
+      .filter((entry): entry is IncomeReportRow => entry !== null),
+    [serverQuery.data?.rows],
+  );
+  const canUseServerRows = Boolean(
+    isProjectedApiEnabled
+    && serverQuery.data
+    && !serverQuery.isError
+    && (serverQuery.data.rows.length === 0 || serverIncomeRows.length > 0),
+  );
+  const shouldRunLegacy = !isProjectedApiEnabled
+    || (!serverQuery.isLoading && (!serverQuery.data || serverQuery.isError || !canUseServerRows));
+
+  const {
+    rows,
+    receipts,
+    isLoading: legacyLoading,
+    error: legacyError,
+    reload: legacyReload,
+  } = useIncomeReport({ enabled: shouldRunLegacy });
+
   const filteredRows = useMemo(
-    () => filterIncomeReportRows(rows, filters, usersQuery.records),
-    [filters, rows, usersQuery.records],
+    () => (shouldRunLegacy ? filterIncomeReportRows(rows, filters, usersQuery.records) : []),
+    [filters, rows, shouldRunLegacy, usersQuery.records],
   );
   const receiptRows = useMemo(() => {
     const uniqueByReceipt = new Map<string, IncomeReportRow>();
@@ -71,6 +197,7 @@ export function IncomeReportPage() {
   }, [filteredRows]);
   const exportHeader = header.details;
   const sortedRows = useMemo(() => {
+    if (canUseServerRows) return serverIncomeRows;
     if (!sortDirection) return receiptRows;
     const direction = sortDirection === 'asc' ? 1 : -1;
     return [...receiptRows].sort((first, second) => {
@@ -80,44 +207,79 @@ export function IncomeReportPage() {
         ? left - right
         : String(left).localeCompare(String(right), 'ne')) * direction;
     });
-  }, [receiptRows, sortColumn, sortDirection]);
+  }, [canUseServerRows, receiptRows, serverIncomeRows, sortColumn, sortDirection]);
 
-  const pageCount = Math.max(1, Math.ceil(sortedRows.length / pageSize));
+  const totalRowsCount = canUseServerRows && serverQuery.data ? serverQuery.data.total : sortedRows.length;
+  const pageCount = Math.max(1, Math.ceil(totalRowsCount / pageSize));
   const currentPage = Math.min(page, pageCount);
   const pageRows = useMemo(() => {
-    return sortedRows
-      .slice((currentPage - 1) * pageSize, currentPage * pageSize)
-      .map((row, index) => ({ ...row, displayNumber: (currentPage - 1) * pageSize + index + 1 }));
-  }, [sortedRows, currentPage, pageSize]);
+    const slice = canUseServerRows
+      ? sortedRows
+      : sortedRows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+    return slice.map((row, index) => ({ ...row, displayNumber: (currentPage - 1) * pageSize + index + 1 }));
+  }, [canUseServerRows, sortedRows, currentPage, pageSize]);
 
-  const { fiscalYears, branches, users, feeHeads } = useMemo(() => ({
-    fiscalYears: buildReportFiscalYearOptions({
-      fiscalYears: billingRules.config.fiscalYears,
-      receipts,
-    }),
-    branches: buildReportBranchOptions({
-      receipts,
-      systemBranches: branchesQuery.records,
-      authUser,
-      systemUsers: usersQuery.records,
-    }),
-    users: buildReportUserOptions({
-      receipts,
-      systemUsers: usersQuery.records,
-      systemBranches: branchesQuery.records,
-      selectedBranch: filters.branch,
-    }),
-    feeHeads: buildReportFeeHeadOptions({
-      billingRuleFeeHeads: billingRules.config.feeHeads,
-      fiscalYears: billingRules.config.fiscalYears,
-      receipts,
-      selectedFiscalYear: filters.fiscalYear,
-    }),
-  }), [
+  const { fiscalYears, branches, users, feeHeads } = useMemo(() => {
+    if (canUseServerRows && filterOptionsQuery.data) {
+      return {
+        fiscalYears: filterOptionsQuery.data.fiscalYears.length > 0
+          ? filterOptionsQuery.data.fiscalYears
+          : buildReportFiscalYearOptions({ fiscalYears: billingRules.config.fiscalYears, receipts }),
+        branches: filterOptionsQuery.data.branches.length > 0
+          ? filterOptionsQuery.data.branches
+          : buildReportBranchOptions({
+              receipts,
+              systemBranches: branchesQuery.records,
+              authUser,
+              systemUsers: usersQuery.records,
+            }),
+        users: buildReportUserOptions({
+          receipts,
+          systemUsers: usersQuery.records,
+          systemBranches: branchesQuery.records,
+          selectedBranch: filters.branch,
+        }),
+        feeHeads: filterOptionsQuery.data.feeHeads.length > 0
+          ? filterOptionsQuery.data.feeHeads.map((name) => ({ value: name, label: name }))
+          : buildReportFeeHeadOptions({
+              billingRuleFeeHeads: billingRules.config.feeHeads,
+              fiscalYears: billingRules.config.fiscalYears,
+              receipts,
+              selectedFiscalYear: filters.fiscalYear,
+            }),
+      };
+    }
+    return {
+      fiscalYears: buildReportFiscalYearOptions({
+        fiscalYears: billingRules.config.fiscalYears,
+        receipts,
+      }),
+      branches: buildReportBranchOptions({
+        receipts,
+        systemBranches: branchesQuery.records,
+        authUser,
+        systemUsers: usersQuery.records,
+      }),
+      users: buildReportUserOptions({
+        receipts,
+        systemUsers: usersQuery.records,
+        systemBranches: branchesQuery.records,
+        selectedBranch: filters.branch,
+      }),
+      feeHeads: buildReportFeeHeadOptions({
+        billingRuleFeeHeads: billingRules.config.feeHeads,
+        fiscalYears: billingRules.config.fiscalYears,
+        receipts,
+        selectedFiscalYear: filters.fiscalYear,
+      }),
+    };
+  }, [
     authUser,
     billingRules.config.feeHeads,
     billingRules.config.fiscalYears,
     branchesQuery.records,
+    canUseServerRows,
+    filterOptionsQuery.data,
     filters.branch,
     filters.fiscalYear,
     receipts,
@@ -129,25 +291,42 @@ export function IncomeReportPage() {
     setPage(1);
   };
 
-  const amdaniExportRows = useMemo(
-    () => buildAmdaniExportRows(receipts, sortedRows.map((row) => row.receiptId)),
-    [receipts, sortedRows],
-  );
-  const amdaniTemplate = useMemo(
-    () => createAmdaniReportTemplate({
+  const isLoading = canUseServerRows ? serverQuery.isLoading : ((isProjectedApiEnabled && serverQuery.isLoading) || legacyLoading);
+  const error = canUseServerRows
+    ? (serverQuery.error instanceof Error ? serverQuery.error.message : null)
+    : legacyError;
+  const reload = canUseServerRows ? () => serverQuery.refetch() : legacyReload;
+  const isTableLoading = canUseServerRows
+    ? (serverQuery.isLoading && !serverQuery.data)
+    : (isLoading && rows.length === 0);
+  const createExportContext = () => ({
+    rows: buildAmdaniExportRows(receipts, sortedRows.map((row) => row.receiptId)),
+    template: createAmdaniReportTemplate({
       header: exportHeader,
       filename: getIncomeReportExportLabel(filters),
       includeHeader: includeHeaderDetails,
     }),
-    [exportHeader, filters, includeHeaderDetails],
-  );
+  });
 
-  const exportExcel = () => exportReportExcel(amdaniTemplate, amdaniExportRows);
+  const exportExcel = async () => {
+    if (canUseServerRows) {
+      try {
+        const exported = await exportServerIncomeReport(serverQueryParams, 'xlsx');
+        triggerServerBlobDownload(exported.blob, exported.filename || `${getIncomeReportExportLabel(filters)}.xlsx`);
+        return;
+      } catch {
+        // Fall back to client Excel export if server export endpoint is unavailable.
+      }
+    }
+    const { template, rows: amdaniRows } = createExportContext();
+    exportReportExcel(template, amdaniRows);
+  };
   const exportPdf = async () => {
     if (isExportingPdf) return;
     setIsExportingPdf(true);
     try {
-      await exportReportPdf(amdaniTemplate, amdaniExportRows);
+      const { template, rows: amdaniRows } = createExportContext();
+      await exportReportPdf(template, amdaniRows);
     } catch (cause) {
       toast({
         title: 'PDF निर्यात सुरु गर्न सकिएन',
@@ -177,10 +356,10 @@ export function IncomeReportPage() {
         </div>
         <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-sky-100 pt-3">
           <IncomeReportColumnMenu visibleColumns={visibleColumns} onApply={applyColumns} />
-          <Button type="button" variant="outline" size="sm" className="h-9 gap-2 bg-white" onClick={exportExcel} disabled={isLoading || Boolean(error) || amdaniExportRows.length === 0}>
+          <Button type="button" variant="outline" size="sm" className="h-9 gap-2 bg-white" onClick={() => void exportExcel()} disabled={isTableLoading || Boolean(error) || sortedRows.length === 0}>
             <Download className="h-4 w-4" aria-hidden="true" />Excel मा निर्यात
           </Button>
-          <Button type="button" variant="outline" size="sm" className="h-9 gap-2 bg-white" onClick={() => void exportPdf()} disabled={isLoading || Boolean(error) || isExportingPdf} loading={isExportingPdf}>
+          <Button type="button" variant="outline" size="sm" className="h-9 gap-2 bg-white" onClick={() => void exportPdf()} disabled={isTableLoading || Boolean(error) || sortedRows.length === 0 || isExportingPdf} loading={isExportingPdf}>
             <FileDown className="h-4 w-4" aria-hidden="true" />PDF मा निर्यात
           </Button>
         </div>
@@ -216,7 +395,7 @@ export function IncomeReportPage() {
             <h2 className="text-base font-semibold">आम्दानी विवरण तालिका</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">शुल्क विवरणमा item रकम र त्यसको रसिद जम्मा छुट्टाछुट्टै देखाइएको छ।</p>
           </div>
-          <span className="text-xs text-muted-foreground" aria-live="polite">कुल रेकर्ड: {isLoading || error ? '—' : toNepaliDigits(sortedRows.length)}</span>
+          <span className="text-xs text-muted-foreground" aria-live="polite">कुल रेकर्ड: {isTableLoading || error ? '—' : toNepaliDigits(totalRowsCount)}</span>
         </div>
         <IncomeReportTable
           rows={pageRows}
@@ -225,12 +404,12 @@ export function IncomeReportPage() {
           sortColumn={sortColumn}
           sortDirection={sortDirection}
           onSort={(column, direction) => { setSortColumn(column); setSortDirection(direction); }}
-          isLoading={isLoading}
+          isLoading={isTableLoading}
         />
         <DataTablePagination
           page={currentPage}
           pageSize={pageSize}
-          total={sortedRows.length}
+          total={totalRowsCount}
           onPageChange={setPage}
           onPageSizeChange={(size) => {
             setPageSize(size);

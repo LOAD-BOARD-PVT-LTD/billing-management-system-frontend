@@ -1,7 +1,11 @@
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+	buildReconciliationVehicleHistoryPayload,
+	clearReconciledVehicleSnapshots,
 	compareVehiclesForReconciliation,
+	executeReconciliationDecision,
+	getReconciledVehicleSnapshot,
 	isOwnerReconciliationDiff,
 	normalizeReconciliationText,
 	prepareFirstBillCacheSyncPayload,
@@ -11,6 +15,7 @@ import {
 	reconcileVehicleLookup,
 	resolveVehicleOwners,
 	vehicleResourceToBillingVehicle,
+	type ReconciliationAttemptCheckpoint,
 } from '@/features/reconciliation';
 import {
 	createVehicleResource,
@@ -388,10 +393,13 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 	describe('End-to-End Reconcile Vehicle Lookup Flow', () => {
 		const originalGet = apiClient.get;
 		const originalPost = apiClient.post;
+		const originalPut = apiClient.put;
 
 		afterEach(() => {
 			apiClient.get = originalGet;
 			apiClient.post = originalPost;
+			apiClient.put = originalPut;
+			clearReconciledVehicleSnapshots();
 		});
 
 		test('uses cache and TQMS results from one search response when identical', async () => {
@@ -546,6 +554,50 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 			assert.ok(result.diffs.some((diff) => diff.key === 'vehicleNumber' && diff.isChanged));
 		});
 
+		test('falls back to findVehicleResource by VehicleId when cache_results omits a renamed vehicle', async () => {
+			const requestedGetPaths: string[] = [];
+			apiClient.get = async <T>(path: string): Promise<T> => {
+				requestedGetPaths.push(path);
+				if (path.includes('search/VehicleResource/VehicleId/101/')) {
+					return [{
+						id: 'cache-101',
+						resource_name: 'VehicleResource',
+						inner_content: {
+							VehicleId: '101',
+							VehicleNumber: 'Ga Pra-12-12-GHA-1221',
+							VehicleType: 'Bus',
+							Owners: [{ Name: 'Old Owner', Phone: '9841234567' }],
+						},
+					}] as T;
+				}
+				return [] as T;
+			};
+			apiClient.post = async <T>(): Promise<T> => ({
+				Data: {
+					cache_results: [],
+					tqms_results: [{
+						VehicleId: '101',
+						VehicleNumber: 'Ga Pra-12-12-GHA-1223',
+						VehicleType: 'Bus',
+						Owners: [{ Name: 'Old Owner', Phone: '9841234567' }],
+					}],
+				},
+			} as T);
+
+			const result = await reconcileVehicleLookup('Ga Pra-12-12-GHA-1223', {
+				receipts: [createMockReceipt('101', 'Ga Pra-12-12-GHA-1221')],
+			});
+
+			assert.ok(requestedGetPaths.some((path) => path.includes('search/VehicleResource/VehicleId/101/')));
+			assert.equal(result.type, 'RECONCILIATION_REQUIRED');
+			if (result.type === 'RECONCILIATION_REQUIRED') {
+				assert.equal(result.billingVehicle.id, 'cache-101');
+				assert.equal(result.billingVehicle.vehicleNumber, 'Ga Pra-12-12-GHA-1221');
+				assert.equal(result.tqmsVehicle.vehicleNumber, 'Ga Pra-12-12-GHA-1223');
+				assert.ok(result.diffs.some((diff) => diff.key === 'vehicleNumber' && diff.isChanged));
+			}
+		});
+
 		test('returns RESOURCE_MISSING when vehicle has no VehicleResource', async () => {
 			apiClient.get = async () => {
 				throw new Error('Request failed (404): No resources found for search query');
@@ -618,7 +670,9 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 			});
 		});
 
-		test('skips reconciliation popup and uses latest TQMS details with needsCacheSync when no receipt has been generated yet', async () => {
+		test('persists latest TQMS details to the cached member immediately when no bill exists', async () => {
+			let updatedPath = '';
+			let updatedBody: Record<string, unknown> | undefined;
 			apiClient.get = async <T>(): Promise<T> => ([{
 				cache_id: 'cache-1001',
 				VehicleId: '1001',
@@ -643,16 +697,30 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 					}],
 				},
 			} as T);
+			apiClient.put = async <T>(path: string, body?: unknown): Promise<T> => {
+				updatedPath = path;
+				updatedBody = body as Record<string, unknown>;
+				return undefined as T;
+			};
 
 			const result = await reconcileVehicleLookup('Province-5-25-32-JA-1001', { receipts: [] });
 			assert.equal(result.type, 'MATCHED');
 			if (result.type === 'MATCHED') {
-				assert.equal(result.needsCacheSync, true);
+				assert.equal(result.cacheUpdated, true);
 				assert.equal(result.billingVehicle.id, 'cache-1001');
 				assert.equal(result.billingVehicle.vehicleResourceId, 'cache-1001');
 				assert.equal(result.billingVehicle.vehicleType, 'Bus');
 				assert.equal(result.billingVehicle.ownerName, 'Current TQMS Owner');
 			}
+			assert.equal(updatedPath, 'update/VehicleResource/cache-1001');
+			assert.equal(
+				(updatedBody?.inner_content as Record<string, unknown>).VehicleType,
+				'Bus',
+			);
+			assert.equal(
+				getReconciledVehicleSnapshot('cache-1001', '1001')?.innerContent.VehicleType,
+				'Bus',
+			);
 		});
 
 		test('prepareFirstBillCacheSyncPayload updates cache fields from TQMS while preserving metadata and externalContent', () => {
@@ -997,6 +1065,253 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 			assert.ok(result);
 			assert.equal(result?.id, 'resource-101');
 			assert.equal(result?.innerContent.VehicleId, '101');
+		});
+	});
+
+	describe('executeReconciliationDecision & recordVehicleHistory integration', () => {
+		const originalPost = apiClient.post;
+		const originalPut = apiClient.put;
+
+		afterEach(() => {
+			apiClient.post = originalPost;
+			apiClient.put = originalPut;
+			clearReconciledVehicleSnapshots();
+		});
+
+		test('buildReconciliationVehicleHistoryPayload emits strictly documented backend contract fields', () => {
+			const resource = createMockResource('6490', {
+				vehicleUid: 'VUID-101',
+				VehicleNumber: 'BA 01 KHA 1234',
+				VehicleId: '101',
+			});
+			const billing = vehicleResourceToBillingVehicle(resource);
+			const tqms = createMockBillingVehicle({
+				tqmsVehicleId: '101',
+				vehicleNumber: 'BA 01 KHA 9999',
+				vehicleType: 'Bus',
+				ownerName: billing.ownerName,
+				operatorName: billing.operatorName,
+				phone: billing.phone,
+				ownerAddress: billing.ownerAddress,
+				resourceContent: {
+					...resource.innerContent,
+					VehicleNumber: 'BA 01 KHA 9999',
+				},
+			});
+			const diffs = compareVehiclesForReconciliation(billing, tqms);
+			const updated = prepareTqmsUpdatePayload(resource, tqms, diffs, 'admin@test.com', 'Number updated in TQMS', null);
+			const payload = buildReconciliationVehicleHistoryPayload({
+				option: 'UPDATE_TQMS',
+				ownerChangeType: null,
+				reason: 'Number updated in TQMS',
+				performedBy: 'admin@test.com',
+				billingVehicle: billing,
+				tqmsVehicle: tqms,
+				billingResource: resource,
+				diffs,
+				resultingInnerContent: updated.innerContent,
+				timestamp: '2026-12-03T08:00:00.000Z',
+			});
+
+			assert.deepEqual(Object.keys(payload).sort(), [
+				'changeType',
+				'changedBy',
+				'changedFields',
+				'newDbId',
+				'newVehicleId',
+				'newVehicleNumber',
+				'previousDbId',
+				'previousVehicleId',
+				'previousVehicleNumber',
+				'reason',
+				'snapshot',
+				'timestamp',
+				'vehicleUid',
+			]);
+			assert.equal(payload.vehicleUid, 'VUID-101');
+			assert.equal(payload.previousDbId, 6490);
+			assert.equal(payload.newDbId, 6490);
+			assert.equal(payload.previousVehicleId, '101');
+			assert.equal(payload.newVehicleId, '101');
+			assert.equal(payload.previousVehicleNumber, 'BA 01 KHA 1234');
+			assert.equal(payload.newVehicleNumber, 'BA 01 KHA 9999');
+			assert.equal(payload.changeType, 'VEHICLE_NUMBER_CHANGE');
+			assert.equal(payload.changedBy, 'admin@test.com');
+			assert.equal(payload.timestamp, '2026-12-03T08:00:00.000Z');
+			assert.equal(payload.reason, '[UPDATE_TQMS] Number updated in TQMS');
+			assert.deepEqual(payload.changedFields, [
+				{ field: 'vehicleNumber', before: 'BA 01 KHA 1234', after: 'BA 01 KHA 9999' },
+			]);
+			assert.equal((payload.snapshot as Record<string, unknown>).VehicleNumber, 'BA 01 KHA 9999');
+		});
+
+		test('records history for UPDATE_TQMS, KEEP_BILLING + OWNERSHIP_TRANSFER, pure KEEP_BILLING, and CREATE_NEW_MEMBER', async () => {
+			const calls: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
+			apiClient.put = async <T>(path: string, body?: unknown): Promise<T> => {
+				calls.push({ method: 'PUT', path, body: body as Record<string, unknown> });
+				return undefined as T;
+			};
+			apiClient.post = async <T>(path: string, body?: unknown): Promise<T> => {
+				calls.push({ method: 'POST', path, body: body as Record<string, unknown> });
+				return { ok: true } as T;
+			};
+
+			const resource = createMockResource('6490');
+			const billing = vehicleResourceToBillingVehicle(resource);
+			const tqmsOwnerChanged = createMockBillingVehicle({
+				tqmsVehicleId: '101',
+				ownerName: 'New Owner',
+				operatorName: 'New Operator',
+				phone: '9855555555',
+				ownerAddress: 'Pokhara',
+				resourceContent: {
+					VehicleId: '101',
+					VehicleNumber: 'BA 01 KHA 1234',
+					VehicleType: 'Bus',
+					Owners: [
+						{ Name: 'New Operator', Phone: '9855555555', Address: 'Pokhara' },
+						{ Name: 'New Owner', Phone: '9841000001', Address: 'Pokhara' },
+					],
+				},
+			});
+			const diffs = compareVehiclesForReconciliation(billing, tqmsOwnerChanged);
+
+			// 1. KEEP_BILLING + OWNERSHIP_TRANSFER -> PUT + POST history
+			calls.length = 0;
+			await executeReconciliationDecision({
+				option: null,
+				ownerChangeType: 'OWNERSHIP_TRANSFER',
+				reason: 'Owner transferred',
+				performedBy: 'cashier1',
+				billingVehicle: billing,
+				tqmsVehicle: tqmsOwnerChanged,
+				billingResource: resource,
+				diffs,
+			}, new Map());
+			assert.equal(calls.length, 2);
+			assert.equal(calls[0]?.path, 'update/VehicleResource/6490');
+			assert.equal(calls[1]?.path, 'vehicles/history/record');
+			assert.equal(calls[1]?.body.changeType, 'UPDATE');
+			assert.match(String(calls[1]?.body.reason ?? ''), /^\[OWNERSHIP_TRANSFER\]/);
+			assert.equal(calls[1]?.body.newVehicleNumber, 'BA 01 KHA 1234');
+
+			// 2. Pure KEEP_BILLING (no PUT, still records history)
+			calls.length = 0;
+			const numberDiffs = compareVehiclesForReconciliation(billing, createMockBillingVehicle({
+				vehicleNumber: 'BA 01 KHA 8888',
+				resourceContent: { ...resource.innerContent, VehicleNumber: 'BA 01 KHA 8888' },
+			}));
+			const kept = await executeReconciliationDecision({
+				option: 'KEEP_BILLING',
+				ownerChangeType: null,
+				reason: '',
+				performedBy: 'admin1',
+				billingVehicle: billing,
+				tqmsVehicle: createMockBillingVehicle({ vehicleNumber: 'BA 01 KHA 8888' }),
+				billingResource: resource,
+				diffs: numberDiffs,
+			}, new Map());
+			assert.equal(kept.vehicleNumber, 'BA 01 KHA 1234');
+			assert.equal(calls.length, 1);
+			assert.equal(calls[0]?.method, 'POST');
+			assert.equal(calls[0]?.path, 'vehicles/history/record');
+			assert.equal(calls[0]?.body.changeType, 'UPDATE');
+			assert.match(String(calls[0]?.body.reason ?? ''), /^\[KEEP_BILLING\]/);
+			assert.deepEqual(calls[0]?.body.changedFields, []);
+
+			// 3. CREATE_NEW_MEMBER -> PUT + POST history
+			calls.length = 0;
+			await executeReconciliationDecision({
+				option: 'CREATE_NEW_MEMBER',
+				ownerChangeType: null,
+				reason: 'New transferee member',
+				performedBy: 'admin1',
+				billingVehicle: billing,
+				tqmsVehicle: tqmsOwnerChanged,
+				billingResource: resource,
+				diffs,
+			}, new Map());
+			assert.equal(calls.length, 2);
+			assert.equal(calls[0]?.method, 'PUT');
+			assert.equal(calls[1]?.path, 'vehicles/history/record');
+			assert.equal(calls[1]?.body.changeType, 'IDENTITY_CHANGE');
+			assert.match(String(calls[1]?.body.reason ?? ''), /^\[CREATE_NEW_MEMBER\]/);
+		});
+
+		test('retries safely without duplicating PUT or history POST when partial failures occur', async () => {
+			let putCalls = 0;
+			let historyCalls = 0;
+			let failPut = true;
+			let failHistory = true;
+			const recordedTimestamps: string[] = [];
+
+			apiClient.put = async <T>(): Promise<T> => {
+				putCalls += 1;
+				if (failPut) throw new Error('PUT 503');
+				return undefined as T;
+			};
+			apiClient.post = async <T>(_path: string, body?: unknown): Promise<T> => {
+				historyCalls += 1;
+				const record = body as Record<string, unknown>;
+				recordedTimestamps.push(String(record.timestamp ?? ''));
+				if (failHistory) throw new Error('History 500');
+				return { ok: true } as T;
+			};
+
+			const resource = createMockResource('6490');
+			const billing = vehicleResourceToBillingVehicle(resource);
+			const tqms = createMockBillingVehicle({
+				vehicleNumber: 'BA 01 KHA 7777',
+				ownerName: billing.ownerName,
+				operatorName: billing.operatorName,
+				phone: billing.phone,
+				ownerAddress: billing.ownerAddress,
+				resourceContent: {
+					...resource.innerContent,
+					VehicleNumber: 'BA 01 KHA 7777',
+				},
+			});
+			const attemptInput = {
+				option: 'UPDATE_TQMS' as const,
+				ownerChangeType: null,
+				reason: 'Number plate renewed',
+				performedBy: 'admin1',
+				billingVehicle: billing,
+				tqmsVehicle: tqms,
+				billingResource: resource,
+				diffs: compareVehiclesForReconciliation(billing, tqms),
+			};
+			const checkpoints = new Map<string, ReconciliationAttemptCheckpoint>();
+
+			// 1. PUT fails -> history POST must not run, snapshot must not be written
+			await assert.rejects(() => executeReconciliationDecision(attemptInput, checkpoints), /PUT 503/);
+			assert.equal(putCalls, 1);
+			assert.equal(historyCalls, 0);
+			assert.equal(getReconciledVehicleSnapshot('6490', '101'), null);
+
+			// 2. Retry when PUT succeeds but history POST fails -> PUT runs, history throws, snapshot still NOT written
+			failPut = false;
+			await assert.rejects(
+				() => executeReconciliationDecision(attemptInput, checkpoints),
+				/सवारी इतिहास रेकर्ड गर्न सकिएन.*History 500/,
+			);
+			assert.equal(putCalls, 2);
+			assert.equal(historyCalls, 1);
+			assert.equal(getReconciledVehicleSnapshot('6490', '101'), null);
+
+			// 3. Retry when history POST succeeds -> skips PUT (still 2), reuses same timestamp, records snapshot
+			failHistory = false;
+			const updated = await executeReconciliationDecision(attemptInput, checkpoints);
+			assert.equal(putCalls, 2);
+			assert.equal(historyCalls, 2);
+			assert.equal(recordedTimestamps[0], recordedTimestamps[1]);
+			assert.equal(updated.vehicleNumber, 'BA 01 KHA 7777');
+			assert.ok(getReconciledVehicleSnapshot('6490', '101'));
+
+			// 4. Duplicate invocation after both succeeded -> zero extra PUT or history POST calls
+			await executeReconciliationDecision(attemptInput, checkpoints);
+			assert.equal(putCalls, 2);
+			assert.equal(historyCalls, 2);
 		});
 	});
 });

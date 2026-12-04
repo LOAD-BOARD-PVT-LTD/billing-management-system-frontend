@@ -12,64 +12,29 @@ import {
 } from '@/components/ui/command';
 import { formatCurrency } from '@/utils/numbers';
 import { formatReceiptNumberWithFiscalYear } from '@/lib/receipts/receipt-number-display';
-import { endpoints } from '@/lib/api/endpoints';
+import {
+  executeGlobalSearch,
+  type BillingRuleSearchResult,
+  type GlobalSearchResults,
+  type MemberSearchResult,
+  type ReceiptSearchResult,
+} from '@/lib/search/global-search.service';
 import { useOrganization } from '@/contexts/organization-context';
 import { useTranslations } from '@/utils/translations';
-import { authenticatedFetch } from '@/lib/authentication/authenticated-fetch';
 import { globalSearchKeys } from '@/lib/query/query-keys';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText, Receipt as ReceiptIcon, Search, User } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 
-type MemberSearchResult = {
-  id: string;
-  name: string;
-  membershipNumber: string;
-  vehicleNumber: string;
-  status: string;
-  registrationDateBs: string;
-  registrationFiscalYear: string;
-};
-
-type BillingRuleSearchResult = {
-  id: string;
-  ruleName: string;
-  ruleType: string;
-  fiscalYear: string;
-  isActive: boolean;
-  effectiveDateBs: string;
-  effectiveDateFiscalYear: string;
-  effectiveDate: string | null;
-};
-
-type ReceiptSearchResult = {
-  id: string;
-  receiptNumber: string | null;
-  fiscalYear: string | null;
-  vehicleNumber: string;
-  status: string;
-  totalAmount: number | null;
-  memberName: string | null;
-  membershipNumber: string | null;
-  dueDate: string | null;
-  dueDateBs: string | null;
-  dueDateFiscalYear: string | null;
-};
-
-type SearchResults = {
-  members: MemberSearchResult[];
-  billingRules: BillingRuleSearchResult[];
-  receipts: ReceiptSearchResult[];
-};
-
-const INITIAL_RESULTS: SearchResults = {
+const INITIAL_RESULTS: GlobalSearchResults = {
   members: [],
   billingRules: [],
   receipts: [],
 };
 
 const MIN_QUERY_LENGTH = 2;
+const CLIENT_SEARCH_GC_TIME = typeof window === 'undefined' ? Infinity : 2 * 60 * 1000;
 
                                                                                          
                                                                                    
@@ -139,37 +104,33 @@ function buildDateMeta(bsDate?: string | null, fiscalYear?: string | null, isoDa
 export function GlobalSearch() {
   const { t } = useTranslations();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { organization } = useOrganization();
   const { currencySymbol } = organization;
   const [open, setOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const { shortcutText, shortcutLabel } = useKeyboardShortcut();
 
   const trimmedSearch = searchTerm.trim();
+
+  useEffect(() => {
+    if (trimmedSearch.length < MIN_QUERY_LENGTH) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(trimmedSearch);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [trimmedSearch]);
+
+  const activeDebouncedSearch = trimmedSearch.length >= MIN_QUERY_LENGTH ? debouncedSearch : '';
   const searchQuery = useQuery({
-    queryKey: globalSearchKeys.search(trimmedSearch),
-    enabled: open && trimmedSearch.length >= MIN_QUERY_LENGTH,
-    queryFn: async ({ signal }) => {
-      const response = await authenticatedFetch(
-        endpoints.internal.globalSearch(trimmedSearch),
-        { signal },
-      );
-      const result = await response.json() as {
-        success?: boolean;
-        data?: Partial<SearchResults>;
-        error?: { message?: string };
-      } | null;
-
-      if (!response.ok || !result?.success) {
-        throw new Error(result?.error?.message || 'Search failed');
-      }
-
-      return {
-        members: result.data?.members ?? [],
-        billingRules: result.data?.billingRules ?? [],
-        receipts: result.data?.receipts ?? [],
-      } satisfies SearchResults;
-    },
+    queryKey: globalSearchKeys.search(activeDebouncedSearch),
+    enabled: open && activeDebouncedSearch.length >= MIN_QUERY_LENGTH,
+    staleTime: 30 * 1000,
+    gcTime: CLIENT_SEARCH_GC_TIME,
+    queryFn: ({ signal }) => executeGlobalSearch(activeDebouncedSearch, { queryClient, signal }),
   });
   const results = searchQuery.data ?? INITIAL_RESULTS;
   const isLoading = searchQuery.isFetching;
@@ -180,15 +141,15 @@ export function GlobalSearch() {
     if (trimmedSearch.length < MIN_QUERY_LENGTH) {
       return t('globalSearch.typeToSearch');
     }
-    if (isLoading) {
+    if (isLoading || trimmedSearch !== activeDebouncedSearch) {
       return t('globalSearch.loading');
     }
     return t('globalSearch.noResults');
-  }, [errorMessage, isLoading, trimmedSearch, t]);
+  }, [activeDebouncedSearch, errorMessage, isLoading, trimmedSearch, t]);
 
   const handleMemberSelect = (member: MemberSearchResult) => {
     setOpen(false);
-    const targetSearch = member.membershipNumber || member.name || trimmedSearch;
+    const targetSearch = member.vehicleNumber || member.membershipNumber || member.name || trimmedSearch;
     router.push(`/dashboard/members?search=${encodeURIComponent(targetSearch)}`);
   };
 
@@ -203,8 +164,8 @@ export function GlobalSearch() {
     setOpen(false);
     const fallback = trimmedSearch || receipt.vehicleNumber || '';
     const target =
-      receipt.membershipNumber || receipt.vehicleNumber || receipt.receiptNumber || fallback;
-    router.push(`/dashboard/members?search=${encodeURIComponent(target)}`);
+      receipt.receiptNumber || receipt.vehicleNumber || receipt.membershipNumber || fallback;
+    router.push(`/dashboard/receipts?search=${encodeURIComponent(target)}`);
   };
 
   useEffect(() => {

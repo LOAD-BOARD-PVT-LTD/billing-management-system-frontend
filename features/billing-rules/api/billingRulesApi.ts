@@ -3,6 +3,7 @@ import {
   createBillingRuleFeeHead,
   createBillingRuleResource,
   deleteBillingRuleResource,
+  listActiveBillingRuleResources,
   listBillingRuleResources,
   updateBillingRuleFeeHead,
   updateBillingRuleResource,
@@ -11,17 +12,24 @@ import {
 import type { BillingRule, BillingRuleConfig, FiscalYear } from '@/features/billing-rules/model/types';
 import {
   fetchFiscalYearManagement,
+  selectFiscalYearManagement,
   type FiscalYearManagementDocument,
 } from '@/features/settings/api/fiscal-year-management.api';
 import {
   asSettingRecord,
   parseSettingJson,
+  type GroupedSettingsDocument,
 } from '@/features/settings/api/grouped-settings.api';
 import {
   assertUniqueFeeHeadNames,
   buildFeeHeadIdentityKey,
+  buildFiscalYearIdentityResolver,
 } from '@/features/billing-rules/utils/fee-head-name-validation';
-import { assertNoCrossScopeFeeHeadRules } from '@/features/billing-rules/schemas/billingRuleSchema';
+import {
+  assertNoCrossScopeFeeHeadRules,
+  assertNoDuplicateBillingRules,
+  exactRuleDetailsKey,
+} from '@/features/billing-rules/schemas/billingRuleSchema';
 import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
 import {
   formatNepaliFiscalYearLabel,
@@ -141,84 +149,121 @@ function mergeDocuments(documents: BillingRuleResourceDocument[]): BillingRuleRe
 }
 
 const inFlightFeeHeadCreates = new Map<string, Promise<BillingRuleResourceDocument>>();
+const inFlightRuleCreates = new Map<string, Promise<BillingRuleResourceDocument>>();
 
-export const billingRulesApi = {
-  async list(): Promise<BillingRuleResourceDocument> {
-    const [resources, settings] = await Promise.all([
-      listBillingRuleResources(),
-      fetchFiscalYearManagement(),
-    ]);
-    const merged = mergeDocuments(resources);
-    const legacyFiscalYearIdMap = buildLegacyFiscalYearIdMap(merged.config, settings);
-    const resolveFiscalYear = (id: string): string => (
-      canonicalizeFiscalYearLabel(id) ?? legacyFiscalYearIdMap.get(id) ?? id
+async function resolveFiscalYearSettings(
+  mergedConfig: BillingRuleConfig,
+  groupedSettings?: GroupedSettingsDocument | null,
+): Promise<FiscalYearManagementDocument> {
+  if (groupedSettings) {
+    const candidate = selectFiscalYearManagement(groupedSettings);
+    const hasUnresolvedLegacyId = (
+      mergedConfig.rules.some((rule) => !canonicalizeFiscalYearLabel(rule.fiscalYear))
+      || mergedConfig.feeHeads.some((feeHead) => Boolean(feeHead.fiscalYear) && !canonicalizeFiscalYearLabel(feeHead.fiscalYear))
     );
+    if (!hasUnresolvedLegacyId || candidate.rawSettingRecords.length > 0) {
+      return candidate;
+    }
+  }
+  return fetchFiscalYearManagement();
+}
 
-    const feeHeads = merged.config.feeHeads.map((feeHead) => (
-      feeHead.fiscalYear
-        ? { ...feeHead, fiscalYear: resolveFiscalYear(feeHead.fiscalYear) }
-        : feeHead
-    ));
-    const rules = merged.config.rules.map((rule) => ({
-      ...rule,
-      fiscalYear: resolveFiscalYear(rule.fiscalYear),
-    }));
+async function assembleBillingRuleDocument(
+  resources: BillingRuleResourceDocument[],
+  groupedSettings?: GroupedSettingsDocument | null,
+): Promise<BillingRuleResourceDocument> {
+  const merged = mergeDocuments(resources);
+  const settings = await resolveFiscalYearSettings(merged.config, groupedSettings);
+  const legacyFiscalYearIdMap = buildLegacyFiscalYearIdMap(merged.config, settings);
+  const resolveFiscalYear = (id: string): string => (
+    canonicalizeFiscalYearLabel(id) ?? legacyFiscalYearIdMap.get(id) ?? id
+  );
 
-    const fiscalYearsById = new Map<string, FiscalYear>(
-      settings.fiscalYears.map((year) => [year.id, year]),
-    );
-    const legacyMergedById = new Map(merged.config.fiscalYears.map((year) => [year.id, year]));
-    const referencedFiscalYears = new Set<string>([
-      ...rules.map((rule) => rule.fiscalYear),
-      ...feeHeads.flatMap((feeHead) => (feeHead.fiscalYear ? [feeHead.fiscalYear] : [])),
-    ]);
+  const feeHeads = merged.config.feeHeads.map((feeHead) => (
+    feeHead.fiscalYear
+      ? { ...feeHead, fiscalYear: resolveFiscalYear(feeHead.fiscalYear) }
+      : feeHead
+  ));
+  const rules = merged.config.rules.map((rule) => ({
+    ...rule,
+    fiscalYear: resolveFiscalYear(rule.fiscalYear),
+  }));
 
-    for (const fyId of referencedFiscalYears) {
-      if (fiscalYearsById.has(fyId)) continue;
-      const label = canonicalizeFiscalYearLabel(fyId);
-      if (label) {
-        const range = getFiscalYearInputDateRange(label);
-        fiscalYearsById.set(label, {
-          id: label,
-          code: label,
-          name: label,
-          startDate: range?.from ?? '',
-          endDate: range?.to ?? '',
-          status: 'INACTIVE',
-          isDefault: false,
-        });
-        continue;
-      }
-      const existing = legacyMergedById.get(fyId);
-      fiscalYearsById.set(fyId, {
-        id: fyId,
-        ...(existing?.code ? { code: existing.code } : {}),
-        name: existing?.name || fyId,
-        startDate: existing?.startDate ?? '',
-        endDate: existing?.endDate ?? '',
+  const fiscalYearsById = new Map<string, FiscalYear>(
+    settings.fiscalYears.map((year) => [year.id, year]),
+  );
+  const legacyMergedById = new Map(merged.config.fiscalYears.map((year) => [year.id, year]));
+  const referencedFiscalYears = new Set<string>([
+    ...rules.map((rule) => rule.fiscalYear),
+    ...feeHeads.flatMap((feeHead) => (feeHead.fiscalYear ? [feeHead.fiscalYear] : [])),
+  ]);
+
+  for (const fyId of referencedFiscalYears) {
+    if (fiscalYearsById.has(fyId)) continue;
+    const label = canonicalizeFiscalYearLabel(fyId);
+    if (label) {
+      const range = getFiscalYearInputDateRange(label);
+      fiscalYearsById.set(label, {
+        id: label,
+        code: label,
+        name: label,
+        startDate: range?.from ?? '',
+        endDate: range?.to ?? '',
         status: 'INACTIVE',
         isDefault: false,
       });
+      continue;
     }
-
-    const fiscalYears = Array.from(fiscalYearsById.values()).sort((left, right) => {
-      const leftYear = parseFiscalYear(left.code ?? left.name);
-      const rightYear = parseFiscalYear(right.code ?? right.name);
-      if (leftYear !== null && rightYear !== null) return rightYear - leftYear;
-      if (leftYear !== null) return -1;
-      if (rightYear !== null) return 1;
-      return left.name.localeCompare(right.name);
+    const existing = legacyMergedById.get(fyId);
+    fiscalYearsById.set(fyId, {
+      id: fyId,
+      ...(existing?.code ? { code: existing.code } : {}),
+      name: existing?.name || fyId,
+      startDate: existing?.startDate ?? '',
+      endDate: existing?.endDate ?? '',
+      status: 'INACTIVE',
+      isDefault: false,
     });
+  }
 
-    return {
-      ...merged,
-      config: {
-        ...merged.config,
-        feeHeads,
-        fiscalYears,
-        rules,
-      },
-    };
+  const fiscalYears = Array.from(fiscalYearsById.values()).sort((left, right) => {
+    const leftYear = parseFiscalYear(left.code ?? left.name);
+    const rightYear = parseFiscalYear(right.code ?? right.name);
+    if (leftYear !== null && rightYear !== null) return rightYear - leftYear;
+    if (leftYear !== null) return -1;
+    if (rightYear !== null) return 1;
+    return left.name.localeCompare(right.name);
+  });
+
+  return {
+    ...merged,
+    config: {
+      ...merged.config,
+      feeHeads,
+      fiscalYears,
+      rules,
+    },
+  };
+}
+
+export const billingRulesApi = {
+  async list(options?: { groupedSettings?: GroupedSettingsDocument | null }): Promise<BillingRuleResourceDocument> {
+    const resources = await listBillingRuleResources();
+    return assembleBillingRuleDocument(resources, options?.groupedSettings);
+  },
+
+  async listActive(
+    fiscalYear: string,
+    options?: { groupedSettings?: GroupedSettingsDocument | null; signal?: AbortSignal },
+  ): Promise<BillingRuleResourceDocument> {
+    const resources = await listActiveBillingRuleResources(
+      fiscalYear.trim() ? { fiscalYear: fiscalYear.trim() } : undefined,
+      options?.signal,
+    );
+    if (resources === null) {
+      return billingRulesApi.list({ groupedSettings: options?.groupedSettings });
+    }
+    return assembleBillingRuleDocument(resources, options?.groupedSettings);
   },
 
   async getById(id: string): Promise<BillingRuleConfig | null> {
@@ -232,26 +277,11 @@ export const billingRulesApi = {
   },
 
   async save(config: BillingRuleConfig, previousConfig: BillingRuleConfig): Promise<BillingRuleResourceDocument> {
-    const fiscalYearIdentityByAlias = new Map<string, string>();
-    for (const year of config.fiscalYears) {
-      const identity = canonicalizeFiscalYearLabel(year.code)
-        ?? canonicalizeFiscalYearLabel(year.name)
-        ?? canonicalizeFiscalYearLabel(year.id)
-        ?? year.id;
-      for (const alias of [year.id, year.code, year.name, identity]) {
-        if (alias) fiscalYearIdentityByAlias.set(String(alias).trim(), identity);
-      }
-    }
-    const resolveFiscalYearIdentity = (value: string | null): string => {
-      if (!value) return '';
-      const trimmed = String(value).trim();
-      return fiscalYearIdentityByAlias.get(trimmed)
-        ?? canonicalizeFiscalYearLabel(trimmed)
-        ?? trimmed;
-    };
+    const resolveFiscalYearIdentity = buildFiscalYearIdentityResolver(config.fiscalYears);
 
     assertUniqueFeeHeadNames(config.feeHeads, previousConfig.feeHeads, resolveFiscalYearIdentity);
-    assertNoCrossScopeFeeHeadRules(config);
+    assertNoCrossScopeFeeHeadRules(config, previousConfig, resolveFiscalYearIdentity);
+    assertNoDuplicateBillingRules(config, previousConfig, resolveFiscalYearIdentity);
 
     const defaultYears = config.fiscalYears.filter((year) => year.isDefault === true);
     if (defaultYears.length > 1) throw new Error('आर्थिक वर्षमध्ये एउटा मात्र पूर्वनिर्धारित वर्ष छान्नुहोस्।');
@@ -320,6 +350,8 @@ export const billingRulesApi = {
         throw new Error(`"${feeHead.name}" शुल्क शीर्षक र बिलिङ नियमको आर्थिक वर्ष मिलेन।`);
       }
     }
+    assertNoCrossScopeFeeHeadRules(savedConfig, previousConfig, resolveFiscalYearIdentity);
+    assertNoDuplicateBillingRules(savedConfig, previousConfig, resolveFiscalYearIdentity);
     const previousRules = new Map(previousConfig.rules.map((rule) => [rule.id, rule]));
     const savedRules: BillingRule[] = [];
 
@@ -331,9 +363,22 @@ export const billingRulesApi = {
         savedRules.push(rule);
         continue;
       }
-      const document = previousRule
-        ? await updateBillingRuleResource(rule.id, savedConfig, rule)
-        : await createBillingRuleResource(savedConfig, rule);
+      let document: BillingRuleResourceDocument;
+      if (previousRule) {
+        document = await updateBillingRuleResource(rule.id, savedConfig, rule);
+      } else {
+        const ruleCreateKey = exactRuleDetailsKey(rule, resolveFiscalYearIdentity);
+        const existingCreate = inFlightRuleCreates.get(ruleCreateKey);
+        if (existingCreate) {
+          document = await existingCreate;
+        } else {
+          const createPromise = createBillingRuleResource(savedConfig, rule).finally(() => {
+            inFlightRuleCreates.delete(ruleCreateKey);
+          });
+          inFlightRuleCreates.set(ruleCreateKey, createPromise);
+          document = await createPromise;
+        }
+      }
       savedRules.push(document.config.rules[0] ?? rule);
     }
 

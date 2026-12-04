@@ -1,5 +1,5 @@
-import { PlatformModulePage } from '@/features/platform/components/PlatformModulePage';
+import { AuditLogsConsole } from '@/features/audit/components/AuditLogsConsole';
 
 export default function PlatformAuditLogsPage() {
-  return <PlatformModulePage title="Audit Logs" description="Review administrative events across the platform." />;
+  return <AuditLogsConsole />;
 }

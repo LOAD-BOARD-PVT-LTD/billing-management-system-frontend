@@ -19,7 +19,7 @@ import { invalidateVehicleReconciliationCaches } from '@/features/reconciliation
 import { ReceiptFilters } from '@/features/receipts/components/ReceiptFilters';
 import { buildReceiptFilterOptions } from '@/features/receipts/utils/receipt-filter-options';
 import { createQueryClient } from '@/lib/query/query-client';
-import { billingKeys } from '@/lib/query/query-keys';
+import { billingKeys, vehicleHistoryKeys } from '@/lib/query/query-keys';
 import { mockApiClient } from '@/tests/helpers/api-mock';
 import {
   createTestBillingVehicle,
@@ -434,6 +434,33 @@ describe('Reconciliation Regression & Comprehensive UI Suites', () => {
       assert.ok(options.branches.includes('चितवन'));
       assert.ok(options.branches.includes('पोखरा'));
       assert.deepEqual(options.users, ['Admin', 'Chitwan Staff']);
+    });
+
+    it('invalidates vehicle history queries during reconciliation cache invalidation and surfaces OwnerChangeDecision errors', async () => {
+      const queryClient = createQueryClient();
+      queryClient.setQueryData(vehicleHistoryKeys.list(), [{ id: 'vh-1' }]);
+      queryClient.setQueryData(vehicleHistoryKeys.byIdentifier('101'), [{ id: 'vh-1' }]);
+
+      await invalidateVehicleReconciliationCaches(queryClient);
+
+      assert.equal(queryClient.getQueryState(vehicleHistoryKeys.list())?.isInvalidated, true);
+      assert.equal(queryClient.getQueryState(vehicleHistoryKeys.byIdentifier('101'))?.isInvalidated, true);
+
+      const errorPopupHtml = renderComponentHtml(
+        createElement(OwnerChangeDecision, {
+          billingVehicle: createTestBillingVehicle({ ownerName: 'Old Owner' }),
+          tqmsVehicle: createTestBillingVehicle({ ownerName: 'New Owner' }),
+          value: 'OWNERSHIP_TRANSFER',
+          isSubmitting: true,
+          errorMessage: 'इतिहास रेकर्ड असफल',
+          onChange: () => {},
+          onCancel: () => {},
+          onSave: () => {},
+        }),
+      );
+      assertContainsText(errorPopupHtml, 'role="alert"');
+      assertContainsText(errorPopupHtml, 'इतिहास रेकर्ड असफल');
+      assertContainsText(errorPopupHtml, 'disabled=""');
     });
   });
 });

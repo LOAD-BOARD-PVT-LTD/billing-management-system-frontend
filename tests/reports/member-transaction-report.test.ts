@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildMemberTransactionProfile,
   buildMemberTransactionProfileEntries,
+  isReportableMemberTransactionReceipt,
   resolveMemberTransactionOwners,
   searchMemberTransactionCandidates,
   type MemberTransactionCandidate,
@@ -33,6 +34,13 @@ const candidates: MemberTransactionCandidate[] = [
     transactions: [],
   },
 ];
+
+test('member transaction reports exclude cancelled receipts but retain non-voided membership receipts', () => {
+  assert.equal(isReportableMemberTransactionReceipt({ billingType: 'MEMBERSHIP', status: 'PAID' }), true);
+  assert.equal(isReportableMemberTransactionReceipt({ billingType: 'MEMBERSHIP', status: 'PENDING' }), true);
+  assert.equal(isReportableMemberTransactionReceipt({ billingType: 'MEMBERSHIP', status: 'CANCELLED' }), false);
+  assert.equal(isReportableMemberTransactionReceipt({ billingType: 'GENERAL', status: 'PAID' }), false);
+});
 
 test('member transaction search matches vehicle, owner, phone, and member number', () => {
   assert.deepEqual(searchMemberTransactionCandidates(candidates, 'ma pra 04'), [candidates[0]]);

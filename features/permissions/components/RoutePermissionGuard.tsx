@@ -3,7 +3,6 @@
 import type { ReactNode } from 'react';
 import { usePathname } from 'next/navigation';
 
-import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { ForbiddenState } from '@/features/permissions/components/ForbiddenState';
 import { usePermissions } from '@/features/permissions/hooks/usePermissions';
 import { canAccessRoute } from '@/features/permissions/utils/route-permissions';
@@ -23,16 +22,11 @@ export function RoutePermissionGuard({
 }: RoutePermissionGuardProps) {
   const currentPathname = usePathname();
   const targetPathname = overridePathname ?? currentPathname;
-  const { permissions, isLoading, error } = usePermissions();
+  const { permissions, isLoading, error, refetch } = usePermissions();
 
+  // Keep permission hydration silent in the background without blocking spinners or toasts.
   if (isLoading) {
-    return (
-      <LoadingSpinner
-        size="md"
-        label="अनुमति जाँच हुँदैछ..."
-        className="min-h-[45vh]"
-      />
-    );
+    return null;
   }
 
   if (!canAccessRoute(targetPathname, permissions)) {
@@ -46,7 +40,13 @@ export function RoutePermissionGuard({
         : permissions.status === 'MISSING'
           ? 'तपाईंको भूमिकाको लागि अनुमति नीति सेट गरिएको छैन।'
           : null;
-    return <ForbiddenState backHref={backHref} reason={reason} />;
+    return (
+      <ForbiddenState
+        backHref={backHref}
+        reason={reason}
+        onRetry={error ? () => { void refetch(); } : undefined}
+      />
+    );
   }
 
   return <>{children}</>;

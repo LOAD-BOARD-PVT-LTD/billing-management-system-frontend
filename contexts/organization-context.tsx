@@ -4,8 +4,11 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 import {
   organizationConfig,
   organizationThemeDefaults,
+  type OrganizationBranch,
   type OrganizationConfig,
 } from '@/constants/organization';
+import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
+import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
 
 export interface OrganizationContextValue {
   organizationId: string | null;
@@ -25,18 +28,94 @@ type OrganizationThemeState = {
   organization: OrganizationConfig;
 };
 
+function sanitizeOptionalText(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function sanitizeBranches(
+  branches: readonly OrganizationBranch[] | undefined,
+  fallbackBranches: readonly OrganizationBranch[] | undefined,
+): readonly OrganizationBranch[] | undefined {
+  if (!Array.isArray(branches)) {
+    return fallbackBranches;
+  }
+  return branches
+    .map((branch) => ({
+      name: typeof branch?.name === 'string' ? branch.name.trim() : '',
+      phoneNumbers: Array.isArray(branch?.phoneNumbers)
+        ? branch.phoneNumbers
+          .map((phone: unknown) => (typeof phone === 'string' ? phone.trim() : ''))
+          .filter(Boolean)
+        : [],
+    }))
+    .filter((branch) => branch.name.length > 0);
+}
+
 function fallbackConfiguration(organizationId: string | null): OrganizationConfig {
   if (!organizationId) {
     return organizationConfig;
   }
   const fallback: OrganizationConfig = {
-    ...organizationConfig,
+    ...organizationThemeDefaults,
+    currencySymbol: organizationConfig.currencySymbol,
+    featureFlags: {
+      generalBilling: organizationConfig.featureFlags?.generalBilling ?? false,
+    },
     organizationId,
     nameNepali: 'सदस्यता शुल्क व्यवस्थापन प्रणाली',
     nameEnglish: 'Membership Billing System',
     logoUrl: undefined,
+    officeAddress: undefined,
+    regionalOfficeText: undefined,
+    organizationPurpose: undefined,
+    panNumber: undefined,
+    registrationNumber: undefined,
+    contactEmail: undefined,
+    contactPhone: undefined,
+    website: undefined,
+    branches: [],
   };
   return fallback;
+}
+
+export function deriveOrganizationConfigFromTenantData(
+  tenantId: string | null,
+  entities: readonly BillingEntityRecord[],
+  branches: readonly BranchRecord[],
+): Partial<OrganizationConfig> {
+  const primaryEntity = entities.find((entity) => entity.status === 'ACTIVE' && entity.isDefault)
+    ?? entities.find((entity) => entity.status === 'ACTIVE')
+    ?? entities[0];
+
+  const activeBranches = branches.filter((branch) => branch.status === 'ACTIVE');
+  const sourceBranches = activeBranches.length > 0 ? activeBranches : branches;
+  const mappedBranches: OrganizationBranch[] = sourceBranches
+    .map((branch) => ({
+      name: branch.name.trim(),
+      phoneNumbers: branch.phone
+        ? branch.phone.split(/[,/]+/u).map((part) => part.trim()).filter(Boolean)
+        : [],
+    }))
+    .filter((branch) => branch.name.length > 0);
+
+  const regionalOfficeText = mappedBranches.length > 0
+    ? `(शाखा कार्यालयहरू: ${mappedBranches.map((branch) => branch.name).join(', ')})`
+    : undefined;
+
+  return {
+    organizationId: tenantId ?? undefined,
+    ...(primaryEntity?.entity.trim() ? { nameNepali: primaryEntity.entity.trim() } : {}),
+    ...(primaryEntity?.address.trim() ? { officeAddress: primaryEntity.address.trim() } : {}),
+    ...(primaryEntity?.panNumber.trim() ? { panNumber: primaryEntity.panNumber.trim() } : {}),
+    ...(primaryEntity?.registrationNumber.trim() ? { registrationNumber: primaryEntity.registrationNumber.trim() } : {}),
+    ...(primaryEntity?.email.trim() ? { contactEmail: primaryEntity.email.trim() } : {}),
+    ...(primaryEntity?.phoneNumber.trim() || primaryEntity?.hotlineNumber.trim()
+      ? { contactPhone: primaryEntity.phoneNumber.trim() || primaryEntity.hotlineNumber.trim() }
+      : {}),
+    ...(primaryEntity?.website.trim() ? { website: primaryEntity.website.trim() } : {}),
+    ...(regionalOfficeText ? { regionalOfficeText } : {}),
+    ...(mappedBranches.length > 0 ? { branches: mappedBranches } : {}),
+  };
 }
 
 export function resolveOrganizationConfiguration(
@@ -48,10 +127,11 @@ export function resolveOrganizationConfiguration(
   const validColor = (value: unknown, defaultValue: string): string => (
     typeof value === 'string' && hexColorPattern.test(value) ? value : defaultValue
   );
-  const logoUrl = typeof input.logoUrl === 'string'
-    && safeLogoUrlPattern.test(input.logoUrl)
-    && !/[\u0000-\u001f"'<>]/u.test(input.logoUrl)
-    ? input.logoUrl
+  const logoCandidate = sanitizeOptionalText(input.logoUrl) ?? fallback.logoUrl;
+  const logoUrl = typeof logoCandidate === 'string'
+    && safeLogoUrlPattern.test(logoCandidate)
+    && !/[\u0000-\u001f"'<>]/u.test(logoCandidate)
+    ? logoCandidate
     : undefined;
   const themeMode = input.themeMode === 'dark' || input.themeMode === 'system'
     ? input.themeMode
@@ -66,21 +146,24 @@ export function resolveOrganizationConfiguration(
       ...fallback,
       ...input,
       organizationId: organizationId ?? undefined,
-      nameNepali: typeof input.nameNepali === 'string' && input.nameNepali.trim()
-        ? input.nameNepali.trim()
-        : fallback.nameNepali,
-      nameEnglish: typeof input.nameEnglish === 'string' && input.nameEnglish.trim()
-        ? input.nameEnglish.trim()
-        : fallback.nameEnglish,
+      nameNepali: sanitizeOptionalText(input.nameNepali) ?? fallback.nameNepali,
+      nameEnglish: sanitizeOptionalText(input.nameEnglish) ?? fallback.nameEnglish,
       logoUrl,
+      officeAddress: sanitizeOptionalText(input.officeAddress) ?? fallback.officeAddress,
+      regionalOfficeText: sanitizeOptionalText(input.regionalOfficeText) ?? fallback.regionalOfficeText,
+      organizationPurpose: sanitizeOptionalText(input.organizationPurpose) ?? fallback.organizationPurpose,
+      panNumber: sanitizeOptionalText(input.panNumber) ?? fallback.panNumber,
+      registrationNumber: sanitizeOptionalText(input.registrationNumber) ?? fallback.registrationNumber,
+      contactEmail: sanitizeOptionalText(input.contactEmail) ?? fallback.contactEmail,
+      contactPhone: sanitizeOptionalText(input.contactPhone) ?? fallback.contactPhone,
+      website: sanitizeOptionalText(input.website) ?? fallback.website,
+      branches: sanitizeBranches(input.branches, fallback.branches),
       primaryColor: validColor(input.primaryColor, fallback.primaryColor ?? organizationThemeDefaults.primaryColor),
       secondaryColor: validColor(input.secondaryColor, fallback.secondaryColor ?? organizationThemeDefaults.secondaryColor),
       accentColor: validColor(input.accentColor, fallback.accentColor ?? organizationThemeDefaults.accentColor),
       themeMode,
       borderRadius,
-      currencySymbol: typeof input.currencySymbol === 'string' && input.currencySymbol.trim()
-        ? input.currencySymbol.trim()
-        : fallback.currencySymbol,
+      currencySymbol: sanitizeOptionalText(input.currencySymbol) ?? fallback.currencySymbol,
       featureFlags: {
         generalBilling: input.featureFlags?.generalBilling
           ?? fallback.featureFlags?.generalBilling

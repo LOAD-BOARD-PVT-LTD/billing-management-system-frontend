@@ -9,30 +9,38 @@ import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/use-toast';
+import { useOrganization } from '@/contexts/organization-context';
 import { DEFAULT_SMS_SETTINGS } from '@/features/notifications/api/notification-settings.api';
 import { useNotificationSettings } from '@/features/notifications/hooks/useNotificationSettings';
 import type { SmsTemplate } from '@/features/notifications/types';
 
-const PLACEHOLDER_ITEMS: ReadonlyArray<{ key: string; label: string; sample: string }> = [
+const PLACEHOLDER_ITEMS: ReadonlyArray<{ key: string; label: string; sample?: string }> = [
   { key: 'vehicleNumber', label: 'सवारी नम्बर', sample: 'PROVINCE-5-01-001-KHA-1115' },
   { key: 'amount', label: 'रकम', sample: '३,६००' },
-  { key: 'organizationName', label: 'संस्थाको नाम', sample: 'नारायणी यातायात व्यवसायी संघ' },
+  { key: 'organizationName', label: 'संस्थाको नाम' },
   { key: 'expiryDate', label: 'म्याद मिति', sample: '२०८३/०४/१५' },
   { key: 'dueDate', label: 'अन्तिम मिति', sample: '२०८३/०४/१५' },
 ];
 
 const PLACEHOLDER_SAMPLES: Record<string, string> = Object.fromEntries(
-  PLACEHOLDER_ITEMS.map((item) => [item.key, item.sample]),
+  PLACEHOLDER_ITEMS
+    .filter((item): item is { key: string; label: string; sample: string } => typeof item.sample === 'string')
+    .map((item) => [item.key, item.sample]),
 );
 
-function renderPreview(content: string): string {
+function renderPreview(content: string, organizationName: string): string {
+  const samples: Record<string, string> = {
+    ...PLACEHOLDER_SAMPLES,
+    organizationName,
+  };
   return content.replace(/\{([A-Za-z]+)\}/gu, (placeholder, key: string) => (
-    PLACEHOLDER_SAMPLES[key] ?? placeholder
+    samples[key] ?? placeholder
   ));
 }
 
 export function SmsTemplatesControl() {
   const { toast } = useToast();
+  const { organization } = useOrganization();
   const notificationSettings = useNotificationSettings();
   const [draftTemplates, setDraftTemplates] = useState<SmsTemplate[] | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
@@ -246,7 +254,7 @@ export function SmsTemplatesControl() {
               <div className="rounded-lg border border-border/70 bg-muted/30 p-3.5">
                 <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">SMS पूर्वावलोकन</p>
                 <p className="whitespace-pre-wrap break-words text-xs leading-6 text-foreground">
-                  {renderPreview(selectedTemplate.content) || (
+                  {renderPreview(selectedTemplate.content, organization.nameNepali) || (
                     <span className="italic text-muted-foreground">सन्देशको पाठ खाली छ।</span>
                   )}
                 </p>

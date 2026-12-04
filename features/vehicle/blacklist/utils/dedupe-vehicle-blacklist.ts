@@ -1,7 +1,8 @@
 import type { VehicleBlacklistRecord } from '@/features/vehicle/blacklist';
+import { canonicalizeVehicleNumber } from '@/features/vehicle/identity/utils/vehicle-identity-matcher';
 
 export function normalizeVehicleNumber(value: string): string {
-  return value.trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  return canonicalizeVehicleNumber(value);
 }
 
 export function dedupeVehicleBlacklistRecords(records: VehicleBlacklistRecord[]): VehicleBlacklistRecord[] {

@@ -45,9 +45,9 @@ export function useReceiptFilters(
     searchIndexMap,
   }), [effectiveSearch, filters, fiscalYear, records, searchIndexMap, systemUsers]);
 
-  const updateFilter = <K extends keyof ReceiptFilters>(key: K, value: ReceiptFilters[K]) => {
+  const updateFilter = useCallback(<K extends keyof ReceiptFilters>(key: K, value: ReceiptFilters[K]) => {
     setFilters((current) => ({ ...current, [key]: value }));
-  };
+  }, []);
 
   const flushSearch = useCallback(() => {
     setDebouncedSearch(filters.search);

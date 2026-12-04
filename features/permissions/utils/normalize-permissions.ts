@@ -26,6 +26,28 @@ export const EMPTY_DENY_ALL_PERMISSIONS: NormalizedPermissions = Object.freeze({
   requireAudit: [],
 });
 
+export function isSuperAdminRole(role: string | null | undefined): boolean {
+  return typeof role === 'string'
+    && role.trim().toLocaleLowerCase().replace(/[\s_-]+/gu, '') === 'superadmin';
+}
+
+export function createSuperAdminPermissions(
+  user: Pick<User, 'tenantId' | 'role'>,
+): NormalizedPermissions {
+  return {
+    loaded: true,
+    source: 'none',
+    schemaVersion: '1.0',
+    tenantId: user.tenantId ?? null,
+    role: user.role,
+    status: 'ACTIVE',
+    branchIds: ['*'],
+    allow: { '*': ['*'] },
+    deny: {},
+    requireAudit: [],
+  };
+}
+
 export function createDenyAllPermissions(
   status: PermissionStatus = 'MISSING',
   user?: Pick<User, 'tenantId' | 'role'> | null,
@@ -173,6 +195,10 @@ export function normalizePermissionsResponse(
   raw: unknown,
   user?: Pick<User, 'tenantId' | 'role' | 'branchIds'> | null,
 ): NormalizedPermissions {
+  if (user && isSuperAdminRole(user.role)) {
+    return createSuperAdminPermissions(user);
+  }
+
   const candidate = unwrapPermissionEnvelope(raw);
   const record = asRecord(candidate);
   if (!record) {

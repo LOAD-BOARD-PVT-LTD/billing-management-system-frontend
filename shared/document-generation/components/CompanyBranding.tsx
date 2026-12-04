@@ -1,22 +1,31 @@
 import Image from 'next/image';
+import { organizationConfig, type OrganizationConfig } from '@/constants/organization';
 import type { CompanyBrandingOptions } from '../types/document.types';
 
+const frontendOrganization: OrganizationConfig = organizationConfig;
+
 export const DEFAULT_COMPANY_BRANDING: CompanyBrandingOptions = {
-  name: 'नारायणी यातायात व्यवसायी संघ',
-  officeAddress: 'मुख्य कार्यालय, हेटौंडा - ४, परिजातपथ',
-  regionalOfficeText: '(क्षेत्रीय तथा शाखा कार्यालयहरू: चितवन, परासी, काठमाडौं, पोखरा)',
-  organizationPurpose: 'सदस्यता / सदस्यता नवीकरण / हितकोष शुल्क',
+  name: frontendOrganization.nameNepali || 'नारायणी यातायात व्यवसायी संघ',
+  officeAddress: frontendOrganization.officeAddress || 'मुख्य कार्यालय, हेटौंडा - ४, परिजातपथ',
+  regionalOfficeText: frontendOrganization.regionalOfficeText
+    || '(क्षेत्रीय तथा शाखा कार्यालयहरू: चितवन, बीरगंज, काठमाडौं, पथलैया)',
+  organizationPurpose: frontendOrganization.organizationPurpose || 'सदस्यता / सदस्यता नवीकरण / हितकोष शुल्क',
+  logoUrl: frontendOrganization.logoUrl,
+  panNumber: frontendOrganization.panNumber,
+  registrationNumber: frontendOrganization.registrationNumber,
 };
 
 export function CompanyBranding({ branding }: { branding: CompanyBrandingOptions }) {
+  const logoSrc = branding.logoUrl || '/narayani-logo.jpeg';
   return (
     <div className="document-branding">
       <div className="document-logo">
         <Image
-          src="/narayani-logo.jpeg"
+          src={logoSrc}
           alt={branding.name}
           width={80}
           height={80}
+          unoptimized={!logoSrc.startsWith('/')}
           priority
         />
       </div>

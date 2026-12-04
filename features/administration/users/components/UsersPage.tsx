@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { AlertCircle, Plus, RefreshCw } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Plus, RefreshCw } from 'lucide-react';
 import type { SortDirection } from '@/components/data-tables/DataTableColumnHeader';
 import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Button } from '@/components/ui/button';
@@ -15,10 +15,20 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/use-toast';
-import { Can, useCan } from '@/features/permissions';
+import { useAuth } from '@/contexts/auth-context';
+import { useOrganization } from '@/contexts/organization-context';
+import { useTenantContext } from '@/contexts/tenant-context';
+import {
+  Can,
+  getRolePolicy,
+  useCan,
+  usePermissionResources,
+  useRolePermissionPolicy,
+} from '@/features/permissions';
+import { Role } from '@/types/auth';
 import { useUsers } from '../hooks/useUsers';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
-import type { UserFields, UserRecord } from '../types/user.types';
+import type { UserFields, UserPermissionPolicyUpdate, UserRecord } from '../types/user.types';
 import {
   computeUserStats,
   filterUserRecords,
@@ -46,6 +56,10 @@ function StatCard({ label, value }: { label: string; value: number }) {
 
 export function UsersPage() {
   const { t: translate } = useTranslations();
+  const { user: authUser } = useAuth();
+  const { organizationId } = useOrganization();
+  const { tenantId: activeTenantId } = useTenantContext();
+  const tenantId = activeTenantId || authUser?.tenantId || organizationId || 'default';
   const {
     records,
     isLoading,
@@ -59,6 +73,27 @@ export function UsersPage() {
   } = useUsers();
   const canEditUsers = useCan('UserResource', 'UPDATE');
   const canToggleUserStatus = useCan('UserResource', 'UPDATE');
+  const canUpdatePermissions = useCan('PermissionResource', 'UPDATE');
+  const canCreatePermissions = useCan('PermissionResource', 'CREATE');
+  const canManagePermissionsResource = useCan('PermissionResource', 'MANAGE');
+  const canAssignPermissions = useCan('PermissionResource', 'ASSIGN');
+  const canRepairAccessControl = useCan('PermissionResource', 'REPAIR_ACCESS_CONTROL');
+  const canManagePermissions = (
+    canUpdatePermissions
+    || canCreatePermissions
+    || canManagePermissionsResource
+    || canAssignPermissions
+    || canRepairAccessControl
+  );
+  const {
+    catalog: permissionCatalog,
+    policies: permissionPolicies,
+    isLoading: isLoadingPermissionPolicies,
+    isMutating: isMutatingPermissions,
+    error: permissionPoliciesError,
+    createPolicy,
+    updatePolicy,
+  } = usePermissionResources(tenantId);
   const {
     records: branches,
     isLoading: isLoadingBranches,
@@ -78,8 +113,30 @@ export function UsersPage() {
   const [selectedUser, setSelectedUser] = useState<UserRecord | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserRecord | null>(null);
+  const [activeFormRole, setActiveFormRole] = useState<string>(Role.User);
   const [statusTarget, setStatusTarget] = useState<UserRecord | null>(null);
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+
+  const isFormViewOpen = createOpen || editingUser !== null;
+  const activeRolePolicyQuery = useRolePermissionPolicy(tenantId, activeFormRole, isFormViewOpen);
+
+  const mergedPermissionPolicies = useMemo(() => {
+    const fetchedRolePolicy = activeRolePolicyQuery.data;
+    if (!fetchedRolePolicy) return permissionPolicies;
+
+    const targetRole = fetchedRolePolicy.role.trim().toLowerCase();
+    const targetTenant = fetchedRolePolicy.tenantId.trim().toLowerCase();
+    const filtered = permissionPolicies.filter((policy) => {
+      if (fetchedRolePolicy.id && policy.id && policy.id === fetchedRolePolicy.id) {
+        return false;
+      }
+      return !(
+        policy.role.trim().toLowerCase() === targetRole
+        && policy.tenantId.trim().toLowerCase() === targetTenant
+      );
+    });
+    return [fetchedRolePolicy, ...filtered];
+  }, [activeRolePolicyQuery.data, permissionPolicies]);
 
   const usersWithBranch = useMemo(() => records.map((user) => {
     const assignedBranch = user.branchId
@@ -164,23 +221,55 @@ export function UsersPage() {
     }
   };
 
-  const handleCreate = async (fields: UserFields) => {
-    await create(fields);
-    setCreateOpen(false);
-    toast({ title: t('users.toast.createdTitle'), description: fields.email });
+  const persistPermissionUpdate = async (permissionUpdate?: UserPermissionPolicyUpdate) => {
+    if (!permissionUpdate) return false;
+    if (permissionUpdate.policyId) {
+      await updatePolicy({ id: permissionUpdate.policyId, input: permissionUpdate.input });
+      return true;
+    }
+    const existing = await getRolePolicy(permissionUpdate.input.tenantId, permissionUpdate.input.role);
+    if (existing?.id) {
+      await updatePolicy({ id: existing.id, input: permissionUpdate.input });
+    } else {
+      await createPolicy(permissionUpdate.input);
+    }
+    return true;
   };
-  const handleUpdate = async (fields: Parameters<typeof update>[1]) => {
+
+  const handleCreate = async (fields: UserFields, permissionUpdate?: UserPermissionPolicyUpdate) => {
+    await create(fields);
+    const updatedPolicy = await persistPermissionUpdate(permissionUpdate);
+    setCreateOpen(false);
+    toast({
+      title: t('users.toast.createdTitle'),
+      description: updatedPolicy
+        ? `${fields.email} · पहुँच अनुमति अद्यावधिक भयो`
+        : fields.email,
+    });
+  };
+  const handleUpdate = async (
+    fields: Parameters<typeof update>[1],
+    permissionUpdate?: UserPermissionPolicyUpdate,
+  ) => {
     if (!editingUser) throw new Error(t('users.updateFailed'));
     await update(editingUser.id, fields);
+    const updatedPolicy = await persistPermissionUpdate(permissionUpdate);
     setEditingUser(null);
-    toast({ title: t('users.toast.updatedTitle'), description: fields.email });
+    toast({
+      title: t('users.toast.updatedTitle'),
+      description: updatedPolicy
+        ? `${fields.email} · पहुँच अनुमति अद्यावधिक भयो`
+        : fields.email,
+    });
   };
   const openCreateForm = () => {
     setEditingUser(null);
+    setActiveFormRole(Role.User);
     setCreateOpen(true);
   };
   const openEditForm = (user: UserRecord) => {
     setCreateOpen(false);
+    setActiveFormRole(buildInitialUserFormValues(user).role);
     setEditingUser(user);
   };
   const closeForm = () => {
@@ -226,64 +315,157 @@ export function UsersPage() {
     }
   };
 
-  const formDialogOpen = createOpen || editingUser !== null;
+  const isLoadingPermissions = isLoadingPermissionPolicies || (isFormViewOpen && activeRolePolicyQuery.isLoading);
+  const permissionsError = permissionPoliciesError ?? (
+    activeRolePolicyQuery.error instanceof Error ? activeRolePolicyQuery.error.message : null
+  );
+
+  const isSavingForm = isCreating || isUpdating || isMutatingPermissions;
 
   return (
     <section className="mx-auto w-full max-w-7xl space-y-5 pb-8">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">{t('users.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('users.description')}</p>
-        </div>
-        <div className="flex gap-2">
-          <Button type="button" variant="outline" onClick={() => void handleRefresh()} disabled={isRefreshing}>
-            <RefreshCw className={`mr-2 h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
-            {t('users.refresh')}
-          </Button>
-          <Can resource="UserResource" action="CREATE">
-            <Button type="button" onClick={openCreateForm}>
-              <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
-              {t('users.new')}
+      {isFormViewOpen ? (
+        <div className="space-y-5">
+          <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <h1 className="text-2xl font-bold tracking-tight">
+                {t(editingUser ? 'users.updateTitle' : 'users.createTitle')}
+              </h1>
+              <p className="text-sm text-muted-foreground">
+                {t(editingUser ? 'users.updateDescription' : 'users.createDescription')}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={closeForm}
+              disabled={isSavingForm}
+            >
+              <ArrowLeft className="mr-2 h-4 w-4" aria-hidden="true" />
+              सूचीमा फर्कनुहोस्
             </Button>
-          </Can>
+          </header>
+
+          <Card className="overflow-hidden">
+            <UserForm
+              key={editingUser?.id ?? 'create-user'}
+              user={editingUser ?? undefined}
+              isSaving={isSavingForm}
+              branches={branches}
+              isLoadingBranches={isLoadingBranches}
+              branchesError={branchesError}
+              tenantId={tenantId}
+              permissionCatalog={permissionCatalog.resources}
+              permissionPolicies={mergedPermissionPolicies}
+              isLoadingPermissions={isLoadingPermissions}
+              permissionsError={permissionsError}
+              canManagePermissions={canManagePermissions}
+              onRoleChange={(nextRole) => setActiveFormRole(nextRole)}
+              onSubmit={handleCreate}
+              onUpdate={handleUpdate}
+              onCancel={closeForm}
+            />
+          </Card>
         </div>
-      </header>
+      ) : (
+        <>
+          <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight">{t('users.title')}</h1>
+              <p className="text-sm text-muted-foreground">{t('users.description')}</p>
+            </div>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" onClick={() => void handleRefresh()} disabled={isRefreshing}>
+                <RefreshCw className={`mr-2 h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                {t('users.refresh')}
+              </Button>
+              <Can resource="UserResource" action="CREATE">
+                <Button type="button" onClick={openCreateForm}>
+                  <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
+                  {t('users.new')}
+                </Button>
+              </Can>
+            </div>
+          </header>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <StatCard label={t('users.statsTotal')} value={stats.total} />
-        <StatCard label={t('users.statsActive')} value={stats.active} />
-        <StatCard label={t('users.statsInactive')} value={stats.inactive} />
-        <StatCard label={t('users.statsAdmins')} value={stats.admins} />
-        <StatCard label={t('users.statsManagers')} value={stats.standardUsers} />
-        <StatCard label={stats.thirdRoleLabel} value={stats.thirdRoleCount} />
-      </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <StatCard label={t('users.statsTotal')} value={stats.total} />
+            <StatCard label={t('users.statsActive')} value={stats.active} />
+            <StatCard label={t('users.statsInactive')} value={stats.inactive} />
+            <StatCard label={t('users.statsAdmins')} value={stats.admins} />
+            <StatCard label={t('users.statsManagers')} value={stats.standardUsers} />
+            <StatCard label={stats.thirdRoleLabel} value={stats.thirdRoleCount} />
+          </div>
 
-      <Dialog
-        open={formDialogOpen}
-        onOpenChange={(open) => {
-          if (!open && !isCreating && !isUpdating) closeForm();
-        }}
-      >
-        <DialogContent className="flex max-h-[min(88vh,calc(100dvh-2rem))] max-w-2xl flex-col overflow-hidden p-0">
-          <DialogHeader className="shrink-0 border-b border-border px-6 py-4 text-left">
-            <DialogTitle>{t(editingUser ? 'users.updateTitle' : 'users.createTitle')}</DialogTitle>
-            <DialogDescription>
-              {t(editingUser ? 'users.updateDescription' : 'users.createDescription')}
-            </DialogDescription>
-          </DialogHeader>
-          <UserForm
-            key={`${editingUser?.id ?? 'create-user'}-${formDialogOpen ? 'open' : 'closed'}`}
-            user={editingUser ?? undefined}
-            isSaving={isCreating || isUpdating}
+          {error && (
+            <div className="flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 sm:flex-row sm:items-center sm:justify-between" role="alert">
+              <p className="flex items-start gap-2 text-sm text-destructive">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                {error}
+              </p>
+              <Button type="button" variant="outline" size="sm" onClick={() => void handleRefresh()} disabled={isRefreshing}>
+                {t('users.retry')}
+              </Button>
+            </div>
+          )}
+
+          {branchesError && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="status">
+              {t('users.branchLoadFailed')} ({branchesError})
+            </div>
+          )}
+
+          <UserFilters
+            search={search}
+            role={role}
+            roles={roles}
+            status={status}
+            branch={branch}
             branches={branches}
-            isLoadingBranches={isLoadingBranches}
-            branchesError={branchesError}
-            onSubmit={handleCreate}
-            onUpdate={handleUpdate}
-            onCancel={closeForm}
+            shownCount={filteredUsers.length}
+            totalCount={records.length}
+            hasActiveFilters={hasActiveFilters}
+            onSearchChange={handleSearchChange}
+            onRoleChange={handleRoleChange}
+            onStatusChange={handleStatusChange}
+            onBranchChange={handleBranchChange}
+            onClearFilters={handleClearFilters}
           />
-        </DialogContent>
-      </Dialog>
+
+          <Card className="space-y-4 p-4 sm:p-5">
+            <div>
+              <h2 className="font-semibold">{t('users.title')}</h2>
+              <p className="text-xs text-muted-foreground" aria-live="polite">
+                {translate('users.resultsSummary', { shown: filteredUsers.length, total: records.length })}
+              </p>
+            </div>
+            <UsersTable
+              users={pageUsers}
+              isLoading={isLoading || isLoadingBranches}
+              isUpdating={isUpdating}
+              canEdit={canEditUsers}
+              canToggleStatus={canToggleUserStatus}
+              sortKey={sortKey}
+              sortDirection={sortDirection}
+              onSortChange={handleSortChange}
+              onView={setSelectedUser}
+              onEdit={openEditForm}
+              onToggleStatus={handleRequestToggleStatus}
+            />
+            <DataTablePagination
+              page={currentPage}
+              pageSize={pageSize}
+              total={sortedUsers.length}
+              onPageChange={setPage}
+              onPageSizeChange={(size) => {
+                setPageSize(size);
+                setPage(1);
+              }}
+              labels={{ ariaLabel: 'प्रयोगकर्ता सूची पृष्ठहरू' }}
+            />
+          </Card>
+        </>
+      )}
 
       <Dialog
         open={statusTarget !== null}
@@ -316,74 +498,6 @@ export function UsersPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      {error && (
-        <div className="flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 sm:flex-row sm:items-center sm:justify-between" role="alert">
-          <p className="flex items-start gap-2 text-sm text-destructive">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            {error}
-          </p>
-          <Button type="button" variant="outline" size="sm" onClick={() => void handleRefresh()} disabled={isRefreshing}>
-            {t('users.retry')}
-          </Button>
-        </div>
-      )}
-
-      {branchesError && (
-        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="status">
-          {t('users.branchLoadFailed')} ({branchesError})
-        </div>
-      )}
-
-      <UserFilters
-        search={search}
-        role={role}
-        roles={roles}
-        status={status}
-        branch={branch}
-        branches={branches}
-        shownCount={filteredUsers.length}
-        totalCount={records.length}
-        hasActiveFilters={hasActiveFilters}
-        onSearchChange={handleSearchChange}
-        onRoleChange={handleRoleChange}
-        onStatusChange={handleStatusChange}
-        onBranchChange={handleBranchChange}
-        onClearFilters={handleClearFilters}
-      />
-
-      <Card className="space-y-4 p-4 sm:p-5">
-        <div>
-          <h2 className="font-semibold">{t('users.title')}</h2>
-          <p className="text-xs text-muted-foreground" aria-live="polite">
-            {translate('users.resultsSummary', { shown: filteredUsers.length, total: records.length })}
-          </p>
-        </div>
-        <UsersTable
-          users={pageUsers}
-          isLoading={isLoading || isLoadingBranches}
-          isUpdating={isUpdating}
-          canEdit={canEditUsers}
-          canToggleStatus={canToggleUserStatus}
-          sortKey={sortKey}
-          sortDirection={sortDirection}
-          onSortChange={handleSortChange}
-          onView={setSelectedUser}
-          onEdit={openEditForm}
-          onToggleStatus={handleRequestToggleStatus}
-        />
-        <DataTablePagination
-          page={currentPage}
-          pageSize={pageSize}
-          total={sortedUsers.length}
-          onPageChange={setPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setPage(1);
-          }}
-          labels={{ ariaLabel: 'प्रयोगकर्ता सूची पृष्ठहरू' }}
-        />
-      </Card>
 
       <UserDetails
         user={selectedUser}

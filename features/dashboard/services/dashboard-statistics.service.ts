@@ -1,5 +1,6 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { isNotFoundError } from '@/lib/api/errors';
 import {
   dashboardMemberMetrics,
   type DashboardMemberMetric,
@@ -65,7 +66,8 @@ function unwrap(value: unknown, depth = 0): unknown {
 }
 
 function isNotFound(error: unknown): error is Error {
-  return error instanceof Error && /Request failed \(404\)/iu.test(error.message);
+  return isNotFoundError(error)
+    || (error instanceof Error && /Request failed \(404\)/iu.test(error.message));
 }
 
 function getMemberMetricPaths(metric: DashboardMemberMetric, fiscalYear?: string): string[] {
@@ -74,38 +76,26 @@ function getMemberMetricPaths(metric: DashboardMemberMetric, fiscalYear?: string
       return [
         endpoints.dashboard.members.totalUsers(fiscalYear),
         endpoints.dashboard.members.total(fiscalYear),
-        endpoints.members.totalUsers(fiscalYear),
-        endpoints.members.total(fiscalYear),
       ];
     case 'activeMembers':
       return [
         endpoints.dashboard.members.totalActiveUsers(fiscalYear),
         endpoints.dashboard.members.active(fiscalYear),
-        endpoints.members.totalActiveUsers(fiscalYear),
-        endpoints.members.active(fiscalYear),
       ];
     case 'newSubscriptions':
       return [
         endpoints.dashboard.members.newUsers(fiscalYear),
         endpoints.dashboard.members.new(fiscalYear),
-        endpoints.members.newUsers(fiscalYear),
-        endpoints.members.new(fiscalYear),
       ];
     case 'inactiveMembers':
       return [
         endpoints.dashboard.members.totalInactiveUsers(fiscalYear),
         endpoints.dashboard.members.inactive(fiscalYear),
-        endpoints.dashboard.members.inactiveYear(fiscalYear),
-        endpoints.members.totalInactiveUsers(fiscalYear),
-        endpoints.members.inactive(fiscalYear),
-        endpoints.members.inactiveYear(fiscalYear),
       ];
     case 'displacedMembers':
       return [
         endpoints.dashboard.members.displacedUsers(fiscalYear),
         endpoints.dashboard.members.displaced(fiscalYear),
-        endpoints.members.displacedUsers(fiscalYear),
-        endpoints.members.displaced(fiscalYear),
       ];
   }
 }
