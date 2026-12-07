@@ -86,7 +86,7 @@ export function validateLinkedFeeRules(settings: LinkedFeeRulesSettings): void {
 }
 
 export function selectLinkedFeeRules(grouped: GroupedSettingsDocument): LinkedFeeRulesDocument {
-  if (findGroupedSettingRecord(grouped.rawRecords)) {
+  if (grouped.rawRecords.length === 0 || findGroupedSettingRecord(grouped.rawRecords)) {
     return {
       resourceId: grouped.resourceId,
       settings: grouped.settings.linkedFeeRules,
@@ -100,18 +100,19 @@ export function selectLinkedFeeRules(grouped: GroupedSettingsDocument): LinkedFe
   return matches[0] ?? { resourceId: null, settings: DEFAULT_LINKED_FEE_RULES_SETTINGS };
 }
 
-export async function fetchLinkedFeeRules(): Promise<LinkedFeeRulesDocument> {
-  return selectLinkedFeeRules(await fetchGroupedSettingsDocument());
+export async function fetchLinkedFeeRules(sanghBranch?: string): Promise<LinkedFeeRulesDocument> {
+  return selectLinkedFeeRules(await fetchGroupedSettingsDocument(sanghBranch));
 }
 
 export async function saveLinkedFeeRules(
   settings: LinkedFeeRulesSettings,
   current: LinkedFeeRulesDocument,
+  sanghBranch?: string,
 ): Promise<LinkedFeeRulesDocument> {
   validateLinkedFeeRules(settings);
   const saved = await updateGroupedSettingsSection(
     (grouped) => ({ ...grouped, linkedFeeRules: settings }),
-    { resourceIdHint: current.resourceId },
+    { sanghBranch, resourceIdHint: current.resourceId },
   );
   return { resourceId: saved.resourceId, settings };
 }

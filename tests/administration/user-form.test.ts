@@ -147,7 +147,16 @@ describe('User form validation, role normalization, and modal popup', () => {
 
     assert.ok(source.includes('reloadBranches()'));
     assert.ok(source.includes('handleRefresh'));
-    assert.ok(source.includes('stats.thirdRoleLabel'));
+    assert.equal(source.includes('stats.thirdRoleLabel'), false);
+    assert.ok(source.includes('[Role.Admin, Role.User]'));
+
+    const userFormSource = readWorkspaceFile('features', 'administration', 'users', 'components', 'UserForm.tsx');
+    assert.equal(userFormSource.includes("label: 'Operator'"), false);
+    assert.equal(userFormSource.includes("label: 'Cashier'"), false);
+
+    const useUsersSource = readWorkspaceFile('features', 'administration', 'users', 'hooks', 'useUsers.ts');
+    assert.ok(useUsersSource.includes("useCan('UserResource', 'READ')"));
+    assert.ok(useUsersSource.includes('enabled,'));
   });
 
   it('computes user KPI stats, parses typed search tokens, sorts columns, and formats lastLoginAt', () => {

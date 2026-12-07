@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { FilterX, RefreshCw } from 'lucide-react';
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Button } from '@/components/ui/button';
 import { FiscalYearSelect } from '@/components/common/filters/FiscalYearSelect';
 import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
@@ -13,6 +13,7 @@ import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
 import { useAuth } from '@/contexts/auth-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
+import { useFilterVisibility } from '@/features/permissions/hooks/useFilterVisibility';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
@@ -20,7 +21,7 @@ import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
 import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
-import { formatReportAmount, formatReportDate, normalizeReportKey } from '@/features/reports/utils/report-format';
+import { formatReportAmount, formatReportDate, normalizeReportKey, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 import { formatTqmsDateToBs } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import { createVehicleCategoryReportTemplate } from '@/features/reports/templates/report-templates';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
@@ -170,6 +171,7 @@ function ReportFilters({
   category,
   vehicleType,
   isFiltered,
+  showBranchFilter = true,
   onUpdate,
   onCategoryChange,
   onVehicleTypeChange,
@@ -185,6 +187,7 @@ function ReportFilters({
   category: string;
   vehicleType: string;
   isFiltered: boolean;
+  showBranchFilter?: boolean;
   onUpdate: (key: keyof IncomeReportFilters, value: string) => void;
   onCategoryChange: (value: string) => void;
   onVehicleTypeChange: (value: string) => void;
@@ -217,7 +220,9 @@ function ReportFilters({
           <label className="block text-xs font-medium leading-snug text-foreground" htmlFor="vehicle-report-fiscal-year">वित्तीय वर्ष</label>
           <FiscalYearSelect id="vehicle-report-fiscal-year" className="[&>label]:hidden h-9 px-2.5 py-1.5 text-xs" value={filters.fiscalYear} onChange={(value) => onUpdate('fiscalYear', value)} optionsOverride={fiscalYearOptions} includeAllOption />
         </div>
-        <FilterSelect id="vehicle-report-branch" label="शाखा" value={filters.branch} options={branches.map((value) => ({ value, label: value }))} onChange={(value) => onUpdate('branch', value)} />
+        {showBranchFilter ? (
+          <FilterSelect id="vehicle-report-branch" label="शाखा" value={filters.branch} options={branches.map((value) => ({ value, label: value }))} onChange={(value) => onUpdate('branch', value)} />
+        ) : null}
         <FilterSelect id="vehicle-report-fee-head" label="आम्दानी शीर्षक" value={filters.feeHead} options={feeHeads} onChange={(value) => onUpdate('feeHead', value)} />
         <FilterSelect id="vehicle-report-category" label="वाहन श्रेणी" value={category} options={categoryOptions} onChange={onCategoryChange} />
         <FilterSelect id="vehicle-report-type" label="सवारी साधन प्रकार" value={vehicleType} options={typeOptions} onChange={onVehicleTypeChange} />
@@ -246,6 +251,7 @@ export function VehicleCategoryReportPage() {
   const { user: authUser } = useAuth();
   const branchesQuery = useBranches();
   const usersQuery = useUsers();
+  const { showBranchFilter } = useFilterVisibility();
   const billingRules = useBillingRules();
   const receiptsQuery = useReceipts();
   const vehicleTypeQuery = useVehicleTypes();
@@ -256,8 +262,13 @@ export function VehicleCategoryReportPage() {
   const [includeHeader, setIncludeHeader] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
-  const header = useReportHeaderDetails('सवारी वर्गअनुसार मासिक आम्दानी रिपोर्ट', filters.dateFrom, filters.dateTo);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const header = useReportHeaderDetails(
+    'सवारी वर्गअनुसार मासिक आम्दानी रिपोर्ट',
+    filters.dateFrom,
+    filters.dateTo,
+    filters.branch === 'all' ? '' : filters.branch,
+  );
   const validDateRange = hasValidIncomeReportDateRange(filters);
 
   const fiscalYears = useMemo(() => buildReportFiscalYearOptions({
@@ -330,6 +341,7 @@ export function VehicleCategoryReportPage() {
   const createExportContext = () => ({
     rows: allFilteredRows.map((row) => ({
       vehicleNumber: row.receipt.vehicleNumber,
+      finalDigits: resolveVehicleFinalDigits(row.receipt.vehicleNumber, row.receipt.finalDigits),
       vehicleType: row.vehicleType,
       route: row.route,
       routePermitExpiry: row.routePermitExpiry,
@@ -427,6 +439,7 @@ export function VehicleCategoryReportPage() {
         category={categoryFilter}
         vehicleType={vehicleTypeFilter}
         isFiltered={isFiltered || categoryFilter !== 'all' || vehicleTypeFilter !== 'all'}
+        showBranchFilter={showBranchFilter}
         onUpdate={updateReportFilter}
         onCategoryChange={(value) => {
           setCategoryFilter(value);

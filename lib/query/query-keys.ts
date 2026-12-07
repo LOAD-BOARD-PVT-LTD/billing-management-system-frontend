@@ -86,6 +86,7 @@ export const auditKeys = {
   summary: () => [...auditKeys.all, 'summary'] as const,
   actions: (resourceName = 'all', limit = 50, offset = 0) => [...auditKeys.all, 'actions', resourceName, limit, offset] as const,
   entity: (resourceName: string, resourceId: string) => [...auditKeys.all, 'entity', resourceName, resourceId] as const,
+  loginLogs: (tenantScope: string, limit = 200) => [...auditKeys.all, 'login-logs', tenantScope || 'default', limit] as const,
 };
 
 export const administrationKeys = {

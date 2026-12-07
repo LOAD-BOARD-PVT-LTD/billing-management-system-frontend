@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import Link from 'next/link';
 import { ArrowRight, CarFront, ChevronDown, ChevronUp } from 'lucide-react';
+import { AnimatedNumber } from '@/components/common/AnimatedNumber';
 import type { VehicleSegment } from '@/features/dashboard/data/dashboard-data';
 import { toNepaliDigits } from '@/utils/numbers';
 
@@ -85,12 +86,12 @@ export function VehicleBreakdown({
       ) : (
         <div className="flex flex-1 flex-col gap-4">
           <div className="flex items-center justify-center py-1">
-            <div className="relative grid place-items-center" style={{ width: RING_SIZE, height: RING_SIZE }}>
+            <div className="relative grid place-items-center transition-transform duration-300 hover:scale-[1.03]" style={{ width: RING_SIZE, height: RING_SIZE }}>
               <svg
                 width={RING_SIZE}
                 height={RING_SIZE}
                 viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}
-                className="-rotate-90"
+                className="animate-dash-ring -rotate-90"
                 role="img"
                 aria-label={`कुल ${toNepaliDigits(totalCount)} सवारीको प्रकारगत वितरण`}
               >
@@ -149,7 +150,7 @@ export function VehicleBreakdown({
                   <>
                     <p className="text-[11px] font-medium text-muted-foreground">कुल सवारी</p>
                     <p className="mt-0.5 text-2xl font-bold leading-none tabular-nums text-foreground">
-                      {toNepaliDigits(totalCount)}
+                      <AnimatedNumber value={totalCount} formatter={(n) => toNepaliDigits(Math.round(n))} />
                     </p>
                     <p className="mt-1 text-[10px] text-muted-foreground">
                       {toNepaliDigits(displayTypeCount)} प्रकार
@@ -168,11 +169,12 @@ export function VehicleBreakdown({
                   key={`${vehicle.label}-${index}`}
                   onMouseEnter={() => setHoveredLabel(vehicle.label)}
                   onMouseLeave={() => setHoveredLabel(null)}
-                  className={`rounded-lg border px-2.5 py-2 transition-colors ${
+                  className={`animate-dash-enter rounded-lg border px-2.5 py-2 transition-colors ${
                     isHovered
                       ? 'border-primary/30 bg-primary/[0.04]'
                       : 'border-border/60 bg-muted/20 hover:bg-muted/35'
                   }`}
+                  style={{ '--dash-delay': `${100 + index * 35}ms` } as CSSProperties}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="flex min-w-0 items-center gap-2">
@@ -186,7 +188,7 @@ export function VehicleBreakdown({
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
                       <span className="rounded bg-card px-1.5 py-0.5 text-[11px] font-semibold text-foreground ring-1 ring-border/70">
-                        {toNepaliDigits(vehicle.count)}
+                        <AnimatedNumber value={vehicle.count} formatter={(n) => toNepaliDigits(Math.round(n))} />
                       </span>
                       <span className="w-9 text-right text-[11px] font-medium text-muted-foreground">
                         {toNepaliDigits(vehicle.share)}%
@@ -195,11 +197,12 @@ export function VehicleBreakdown({
                   </div>
                   <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
                     <div
-                      className="h-full rounded-full transition-all duration-300"
+                      className="animate-dash-bar h-full rounded-full transition-all duration-300"
                       style={{
                         width: `${Math.max(2, Math.min(100, vehicle.share))}%`,
                         backgroundColor: vehicle.color,
-                      }}
+                        '--dash-delay': `${140 + index * 45}ms`,
+                      } as CSSProperties}
                     />
                   </div>
                 </li>

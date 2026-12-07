@@ -20,9 +20,11 @@ import type {
   PermissionResourceName,
 } from '@/features/permissions/types/permission.types';
 import {
+  createDefaultUserPermissions,
   createSuperAdminPermissions,
   createDenyAllPermissions,
   EMPTY_DENY_ALL_PERMISSIONS,
+  isStandardUserRole,
   isSuperAdminRole,
 } from '@/features/permissions/utils/normalize-permissions';
 import {
@@ -79,6 +81,9 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
       return createSuperAdminPermissions(user);
     }
     if (query.error) {
+      if (isStandardUserRole(user.role)) {
+        return createDefaultUserPermissions(user);
+      }
       return createDenyAllPermissions('ERROR', user);
     }
     return query.data ?? EMPTY_DENY_ALL_PERMISSIONS;

@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import { RefreshCw, Sparkles } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
@@ -42,7 +42,7 @@ const IncomeTrendChart = dynamic(
   () => import('@/features/dashboard/components/IncomeTrendChart').then((mod) => mod.IncomeTrendChart),
   {
     ssr: false,
-    loading: () => <div className="h-[340px] animate-pulse rounded-xl border border-border/70 bg-muted/30" />,
+    loading: () => <div className="h-[340px] animate-dash-shimmer rounded-xl border border-border/70 bg-muted/30" />,
   },
 );
 
@@ -50,7 +50,7 @@ const VehicleBreakdown = dynamic(
   () => import('@/features/dashboard/components/VehicleBreakdown').then((mod) => mod.VehicleBreakdown),
   {
     ssr: false,
-    loading: () => <div className="h-[340px] animate-pulse rounded-xl border border-border/70 bg-muted/30" />,
+    loading: () => <div className="h-[340px] animate-dash-shimmer rounded-xl border border-border/70 bg-muted/30" />,
   },
 );
 
@@ -277,7 +277,7 @@ export function DashboardHome() {
 
   return (
     <section className="space-y-5 pb-8">
-      <header className="rounded-xl border border-border/80 bg-gradient-to-br from-primary/5 via-card to-muted/30 p-5 shadow-sm sm:p-6">
+      <header className="animate-dash-enter rounded-xl border border-border/80 bg-gradient-to-br from-primary/5 via-card to-muted/30 p-5 shadow-sm sm:p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -334,34 +334,30 @@ export function DashboardHome() {
       {isAnyLoading ? (
         <div role="status" className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {Array.from({ length: 8 }).map((_, idx) => (
-            <div key={idx} className="h-24 animate-pulse rounded-xl border border-border/70 bg-muted/30" />
+            <div key={idx} className="h-24 animate-dash-shimmer rounded-xl border border-border/70 bg-muted/30" />
           ))}
         </div>
       ) : (
         <DashboardMetrics metrics={kpiMetrics} />
       )}
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(340px,1fr)]">
-        <IncomeTrendChart
-          data={incomeTrend.points}
-          fiscalYear={fiscalYear}
-          totalIncome={incomeTrend.totalIncome}
-          growthPct={incomeTrend.growthPct}
-        />
-        <VehicleBreakdown
-          vehicles={vehicleBreakdown}
-          allVehicles={fullOverviewQuery.data?.allVehicleSegments ?? allVehicleSegments}
-          totalTypesCount={projectedOverview?.vehicleBreakdownTotalTypes}
-          hasMoreTypes={overviewHasTruncatedBreakdown}
-          isLoadingFullList={fullOverviewQuery.isFetching}
-          onExpandedChange={setShowFullBreakdown}
-        />
-      </div>
-
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(280px,0.85fr)]">
-        <div className="space-y-4">
-          <RecentBillingTable records={recentBillings} />
-          <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(340px,1fr)]">
+        <div className="min-w-0 space-y-4">
+          <div className="animate-dash-enter" style={{ '--dash-delay': '100ms' } as CSSProperties}>
+            <IncomeTrendChart
+              data={incomeTrend.points}
+              fiscalYear={fiscalYear}
+              totalIncome={incomeTrend.totalIncome}
+              growthPct={incomeTrend.growthPct}
+            />
+          </div>
+          <div className="animate-dash-enter" style={{ '--dash-delay': '170ms' } as CSSProperties}>
+            <RecentBillingTable records={recentBillings} />
+          </div>
+          <div
+            className="animate-dash-enter grid gap-4 md:grid-cols-2"
+            style={{ '--dash-delay': '230ms' } as CSSProperties}
+          >
             <CollectionSummary
               items={feeHeadSummary}
               title="शीर्षकअनुसार सङ्कलन"
@@ -376,9 +372,23 @@ export function DashboardHome() {
             />
           </div>
         </div>
-        <div className="space-y-4">
-          <QuickActions actions={dashboardData.quickActions} />
-          <SystemActivity activities={systemActivities} />
+        <div className="min-w-0 space-y-4">
+          <div className="animate-dash-enter" style={{ '--dash-delay': '140ms' } as CSSProperties}>
+            <VehicleBreakdown
+              vehicles={vehicleBreakdown}
+              allVehicles={fullOverviewQuery.data?.allVehicleSegments ?? allVehicleSegments}
+              totalTypesCount={projectedOverview?.vehicleBreakdownTotalTypes}
+              hasMoreTypes={overviewHasTruncatedBreakdown}
+              isLoadingFullList={fullOverviewQuery.isFetching}
+              onExpandedChange={setShowFullBreakdown}
+            />
+          </div>
+          <div className="animate-dash-enter" style={{ '--dash-delay': '200ms' } as CSSProperties}>
+            <QuickActions actions={dashboardData.quickActions} />
+          </div>
+          <div className="animate-dash-enter" style={{ '--dash-delay': '260ms' } as CSSProperties}>
+            <SystemActivity activities={systemActivities} />
+          </div>
         </div>
       </div>
     </section>

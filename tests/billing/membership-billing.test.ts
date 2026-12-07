@@ -22,6 +22,7 @@ import {
   requiresDhaniOwnerSelection,
 } from '@/features/billing/utils/resolve-tqms-vehicle-owners';
 import { BillingHeader } from '@/features/billing/components/create-bill/BillingHeader';
+import { BillingItems } from '@/features/billing/components/create-bill/BillingItems';
 import { VehicleBilling } from '@/features/billing/components/create-bill/VehicleBilling';
 import { VehicleOwnerSelectDialog } from '@/features/billing/components/create-bill/VehicleOwnerSelectDialog';
 import type { BillingRule, FeeHead, FiscalYear } from '@/features/billing-rules/model/types';
@@ -1241,6 +1242,72 @@ describe('2. Membership Billing Flow & Rules', () => {
 
       assertContainsText(html, '२०८३/८४');
       assertExcludesText(html, '2083/84');
+    });
+
+    test('renders fee head selection checkboxes and periodic monthly selector even when allowManualAmountOverride is false', () => {
+      const html = renderComponentHtml(
+        createElement(BillingItems, {
+          items: [
+            {
+              id: 'rule-monthly',
+              title: 'मासिक शुल्क',
+              amount: 900,
+              entity: 'नारायणी संघ',
+              entityId: 'ent-1',
+              feeHeadId: 'fh-monthly',
+              ruleId: 'rule-monthly',
+            },
+            {
+              id: 'rule-annual',
+              title: 'वार्षिक शुल्क',
+              amount: 500,
+              entity: 'नारायणी संघ',
+              entityId: 'ent-1',
+              feeHeadId: 'fh-annual',
+              ruleId: 'rule-annual',
+            },
+          ],
+          feeHeads: [
+            { id: 'fh-monthly', name: 'मासिक शुल्क', status: 'ACTIVE', fiscalYear: '2083/84' },
+            { id: 'fh-annual', name: 'वार्षिक शुल्क', status: 'ACTIVE', fiscalYear: '2083/84' },
+          ],
+          entities: [
+            {
+              id: 'ent-1',
+              entity: 'नारायणी संघ',
+              registrationNumber: '1',
+              panNumber: '1',
+              contactPerson: 'Admin',
+              email: 'admin@example.org',
+              phoneNumber: '9800000000',
+              hotlineNumber: '',
+              website: '',
+              address: 'Hetauda',
+              status: 'ACTIVE',
+              isDefault: true,
+            },
+          ],
+          isLoadingRules: false,
+          rulesError: null,
+          periodicRuleId: null,
+          monthlyPeriodicRuleIds: new Set(['rule-monthly']),
+          billingMonths: 3,
+          onBillingMonthsChange: () => {},
+          allowManualAmountOverride: false,
+          selectedItemIds: new Set<string>(),
+          autoLinkedItemIds: new Set<string>(),
+          onChange: () => {},
+          onSelectItemForReceipt: () => {},
+          onDeselectItemFromReceipt: () => {},
+          onAddManualItem: () => {},
+          onReloadRules: () => {},
+        }),
+      );
+
+      assertContainsText(html, 'मासिक शुल्क छान्नुहोस्');
+      assertContainsText(html, 'वार्षिक शुल्क छान्नुहोस्');
+      assertContainsText(html, 'मासिक शुल्क को बिलिङ महिना संख्या');
+      assertContainsText(html, 'महिना');
     });
   });
 });

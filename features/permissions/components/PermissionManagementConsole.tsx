@@ -392,8 +392,8 @@ export function PermissionManagementConsole() {
 
               <div className="space-y-2">
                 <p className="text-xs font-semibold text-foreground">Resource & Action Permissions</p>
-                <div className="max-h-72 overflow-auto rounded-md border border-border">
-                  <Table stickyHeader containerClassName="max-h-72 rounded-none border-0">
+                <div className="overflow-x-auto rounded-md border border-border">
+                  <Table stickyHeader={false} containerClassName="rounded-none border-0">
                     <TableHeader>
                       <TableRow>
                         <TableHead>Resource</TableHead>

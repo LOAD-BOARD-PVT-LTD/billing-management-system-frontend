@@ -61,6 +61,7 @@ function parseMetadata(value: unknown): VehicleStatusMetadata {
     isBlacklisted: metadata.isBlacklisted === true,
     blacklistedReason: asText(metadata.blacklistedReason) || null,
     blacklistedAt: asText(metadata.blacklistedAt) || null,
+    blacklistRemovalReason: asText(metadata.blacklistRemovalReason) || null,
     blacklistSource: metadata.blacklistSource === 'billing-member' ? 'billing-member' : 'tqms',
     tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))],
     performedBy: asText(metadata.performedBy) || null,
@@ -264,6 +265,13 @@ export async function updateVehicleBlacklist(input: {
     ...asRecord(resource.innerContent.metadata),
   });
   const metadata = { ...existingMetadata, ...input.metadata, performedBy: input.performedBy };
+  if (existingMetadata.isBlacklisted && !metadata.isBlacklisted) {
+    const removalReason = metadata.blacklistRemovalReason?.trim();
+    if (!removalReason) {
+      throw new Error('A reason for removing the vehicle from the blacklist is required.');
+    }
+    metadata.blacklistRemovalReason = removalReason;
+  }
   if (!metadata.isBlacklisted) {
     metadata.blacklistedReason = null;
     metadata.blacklistedAt = null;
@@ -275,9 +283,14 @@ export async function removeMemberVehicleBlacklist(input: {
   vehicleId: string;
   vehicleNumber: string;
   vehicleResourceId?: string;
+  blacklistRemovalReason: string;
   performedBy: string | null;
 }): Promise<void> {
   if (!input.vehicleId.trim()) throw new Error('A TQMS VehicleId is required to update vehicle metadata.');
+  const blacklistRemovalReason = input.blacklistRemovalReason.trim();
+  if (!blacklistRemovalReason || blacklistRemovalReason.length > 300) {
+    throw new Error('A reason for removing the vehicle from the blacklist is required (1-300 characters).');
+  }
   const resource = await readVehicleResource(
     input.vehicleId,
     input.vehicleNumber,
@@ -294,6 +307,7 @@ export async function removeMemberVehicleBlacklist(input: {
     isBlacklisted: false,
     blacklistedReason: null,
     blacklistedAt: null,
+    blacklistRemovalReason,
     performedBy: input.performedBy,
   });
 }

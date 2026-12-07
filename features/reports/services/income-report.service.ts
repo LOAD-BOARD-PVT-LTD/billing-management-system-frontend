@@ -1,5 +1,6 @@
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import type { IncomeReportRow } from '@/features/reports/types/income-report';
+import { resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 
 export function mapIncomeReportRows(receipts: ReceiptRecord[]): IncomeReportRow[] {
   return receipts.flatMap((receipt) => {
@@ -20,8 +21,10 @@ export function mapIncomeReportRows(receipts: ReceiptRecord[]): IncomeReportRow[
       periodEnd: receipt.bill.content.periodEnd || receipt.validUntil || '',
       billingMonths: receipt.bill.content.billingMonths || 0,
       customerName: receipt.customerName,
+      customerPhone: receipt.customerPhone || receipt.bill.content.vehicle.smsPhone || receipt.bill.content.vehicle.phone || '',
       operatorName: receipt.bill.content.vehicle.operatorName || '',
       vehicleNumber: receipt.vehicleNumber,
+      finalDigits: resolveVehicleFinalDigits(receipt.vehicleNumber, receipt.finalDigits),
       vehicleType: receipt.bill.content.vehicle.vehicleType,
       branchName: receipt.branchName,
       userName: receipt.userName,

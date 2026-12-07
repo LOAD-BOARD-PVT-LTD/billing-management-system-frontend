@@ -137,26 +137,13 @@ export function UserForm({
     branch.status === 'ACTIVE' || String(branch.id) === String(user?.branchId ?? '')
   ));
 
-  const roleOptions = useMemo(() => {
-    const base = [
+  const roleOptions = useMemo(
+    () => [
       { value: Role.Admin as string, label: t('roles.admin') },
       { value: Role.User as string, label: t('roles.operator') },
-      { value: Role.Operator as string, label: 'Operator' },
-      { value: Role.Cashier as string, label: 'Cashier' },
-    ];
-    const seen = new Set(base.map((item) => item.value.toLowerCase()));
-    for (const policy of permissionPolicies) {
-      const roleName = policy.role.trim();
-      if (roleName && !seen.has(roleName.toLowerCase())) {
-        seen.add(roleName.toLowerCase());
-        base.push({ value: roleName, label: roleName });
-      }
-    }
-    if (form.role && !seen.has(form.role.toLowerCase())) {
-      base.push({ value: form.role, label: form.role });
-    }
-    return base;
-  }, [form.role, permissionPolicies]);
+    ],
+    [],
+  );
 
   const selectedRoleLabel = useMemo(
     () => roleOptions.find((option) => option.value === form.role)?.label ?? form.role,

@@ -14,6 +14,7 @@ type BillingItemsProps = {
 	isLoadingRules: boolean;
 	rulesError: string | null;
 	periodicRuleId: string | null;
+	monthlyPeriodicRuleIds?: ReadonlySet<string>;
 	billingMonths: number;
 	onBillingMonthsChange: (months: number) => void;
 	allowManualAmountOverride: boolean;
@@ -33,6 +34,7 @@ export const BillingItems = memo(function BillingItems({
 	isLoadingRules,
 	rulesError,
 	periodicRuleId,
+	monthlyPeriodicRuleIds,
 	billingMonths,
 	onBillingMonthsChange,
 	allowManualAmountOverride,
@@ -85,7 +87,13 @@ export const BillingItems = memo(function BillingItems({
 							item={item}
 							feeHeads={feeHeads}
 							entities={activeEntities}
-							showBillingMonths={item.ruleId === periodicRuleId}
+							showBillingMonths={Boolean(
+								item.ruleId && (
+									monthlyPeriodicRuleIds
+										? monthlyPeriodicRuleIds.has(item.ruleId)
+										: item.ruleId === periodicRuleId
+								),
+							)}
 							billingMonths={billingMonths}
 							onBillingMonthsChange={onBillingMonthsChange}
 							allowManualAmountOverride={allowManualAmountOverride}

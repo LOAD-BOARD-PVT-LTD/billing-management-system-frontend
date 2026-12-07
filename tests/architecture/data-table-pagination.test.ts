@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
+  DEFAULT_PAGE_SIZE,
   DEFAULT_PAGE_SIZE_OPTIONS,
   getPaginationMetrics,
   resolvePageSizeOptions,
@@ -78,6 +79,7 @@ describe('DataTablePagination helpers and consistency', () => {
   });
 
   test('resolvePageSizeOptions includes active pageSize, deduplicates, filters invalid values, and sorts ascending', () => {
+    assert.equal(DEFAULT_PAGE_SIZE, 50);
     assert.deepEqual(DEFAULT_PAGE_SIZE_OPTIONS, [10, 25, 50, 100]);
     assert.deepEqual(resolvePageSizeOptions(25), [10, 25, 50, 100]);
     assert.deepEqual(resolvePageSizeOptions(15, [25, 50, 100]), [15, 25, 50, 100]);

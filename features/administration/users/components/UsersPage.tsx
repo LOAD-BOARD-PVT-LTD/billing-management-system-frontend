@@ -1,9 +1,9 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { AlertCircle, ArrowLeft, Plus, RefreshCw } from 'lucide-react';
+import { AlertCircle, ArrowLeft, History, Plus, RefreshCw, Users } from 'lucide-react';
 import type { SortDirection } from '@/components/data-tables/DataTableColumnHeader';
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import {
@@ -26,6 +26,12 @@ import {
   useRolePermissionPolicy,
 } from '@/features/permissions';
 import { Role } from '@/types/auth';
+import {
+  enrichUsersWithLoginLogs,
+  filterUserLoginLogsForTenant,
+  matchLoginLogsForUser,
+} from '../api/user-login-logs.api';
+import { useUserLoginLogs } from '../hooks/useUserLoginLogs';
 import { useUsers } from '../hooks/useUsers';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import type { UserFields, UserPermissionPolicyUpdate, UserRecord } from '../types/user.types';
@@ -40,10 +46,11 @@ import {
 import { buildInitialUserFormValues, UserForm } from './UserForm';
 import { UserDetails } from './UserDetails';
 import { UserFilters } from './UserFilters';
+import { UserLoginLogsCard } from './UserLoginLogsCard';
 import { UsersTable } from './UsersTable';
+import { toNepaliDigits } from '@/utils/numbers';
 import { t, useTranslations } from '@/utils/translations';
 
-const DEFAULT_PAGE_SIZE = 10;
 
 function StatCard({ label, value }: { label: string; value: number }) {
   return (
@@ -58,8 +65,17 @@ export function UsersPage() {
   const { t: translate } = useTranslations();
   const { user: authUser } = useAuth();
   const { organizationId } = useOrganization();
-  const { tenantId: activeTenantId } = useTenantContext();
+  const { tenantId: activeTenantId, sanghBranch } = useTenantContext();
   const tenantId = activeTenantId || authUser?.tenantId || organizationId || 'default';
+  const tenantScope = (
+    sanghBranch
+    || activeTenantId
+    || authUser?.sanghBranch
+    || authUser?.tenantId
+    || organizationId
+    || ''
+  ).trim();
+  const canReadAudit = useCan('AuditTrailResource', 'READ');
   const {
     records,
     isLoading,
@@ -102,6 +118,18 @@ export function UsersPage() {
     reload: reloadBranches,
   } = useBranches();
   const { toast } = useToast();
+  const {
+    logs: rawLoginLogs,
+    isLoading: isLoadingLoginLogs,
+    isFetching: isFetchingLoginLogs,
+    isForbidden: isLoginLogsForbidden,
+    error: loginLogsError,
+    reload: reloadLoginLogs,
+  } = useUserLoginLogs({
+    tenantScope,
+    enabled: canReadAudit && Boolean(tenantScope),
+  });
+  const [activeTab, setActiveTab] = useState<'users' | 'login-logs'>('users');
   const [search, setSearch] = useState('');
   const [role, setRole] = useState('all');
   const [status, setStatus] = useState<UserStatusFilter>('all');
@@ -138,18 +166,37 @@ export function UsersPage() {
     return [fetchedRolePolicy, ...filtered];
   }, [activeRolePolicyQuery.data, permissionPolicies]);
 
-  const usersWithBranch = useMemo(() => records.map((user) => {
-    const assignedBranch = user.branchId
-      ? branches.find((item) => String(item.id) === String(user.branchId))
-      : undefined;
-    return { ...user, branchName: assignedBranch?.name ?? null };
-  }), [branches, records]);
+  const tenantLoginLogs = useMemo(
+    () => filterUserLoginLogsForTenant(rawLoginLogs, {
+      tenantId,
+      sanghBranch,
+      users: records,
+    }),
+    [rawLoginLogs, records, sanghBranch, tenantId],
+  );
+
+  const usersWithBranch = useMemo(() => {
+    const withBranch = records.map((user) => {
+      const assignedBranch = user.branchId
+        ? branches.find((item) => String(item.id) === String(user.branchId))
+        : undefined;
+      return { ...user, branchName: assignedBranch?.name ?? null };
+    });
+    return enrichUsersWithLoginLogs(withBranch, tenantLoginLogs);
+  }, [branches, records, tenantLoginLogs]);
+
+  const resolvedSelectedUser = useMemo(
+    () => (selectedUser
+      ? usersWithBranch.find((candidate) => candidate.id === selectedUser.id) ?? selectedUser
+      : null),
+    [selectedUser, usersWithBranch],
+  );
 
   const stats = useMemo(() => computeUserStats(usersWithBranch), [usersWithBranch]);
 
   const roles = useMemo(
-    () => Array.from(new Set(usersWithBranch.map((user) => user.role))).sort((a, b) => a.localeCompare(b)),
-    [usersWithBranch],
+    () => [Role.Admin, Role.User],
+    [],
   );
   const filteredUsers = useMemo(
     () => filterUserRecords(usersWithBranch, { search, role, status, branch }),
@@ -164,7 +211,7 @@ export function UsersPage() {
   const currentPage = Math.min(page, pageCount);
   const pageUsers = sortedUsers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const hasActiveFilters = Boolean(search.trim()) || role !== 'all' || status !== 'all' || branch !== 'all';
-  const isRefreshing = isManualRefreshing || isFetchingUsers || isFetchingBranches;
+  const isRefreshing = isManualRefreshing || isFetchingUsers || isFetchingBranches || isFetchingLoginLogs;
 
   const handleSearchChange = (value: string) => {
     setSearch(value);
@@ -199,7 +246,11 @@ export function UsersPage() {
     if (isRefreshing) return;
     setIsManualRefreshing(true);
     try {
-      const [usersResult, branchesResult] = await Promise.all([reload(), reloadBranches()]);
+      const refreshTasks: Array<Promise<{ error?: unknown }>> = [reload(), reloadBranches()];
+      if (canReadAudit && tenantScope) {
+        refreshTasks.push(reloadLoginLogs());
+      }
+      const [usersResult, branchesResult] = await Promise.all(refreshTasks);
       if (usersResult.error || branchesResult.error) {
         const cause = usersResult.error ?? branchesResult.error;
         toast({
@@ -388,13 +439,12 @@ export function UsersPage() {
             </div>
           </header>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <StatCard label={t('users.statsTotal')} value={stats.total} />
             <StatCard label={t('users.statsActive')} value={stats.active} />
             <StatCard label={t('users.statsInactive')} value={stats.inactive} />
             <StatCard label={t('users.statsAdmins')} value={stats.admins} />
             <StatCard label={t('users.statsManagers')} value={stats.standardUsers} />
-            <StatCard label={stats.thirdRoleLabel} value={stats.thirdRoleCount} />
           </div>
 
           {error && (
@@ -415,55 +465,102 @@ export function UsersPage() {
             </div>
           )}
 
-          <UserFilters
-            search={search}
-            role={role}
-            roles={roles}
-            status={status}
-            branch={branch}
-            branches={branches}
-            shownCount={filteredUsers.length}
-            totalCount={records.length}
-            hasActiveFilters={hasActiveFilters}
-            onSearchChange={handleSearchChange}
-            onRoleChange={handleRoleChange}
-            onStatusChange={handleStatusChange}
-            onBranchChange={handleBranchChange}
-            onClearFilters={handleClearFilters}
-          />
+          <div className="inline-flex rounded-lg border border-border/80 bg-muted/40 p-1" role="tablist" aria-label="प्रयोगकर्ता र लगइन लग ट्याब">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'users'}
+              onClick={() => setActiveTab('users')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeTab === 'users'
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" aria-hidden="true" />
+              प्रयोगकर्ता सूची ({toNepaliDigits(records.length)})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'login-logs'}
+              onClick={() => setActiveTab('login-logs')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeTab === 'login-logs'
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <History className="h-3.5 w-3.5" aria-hidden="true" />
+              लगइन लग ({toNepaliDigits(tenantLoginLogs.length)})
+            </button>
+          </div>
 
-          <Card className="space-y-4 p-4 sm:p-5">
-            <div>
-              <h2 className="font-semibold">{t('users.title')}</h2>
-              <p className="text-xs text-muted-foreground" aria-live="polite">
-                {translate('users.resultsSummary', { shown: filteredUsers.length, total: records.length })}
-              </p>
-            </div>
-            <UsersTable
-              users={pageUsers}
-              isLoading={isLoading || isLoadingBranches}
-              isUpdating={isUpdating}
-              canEdit={canEditUsers}
-              canToggleStatus={canToggleUserStatus}
-              sortKey={sortKey}
-              sortDirection={sortDirection}
-              onSortChange={handleSortChange}
-              onView={setSelectedUser}
-              onEdit={openEditForm}
-              onToggleStatus={handleRequestToggleStatus}
+          {activeTab === 'users' && (
+            <>
+              <UserFilters
+                search={search}
+                role={role}
+                roles={roles}
+                status={status}
+                branch={branch}
+                branches={branches}
+                shownCount={filteredUsers.length}
+                totalCount={records.length}
+                hasActiveFilters={hasActiveFilters}
+                onSearchChange={handleSearchChange}
+                onRoleChange={handleRoleChange}
+                onStatusChange={handleStatusChange}
+                onBranchChange={handleBranchChange}
+                onClearFilters={handleClearFilters}
+              />
+
+              <Card className="space-y-4 p-4 sm:p-5">
+                <div>
+                  <h2 className="font-semibold">{t('users.title')}</h2>
+                  <p className="text-xs text-muted-foreground" aria-live="polite">
+                    {translate('users.resultsSummary', { shown: filteredUsers.length, total: records.length })}
+                  </p>
+                </div>
+                <UsersTable
+                  users={pageUsers}
+                  isLoading={isLoading || isLoadingBranches}
+                  isUpdating={isUpdating}
+                  canEdit={canEditUsers}
+                  canToggleStatus={canToggleUserStatus}
+                  sortKey={sortKey}
+                  sortDirection={sortDirection}
+                  onSortChange={handleSortChange}
+                  onView={setSelectedUser}
+                  onEdit={openEditForm}
+                  onToggleStatus={handleRequestToggleStatus}
+                />
+                <DataTablePagination
+                  page={currentPage}
+                  pageSize={pageSize}
+                  total={sortedUsers.length}
+                  onPageChange={setPage}
+                  onPageSizeChange={(size) => {
+                    setPageSize(size);
+                    setPage(1);
+                  }}
+                  labels={{ ariaLabel: 'प्रयोगकर्ता सूची पृष्ठहरू' }}
+                />
+              </Card>
+            </>
+          )}
+
+          {activeTab === 'login-logs' && (
+            <UserLoginLogsCard
+              logs={tenantLoginLogs}
+              users={usersWithBranch}
+              tenantLabel={sanghBranch || tenantId}
+              canReadAudit={canReadAudit}
+              isLoading={isLoadingLoginLogs}
+              isForbidden={isLoginLogsForbidden}
+              error={loginLogsError}
             />
-            <DataTablePagination
-              page={currentPage}
-              pageSize={pageSize}
-              total={sortedUsers.length}
-              onPageChange={setPage}
-              onPageSizeChange={(size) => {
-                setPageSize(size);
-                setPage(1);
-              }}
-              labels={{ ariaLabel: 'प्रयोगकर्ता सूची पृष्ठहरू' }}
-            />
-          </Card>
+          )}
         </>
       )}
 
@@ -500,8 +597,11 @@ export function UsersPage() {
       </Dialog>
 
       <UserDetails
-        user={selectedUser}
-        open={selectedUser !== null}
+        user={resolvedSelectedUser}
+        open={resolvedSelectedUser !== null}
+        loginLogs={resolvedSelectedUser ? matchLoginLogsForUser(resolvedSelectedUser, tenantLoginLogs) : []}
+        isLoadingLogs={isLoadingLoginLogs}
+        canReadLogs={canReadAudit && !isLoginLogsForbidden}
         onOpenChange={(open) => {
           if (!open) setSelectedUser(null);
         }}

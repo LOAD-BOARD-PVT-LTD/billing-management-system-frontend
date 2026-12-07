@@ -29,6 +29,7 @@ export function VehicleBlacklistEditDialog({ record, isSaving, onClose, onSave }
   const { t } = useTranslations();
   const [isBlacklisted, setIsBlacklisted] = useState(record.isBlacklisted);
   const [blacklistedReason, setBlacklistedReason] = useState(record.blacklistedReason ?? '');
+  const [blacklistRemovalReason, setBlacklistRemovalReason] = useState('');
   const [blacklistedAt, setBlacklistedAt] = useState(toDateInput(record.blacklistedAt));
   const [tags, setTags] = useState(record.tags.join(', '));
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +39,10 @@ export function VehicleBlacklistEditDialog({ record, isSaving, onClose, onSave }
       setError('कालोसूचीको कारण आवश्यक छ।');
       return;
     }
+    if (record.isBlacklisted && !isBlacklisted && !blacklistRemovalReason.trim()) {
+      setError(t('vehicleBlacklist.removeReasonRequired'));
+      return;
+    }
     setError(null);
     const metadata: VehicleStatusMetadata = {
       isBlacklisted,
@@ -45,6 +50,9 @@ export function VehicleBlacklistEditDialog({ record, isSaving, onClose, onSave }
       blacklistedAt: isBlacklisted
         ? toUtcDate(blacklistedAt) ?? (record.blacklistedAt || new Date().toISOString())
         : null,
+      blacklistRemovalReason: record.isBlacklisted && !isBlacklisted
+        ? blacklistRemovalReason.trim()
+        : record.blacklistRemovalReason,
       tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean),
     };
     try {
@@ -77,6 +85,18 @@ export function VehicleBlacklistEditDialog({ record, isSaving, onClose, onSave }
                   <Label htmlFor="vehicle-blacklisted-date">कालोसूची मिति</Label>
                   <Input id="vehicle-blacklisted-date" type="date" value={blacklistedAt.slice(0, 10)} onChange={(event) => setBlacklistedAt(event.target.value)} />
                 </div>
+              </div>
+            ) : record.isBlacklisted ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="vehicle-blacklist-removal-reason">{t('vehicleBlacklist.removeReasonLabel')}</Label>
+                <Textarea
+                  id="vehicle-blacklist-removal-reason"
+                  value={blacklistRemovalReason}
+                  maxLength={300}
+                  required
+                  onChange={(event) => setBlacklistRemovalReason(event.target.value)}
+                  placeholder={t('vehicleBlacklist.removeReasonPrompt')}
+                />
               </div>
             ) : null}
           </section>

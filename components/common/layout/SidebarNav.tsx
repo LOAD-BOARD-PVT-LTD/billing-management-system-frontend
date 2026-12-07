@@ -27,7 +27,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAuth } from '@/contexts/auth-context';
 import { useOrganization } from '@/contexts/organization-context';
-import { buildPermissionNav, buildQuickActions, isSidebarNavItemActive } from '@/components/common/layout/navigation/sidebar-config';
+import { buildPermissionNav, buildPrimaryNav, buildQuickActions, isSidebarNavItemActive } from '@/components/common/layout/navigation/sidebar-config';
 import { getPermissionUserMenuLinks, type UserMenuLinkKey } from '@/components/common/layout/navigation/user-menu-links';
 import { usePermissions } from '@/features/permissions';
 import type { PermissionRequirement } from '@/features/permissions/types/permission.types';
@@ -112,6 +112,7 @@ function buildUserMenu(
   logout: () => void,
   roleLabel: string,
   canAny: (requirements: readonly PermissionRequirement[]) => boolean,
+  hideAdminLinks = false,
 ) {
   const iconByKey: Record<UserMenuLinkKey, LucideIcon> = {
     profile: User,
@@ -122,11 +123,13 @@ function buildUserMenu(
     systemAdmin: t('auth.systemAdministrator'),
   };
 
-  const menuItems = getPermissionUserMenuLinks(canAny).map((item) => ({
-    ...item,
-    icon: iconByKey[item.key],
-    label: labelByKey[item.key],
-  }));
+  const menuItems = getPermissionUserMenuLinks(canAny)
+    .filter((item) => !hideAdminLinks || !item.adminOnly)
+    .map((item) => ({
+      ...item,
+      icon: iconByKey[item.key],
+      label: labelByKey[item.key],
+    }));
 
   return {
     userName,
@@ -419,19 +422,31 @@ export function useSidebarNavData() {
   const { organization } = useOrganization();
   const organizationName = organization.nameNepali || t('system.organizationFallback');
   const isAdmin = hasRole(Role.Admin);
+  const isStandardUser = hasRole(Role.User);
+  const hideAdminSection = isStandardUser && !isAdmin;
 
-  const { main: mainNavItems, reports: reportNavItems, admin: adminNavItems } = buildPermissionNav(t, canAny);
+  const permissionNav = buildPermissionNav(t, canAny, { hideAdminSection });
+  const fallbackUserNav = isStandardUser ? buildPrimaryNav(t, false) : null;
+  const mainNavItems =
+    permissionNav.main.length > 0
+      ? permissionNav.main
+      : (fallbackUserNav?.main ?? []);
+  const reportNavItems =
+    permissionNav.reports.length > 0
+      ? permissionNav.reports
+      : (fallbackUserNav?.reports ?? []);
+  const adminNavItems = hideAdminSection ? [] : permissionNav.admin;
   const quickActions = buildQuickActions(t, isAdmin);
   const userName = user?.name || user?.email || t('auth.myAccount');
   const roleLabel = isAdmin
     ? t('roles.admin')
-    : hasRole(Role.Operator)
+    : isStandardUser
       ? t('roles.operator')
       : (user?.role || t('roles.operator'));
 
   const labels = buildNavLabels(t);
   const branding = buildBranding(t, organizationName, organization.logoUrl);
-  const userMenu = buildUserMenu(t, userName, logout, roleLabel, canAny);
+  const userMenu = buildUserMenu(t, userName, logout, roleLabel, canAny, hideAdminSection);
 
   return {
     currentUrl: `${pathname}${searchParams.size ? `?${searchParams.toString()}` : ''}`,

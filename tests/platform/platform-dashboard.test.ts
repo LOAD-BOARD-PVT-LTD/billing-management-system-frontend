@@ -11,6 +11,8 @@ import type { AuditTrailEntry } from '@/features/audit/types/audit.types';
 import type { RolePermissionPolicy } from '@/features/permissions/types/permission.types';
 import { LodbodBrandLogo } from '@/features/platform/components/LodbodBrandLogo';
 import { PlatformTruckArtScene } from '@/features/platform/components/PlatformTruckArtScene';
+import { AnimatedNumber } from '@/components/common/AnimatedNumber';
+import { IncomeTrendChart } from '@/features/dashboard/components/IncomeTrendChart';
 import {
   deriveActivityTimeline,
   derivePlatformFeatures,
@@ -256,7 +258,7 @@ describe('Multi-tenant Platform Dashboard (Real API Aggregation & Clean Source)'
     assert.equal(timeline[1]?.summary, 'BillResource #99');
   });
 
-  test('platform components remove all preview mock references and retain sticky-header & pagination contracts', () => {
+  test('platform components remove all preview mock references and retain page-scrolling header & pagination contracts', () => {
     assert.equal(
       fs.existsSync(path.join(process.cwd(), 'features', 'platform', 'model', 'preview-data.ts')),
       false,
@@ -284,12 +286,12 @@ describe('Multi-tenant Platform Dashboard (Real API Aggregation & Clean Source)'
     const dashboardSource = readWorkspaceFile('features', 'platform', 'components', 'PlatformDashboard.tsx');
     assert.ok(dashboardSource.includes('usePlatformOverview'));
     assert.ok(dashboardSource.includes('DataTablePagination'));
-    assert.ok(dashboardSource.includes('sticky top-0'));
+    assert.equal(dashboardSource.includes('sticky top-0'), false);
 
     const directorySource = readWorkspaceFile('features', 'platform', 'components', 'OrganizationDirectory.tsx');
     assert.ok(directorySource.includes('usePlatformOverview'));
     assert.ok(directorySource.includes('DataTablePagination'));
-    assert.ok(directorySource.includes('sticky top-0'));
+    assert.equal(directorySource.includes('sticky top-0'), false);
   });
 
   test('LodbodBrandLogo and PlatformTruckArtScene render orange & black truck branding and animations', () => {
@@ -350,5 +352,77 @@ describe('Multi-tenant Platform Dashboard (Real API Aggregation & Clean Source)'
       const source = readWorkspaceFile('features', 'platform', 'components', file);
       assertNoForbiddenPatterns(source, ['violet-', 'indigo-'], `features/platform/components/${file}`);
     }
+  });
+
+  test('Tenant and Platform dashboards share GPU-composited animations, route transitions, and reduced-motion support', () => {
+    const globalsCss = readWorkspaceFile('app', 'globals.css');
+    assert.ok(globalsCss.includes('@keyframes dash-fade-up'));
+    assert.ok(globalsCss.includes('@keyframes dash-card-in'));
+    assert.ok(globalsCss.includes('@keyframes dash-bar-grow'));
+    assert.ok(globalsCss.includes('@keyframes dash-shimmer'));
+    assert.ok(globalsCss.includes('.animate-dash-enter'));
+    assert.ok(globalsCss.includes('.animate-dash-card'));
+    assert.ok(globalsCss.includes('.dash-card-interactive'));
+    assert.ok(globalsCss.includes('@media (prefers-reduced-motion: reduce)'));
+
+    const tenantLayout = readWorkspaceFile('app', '(dashboard)', 'dashboard', 'layout.tsx');
+    assert.ok(tenantLayout.includes('animate-dash-enter'));
+    assertNoForbiddenPatterns(tenantLayout, ['framer-motion'], 'app/(dashboard)/dashboard/layout.tsx');
+
+    const platformShell = readWorkspaceFile('features', 'platform', 'components', 'PlatformShell.tsx');
+    assert.ok(platformShell.includes('key={pathname}'));
+    assert.ok(platformShell.includes('animate-dash-enter'));
+
+    const tenantHome = readWorkspaceFile('features', 'dashboard', 'pages', 'DashboardHome.tsx');
+    assert.ok(tenantHome.includes('animate-dash-enter'));
+    assert.ok(tenantHome.includes('animate-dash-shimmer'));
+
+    const tenantMetricCard = readWorkspaceFile('features', 'dashboard', 'components', 'DashboardMetricCard.tsx');
+    assert.ok(tenantMetricCard.includes('animate-dash-card'));
+    assert.ok(tenantMetricCard.includes('dash-card-interactive'));
+
+    const platformDashboard = readWorkspaceFile('features', 'platform', 'components', 'PlatformDashboard.tsx');
+    assert.ok(platformDashboard.includes('animate-dash-enter'));
+    assert.ok(platformDashboard.includes('animate-dash-card'));
+    assert.ok(platformDashboard.includes('dash-card-interactive'));
+    assert.ok(platformDashboard.includes('animate-dash-bar'));
+
+    assert.ok(globalsCss.includes('@keyframes dash-slide-right'));
+    assert.ok(globalsCss.includes('@keyframes dash-ring-reveal'));
+    assert.ok(globalsCss.includes('@keyframes dash-peak-pulse'));
+    assert.ok(globalsCss.includes('.animate-dash-row'));
+    assert.ok(tenantHome.includes('items-start'));
+    const leftColumnStart = tenantHome.indexOf('<IncomeTrendChart');
+    const recentBillingIdx = tenantHome.indexOf('<RecentBillingTable');
+    const vehicleBreakdownIdx = tenantHome.indexOf('<VehicleBreakdown');
+    assert.ok(leftColumnStart !== -1 && recentBillingIdx !== -1 && vehicleBreakdownIdx !== -1);
+    assert.ok(recentBillingIdx < vehicleBreakdownIdx, 'RecentBillingTable flows inside left column right beneath IncomeTrendChart');
+
+    const animatedHtml = renderComponentHtml(
+      createElement(AnimatedNumber, {
+        value: 12500,
+        formatter: (n) => `रु ${Math.round(n)}`,
+      }),
+    );
+    assertContainsText(animatedHtml, 'रु 12500');
+
+    const chartHtml = renderComponentHtml(
+      createElement(IncomeTrendChart, {
+        fiscalYear: '2082/2083',
+        totalIncome: 15000,
+        growthPct: 12.5,
+        data: [
+          { label: 'बैशाख', amount: 5000 },
+          { label: 'जेठ', amount: 10000 },
+        ],
+      }),
+    );
+    assertContainsText(chartHtml, 'animate-dash-line');
+    assertContainsText(chartHtml, 'animate-dash-area');
+    assertContainsText(chartHtml, 'animate-dash-dot');
+    assertContainsText(chartHtml, 'animate-dash-peak-pulse');
+    assertContainsText(chartHtml, 'उच्चतम महिना');
+    assertContainsText(chartHtml, 'मासिक औसत');
+    assertContainsText(chartHtml, 'सक्रिय महिना');
   });
 });

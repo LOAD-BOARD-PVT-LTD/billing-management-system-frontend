@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { DataTable, type DataTableColumn } from '@/components/data-tables/DataTable';
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Input } from '@/components/ui/input';
 import { toNepaliDigits } from '@/utils/numbers';
 
@@ -30,7 +30,7 @@ export function ReportDataTable<TRow>({
   emptyTitle,
   emptyDescription,
   searchLabel = 'विवरण खोज्नुहोस्',
-  pageSize = 25,
+  pageSize = DEFAULT_PAGE_SIZE,
   pageSizeOptions,
 }: ReportDataTableProps<TRow>) {
   const [search, setSearch] = useState('');

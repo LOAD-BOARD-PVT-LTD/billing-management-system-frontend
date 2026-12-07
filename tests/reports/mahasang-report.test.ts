@@ -7,6 +7,7 @@ import {
   DEFAULT_MAHASANG_REPORT_COLUMNS,
   REQUIRED_MAHASANG_REPORT_COLUMNS,
 } from '@/features/reports/utils/mahasang-report-columns';
+import { buildMahasangFilterOptions, filterMahasangReceipts } from '@/features/reports/utils/mahasang-report-filters';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 
 function makeReceipt(overrides: Partial<ReceiptRecord> = {}): ReceiptRecord {
@@ -98,8 +99,8 @@ test('Mahasang report uses a plain name for one owner and retains the complete r
     getMemberOwnerDisplayLines(row.ownerName, row.operatorName),
     [{ label: '', name: 'एकल धनी', suffix: '' }],
   );
-  assert.deepEqual(REQUIRED_MAHASANG_REPORT_COLUMNS, ['vehicleNumber']);
-  assert.equal(DEFAULT_MAHASANG_REPORT_COLUMNS.length, 15);
+  assert.deepEqual(REQUIRED_MAHASANG_REPORT_COLUMNS, ['vehicleNumber', 'finalDigits']);
+  assert.equal(DEFAULT_MAHASANG_REPORT_COLUMNS.length, 16);
 });
 
 test('Mahasang report separates paid membership and general income by billing type', () => {
@@ -114,6 +115,41 @@ test('Mahasang report separates paid membership and general income by billing ty
     [general.membershipIncome, general.otherIncome, general.total],
     [0, 3600, 3600],
   );
+});
+
+test('Mahasang income-title filter includes and matches the fee head used by a bill', () => {
+  const receipt = makeReceipt({
+    bill: {
+      ...makeReceipt().bill,
+      content: {
+        ...makeReceipt().bill.content,
+        items: [{
+          feeHeadId: 'monthly-fee-head',
+          title: 'मासिक शुल्क',
+          billingEntityId: '',
+          billingEntity: '',
+          ruleId: 'vehicle-type-rule',
+          amount: 1200,
+        }],
+      },
+    },
+  });
+  const options = buildMahasangFilterOptions({ receipts: [receipt] });
+
+  assert.ok(options.feeHeads.some((option) => (
+    option.value === 'monthly-fee-head' && option.label === 'मासिक शुल्क'
+  )));
+  assert.deepEqual(filterMahasangReceipts([receipt], {
+    fiscalYear: 'all',
+    branch: 'all',
+    user: 'all',
+    billType: 'all',
+    feeHead: 'monthly-fee-head',
+    dateFrom: '',
+    dateTo: '',
+    dateBasis: 'paymentDate',
+    vehicleTypes: [],
+  }), [receipt]);
 });
 
 test('Mahasang report shows the current and pre-reconciliation vehicle numbers', () => {

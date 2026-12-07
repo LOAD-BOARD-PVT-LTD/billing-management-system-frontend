@@ -14,7 +14,7 @@ type VehicleBlacklistDialogsProps = {
   onCloseEdit: () => void;
   onCloseRemove: () => void;
   onSaveEdit: (record: VehicleBlacklistRecord, metadata: VehicleStatusMetadata) => Promise<void>;
-  onConfirmRemove: (record: VehicleBlacklistRecord) => Promise<void>;
+  onConfirmRemove: (record: VehicleBlacklistRecord, reason: string) => Promise<void>;
 };
 
 export function VehicleBlacklistDialogs({

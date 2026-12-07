@@ -2,7 +2,7 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import type { MemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
 import type { FeeHeadSummaryRow, MahasangReportRow, VehicleCategorySummaryRow } from '@/features/reports/types/summary-reports';
 import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
-import { normalizeReportKey } from '@/features/reports/utils/report-format';
+import { normalizeReportKey, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 
 export function buildFeeHeadSummary(receipts: ReceiptRecord[]): FeeHeadSummaryRow[] {
   const groups = new Map<string, FeeHeadSummaryRow & { receiptIds: Set<string> }>();
@@ -109,6 +109,8 @@ export function buildMahasangRows(
     return {
       id: receipt.id,
       vehicleNumber: currentVehicleNumber,
+      finalDigits: resolveVehicleFinalDigits(currentVehicleNumber)
+        || resolveVehicleFinalDigits(receipt.vehicleNumber, receipt.finalDigits),
       previousVehicleNumber,
       vehicleType: bill.vehicle.vehicleType || '—',
       ownerName: receipt.customerName || bill.vehicle.ownerName || '—',

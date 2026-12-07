@@ -7,6 +7,7 @@ import {
 import {
   createMemberVehicleBlacklist,
   fetchVehicleBlacklist,
+  updateVehicleBlacklist,
 } from '@/features/vehicle/blacklist/api/vehicle-blacklist.api';
 import { apiClient } from '@/lib/api/client';
 
@@ -291,5 +292,47 @@ describe('VehicleResource identity lookup', () => {
       (updatedInnerContent?.metadata as Record<string, unknown>).isBlacklisted,
       undefined,
     );
+  });
+
+  test('stores a required removal reason when removing a vehicle from the blacklist', async () => {
+    let updatedInnerContent: Record<string, unknown> | undefined;
+    apiClient.get = async <T>(): Promise<T> => (
+      JSON.parse(JSON.stringify([{
+        ...resource('resource-773', '773', 'BA-09-KHA-5555'),
+        inner_content: {
+          ...resource('resource-773', '773', 'BA-09-KHA-5555').inner_content,
+          isBlacklisted: true,
+          metadata: {
+            tags: ['blacklisted'],
+            blacklistedReason: 'Old reason',
+            blacklistedAt: '2026-10-30T10:00:00.000Z',
+          },
+        },
+      }]))
+    );
+    apiClient.put = async <T>(_path: string, body?: unknown): Promise<T> => {
+      const request = body as { inner_content: Record<string, unknown> };
+      updatedInnerContent = request.inner_content;
+      return undefined as T;
+    };
+
+    await updateVehicleBlacklist({
+      vehicleId: '773',
+      vehicleNumber: 'BA-09-KHA-5555',
+      metadata: {
+        isBlacklisted: false,
+        blacklistedReason: null,
+        blacklistedAt: null,
+        blacklistRemovalReason: 'Cleared outstanding dues',
+        tags: ['blacklisted'],
+      },
+      performedBy: 'admin@example.com',
+    });
+
+    const metadata = updatedInnerContent?.metadata as Record<string, unknown>;
+    assert.equal(updatedInnerContent?.isBlacklisted, false);
+    assert.equal(metadata.blacklistRemovalReason, 'Cleared outstanding dues');
+    assert.equal(metadata.blacklistedReason, null);
+    assert.deepEqual(metadata.tags, []);
   });
 });

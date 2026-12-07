@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { Activity, AlertCircle, Eye, History, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -87,7 +87,7 @@ export function AuditLogsConsole() {
   const [resourceFilter, setResourceFilter] = useState<string>('ALL');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [selectedAudit, setSelectedAudit] = useState<AuditTrailEntry | null>(null);
   const [selectedAction, setSelectedAction] = useState<ActionLogEntry | null>(null);
 

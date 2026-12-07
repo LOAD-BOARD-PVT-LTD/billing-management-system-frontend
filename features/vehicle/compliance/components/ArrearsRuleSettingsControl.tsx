@@ -9,9 +9,27 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/components/ui/use-toast';
 import { useBillingRuleConfig } from '@/features/billing-rules/hooks/useBillingRuleConfig';
+import { normalizeFiscalYear } from '@/features/billing-rules/utils/fee-head-name-validation';
 import { useFiscalYearManagement } from '@/features/settings/hooks/useFiscalYearManagement';
 import { useArrearsRuleSettings } from '@/features/vehicle/compliance/hooks/useArrearsRuleSettings';
 import type { ArrearsRuleSettings } from '@/features/vehicle/compliance/api/arrears-settings.api';
+
+function matchesFiscalYear(
+  candidate: string | null | undefined,
+  year: { id: string; code?: string; name: string } | undefined,
+  fallbackYear?: string,
+): boolean {
+  if (!candidate) return false;
+  const rawCandidate = candidate.trim();
+  const normalizedCandidate = normalizeFiscalYear(rawCandidate);
+  const targets = [year?.id, year?.code, year?.name, fallbackYear].filter(
+    (value): value is string => Boolean(value && value.trim()),
+  );
+  return targets.some((target) => {
+    const trimmed = target.trim();
+    return trimmed === rawCandidate || (normalizedCandidate !== '' && normalizeFiscalYear(trimmed) === normalizedCandidate);
+  });
+}
 
 type SettingsSection = 'paidExpired' | 'monthlyPaid';
 
@@ -32,14 +50,24 @@ export function ArrearsRuleSettingsControl({ section }: ArrearsRuleSettingsContr
   const availableFiscalYears = ruleConfig.fiscalYears.length > 0
     ? ruleConfig.fiscalYears
     : fiscalYearQuery.fiscalYears;
-  const fiscalYear = section === 'monthlyPaid' && current && 'fiscalYear' in current
-    ? current.fiscalYear
-    : '';
+  const monthlySettings = section === 'monthlyPaid' ? settings?.monthlyPaid : undefined;
+  const fiscalYear = monthlySettings?.fiscalYear ?? '';
+  const selectedFiscalYearObj = section === 'monthlyPaid' && fiscalYear
+    ? availableFiscalYears.find((year) => matchesFiscalYear(fiscalYear, year))
+    : undefined;
+  const selectedFiscalYearValue = selectedFiscalYearObj?.id ?? fiscalYear;
   const availableRules = ruleConfig.rules.filter((rule) => (
     rule.status === 'ACTIVE'
-    && (section === 'paidExpired' || (rule.fiscalYear === fiscalYear && rule.frequency === 'PERIODIC' && rule.period === 'MONTH'))
+    && section === 'paidExpired'
+  ));
+  const availableFeeHeads = ruleConfig.feeHeads.filter((feeHead) => (
+    feeHead.status === 'ACTIVE'
+    && (!feeHead.fiscalYear || matchesFiscalYear(feeHead.fiscalYear, selectedFiscalYearObj, fiscalYear))
   ));
   const feeHeadNames = new Map(ruleConfig.feeHeads.map((feeHead) => [feeHead.id, feeHead.name]));
+  const selectedFeeHeadId = monthlySettings?.feeHeadId
+    || ruleConfig.rules.find((rule) => rule.id === monthlySettings?.billingRuleId)?.feeHeadId
+    || '';
 
   const updateSettings = (update: Partial<ArrearsRuleSettings[SettingsSection]>) => {
     if (!settingQuery.settings) return;
@@ -52,7 +80,17 @@ export function ArrearsRuleSettingsControl({ section }: ArrearsRuleSettingsContr
   const save = async () => {
     if (!settings) return;
     try {
-      await settingQuery.save(settings);
+      const settingsToSave = section === 'monthlyPaid'
+        ? {
+          ...settings,
+          monthlyPaid: {
+            ...settings.monthlyPaid,
+            feeHeadId: selectedFeeHeadId,
+            billingRuleId: undefined,
+          },
+        }
+        : settings;
+      await settingQuery.save(settingsToSave);
       setDraft(null);
       toast({ title: 'बक्यौता नियम सुरक्षित भयो।' });
     } catch (cause) {
@@ -64,12 +102,12 @@ export function ArrearsRuleSettingsControl({ section }: ArrearsRuleSettingsContr
     }
   };
 
-  const title = section === 'paidExpired' ? 'तिरेको तर म्याद सकिएको नियम' : 'मासिक तिरेको नियम';
+  const title = section === 'paidExpired' ? 'तिरेको तर म्याद सकिएको नियम' : 'मासिक तिरेको शीर्षक';
   const description = section === 'paidExpired'
     ? 'छानिएको बिलिङ नियमको भुक्तानी म्याद सकिएका सवारीलाई बक्यौता सूचीमा देखाउनुहोस्।'
-    : 'छानिएको आर्थिक वर्ष र मासिक बिलिङ नियमका भुक्तानीलाई सूचीमा देखाउनुहोस्।';
+    : 'छानिएको आर्थिक वर्ष र शुल्क शीर्षकका भुक्तानीलाई सूचीमा देखाउनुहोस्।';
   const Icon = section === 'paidExpired' ? ReceiptText : CalendarDays;
-  const ruleId = current?.billingRuleId ?? '';
+  const ruleId = section === 'paidExpired' ? current?.billingRuleId ?? '' : '';
   const savedCurrent = settingQuery.settings?.[section];
   const isChanged = Boolean(current && savedCurrent && JSON.stringify(current) !== JSON.stringify(savedCurrent));
 
@@ -106,7 +144,9 @@ export function ArrearsRuleSettingsControl({ section }: ArrearsRuleSettingsContr
       ) : null}
 
       {isLoading ? (
-        <p role="status" className="text-xs text-muted-foreground">बिलिङ नियम लोड हुँदैछ...</p>
+        <p role="status" className="text-xs text-muted-foreground">
+          {section === 'monthlyPaid' ? 'शुल्क शीर्षक लोड हुँदैछ...' : 'बिलिङ नियम लोड हुँदैछ...'}
+        </p>
       ) : settings ? (
         <>
           <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border px-3 py-2.5">
@@ -124,8 +164,8 @@ export function ArrearsRuleSettingsControl({ section }: ArrearsRuleSettingsContr
             <div className="space-y-1.5">
               <label htmlFor="arrears-fiscal-year" className="text-xs font-medium">आर्थिक वर्ष</label>
               <Select
-                value={fiscalYear}
-                onValueChange={(value) => updateSettings({ fiscalYear: value, billingRuleId: '' })}
+                value={selectedFiscalYearValue}
+                onValueChange={(value) => updateSettings({ fiscalYear: value, feeHeadId: '', billingRuleId: '' })}
                 disabled={settingQuery.isSaving}
               >
                 <SelectTrigger id="arrears-fiscal-year" aria-label="मासिक भुक्तानीको आर्थिक वर्ष">
@@ -138,28 +178,51 @@ export function ArrearsRuleSettingsControl({ section }: ArrearsRuleSettingsContr
             </div>
           ) : null}
 
-          <div className="space-y-1.5">
-            <label htmlFor={`arrears-rule-${section}`} className="text-xs font-medium">बिलिङ नियम</label>
-            <Select
-              value={ruleId}
-              onValueChange={(value) => updateSettings({ billingRuleId: value })}
-              disabled={settingQuery.isSaving || (section === 'monthlyPaid' && !fiscalYear)}
-            >
-              <SelectTrigger id={`arrears-rule-${section}`} aria-label={`${title} का लागि बिलिङ नियम`}>
-                <SelectValue placeholder="बिलिङ नियम छान्नुहोस्" />
-              </SelectTrigger>
-              <SelectContent>
-                {availableRules.map((rule) => (
-                  <SelectItem key={rule.id} value={rule.id}>
-                    {feeHeadNames.get(rule.feeHeadId) ?? rule.feeHeadId} · {rule.amount.toLocaleString('en-US')}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {availableRules.length === 0 ? (
-              <p className="text-xs text-muted-foreground">छानिएको अवस्थाका लागि सक्रिय बिलिङ नियम उपलब्ध छैन।</p>
-            ) : null}
-          </div>
+          {section === 'monthlyPaid' ? (
+            <div className="space-y-1.5">
+              <label htmlFor="arrears-monthly-fee-head" className="text-xs font-medium">शुल्क शीर्षक</label>
+              <Select
+                value={selectedFeeHeadId}
+                onValueChange={(value) => updateSettings({ feeHeadId: value, billingRuleId: '' })}
+                disabled={settingQuery.isSaving || !fiscalYear}
+              >
+                <SelectTrigger id="arrears-monthly-fee-head" aria-label="मासिक तिरेको शुल्क शीर्षक">
+                  <SelectValue placeholder="शुल्क शीर्षक छान्नुहोस्" />
+                </SelectTrigger>
+                <SelectContent>
+                  {availableFeeHeads.map((feeHead) => (
+                    <SelectItem key={feeHead.id} value={feeHead.id}>{feeHead.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {availableFeeHeads.length === 0 ? (
+                <p className="text-xs text-muted-foreground">छानिएको आर्थिक वर्षका लागि सक्रिय शुल्क शीर्षक उपलब्ध छैन।</p>
+              ) : null}
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <label htmlFor={`arrears-rule-${section}`} className="text-xs font-medium">बिलिङ नियम</label>
+              <Select
+                value={ruleId}
+                onValueChange={(value) => updateSettings({ billingRuleId: value })}
+                disabled={settingQuery.isSaving}
+              >
+                <SelectTrigger id={`arrears-rule-${section}`} aria-label={`${title} का लागि बिलिङ नियम`}>
+                  <SelectValue placeholder="बिलिङ नियम छान्नुहोस्" />
+                </SelectTrigger>
+                <SelectContent>
+                  {availableRules.map((rule) => (
+                    <SelectItem key={rule.id} value={rule.id}>
+                      {feeHeadNames.get(rule.feeHeadId) ?? rule.feeHeadId} · {rule.amount.toLocaleString('en-US')}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {availableRules.length === 0 ? (
+                <p className="text-xs text-muted-foreground">छानिएको अवस्थाका लागि सक्रिय बिलिङ नियम उपलब्ध छैन।</p>
+              ) : null}
+            </div>
+          )}
 
           <div className="flex justify-end">
             <Button

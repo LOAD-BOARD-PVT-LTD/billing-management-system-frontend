@@ -20,6 +20,7 @@ export type VehicleCategorySummaryRow = {
 export type MahasangReportRow = {
   id: string;
   vehicleNumber: string;
+  finalDigits: string;
   previousVehicleNumber: string;
   vehicleType: string;
   ownerName: string;

@@ -1,6 +1,7 @@
 'use client';
 
 import { useMutation } from '@tanstack/react-query';
+import { useOptionalTenantContext } from '@/contexts/tenant-context';
 import {
   saveArrearsRuleSettings,
   selectArrearsRuleSettings,
@@ -12,12 +13,14 @@ import {
 } from '@/features/settings/hooks/useGroupedSettings';
 
 export function useArrearsRuleSettings() {
+  const tenantContext = useOptionalTenantContext();
+  const sanghBranch = tenantContext?.sanghBranch?.trim() || undefined;
   const invalidateSettings = useInvalidateSettingsCache();
   const query = useGroupedSettingsQuery(selectArrearsRuleSettings);
   const mutation = useMutation({
     mutationFn: async (settings: ArrearsRuleSettings) => {
       if (!query.data) throw new Error('बक्यौता नियम सेटिङ लोड भएको छैन।');
-      return saveArrearsRuleSettings(settings, query.data);
+      return saveArrearsRuleSettings(settings, query.data, sanghBranch);
     },
     onSuccess: invalidateSettings,
   });

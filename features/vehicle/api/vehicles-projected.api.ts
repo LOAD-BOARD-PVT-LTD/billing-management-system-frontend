@@ -50,6 +50,7 @@ export interface VehicleComplianceProjectedPage {
   page: number;
   pageSize: number;
   view?: ArrearsView;
+  vehicleTypes?: string[];
 }
 
 export interface VehiclesProjectedQueryParams extends QueryParamsRecord {
@@ -248,7 +249,7 @@ export function normalizeVehiclesListPayload(
     rows,
     total: data.total,
     page: readNumber(data, ['page'], params?.page ?? 1),
-    pageSize: readNumber(data, ['pageSize', 'page_size'], params?.pageSize ?? 25),
+    pageSize: readNumber(data, ['pageSize', 'page_size'], params?.pageSize ?? 50),
   };
 }
 
@@ -292,8 +293,40 @@ export function normalizeVehicleOwnersPayload(
     totalOwners,
     totalVehicles: readNumber(data, ['totalVehicles'], totalOwners),
     page: readNumber(data, ['page'], params?.page ?? 1),
-    pageSize: readNumber(data, ['pageSize', 'page_size'], params?.pageSize ?? 25),
+    pageSize: readNumber(data, ['pageSize', 'page_size'], params?.pageSize ?? 50),
   };
+}
+
+function extractProjectedVehicleTypes(data: JsonRecord): string[] {
+  const filterOptions = asRecord(parseJsonIfString(data.filterOptions ?? data.filter_options));
+  const rawLists = [
+    filterOptions?.vehicleTypes,
+    filterOptions?.vehicle_types,
+    data.vehicleTypes,
+    data.vehicle_types,
+  ];
+  const seen = new Set<string>();
+  const collected: string[] = [];
+
+  for (const list of rawLists) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      let label = '';
+      if (typeof entry === 'string') {
+        label = entry.trim();
+      } else {
+        const record = asRecord(parseJsonIfString(entry));
+        label = readText(record, ['name', 'label', 'vehicleType', 'vehicle_type', 'value']);
+      }
+      if (!label || label === '-' || label === '—') continue;
+      const key = label.replace(/\s+/gu, ' ').toLocaleLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      collected.push(label);
+    }
+  }
+
+  return collected;
 }
 
 export function normalizeVehicleCompliancePayload(
@@ -305,6 +338,7 @@ export function normalizeVehicleCompliancePayload(
   const data = asRecord(parseJsonIfString(root.data ?? root.Data)) ?? root;
   const rawRows = data.rows ?? data.items ?? root.rows;
   if (!Array.isArray(rawRows) || typeof data.total !== 'number') return null;
+  const projectedVehicleTypes = extractProjectedVehicleTypes(data);
 
   const rows: ArrearsListRow[] = rawRows
     .map((entry) => asRecord(entry))
@@ -456,8 +490,9 @@ export function normalizeVehicleCompliancePayload(
     rows,
     total: data.total,
     page: readNumber(data, ['page'], params?.page ?? 1),
-    pageSize: readNumber(data, ['pageSize', 'page_size'], params?.pageSize ?? 25),
+    pageSize: readNumber(data, ['pageSize', 'page_size'], params?.pageSize ?? 50),
     ...(params?.view ? { view: params.view } : {}),
+    ...(projectedVehicleTypes.length > 0 ? { vehicleTypes: projectedVehicleTypes } : {}),
   };
 }
 

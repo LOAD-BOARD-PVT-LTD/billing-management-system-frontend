@@ -59,6 +59,7 @@ export interface WorkspaceBillingSummary {
   hasPeriodicBillingRule: boolean;
   periodicRuleId: string | null;
   monthlyPeriodicRuleIds: Set<string>;
+  availableMonthlyPeriodicRuleIds: Set<string>;
   periodEndStrategy: ReceiptPeriodEndStrategy | null;
   ruleAmounts: Record<string, number>;
   subtotal: number;
@@ -151,14 +152,15 @@ export function computeWorkspaceBillingSummary(
     })),
   ];
 
-  const includedItems = billingDetails?.allowManualReceiptAmountOverride
-    ? items.filter((item) => selectedLinkedItemIds.has(item.id))
-    : items;
+  const includedItems = items.filter((item) => selectedLinkedItemIds.has(item.id));
 
-  const selectedRules = rules.filter((rule) => (
-    !billingDetails?.allowManualReceiptAmountOverride || selectedLinkedItemIds.has(rule.id)
-  ));
+  const selectedRules = rules.filter((rule) => selectedLinkedItemIds.has(rule.id));
 
+  const availableMonthlyPeriodicRuleIds = new Set(
+    rules
+      .filter((rule) => rule.frequency === 'PERIODIC' && rule.period === 'MONTH')
+      .map((rule) => rule.id),
+  );
   const periodicRules = selectedRules.filter((rule) => rule.frequency === 'PERIODIC');
   const monthlyPeriodicRules = periodicRules.filter((rule) => rule.period === 'MONTH');
   const hasPeriodicBillingRule = monthlyPeriodicRules.length > 0;
@@ -223,6 +225,7 @@ export function computeWorkspaceBillingSummary(
     hasPeriodicBillingRule,
     periodicRuleId,
     monthlyPeriodicRuleIds,
+    availableMonthlyPeriodicRuleIds,
     periodEndStrategy,
     ruleAmounts,
     subtotal,

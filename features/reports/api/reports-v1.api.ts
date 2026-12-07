@@ -140,7 +140,7 @@ export function normalizeServerReportPage<TRow = JsonRecord>(
 
   const rows = unwrapResourceRows(Array.isArray(rowCandidate) ? rowCandidate : parsed) as TRow[];
   const page = readNumber(data, ['page'], readNumber(pagination, ['page'], params?.page ?? 1));
-  const pageSize = readNumber(data, ['pageSize', 'page_size', 'limit'], readNumber(pagination, ['pageSize', 'page_size', 'limit'], params?.pageSize ?? 20));
+  const pageSize = readNumber(data, ['pageSize', 'page_size', 'limit'], readNumber(pagination, ['pageSize', 'page_size', 'limit'], params?.pageSize ?? 50));
   const summary = asRecord(data?.summary ?? data?.totals ?? root?.summary ?? root?.totals);
   const summaryTotal = readNumber(summary, ['totalTransactions', 'totalBills', 'total', 'totalCount'], rows.length);
   const total = readNumber(
@@ -244,6 +244,25 @@ export async function fetchServerMahasangReportGet(
 ): Promise<ServerReportPage> {
   const payload = await apiClient.get<unknown>(endpoints.reports.mahasang(params), { signal });
   return normalizeServerReportPage(payload, params);
+}
+
+export async function fetchAllServerReportRows(
+  fetchPage: (params?: ServerReportQueryParams, signal?: AbortSignal) => Promise<ServerReportPage>,
+  params: ServerReportQueryParams = {},
+  signal?: AbortSignal,
+): Promise<unknown[]> {
+  const pageSize = 500;
+  const rows: unknown[] = [];
+  let page = 1;
+
+  while (true) {
+    const result = await fetchPage({ ...params, page, pageSize }, signal);
+    rows.push(...result.rows);
+    if (result.rows.length === 0 || rows.length >= result.total) {
+      return rows;
+    }
+    page += 1;
+  }
 }
 
 export async function searchMemberTransactionVehicles(

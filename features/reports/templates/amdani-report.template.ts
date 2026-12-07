@@ -1,6 +1,11 @@
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import type { ReportHeaderDetails } from '@/features/reports/types/report-header';
-import { formatReportDate } from '@/features/reports/utils/report-format';
+import type { IncomeReportRow } from '@/features/reports/types/income-report';
+import {
+  formatReportDate,
+  formatVehicleNumberWithoutFinalDigits,
+  resolveVehicleFinalDigits,
+} from '@/features/reports/utils/report-format';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 import type { ReportExportTemplate } from '@/shared/report-export';
 import { toNepaliDigits } from '@/utils/numbers';
@@ -8,6 +13,7 @@ import { toNepaliDigits } from '@/utils/numbers';
 export interface AmdaniExportRow {
   id: string;
   vehicleNumber: string;
+  finalDigits: string;
   ownerName: string;
   operatorName: string;
   phone: string;
@@ -82,6 +88,7 @@ export function buildAmdaniExportRows(
     return {
       id: receipt.id,
       vehicleNumber: receipt.vehicleNumber || '-',
+      finalDigits: resolveVehicleFinalDigits(receipt.vehicleNumber, receipt.finalDigits),
       ownerName: receipt.customerName || receipt.bill.content.vehicle.ownerName || '-',
       operatorName: receipt.bill.content.vehicle.operatorName || '',
       phone: receipt.customerPhone || receipt.bill.content.vehicle.smsPhone || receipt.bill.content.vehicle.phone || '-',
@@ -99,12 +106,34 @@ export function buildAmdaniExportRows(
   });
 }
 
+export function buildAmdaniExportRowsFromIncomeRows(rows: readonly IncomeReportRow[]): AmdaniExportRow[] {
+  return rows.map((row) => ({
+    id: row.receiptId,
+    vehicleNumber: row.vehicleNumber || '-',
+    finalDigits: resolveVehicleFinalDigits(row.vehicleNumber, row.finalDigits),
+    ownerName: row.customerName || '-',
+    operatorName: row.operatorName,
+    phone: row.customerPhone || '-',
+    remarks: row.note || '-',
+    receiptNumber: row.receiptNumber,
+    membershipAmount: row.membershipIncome,
+    otherAmount: row.otherIncome,
+    totalAmount: row.receiptTotal,
+    billingMonths: row.billingMonths,
+    paymentMethod: row.paymentMethod || '-',
+    transactionDate: row.paymentDate || row.billingDate,
+    periodStart: row.periodStart,
+    periodEnd: row.periodEnd,
+  }));
+}
+
 export function createAmdaniReportTemplate(options: {
   header: ReportHeaderDetails;
   filename: string;
   includeHeader?: boolean;
 }): ReportExportTemplate<AmdaniExportRow> {
   const { header, filename, includeHeader = true } = options;
+  const branchLine = `शाखा: ${header.branchName}`;
   const officeLine = `कार्यालय: ${header.officeAddress}`;
   const dateLine = `मिति: ${header.reportDateLine}`;
 
@@ -116,7 +145,7 @@ export function createAmdaniReportTemplate(options: {
     includeHeader,
     header: {
       organizationName: header.organizationName,
-      subtitle: officeLine,
+      subtitle: branchLine,
       title: 'दैनिक आम्दानी',
       leftMeta: officeLine,
       rightMeta: dateLine,
@@ -134,9 +163,18 @@ export function createAmdaniReportTemplate(options: {
       {
         id: 'vehicleNumber',
         label: 'गाडी नं.',
-        width: 82,
+        width: 86,
         align: 'left',
         pdfValue: (row) => row.vehicleNumber,
+        excelValue: (row) => formatVehicleNumberWithoutFinalDigits(row.vehicleNumber, row.finalDigits),
+      },
+      {
+        id: 'finalDigits',
+        label: 'अन्तिम अंक',
+        width: 44,
+        align: 'center',
+        pdfValue: (row) => toNepaliDigits(row.finalDigits || '-'),
+        excelValue: (row) => row.finalDigits || '-',
       },
       {
         id: 'ownerName',

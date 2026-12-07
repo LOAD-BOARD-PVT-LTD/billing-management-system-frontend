@@ -26,6 +26,8 @@ type IncomeReportFiltersProps = {
   users: string[];
   feeHeads: ReportFilterOption[];
   isFiltered: boolean;
+  showBranchFilter?: boolean;
+  showUserFilter?: boolean;
   onUpdate: (key: keyof IncomeReportFilterValues, value: string) => void;
   onClear: () => void;
   onGenerate?: () => void;
@@ -38,6 +40,8 @@ export function IncomeReportFilters({
   users,
   feeHeads,
   isFiltered,
+  showBranchFilter = true,
+  showUserFilter = true,
   onUpdate,
   onClear,
   onGenerate,
@@ -77,8 +81,12 @@ export function IncomeReportFilters({
             includeAllOption
           />
         </div>
-        <ReportFilterSelect id="income-branch" label="शाखा" value={filters.branch} options={branches.map((value) => ({ value, label: value }))} onChange={(value) => onUpdate('branch', value)} />
-        <ReportFilterSelect id="income-user" label="प्रयोगकर्ता" value={filters.user} options={users.map((value) => ({ value, label: value }))} onChange={(value) => onUpdate('user', value)} />
+        {showBranchFilter ? (
+          <ReportFilterSelect id="income-branch" label="शाखा" value={filters.branch} options={branches.map((value) => ({ value, label: value }))} onChange={(value) => onUpdate('branch', value)} />
+        ) : null}
+        {showUserFilter ? (
+          <ReportFilterSelect id="income-user" label="प्रयोगकर्ता" value={filters.user} options={users.map((value) => ({ value, label: value }))} onChange={(value) => onUpdate('user', value)} />
+        ) : null}
         <ReportFilterSelect
           id="income-bill-type"
           label="बिलिङ प्रकार"

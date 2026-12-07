@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { AlertCircle } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { useToast } from '@/components/ui/use-toast';
@@ -19,7 +19,6 @@ import { VehicleBlacklistSummary } from './VehicleBlacklistSummary';
 import { VehicleBlacklistTable } from './VehicleBlacklistTable';
 import { VehicleBlacklistToolbar } from './VehicleBlacklistToolbar';
 
-const DEFAULT_PAGE_SIZE = 15;
 const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 
 export function VehicleBlacklistPage() {
@@ -80,7 +79,7 @@ export function VehicleBlacklistPage() {
     setEditing(null);
   };
 
-  const handleRemove = async (record: VehicleBlacklistRecord) => {
+  const handleRemove = async (record: VehicleBlacklistRecord, reason: string) => {
     await updateRecord({
       vehicleId: record.vehicleId,
       vehicleNumber: record.vehicleNumber,
@@ -89,6 +88,7 @@ export function VehicleBlacklistPage() {
         isBlacklisted: false,
         blacklistedReason: null,
         blacklistedAt: null,
+        blacklistRemovalReason: reason,
         tags: record.tags,
       },
     });

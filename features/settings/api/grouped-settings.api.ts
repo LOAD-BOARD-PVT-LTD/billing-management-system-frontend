@@ -81,7 +81,7 @@ export const DEFAULT_GROUPED_SETTINGS: GroupedSettingsContent = {
   },
   arrears: {
     paidExpired: { enabled: false, billingRuleId: '' },
-    monthlyPaid: { enabled: false, fiscalYear: '', billingRuleId: '' },
+    monthlyPaid: { enabled: false, fiscalYear: '', feeHeadId: '' },
   },
   linkedFeeRules: {
     enabled: false,
@@ -316,7 +316,8 @@ function mergeGroupedContent(content: JsonRecord): GroupedSettingsContent {
       monthlyPaid: {
         enabled: typeof monthlyPaidRaw?.enabled === 'boolean' ? monthlyPaidRaw.enabled : false,
         fiscalYear: monthlyFiscalYear,
-        billingRuleId: typeof monthlyPaidRaw?.billingRuleId === 'string' ? monthlyPaidRaw.billingRuleId : '',
+        feeHeadId: typeof monthlyPaidRaw?.feeHeadId === 'string' ? monthlyPaidRaw.feeHeadId : '',
+        ...(typeof monthlyPaidRaw?.billingRuleId === 'string' ? { billingRuleId: monthlyPaidRaw.billingRuleId } : {}),
       },
     },
     linkedFeeRules: {
@@ -402,7 +403,8 @@ function buildMigratedSettingsFromLegacyRows(
               : typeof monthlyPaid.fiscalYearId === 'string'
                 ? monthlyPaid.fiscalYearId
                 : '',
-            billingRuleId: typeof monthlyPaid.billingRuleId === 'string' ? monthlyPaid.billingRuleId : '',
+            feeHeadId: typeof monthlyPaid.feeHeadId === 'string' ? monthlyPaid.feeHeadId : '',
+            ...(typeof monthlyPaid.billingRuleId === 'string' ? { billingRuleId: monthlyPaid.billingRuleId } : {}),
           },
         };
       }
@@ -493,17 +495,28 @@ export function findGroupedSettingRecord(
       const resourceId = getSettingResourceId(record);
       return { resourceId, content, settings: mergeGroupedContent(content) };
     })
-    .filter((item): item is NonNullable<typeof item> => item !== null && Boolean(item.settings.SanghBranch));
+    .filter((item): item is NonNullable<typeof item> => item !== null);
 
   if (grouped.length === 0) return null;
 
   const targetBranch = normalizeBranchKey(sanghBranch);
   if (targetBranch) {
     const exactMatch = grouped.find((item) => normalizeBranchKey(item.settings.SanghBranch) === targetBranch);
-    return exactMatch ? { resourceId: exactMatch.resourceId, settings: exactMatch.settings } : null;
+    if (exactMatch) {
+      return { resourceId: exactMatch.resourceId, settings: exactMatch.settings };
+    }
+    const emptyBranchFallback = grouped.find((item) => !normalizeBranchKey(item.settings.SanghBranch));
+    if (emptyBranchFallback) {
+      return { resourceId: emptyBranchFallback.resourceId, settings: emptyBranchFallback.settings };
+    }
+    return grouped.length === 1
+      ? { resourceId: grouped[0].resourceId, settings: grouped[0].settings }
+      : null;
   }
 
-  return { resourceId: grouped[0].resourceId, settings: grouped[0].settings };
+  const withBranch = grouped.find((item) => Boolean(normalizeBranchKey(item.settings.SanghBranch)));
+  const selected = withBranch ?? grouped[0];
+  return { resourceId: selected.resourceId, settings: selected.settings };
 }
 
 export function buildGroupedSettingsDocumentFromResolved(
@@ -513,10 +526,11 @@ export function buildGroupedSettingsDocumentFromResolved(
   if (!record || !isGroupedSettingContent(record)) {
     return null;
   }
+  const resourceId = getSettingResourceId(record);
   return {
-    resourceId: null,
+    resourceId,
     settings: mergeGroupedContent(record),
-    rawRecords: [],
+    rawRecords: [{ ...(resourceId ? { id: resourceId } : {}), inner_content: record }],
     needsMigration: false,
   };
 }
@@ -577,7 +591,11 @@ function serializeGroupedInnerContent(settings: GroupedSettingsContent): JsonRec
         monthlyPaid: {
           enabled: settings.arrears.monthlyPaid.enabled,
           fiscalYear: settings.arrears.monthlyPaid.fiscalYear,
-          billingRuleId: settings.arrears.monthlyPaid.billingRuleId,
+          ...(settings.arrears.monthlyPaid.feeHeadId
+            ? { feeHeadId: settings.arrears.monthlyPaid.feeHeadId }
+            : settings.arrears.monthlyPaid.billingRuleId
+              ? { billingRuleId: settings.arrears.monthlyPaid.billingRuleId }
+              : { feeHeadId: '' }),
         },
         paidExpired: settings.arrears.paidExpired,
       },
@@ -663,6 +681,10 @@ export async function updateGroupedSettingsSection(
   const doc = await fetchGroupedSettingsDocument(options?.sanghBranch);
   const existingGrouped = findGroupedSettingRecord(doc.rawRecords, options?.sanghBranch ?? doc.settings.SanghBranch);
   const targetResourceId = existingGrouped?.resourceId ?? doc.resourceId ?? options?.resourceIdHint ?? null;
-  const nextSettings = update(doc.settings);
+  const updated = update(doc.settings);
+  const nextSettings: GroupedSettingsContent =
+    options?.sanghBranch && !updated.SanghBranch.trim()
+      ? { ...updated, SanghBranch: normalizeBranch(options.sanghBranch) }
+      : updated;
   return saveGroupedSettingsDocument(nextSettings, targetResourceId);
 }

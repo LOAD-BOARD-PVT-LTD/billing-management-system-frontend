@@ -395,3 +395,33 @@ export function sortArrearsRows(
     });
   });
 }
+
+export function collectArrearsVehicleTypeOptions(sources: {
+  tqmsVehicleTypes?: readonly { name?: string | null }[];
+  projectedVehicleTypes?: readonly string[];
+  rows?: readonly Pick<ArrearsListRow, 'vehicleType'>[];
+  legacyVehicles?: readonly { tqmsVehicleType?: string | null }[];
+  selectedVehicleType?: string;
+}): string[] {
+  const seen = new Set<string>();
+  const collected: string[] = [];
+
+  const register = (raw: string | null | undefined) => {
+    const trimmed = raw?.trim() ?? '';
+    if (!trimmed || trimmed === '-' || trimmed === '—') return;
+    const key = trimmed.replace(/\s+/gu, ' ').toLocaleLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    collected.push(trimmed);
+  };
+
+  for (const type of sources.projectedVehicleTypes ?? []) register(type);
+  for (const item of sources.tqmsVehicleTypes ?? []) register(item.name);
+  for (const row of sources.rows ?? []) register(row.vehicleType);
+  for (const vehicle of sources.legacyVehicles ?? []) register(vehicle.tqmsVehicleType);
+  if (sources.selectedVehicleType && sources.selectedVehicleType !== 'all') {
+    register(sources.selectedVehicleType);
+  }
+
+  return collected.sort((left, right) => left.localeCompare(right, 'ne'));
+}

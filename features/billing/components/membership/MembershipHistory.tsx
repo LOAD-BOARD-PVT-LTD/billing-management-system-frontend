@@ -89,18 +89,18 @@ export const MembershipHistory = memo(function MembershipHistory({
 					यस सवारीको अघिल्लो बिल भेटिएन।
 				</p>
 			) : (
-				<div className="max-h-32 overflow-auto">
+				<div className="overflow-x-auto">
 					<table className="w-full min-w-[1050px] text-left text-xs">
 						<thead className="bg-muted/50 text-muted-foreground">
 							<tr>
-								<th scope="col" className="sticky top-0 bg-muted/95 px-2 py-1 font-medium">मिति</th>
-								<th scope="col" className="sticky top-0 bg-muted/95 px-2 py-1 font-medium">देखि</th>
-								<th scope="col" className="sticky top-0 bg-muted/95 px-2 py-1 font-medium">सम्म</th>
-								<th scope="col" className="sticky top-0 bg-muted/95 px-2 py-1 font-medium">रसिद नं.</th>
-								<th scope="col" className="sticky top-0 bg-muted/95 px-2 py-1 text-right font-medium">रकम</th>
-								<th scope="col" className="sticky top-0 bg-muted/95 px-2 py-1 font-medium">शाखा</th>
-								<th scope="col" className="sticky top-0 bg-muted/95 px-2 py-1 font-medium">प्रयोगकर्ता नाम (Username)</th>
-								<th scope="col" className="sticky top-0 bg-muted/95 px-2 py-1 font-medium">शुल्क विवरण</th>
+								<th scope="col" className="bg-muted/95 px-2 py-1 font-medium">मिति</th>
+								<th scope="col" className="bg-muted/95 px-2 py-1 font-medium">देखि</th>
+								<th scope="col" className="bg-muted/95 px-2 py-1 font-medium">सम्म</th>
+								<th scope="col" className="bg-muted/95 px-2 py-1 font-medium">रसिद नं.</th>
+								<th scope="col" className="bg-muted/95 px-2 py-1 text-right font-medium">रकम</th>
+								<th scope="col" className="bg-muted/95 px-2 py-1 font-medium">शाखा</th>
+								<th scope="col" className="bg-muted/95 px-2 py-1 font-medium">प्रयोगकर्ता नाम (Username)</th>
+								<th scope="col" className="bg-muted/95 px-2 py-1 font-medium">शुल्क विवरण</th>
 							</tr>
 						</thead>
 						<tbody className="divide-y divide-border">

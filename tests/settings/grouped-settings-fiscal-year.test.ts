@@ -2,8 +2,10 @@ import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  buildGroupedSettingsDocumentFromResolved,
   DEFAULT_GROUPED_SETTINGS,
   fetchGroupedSettingsDocument,
+  findGroupedSettingRecord,
 } from '@/features/settings/api/grouped-settings.api';
 import {
   deriveCalendarFiscalYears,
@@ -11,8 +13,11 @@ import {
   updateBillingFiscalYearAccess,
 } from '@/features/settings/api/fiscal-year-management.api';
 import { saveTqmsSanghBranchFilter } from '@/features/settings/api/tqms-sangh-branch-filter.api';
-import { saveArrearsRuleSettings } from '@/features/vehicle/compliance/api/arrears-settings.api';
-import { saveLinkedFeeRules } from '@/features/settings/api/linked-fee-rules.api';
+import { saveArrearsRuleSettings, selectArrearsRuleSettings } from '@/features/vehicle/compliance/api/arrears-settings.api';
+import { saveLinkedFeeRules, selectLinkedFeeRules } from '@/features/settings/api/linked-fee-rules.api';
+import { resolveLinkedBillingRuleIds } from '@/features/billing/utils/resolve-linked-billing-rules';
+import { getArrearsListRows } from '@/features/vehicle/compliance/utils/arrears-list';
+import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { fetchNotificationSettings, saveNotificationSettings } from '@/features/notifications/api/notification-settings.api';
 import { vehicleResourceToBillingVehicle } from '@/features/reconciliation';
 import type { VehicleResourceDocument } from '@/features/billing/api/vehicle-resource.api';
@@ -237,6 +242,36 @@ describe('Grouped SettingResource, Migration, Multi-Active Fiscal Year, and Vehi
     await saveTqmsSanghBranchFilter('Loadboard sthaniya', { resourceId: '1', branchName: '' });
   });
 
+  test('persists monthly-paid configuration as a fee head rather than a billing rule', async () => {
+    let putBody: Record<string, unknown> | undefined;
+    apiClient.get = async <T>(): Promise<T> => ([{
+      id: 1,
+      resource_name: 'SettingResource',
+      inner_content: { schemaVersion: 1, integrations: { tqms: { SanghBranch: '' } } },
+    }] as T);
+    apiClient.put = async <T>(_path: string, body?: unknown): Promise<T> => {
+      putBody = body as Record<string, unknown>;
+      return undefined as T;
+    };
+
+    await saveArrearsRuleSettings(
+      {
+        ...DEFAULT_GROUPED_SETTINGS.arrears,
+        monthlyPaid: { enabled: true, fiscalYear: 'fy-1', feeHeadId: 'monthly-fee-head' },
+      },
+      { resourceId: '1', settings: DEFAULT_GROUPED_SETTINGS.arrears },
+    );
+
+    const content = putBody?.inner_content as Record<string, unknown>;
+    const billing = content.billing as Record<string, unknown>;
+    const arrears = billing.arrears as Record<string, unknown>;
+    assert.deepEqual(arrears.monthlyPaid, {
+      enabled: true,
+      fiscalYear: 'fy-1',
+      feeHeadId: 'monthly-fee-head',
+    });
+  });
+
   test('current fiscal year is always auto-active and previous/next year billing access can be opened and closed', async () => {
     let serverSetting = {
       id: 1,
@@ -382,5 +417,255 @@ describe('Grouped SettingResource, Migration, Multi-Active Fiscal Year, and Vehi
     const changed = vehicleResourceToBillingVehicle(withMetadataSms);
     assert.equal(changed.phone, '9841000001');
     assert.equal(changed.smsPhone, '9851223344');
+  });
+
+  test('resolves and saves linked fee rules from bootstrap-resolved settings and tenant-scoped grouped records', async () => {
+    const sampleRule = {
+      id: 'linked-rule-1',
+      fiscalYear: '2083/2084',
+      sourceFeeHeadId: 'fh-1',
+      linkedFeeHeadId: 'fh-2',
+      active: true,
+      oncePerFiscalYear: false,
+    };
+
+    const resolvedDoc = buildGroupedSettingsDocumentFromResolved({
+      schemaVersion: 1,
+      billing: {
+        linkedFeeRules: {
+          enabled: true,
+          rules: [sampleRule],
+        },
+      },
+    });
+    assert.ok(resolvedDoc);
+    const selectedFromResolved = selectLinkedFeeRules(resolvedDoc);
+    assert.equal(selectedFromResolved.settings.enabled, true);
+    assert.equal(selectedFromResolved.settings.rules.length, 1);
+    assert.equal(selectedFromResolved.settings.rules[0]?.id, 'linked-rule-1');
+
+    // Empty-SanghBranch grouped record is still matched when tenant SanghBranch is provided
+    const emptyBranchRecord = {
+      id: 42,
+      resource_name: 'SettingResource',
+      inner_content: {
+        schemaVersion: 1,
+        billing: {
+          linkedFeeRules: {
+            enabled: true,
+            rules: [sampleRule],
+          },
+        },
+      },
+      external_content: null,
+    };
+    const found = findGroupedSettingRecord([emptyBranchRecord], 'Loadboard sthaniya');
+    assert.ok(found);
+    assert.equal(found.resourceId, '42');
+    assert.equal(found.settings.linkedFeeRules.rules.length, 1);
+
+    // Saving linked fee rules for a tenant sets SanghBranch cleanly via PUT when resource exists
+    let putUrl = '';
+    let putBody: Record<string, unknown> | null = null;
+    apiClient.get = async <T>() => [emptyBranchRecord] as T;
+    apiClient.put = async <T>(url: string, body: unknown) => {
+      putUrl = url;
+      putBody = body as Record<string, unknown>;
+      return undefined as T;
+    };
+
+    const saved = await saveLinkedFeeRules(
+      { enabled: true, rules: [sampleRule] },
+      { resourceId: '42', settings: { enabled: true, rules: [] } },
+      'Loadboard sthaniya',
+    );
+    assert.equal(saved.resourceId, '42');
+    assert.equal(putUrl, 'update/SettingResource/42');
+    assert.ok(putBody);
+    const inner = (putBody as Record<string, unknown>).inner_content as Record<string, unknown>;
+    assert.equal(
+      ((inner.integrations as Record<string, unknown>).tqms as Record<string, unknown>).SanghBranch,
+      'Loadboard sthaniya',
+    );
+
+    // Normalized fiscal-year matching activates linked rules even if delimiter differs
+    const linkedResolution = resolveLinkedBillingRuleIds({
+      settings: { enabled: true, rules: [sampleRule] },
+      fiscalYear: '2083-2084',
+      rules: [
+        {
+          id: 'rule-src',
+          scope: 'COMMON',
+          billingEntityId: null,
+          vehicleCategoryId: null,
+          feeHeadId: 'fh-1',
+          fiscalYear: '2083-2084',
+          amount: 500,
+          frequency: 'ONE_TIME',
+          period: null,
+          validity: 'SAME_DAY',
+          status: 'ACTIVE',
+        },
+        {
+          id: 'rule-dst',
+          scope: 'COMMON',
+          billingEntityId: null,
+          vehicleCategoryId: null,
+          feeHeadId: 'fh-2',
+          fiscalYear: '2083-2084',
+          amount: 300,
+          frequency: 'ONE_TIME',
+          period: null,
+          validity: 'SAME_DAY',
+          status: 'ACTIVE',
+        },
+      ],
+      selectedRuleIds: new Set(['rule-src']),
+      coveredFeeHeadIds: new Set(),
+      suppressedRuleIds: new Set(),
+    });
+    assert.equal(linkedResolution.selectedRuleIds.has('rule-dst'), true);
+    assert.equal(linkedResolution.autoLinkedRuleIds.has('rule-dst'), true);
+  });
+
+  test('hydrates arrears.monthlyPaid, arrears.paidExpired, linkedFeeRules, and vat from bootstrap settingsResolved payload', () => {
+    const settingsResolved = {
+      schemaVersion: 1,
+      billing: {
+        vat: { rate: 13.0, enabled: true, billingEntityIds: ['10'] },
+        arrears: {
+          monthlyPaid: { enabled: true, fiscalYear: '2083/84', billingRuleId: '136' },
+          paidExpired: { enabled: true, billingRuleId: '12' },
+        },
+        linkedFeeRules: {
+          enabled: true,
+          rules: [
+            {
+              id: '33305d86-e3a2-4252-a0b4-39c986b8d5f1',
+              active: true,
+              fiscalYear: '2083/84',
+              linkedFeeHeadId: '137',
+              sourceFeeHeadId: '161',
+              oncePerFiscalYear: true,
+            },
+          ],
+        },
+      },
+      integrations: {
+        tqms: { SanghBranch: 'Loadboard sthaniya' },
+      },
+    };
+
+    const groupedDoc = buildGroupedSettingsDocumentFromResolved(settingsResolved);
+    assert.ok(groupedDoc);
+    assert.equal(groupedDoc.settings.SanghBranch, 'Loadboard sthaniya');
+    assert.equal(groupedDoc.settings.vat.enabled, true);
+    assert.deepEqual(groupedDoc.settings.vat.billingEntityIds, ['10']);
+
+    const arrears = selectArrearsRuleSettings(groupedDoc);
+    assert.equal(arrears.settings.paidExpired.enabled, true);
+    assert.equal(arrears.settings.paidExpired.billingRuleId, '12');
+    assert.equal(arrears.settings.monthlyPaid.enabled, true);
+    assert.equal(arrears.settings.monthlyPaid.fiscalYear, '2083/84');
+    assert.equal(arrears.settings.monthlyPaid.billingRuleId, '136');
+
+    const linked = selectLinkedFeeRules(groupedDoc);
+    assert.equal(linked.settings.enabled, true);
+    assert.equal(linked.settings.rules[0]?.linkedFeeHeadId, '137');
+
+    const receipts: ReceiptRecord[] = [
+      {
+        id: 'r-match',
+        receiptNumber: 'MAIN-1',
+        billingType: 'MEMBERSHIP',
+        fiscalYear: '2083/2084',
+        branchName: 'Main',
+        vehicleNumber: 'Ga 1 Kha 9901',
+        customerName: 'Owner 1',
+        paymentMethod: 'Cash',
+        billingDate: '2026-08-01',
+        paymentDate: '2026-08-01',
+        validUntil: '2026-09-01',
+        finalDigits: '9901',
+        status: 'PAID',
+        organizationName: 'Sangh',
+        userName: 'Admin',
+        printedCopyCount: 1,
+        totalAmount: 500,
+        bill: {
+          id: 'r-match',
+          receiptNumber: 'MAIN-1',
+          createdAt: '2026-08-01T00:00:00Z',
+          content: {
+            fiscalYear: '2083/2084',
+            fiscalYearName: '2083/2084',
+            billingType: 'MEMBERSHIP',
+            branch: { id: '1', name: 'Main', BranchCode: 'MAIN', address: '', phone: '', contactPerson: '' },
+            vehicle: { id: 'v-match', vehicleNumber: 'Ga 1 Kha 9901', vehicleType: 'Truck', ownerName: 'Owner 1', phone: '9800000000', address: '' },
+            billingDate: '2026-08-01',
+            periodStart: '2026-08-01',
+            periodEnd: '2026-09-01',
+            billingMonths: 1,
+            items: [{ ruleId: '136', feeHeadId: 'fh-m', title: 'Monthly', billingEntityId: '10', billingEntity: 'Sangh', amount: 500 }],
+            subtotal: 500,
+            discount: 0,
+            total: 500,
+            paymentMethod: 'Cash',
+            note: '',
+          },
+        },
+      },
+      {
+        id: 'r-other',
+        receiptNumber: 'MAIN-2',
+        billingType: 'MEMBERSHIP',
+        fiscalYear: '2083/84',
+        branchName: 'Main',
+        vehicleNumber: 'Ga 1 Kha 9902',
+        customerName: 'Owner 2',
+        paymentMethod: 'Cash',
+        billingDate: '2026-08-01',
+        paymentDate: '2026-08-01',
+        validUntil: '2026-09-01',
+        finalDigits: '9902',
+        status: 'PAID',
+        organizationName: 'Sangh',
+        userName: 'Admin',
+        printedCopyCount: 1,
+        totalAmount: 500,
+        bill: {
+          id: 'r-other',
+          receiptNumber: 'MAIN-2',
+          createdAt: '2026-08-01T00:00:00Z',
+          content: {
+            fiscalYear: '2083/84',
+            fiscalYearName: '2083/84',
+            billingType: 'MEMBERSHIP',
+            branch: { id: '1', name: 'Main', BranchCode: 'MAIN', address: '', phone: '', contactPerson: '' },
+            vehicle: { id: 'v-other', vehicleNumber: 'Ga 1 Kha 9902', vehicleType: 'Truck', ownerName: 'Owner 2', phone: '9800000000', address: '' },
+            billingDate: '2026-08-01',
+            periodStart: '2026-08-01',
+            periodEnd: '2026-09-01',
+            billingMonths: 1,
+            items: [{ ruleId: '999', feeHeadId: 'fh-o', title: 'Other', billingEntityId: '10', billingEntity: 'Sangh', amount: 500 }],
+            subtotal: 500,
+            discount: 0,
+            total: 500,
+            paymentMethod: 'Cash',
+            note: '',
+          },
+        },
+      },
+    ];
+
+    const monthlyRows = getArrearsListRows({
+      view: 'monthlyPaid',
+      vehicles: [],
+      receipts,
+      paidExpiredRuleId: arrears.settings.paidExpired.billingRuleId,
+      monthlyFiscalYear: arrears.settings.monthlyPaid.fiscalYear,
+      monthlyRuleId: arrears.settings.monthlyPaid.billingRuleId,
+    });
+    assert.deepEqual(monthlyRows.map((row) => row.vehicleId), ['v-match']);
   });
 });

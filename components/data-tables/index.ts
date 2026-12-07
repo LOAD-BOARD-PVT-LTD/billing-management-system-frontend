@@ -2,6 +2,7 @@ export { DataTable, type DataTableColumn, type DataTableProps } from './DataTabl
 export { DataTableColumnHeader, type DataTableColumnHeaderProps, type SortDirection } from './DataTableColumnHeader';
 export {
   DataTablePagination,
+  DEFAULT_PAGE_SIZE,
   DEFAULT_PAGE_SIZE_OPTIONS,
   getPaginationMetrics,
   resolvePageSizeOptions,

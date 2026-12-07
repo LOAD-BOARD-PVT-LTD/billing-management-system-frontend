@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
+import { useOptionalTenantContext } from '@/contexts/tenant-context';
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
 import {
@@ -26,6 +27,10 @@ export function useGroupedSettingsQuery<TSelected = GroupedSettingsDocument>(
   options?: UseGroupedSettingsQueryOptions,
 ) {
   const { bootstrap, isLoading: bootstrapLoading } = useBootstrapContext();
+  const queryClient = useQueryClient();
+  const tenantContext = useOptionalTenantContext();
+  const sanghBranch = tenantContext?.sanghBranch?.trim() || undefined;
+  const tenantKey = sanghBranch || tenantContext?.tenantId?.trim() || null;
   const requireFullDocument = options?.requireFullDocument === true;
   const resolvedDocument = useMemo(
     () => (requireFullDocument ? null : buildGroupedSettingsDocumentFromResolved(bootstrap?.settingsResolved)),
@@ -35,10 +40,24 @@ export function useGroupedSettingsQuery<TSelected = GroupedSettingsDocument>(
   const queryEnabled = (options?.enabled ?? true) && !useResolvedBootstrap && (
     requireFullDocument ? true : !bootstrapLoading
   );
+  const queryKey = useMemo(() => {
+    const baseQueryKey = useResolvedBootstrap ? settingsKeys.resolvedGrouped() : settingsKeys.grouped();
+    return tenantKey ? ([...baseQueryKey, tenantKey] as const) : baseQueryKey;
+  }, [tenantKey, useResolvedBootstrap]);
+
+  useEffect(() => {
+    if (useResolvedBootstrap && resolvedDocument) {
+      queryClient.setQueryData(queryKey, resolvedDocument);
+    }
+  }, [queryClient, queryKey, resolvedDocument, useResolvedBootstrap]);
 
   return useQuery<GroupedSettingsDocument, Error, TSelected>({
-    queryKey: useResolvedBootstrap ? settingsKeys.resolvedGrouped() : settingsKeys.grouped(),
-    queryFn: () => fetchGroupedSettingsDocument(),
+    queryKey,
+    queryFn: () => (
+      useResolvedBootstrap && resolvedDocument
+        ? Promise.resolve(resolvedDocument)
+        : fetchGroupedSettingsDocument(sanghBranch)
+    ),
     enabled: queryEnabled,
     ...(useResolvedBootstrap && resolvedDocument
       ? { initialData: resolvedDocument, initialDataUpdatedAt: Date.now() }

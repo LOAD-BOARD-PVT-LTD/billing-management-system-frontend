@@ -10,7 +10,25 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useLinkedFeeRules } from '@/features/settings/hooks/useLinkedFeeRules';
 import { validateLinkedFeeRules, type LinkedFeeRule, type LinkedFeeRulesSettings } from '@/features/settings/api/linked-fee-rules.api';
 import { useBillingRuleConfig } from '@/features/billing-rules/hooks/useBillingRuleConfig';
+import { normalizeFiscalYear } from '@/features/billing-rules/utils/fee-head-name-validation';
 import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
+
+function matchesFiscalYear(
+	candidate: string | undefined,
+	year: { id: string; code?: string; name: string } | undefined,
+	fallbackId?: string,
+): boolean {
+	if (!candidate) return false;
+	const rawCandidate = candidate.trim();
+	const normalizedCandidate = normalizeFiscalYear(rawCandidate);
+	const targets = [year?.id, year?.code, year?.name, fallbackId].filter(
+		(value): value is string => Boolean(value && value.trim()),
+	);
+	return targets.some((target) => {
+		const trimmed = target.trim();
+		return trimmed === rawCandidate || (normalizedCandidate !== '' && normalizeFiscalYear(trimmed) === normalizedCandidate);
+	});
+}
 
 function createRule(fiscalYear: string): LinkedFeeRule {
 	return {
@@ -59,10 +77,11 @@ export function LinkedFeeRulesManager() {
 	const selectedYear = availableYears.some((year) => year.id === selectedFiscalYearInput)
 		? selectedFiscalYearInput
 		: defaultYear?.id ?? '';
+	const activeYearObj = availableYears.find((year) => year.id === selectedYear);
 	const yearFeeHeads = feeHeads.filter((feeHead) => (
-		feeHead.status === 'ACTIVE' && (!feeHead.fiscalYear || feeHead.fiscalYear === selectedYear)
+		feeHead.status === 'ACTIVE' && (!feeHead.fiscalYear || matchesFiscalYear(feeHead.fiscalYear, activeYearObj, selectedYear))
 	));
-	const yearRules = draft?.rules.filter((rule) => rule.fiscalYear === selectedYear) ?? [];
+	const yearRules = draft?.rules.filter((rule) => matchesFiscalYear(rule.fiscalYear, activeYearObj, selectedYear)) ?? [];
 	const isDirty = Boolean(draft && settings && JSON.stringify(draft) !== JSON.stringify(settings));
 	const loadError = error ?? billingRulesError;
 
@@ -87,8 +106,15 @@ export function LinkedFeeRulesManager() {
 		try {
 			validateLinkedFeeRules(draft);
 			for (const rule of draft.rules) {
-				const sourceExists = feeHeads.some((feeHead) => feeHead.id === rule.sourceFeeHeadId && (!feeHead.fiscalYear || feeHead.fiscalYear === rule.fiscalYear));
-				const linkedExists = feeHeads.some((feeHead) => feeHead.id === rule.linkedFeeHeadId && (!feeHead.fiscalYear || feeHead.fiscalYear === rule.fiscalYear));
+				const ruleYearObj = availableYears.find((year) => matchesFiscalYear(rule.fiscalYear, year, rule.fiscalYear));
+				const sourceExists = feeHeads.some((feeHead) => (
+					feeHead.id === rule.sourceFeeHeadId
+					&& (!feeHead.fiscalYear || matchesFiscalYear(feeHead.fiscalYear, ruleYearObj, rule.fiscalYear))
+				));
+				const linkedExists = feeHeads.some((feeHead) => (
+					feeHead.id === rule.linkedFeeHeadId
+					&& (!feeHead.fiscalYear || matchesFiscalYear(feeHead.fiscalYear, ruleYearObj, rule.fiscalYear))
+				));
 				if (!sourceExists || !linkedExists) throw new Error('नियममा छानिएको शुल्क शीर्षक सोही आर्थिक वर्षको उपलब्ध हुनुपर्छ।');
 			}
 			await save(draft);

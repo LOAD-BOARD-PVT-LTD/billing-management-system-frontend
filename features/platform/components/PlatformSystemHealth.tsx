@@ -151,9 +151,9 @@ export function PlatformSystemHealth() {
           </div>
           <span className="text-xs text-muted-foreground">Latest {recentRequests.length} entries</span>
         </div>
-        <div className="max-h-[55vh] overflow-auto">
+        <div className="overflow-x-auto">
           <table className="w-full min-w-[680px] text-left text-xs">
-            <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground">
+            <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Method</th>
                 <th className="px-3 py-2.5 font-medium">Endpoint</th>

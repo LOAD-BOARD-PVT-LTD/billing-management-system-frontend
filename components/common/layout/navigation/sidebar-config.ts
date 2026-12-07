@@ -207,6 +207,7 @@ export function buildPrimaryNav(t: (key: string) => string, isAdmin: boolean) {
 export function buildPermissionNav(
   t: (key: string) => string,
   canAny: (requirements: readonly PermissionRequirement[]) => boolean,
+  options?: { hideAdminSection?: boolean },
 ) {
   const isPermitted = (item: NavItemConfig) => Boolean(item.permission && canAny(item.permission));
   const mapItem = (item: NavItemConfig) => ({
@@ -219,7 +220,9 @@ export function buildPermissionNav(
   return {
     main: NAV_ITEMS.filter((item) => !item.adminOnly && isPermitted(item)).map(mapItem),
     reports: REPORT_NAV_ITEMS.filter(isPermitted).map(mapItem),
-    admin: NAV_ITEMS.filter((item) => item.adminOnly && isPermitted(item)).map(mapItem),
+    admin: options?.hideAdminSection
+      ? []
+      : NAV_ITEMS.filter((item) => item.adminOnly && isPermitted(item)).map(mapItem),
   };
 }
 

@@ -23,6 +23,7 @@ import { useTqmsVehicleDetails } from '@/features/billing/hooks/useTqmsVehicleDe
 import { formatTqmsPeriodToBs } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import { FilePreviewList, type PreviewableFile } from '@/shared/files';
 import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
+import { useTranslations } from '@/utils/translations';
 
 type MembersDialogsProps = {
   detail: MemberListRecord | null;
@@ -38,7 +39,7 @@ type MembersDialogsProps = {
   onCloseRemove: () => void;
   onConfirmTag: (record: MemberListRecord, reason: string) => Promise<void>;
   onConfirmBlacklist: (record: MemberListRecord, reason: string) => Promise<void>;
-  onConfirmRemoveBlacklist?: (record: MemberListRecord) => Promise<void>;
+  onConfirmRemoveBlacklist?: (record: MemberListRecord, reason: string) => Promise<void>;
   onConfirmRemove: (record: MemberListRecord) => Promise<void>;
   onRequestRemoveBlacklist?: (record: MemberListRecord) => void;
   onOpenBlacklist: () => void;
@@ -63,8 +64,10 @@ export function MembersDialogs({
   onRequestRemoveBlacklist,
   onOpenBlacklist,
 }: MembersDialogsProps) {
+  const { t } = useTranslations();
   const [reason, setReason] = useState('');
   const [blacklistReason, setBlacklistReason] = useState('');
+  const [blacklistRemovalReason, setBlacklistRemovalReason] = useState('');
   const {
     details: vehicleDetails,
     isLoading: vehicleDetailsLoading,
@@ -287,14 +290,33 @@ export function MembersDialogs({
               {removeBlacklistTarget?.ownerName} ({removeBlacklistTarget?.vehicleNumber}) लाई कालोसूचीबाट हटाउने हो?
             </DialogDescription>
           </DialogHeader>
+          <div className="space-y-1.5">
+            <label htmlFor="member-blacklist-removal-reason" className="text-sm font-medium">
+              {t('vehicleBlacklist.removeReasonLabel')}
+            </label>
+            <Textarea
+              id="member-blacklist-removal-reason"
+              value={blacklistRemovalReason}
+              maxLength={300}
+              required
+              aria-required="true"
+              onChange={(event) => setBlacklistRemovalReason(event.target.value)}
+              placeholder={t('members.blacklistRemoveReasonPrompt')}
+            />
+          </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onCloseRemoveBlacklist?.()} disabled={isSaving}>रद्द गर्नुहोस्</Button>
             <Button
               type="button"
               variant="destructive"
               loading={isSaving}
-              onClick={() => { if (removeBlacklistTarget && onConfirmRemoveBlacklist) void onConfirmRemoveBlacklist(removeBlacklistTarget); }}
-              disabled={isSaving || !onConfirmRemoveBlacklist}
+              onClick={() => {
+                if (!blacklistRemovalReason.trim() || blacklistRemovalReason.trim().length > 300) return;
+                if (removeBlacklistTarget && onConfirmRemoveBlacklist) {
+                  void onConfirmRemoveBlacklist(removeBlacklistTarget, blacklistRemovalReason.trim());
+                }
+              }}
+              disabled={isSaving || !onConfirmRemoveBlacklist || !blacklistRemovalReason.trim()}
             >
               <ShieldOff className="mr-2 size-4" aria-hidden="true" />कालोसूची हटाउनुहोस्
             </Button>

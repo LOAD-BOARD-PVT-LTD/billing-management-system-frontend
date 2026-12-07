@@ -17,7 +17,8 @@ export interface ArrearsRuleSettings {
   monthlyPaid: {
     enabled: boolean;
     fiscalYear: string;
-    billingRuleId: string;
+    feeHeadId?: string;
+    billingRuleId?: string;
   };
 }
 
@@ -28,7 +29,7 @@ export interface ArrearsRuleSettingsDocument {
 
 export const DEFAULT_ARREARS_RULE_SETTINGS: ArrearsRuleSettings = {
   paidExpired: { enabled: false, billingRuleId: '' },
-  monthlyPaid: { enabled: false, fiscalYear: '', billingRuleId: '' },
+  monthlyPaid: { enabled: false, fiscalYear: '', feeHeadId: '' },
 };
 
 function parseLegacySettings(value: JsonRecord): ArrearsRuleSettings | null {
@@ -46,7 +47,9 @@ function parseLegacySettings(value: JsonRecord): ArrearsRuleSettings | null {
     || typeof paidExpired.billingRuleId !== 'string'
     || typeof monthlyPaid.enabled !== 'boolean'
     || monthlyFiscalYear === null
-    || typeof monthlyPaid.billingRuleId !== 'string') {
+    || (monthlyPaid.feeHeadId === undefined && typeof monthlyPaid.billingRuleId !== 'string')
+    || (monthlyPaid.feeHeadId !== undefined && typeof monthlyPaid.feeHeadId !== 'string')
+    || (monthlyPaid.billingRuleId !== undefined && typeof monthlyPaid.billingRuleId !== 'string')) {
     throw new Error('बक्यौता नियमको सुरक्षित गरिएको विवरण अमान्य छ।');
   }
   return {
@@ -57,7 +60,8 @@ function parseLegacySettings(value: JsonRecord): ArrearsRuleSettings | null {
     monthlyPaid: {
       enabled: monthlyPaid.enabled,
       fiscalYear: monthlyFiscalYear,
-      billingRuleId: monthlyPaid.billingRuleId,
+      feeHeadId: typeof monthlyPaid.feeHeadId === 'string' ? monthlyPaid.feeHeadId : '',
+      ...(typeof monthlyPaid.billingRuleId === 'string' ? { billingRuleId: monthlyPaid.billingRuleId } : {}),
     },
   };
 }
@@ -65,7 +69,7 @@ function parseLegacySettings(value: JsonRecord): ArrearsRuleSettings | null {
 export function selectArrearsRuleSettings(
   grouped: GroupedSettingsDocument,
 ): ArrearsRuleSettingsDocument {
-  if (findGroupedSettingRecord(grouped.rawRecords)) {
+  if (grouped.rawRecords.length === 0 || findGroupedSettingRecord(grouped.rawRecords)) {
     return {
       resourceId: grouped.resourceId,
       settings: grouped.settings.arrears,
@@ -83,24 +87,28 @@ export function selectArrearsRuleSettings(
   return matches[0] ?? { resourceId: null, settings: DEFAULT_ARREARS_RULE_SETTINGS };
 }
 
-export async function fetchArrearsRuleSettings(): Promise<ArrearsRuleSettingsDocument> {
-  return selectArrearsRuleSettings(await fetchGroupedSettingsDocument());
+export async function fetchArrearsRuleSettings(sanghBranch?: string): Promise<ArrearsRuleSettingsDocument> {
+  return selectArrearsRuleSettings(await fetchGroupedSettingsDocument(sanghBranch));
 }
 
 export async function saveArrearsRuleSettings(
   settings: ArrearsRuleSettings,
   current: ArrearsRuleSettingsDocument,
+  sanghBranch?: string,
 ): Promise<ArrearsRuleSettingsDocument> {
   if (settings.paidExpired.enabled && !settings.paidExpired.billingRuleId) {
     throw new Error('तिरेको तर म्याद सकिएको सूचीका लागि बिलिङ नियम छान्नुहोस्।');
   }
-  if (settings.monthlyPaid.enabled && (!settings.monthlyPaid.fiscalYear || !settings.monthlyPaid.billingRuleId)) {
-    throw new Error('मासिक तिरेको सूचीका लागि आर्थिक वर्ष र बिलिङ नियम छान्नुहोस्।');
+  if (settings.monthlyPaid.enabled && (
+    !settings.monthlyPaid.fiscalYear
+    || (!settings.monthlyPaid.feeHeadId && !settings.monthlyPaid.billingRuleId)
+  )) {
+    throw new Error('मासिक तिरेको सूचीका लागि आर्थिक वर्ष र शुल्क शीर्षक छान्नुहोस्।');
   }
 
   const saved = await updateGroupedSettingsSection(
     (grouped) => ({ ...grouped, arrears: settings }),
-    { resourceIdHint: current.resourceId },
+    { sanghBranch, resourceIdHint: current.resourceId },
   );
   return { resourceId: saved.resourceId, settings };
 }

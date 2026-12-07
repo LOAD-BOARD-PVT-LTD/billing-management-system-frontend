@@ -2,6 +2,7 @@ export interface VehicleStatusMetadata {
   isBlacklisted: boolean;
   blacklistedReason: string | null;
   blacklistedAt: string | null;
+  blacklistRemovalReason?: string | null;
   blacklistSource?: 'billing-member' | 'tqms';
   tags: string[];
   performedBy?: string | null;

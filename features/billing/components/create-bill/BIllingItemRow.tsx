@@ -1,5 +1,6 @@
 import { memo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { FeeHead } from '@/features/billing-rules/model/types';
@@ -43,9 +44,24 @@ export const BillingItemRow = memo(function BillingItemRow({
 
 	return (
 		<div
-			className={`grid grid-cols-[20px_minmax(0,1fr)] items-center gap-x-1 gap-y-0.5 border-b border-border/70 px-1.5 py-0 last:border-b-0 sm:grid-cols-[20px_minmax(0,1fr)_minmax(130px,0.8fr)_minmax(160px,1fr)] sm:gap-1 ${allowSelection && isSelected ? 'border-l-4 border-l-sky-600 bg-sky-50/80' : ''}`}
+			className={`grid grid-cols-[42px_minmax(0,1fr)] items-center gap-x-1 gap-y-0.5 border-b border-border/70 px-1.5 py-0.5 last:border-b-0 sm:grid-cols-[44px_minmax(0,1fr)_minmax(130px,0.8fr)_minmax(160px,1fr)] sm:gap-1 ${allowSelection && isSelected ? 'border-l-4 border-l-sky-600 bg-sky-50/80' : ''}`}
 		>
-			<span className="row-span-3 text-xs tabular-nums text-muted-foreground sm:row-span-1">{index + 1}</span>
+			<div className="row-span-3 flex items-center gap-1.5 sm:row-span-1">
+				{allowSelection ? (
+					<Checkbox
+						checked={isSelected}
+						onCheckedChange={(checked) => {
+							if (checked === true) {
+								onSelectForReceipt(item.id);
+							} else {
+								onDeselectFromReceipt(item.id, isLinkedAutoSelected);
+							}
+						}}
+						aria-label={`${item.title || `शुल्क ${index + 1}`} छान्नुहोस्`}
+					/>
+				) : null}
+				<span className="text-xs tabular-nums text-muted-foreground">{index + 1}</span>
+			</div>
 			{item.isManual ? (
 				<div className="col-start-2 min-w-0 sm:col-start-auto">
 					<Select
@@ -67,9 +83,9 @@ export const BillingItemRow = memo(function BillingItemRow({
 					</Select>
 				</div>
 			) : (
-				<span className="col-start-2 flex min-w-0 flex-wrap items-center justify-between gap-1 sm:col-start-auto">
+				<span className="col-start-2 flex min-w-0 items-center justify-between gap-2 sm:col-start-auto">
 					<span className="truncate text-sm" title={item.title}>{item.title}</span>
-					<span className="flex shrink-0 items-center gap-1">
+					<span className="flex shrink-0 items-center gap-1.5">
 						{item.isUnconfigured ? (
 							<span className="whitespace-nowrap text-xs text-muted-foreground">नियम छैन</span>
 						) : null}

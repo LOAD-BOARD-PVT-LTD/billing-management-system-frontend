@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { DEFAULT_PAGE_SIZE } from '@/components/data-tables/DataTablePagination';
 import { useAuth } from '@/contexts/auth-context';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useOrganization } from '@/contexts/organization-context';
@@ -46,7 +47,6 @@ import { useToast } from '@/components/ui/use-toast';
 import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 import { toNepaliDigits } from '@/utils/numbers';
 
-const DEFAULT_PAGE_SIZE = 10;
 const VALID_MEMBER_TABS: readonly MemberTab[] = ['all', 'active', 'new', 'inactive', 'displaced', 'blacklisted'];
 
 function parseMemberTab(raw: string): MemberTab {
@@ -525,12 +525,13 @@ export function MembersPage() {
     }
   };
 
-  const handleRemoveBlacklist = async (record: MemberListRecord) => {
+  const handleRemoveBlacklist = async (record: MemberListRecord, reason: string) => {
     try {
       await removeMemberRecord({
         vehicleId: record.vehicleId,
         vehicleNumber: record.vehicleNumber,
         vehicleResourceId: record.vehicleResourceId || record.cacheId,
+        blacklistRemovalReason: reason,
         performedBy: user?.email ?? null,
       });
       toast({ title: 'सवारीलाई कालोसूचीबाट हटाइयो।' });

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, FileDown, RefreshCw, Search } from 'lucide-react';
 import { DataTable, type DataTableColumn } from '@/components/data-tables/DataTable';
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { ErrorState } from '@/components/feedback/ErrorState';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -76,10 +76,10 @@ export function TqmsMemberRegistryPage() {
   const { state: queryState, setQueryValues } = useUrlQueryState({
     search: '',
     page: '1',
-    pageSize: '25',
+    pageSize: String(DEFAULT_PAGE_SIZE),
   });
   const page = Math.max(1, Number.parseInt(queryState.page, 10) || 1);
-  const pageSize = Math.max(1, Number.parseInt(queryState.pageSize, 10) || 25);
+  const pageSize = Math.max(1, Number.parseInt(queryState.pageSize, 10) || DEFAULT_PAGE_SIZE);
   const setPage = (nextPage: number) => setQueryValues({ page: String(Math.max(1, nextPage)) });
   const [search, setSearch] = useState(queryState.search);
   const debouncedInputSearch = useDebouncedValue(search, 300);

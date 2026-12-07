@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Columns3, Download, FileDown, Search, X } from 'lucide-react';
 import type { DataTableColumn } from '@/components/data-tables/DataTable';
 import { DataTable, type DataTableColumn as DataTableColumnType } from '@/components/data-tables/DataTable';
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -32,7 +32,7 @@ import {
   searchMemberTransactionCandidates,
   type MemberTransactionCandidate,
 } from '@/features/reports/utils/member-transaction-report';
-import { formatReportAmount, formatReportDate, normalizeReportKey } from '@/features/reports/utils/report-format';
+import { formatReportAmount, formatReportDate, normalizeReportKey, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 import { createMemberTransactionReportTemplate } from '@/features/reports/templates/report-templates';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
@@ -40,7 +40,6 @@ import { formatTqmsPeriodToBs } from '@/features/vehicle/tqms/utils/tqms-vehicle
 import { receiptsKeys, reportsKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
 import { toEnglishDigits, toNepaliDigits } from '@/utils/numbers';
 
-const DEFAULT_PAGE_SIZE = 100;
 const DEBOUNCE_MS = 250;
 
 const REPORT_COLUMNS = [
@@ -431,6 +430,8 @@ export function MemberTransactionReportPage() {
   const buildMemberExport = () => {
     if (!selectedCandidate) return null;
     const rows = selectedRows.map((row) => ({
+      vehicleNumber: row.receipt.vehicleNumber,
+      finalDigits: resolveVehicleFinalDigits(row.receipt.vehicleNumber, row.receipt.finalDigits),
       paymentDate: row.receipt.paymentDate,
       validUntil: row.receipt.validUntil,
       receiptNumber: row.receipt.receiptNumber,
@@ -585,7 +586,7 @@ export function MemberTransactionReportPage() {
       <section className="space-y-4 rounded-xl border border-border/80 bg-card p-5 shadow-sm sm:p-6">
         <div className="text-center">
           <h1 className="text-xl font-bold tracking-tight text-foreground">{header.details.organizationName || '—'}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{header.details.officeAddress || '—'}</p>
+          <p className="mt-1 text-sm text-muted-foreground">हेटौंडा ४, पारिजातपथ</p>
           <h2 className="mt-2 text-lg font-semibold text-foreground">{header.details.reportTitle}</h2>
         </div>
 

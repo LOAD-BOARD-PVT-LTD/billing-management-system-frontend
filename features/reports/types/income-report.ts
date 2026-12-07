@@ -27,8 +27,10 @@ export type IncomeReportRow = {
   periodEnd: string;
   billingMonths: number;
   customerName: string;
+  customerPhone: string;
   operatorName: string;
   vehicleNumber: string;
+  finalDigits: string;
   vehicleType: string;
   branchName: string;
   userName: string;

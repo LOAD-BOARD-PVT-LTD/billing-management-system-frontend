@@ -53,7 +53,7 @@ export function PlatformShell({ children }: { children: ReactNode }) {
 				<PlatformSidebar collapsed={collapsed} mobileOpen={mobileOpen} onToggleCollapsed={() => setCollapsed((value) => !value)} onCloseMobile={() => setMobileOpen(false)} />
 				<div className="min-w-0 flex-1">
 					<PlatformHeader onOpenMobileNavigation={() => setMobileOpen(true)} />
-					<main className="mx-auto w-full max-w-[1600px] p-3 sm:p-5 lg:p-6">
+					<main key={pathname} className="mx-auto w-full max-w-[1600px] p-3 sm:p-5 lg:p-6 animate-dash-enter motion-reduce:animate-none">
 						<RoutePermissionGuard pathname={pathname} backHref="/dashboard">
 							{children}
 						</RoutePermissionGuard>

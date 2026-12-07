@@ -2,6 +2,7 @@
 
 import { useMutation } from '@tanstack/react-query';
 
+import { useOptionalTenantContext } from '@/contexts/tenant-context';
 import {
   saveLinkedFeeRules,
   selectLinkedFeeRules,
@@ -13,12 +14,14 @@ import {
 } from '@/features/settings/hooks/useGroupedSettings';
 
 export function useLinkedFeeRules() {
+  const tenantContext = useOptionalTenantContext();
+  const sanghBranch = tenantContext?.sanghBranch?.trim() || undefined;
   const invalidateSettings = useInvalidateSettingsCache();
   const query = useGroupedSettingsQuery(selectLinkedFeeRules);
   const saveMutation = useMutation({
     mutationFn: async (settings: LinkedFeeRulesSettings) => {
       if (!query.data) throw new Error('जोडिएको शुल्क नियम सेटिङ लोड भएको छैन।');
-      return saveLinkedFeeRules(settings, query.data);
+      return saveLinkedFeeRules(settings, query.data, sanghBranch);
     },
     onSuccess: invalidateSettings,
   });

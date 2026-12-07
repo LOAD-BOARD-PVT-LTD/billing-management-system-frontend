@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { AlertTriangle, Check, Info } from 'lucide-react';
 import type { DashboardActivity } from '@/features/dashboard/data/dashboard-data';
 
@@ -30,8 +31,12 @@ export function SystemActivity({ activities }: { activities: DashboardActivity[]
           {activities.map((activity, index) => {
             const Icon = stateIcons[activity.state];
             return (
-              <li key={`${activity.title}-${activity.time}-${index}`} className="flex gap-2.5">
-                <span className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full ${stateStyles[activity.state]}`}>
+              <li
+                key={`${activity.title}-${activity.time}-${index}`}
+                className="animate-dash-row group flex gap-2.5 rounded-lg p-1.5 -mx-1.5 transition-colors duration-150 hover:bg-muted/35"
+                style={{ '--dash-delay': `${90 + index * 35}ms` } as CSSProperties}
+              >
+                <span className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full transition-transform duration-200 group-hover:scale-110 ${stateStyles[activity.state]}`}>
                   <Icon aria-hidden="true" className="size-3.5" />
                 </span>
                 <div className="min-w-0 flex-1">

@@ -187,7 +187,7 @@ export function normalizeBillsListPayload(
       ? data.totalCount
       : rawRows.length;
   const page = readNumber(data, ['page'], params?.page ?? 1);
-  const pageSize = readNumber(data, ['pageSize', 'page_size'], params?.pageSize ?? 10);
+  const pageSize = readNumber(data, ['pageSize', 'page_size'], params?.pageSize ?? 50);
   const filterOptionsRecord = asRecord(parseJsonIfString(data.filterOptions ?? data.filter_options));
 
   return {

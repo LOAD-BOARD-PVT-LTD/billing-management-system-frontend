@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import {
   Activity,
   ArrowRight,
@@ -18,7 +18,7 @@ import {
   Users,
 } from 'lucide-react';
 
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -39,7 +39,6 @@ import type {
 import { getApiMetricsSummary } from '@/lib/observability';
 import { cn } from '@/utils/cn';
 
-const DEFAULT_PAGE_SIZE = 5;
 const PAGE_SIZE_OPTIONS = [5, 10, 25, 50];
 
 function statusStyle(status: PlatformOrganizationStatus) {
@@ -76,22 +75,27 @@ function StatCard({
   sublabel,
   icon: Icon,
   tone,
+  index = 0,
 }: {
   label: string;
   value: string;
   sublabel: string;
   icon: typeof Building2;
   tone: string;
+  index?: number;
 }) {
   return (
-    <Card className="rounded-xl border-border/80 bg-white shadow-none transition-shadow hover:shadow-sm">
+    <Card
+      className="group animate-dash-card dash-card-interactive rounded-xl border-border/80 bg-white shadow-none hover:border-[#EA5A29]/30 hover:shadow-sm"
+      style={{ '--dash-delay': `${100 + index * 55}ms` } as CSSProperties}
+    >
       <CardContent className="flex items-center justify-between gap-3 p-4">
         <div className="min-w-0">
           <p className="truncate text-xs font-medium text-muted-foreground">{label}</p>
           <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">{value}</p>
           <p className="mt-1 truncate text-[11px] text-muted-foreground">{sublabel}</p>
         </div>
-        <span className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl', tone)}>
+        <span className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-transform duration-200 group-hover:scale-110', tone)}>
           <Icon className="h-5 w-5" aria-hidden="true" />
         </span>
       </CardContent>
@@ -170,14 +174,14 @@ export function PlatformDashboard() {
 
   return (
     <div className="space-y-5">
-      <section className="relative overflow-hidden rounded-2xl border border-[#111215]/10 bg-[#0B0B0D] p-5 text-white shadow-sm">
+      <section className="animate-dash-enter relative overflow-hidden rounded-2xl border border-[#111215]/10 bg-[#0B0B0D] p-5 text-white shadow-sm">
         <div className="pointer-events-none absolute -left-16 -top-16 h-48 w-48 rounded-full bg-[#EA5A29]/20 blur-3xl" />
         <div className="relative z-10 grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.95fr)] lg:items-center">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2.5">
               <LodbodBrandLogo variant="dark" compact />
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#EA5A29]/40 bg-[#EA5A29]/15 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-orange-200">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#EA5A29]" />
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#EA5A29]" />
                 Lodbod Control Plane
               </span>
               {kpis.activeMembers > 0 ? (
@@ -199,7 +203,7 @@ export function PlatformDashboard() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="gap-1.5 border-white/20 bg-white/10 text-white hover:bg-white/15 hover:text-white"
+                className="gap-1.5 border-white/20 bg-white/10 text-white transition-transform duration-150 hover:bg-white/15 hover:text-white active:scale-[0.98]"
                 onClick={() => void reloadAll()}
                 disabled={isRefreshing}
               >
@@ -210,7 +214,7 @@ export function PlatformDashboard() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="gap-1.5 border-white/20 bg-white/10 text-white hover:bg-white/15 hover:text-white"
+                className="gap-1.5 border-white/20 bg-white/10 text-white transition-transform duration-150 hover:bg-white/15 hover:text-white active:scale-[0.98]"
                 onClick={() => setCreateDialogOpen(true)}
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
@@ -219,7 +223,7 @@ export function PlatformDashboard() {
               <Button
                 type="button"
                 size="sm"
-                className="gap-1.5 bg-[#EA5A29] text-white hover:bg-[#CE4522]"
+                className="gap-1.5 bg-[#EA5A29] text-white transition-transform duration-150 hover:bg-[#CE4522] active:scale-[0.98]"
                 onClick={() => setOnboardDialogOpen(true)}
               >
                 <Building2 className="h-4 w-4" aria-hidden="true" />
@@ -244,7 +248,11 @@ export function PlatformDashboard() {
         </div>
       ) : null}
 
-      <section aria-label="Managed Sangh Tenants" className="rounded-xl border border-border/80 bg-white p-4">
+      <section
+        aria-label="Managed Sangh Tenants"
+        className="animate-dash-enter rounded-xl border border-border/80 bg-white p-4"
+        style={{ '--dash-delay': '70ms' } as CSSProperties}
+      >
         <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
           <div>
             <div className="flex items-center gap-2">
@@ -264,9 +272,9 @@ export function PlatformDashboard() {
           </div>
           <Link
             href="/platform/organizations"
-            className="inline-flex items-center gap-1 text-xs font-medium text-[#EA5A29] hover:text-[#CE4522]"
+            className="group inline-flex items-center gap-1 text-xs font-medium text-[#EA5A29] hover:text-[#CE4522]"
           >
-            Tenant Directory <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            Tenant Directory <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
           </Link>
         </div>
 
@@ -282,10 +290,10 @@ export function PlatformDashboard() {
                 <div
                   key={tenant}
                   className={cn(
-                    'flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 transition-colors',
+                    'dash-card-interactive flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 transition-colors',
                     isActive
                       ? 'border-[#EA5A29] bg-[#FFF6F0]/75'
-                      : 'border-border/80 bg-[#F7F8FB]/70 hover:bg-white',
+                      : 'border-border/80 bg-[#F7F8FB]/70 hover:bg-white hover:shadow-xs',
                   )}
                 >
                   <div className="min-w-0">
@@ -329,6 +337,7 @@ export function PlatformDashboard() {
 
       <section aria-label="Live platform metrics" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
+          index={0}
           label="Organizations"
           value={isLoading ? '...' : String(kpis.totalOrganizations)}
           sublabel={`${kpis.activeOrganizations} active · BillingEntityResource`}
@@ -336,6 +345,7 @@ export function PlatformDashboard() {
           tone="bg-[#FFF6F0] text-[#EA5A29]"
         />
         <StatCard
+          index={1}
           label="Branches / Sthaniyas"
           value={isLoading ? '...' : String(kpis.totalBranches)}
           sublabel={`${kpis.activeBranches} active · BranchResource`}
@@ -343,6 +353,7 @@ export function PlatformDashboard() {
           tone="bg-sky-100 text-sky-700"
         />
         <StatCard
+          index={2}
           label="Users"
           value={isLoading ? '...' : kpis.totalUsers.toLocaleString('en-US')}
           sublabel={`${kpis.activeUsers} active accounts`}
@@ -350,6 +361,7 @@ export function PlatformDashboard() {
           tone="bg-emerald-100 text-emerald-700"
         />
         <StatCard
+          index={3}
           label="RBAC & Modules"
           value={`${kpis.activePolicies} / ${kpis.enabledFeatures}`}
           sublabel={`${kpis.totalPolicies} policies · ${kpis.enabledFeatures}/${kpis.totalFeatures} modules`}
@@ -358,8 +370,11 @@ export function PlatformDashboard() {
         />
       </section>
 
-      <div className="grid gap-4 2xl:grid-cols-[minmax(0,1.75fr)_minmax(20rem,0.95fr)]">
-        <Card className="min-w-0 overflow-hidden rounded-xl border-border/80 bg-white shadow-none">
+      <div
+        className="animate-dash-enter grid gap-4 2xl:grid-cols-[minmax(0,1.75fr)_minmax(20rem,0.95fr)]"
+        style={{ '--dash-delay': '180ms' } as CSSProperties}
+      >
+        <Card className="min-w-0 overflow-hidden rounded-xl border-border/80 bg-white shadow-none transition-shadow duration-200 hover:shadow-sm">
           <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-sm font-semibold">Tenant Organizations</h2>
@@ -369,9 +384,9 @@ export function PlatformDashboard() {
             </div>
             <Link
               href="/platform/organizations"
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#EA5A29] hover:text-[#CE4522]"
+              className="group inline-flex items-center gap-1 text-xs font-medium text-[#EA5A29] hover:text-[#CE4522]"
             >
-              Manage directory <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              Manage directory <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
             </Link>
           </div>
 
@@ -407,9 +422,9 @@ export function PlatformDashboard() {
             </Select>
           </div>
 
-          <div className="max-h-[70vh] overflow-auto">
+          <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-left text-xs">
-              <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground shadow-[0_1px_0_0_var(--border)]">
+              <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground shadow-[0_1px_0_0_var(--border)]">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Organization</th>
                   <th className="px-3 py-2.5 font-medium">Status</th>
@@ -554,15 +569,18 @@ export function PlatformDashboard() {
           <div className="border-t border-border p-3">
             <Link
               href="/platform/audit-logs"
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#EA5A29] hover:text-[#CE4522]"
+              className="group inline-flex items-center gap-1 text-xs font-medium text-[#EA5A29] hover:text-[#CE4522]"
             >
-              Open full audit console <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              Open full audit console <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
             </Link>
           </div>
         </Card>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div
+        className="animate-dash-enter grid gap-4 lg:grid-cols-3"
+        style={{ '--dash-delay': '230ms' } as CSSProperties}
+      >
         <Card className="rounded-xl border-border/80 bg-white p-4 shadow-none">
           <div className="flex items-start justify-between">
             <div>
@@ -588,7 +606,7 @@ export function PlatformDashboard() {
                     </div>
                     <div className="h-2 overflow-hidden rounded-full bg-slate-100">
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-[#EA5A29] to-[#F78254]"
+                        className="animate-dash-bar h-full rounded-full bg-gradient-to-r from-[#EA5A29] to-[#F78254]"
                         style={{ width: `${widthPct}%` }}
                       />
                     </div>
@@ -625,8 +643,8 @@ export function PlatformDashboard() {
               </span>
             ))}
           </div>
-          <Link href="/platform/feature-management" className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-[#EA5A29] hover:text-[#CE4522]">
-            Configure modules <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          <Link href="/platform/feature-management" className="group mt-4 inline-flex items-center gap-1 text-xs font-medium text-[#EA5A29] hover:text-[#CE4522]">
+            Configure modules <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
           </Link>
         </Card>
 
@@ -659,8 +677,8 @@ export function PlatformDashboard() {
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
               v1 API proxy operational
             </span>
-            <Link href="/platform/system/health" className="inline-flex items-center gap-1 font-medium text-[#EA5A29] hover:text-[#CE4522]">
-              Diagnostics <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            <Link href="/platform/system/health" className="group inline-flex items-center gap-1 font-medium text-[#EA5A29] hover:text-[#CE4522]">
+              Diagnostics <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
             </Link>
           </div>
         </Card>

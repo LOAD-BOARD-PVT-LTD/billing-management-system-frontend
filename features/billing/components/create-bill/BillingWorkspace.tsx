@@ -7,6 +7,7 @@ import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import { getDefaultBillingEntityId } from '@/features/administration/billing-entities/utils/billing-entity-default';
 import { useActiveBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
+import { normalizeFiscalYear } from '@/features/billing-rules/utils/fee-head-name-validation';
 import { useFiscalYearManagement } from '@/features/settings/hooks/useFiscalYearManagement';
 import { buildBillResourceContent } from '@/features/billing/api/bill-resource.api';
 import { BillingCheckoutPanel } from '@/features/billing/components/create-bill/BillingCheckoutPanel';
@@ -232,11 +233,19 @@ export function BillingWorkspace() {
 
     const sourceRule = billingRules.config.rules.find((rule) => rule.id === id);
     if (!sourceRule) return;
+    const normalizedCurrentFiscalYear = normalizeFiscalYear(fiscalYear);
     const linkedFeeHeadIds = new Set(linkedFeeRuleSettings.settings?.rules
-      .filter((rule) => rule.active && rule.fiscalYear === fiscalYear && rule.sourceFeeHeadId === sourceRule.feeHeadId)
+      .filter((rule) => (
+        rule.active
+        && (rule.fiscalYear === fiscalYear || (normalizedCurrentFiscalYear !== '' && normalizeFiscalYear(rule.fiscalYear) === normalizedCurrentFiscalYear))
+        && rule.sourceFeeHeadId === sourceRule.feeHeadId
+      ))
       .map((rule) => rule.linkedFeeHeadId) ?? []);
     const linkedRuleIds = new Set(billingRules.config.rules
-      .filter((rule) => rule.fiscalYear === fiscalYear && linkedFeeHeadIds.has(rule.feeHeadId))
+      .filter((rule) => (
+        (rule.fiscalYear === fiscalYear || (normalizedCurrentFiscalYear !== '' && normalizeFiscalYear(rule.fiscalYear) === normalizedCurrentFiscalYear))
+        && linkedFeeHeadIds.has(rule.feeHeadId)
+      ))
       .map((rule) => rule.id));
     setSuppressedLinkedItemIds((current) => {
       const next = new Set(current);

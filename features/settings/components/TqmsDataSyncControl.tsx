@@ -205,9 +205,9 @@ export function TqmsDataSyncControl() {
             ) : null}
           </div>
           {result?.skippedRecords.length ? (
-            <div className="max-h-72 overflow-auto rounded-md border border-border/70">
+            <div className="overflow-x-auto rounded-md border border-border/70">
               <table className="w-full min-w-[900px] text-left text-xs">
-                <thead className="sticky top-0 bg-muted">
+                <thead className="bg-muted">
                   <tr>{[
                     t('billing.tqmsSnapshotSyncVehicleId'),
                     t('billing.tqmsSnapshotSyncOwner'),

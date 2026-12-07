@@ -483,6 +483,10 @@ export function TenantProvider({ children }: { children: ReactNode }) {
   );
 }
 
+export function useOptionalTenantContext(): TenantContextValue | null {
+  return useContext(TenantContext);
+}
+
 export function useTenantContext(): TenantContextValue {
   const context = useContext(TenantContext);
   if (!context) {

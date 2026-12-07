@@ -6,27 +6,34 @@ import { useOrganization } from '@/contexts/organization-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
-import { createReportHeaderDetails } from '@/features/reports/utils/report-header';
+import { createReportHeaderDetails, resolveReportHeaderBranch } from '@/features/reports/utils/report-header';
 import { formatReportDate } from '@/features/reports/utils/report-format';
+import { useTenantContext } from '@/contexts/tenant-context';
 
 export function formatReportOfficeAddress(
   branch?: Pick<BranchRecord, 'name' | 'address'>,
   fallbackOfficeAddress?: string,
+  fallbackAddressLabel?: string,
 ): string {
-  if (!branch) {
-    return fallbackOfficeAddress?.trim() || '—';
-  }
-  const branchName = branch.name.trim();
-  const branchAddress = branch.address.trim();
+  const branchName = branch?.name.trim() ?? '';
+  const branchAddress = branch?.address.trim() ?? '';
   if (branchAddress) {
-    if (!branchName || branchAddress.includes(branchName)) {
+    const addressParts = branchAddress.split(',').map((part) => part.trim());
+    if (!branchName || addressParts[0]?.toLowerCase() === branchName.toLowerCase()) {
       return branchAddress;
     }
     return `${branchName}, ${branchAddress}`;
   }
-  const orgAddress = fallbackOfficeAddress?.trim();
-  if (orgAddress) {
-    return branchName ? `${branchName}, ${orgAddress}` : orgAddress;
+  const addressParts = fallbackOfficeAddress?.split(',').map((part) => part.trim()).filter(Boolean) ?? [];
+  const leadingLabels = [branchName, fallbackAddressLabel?.trim()]
+    .filter((label): label is string => Boolean(label))
+    .map((label) => label.toLowerCase());
+  while (addressParts.length > 0 && leadingLabels.includes(addressParts[0].toLowerCase())) {
+    addressParts.shift();
+  }
+  const officeAddress = addressParts.join(', ');
+  if (officeAddress) {
+    return branchName ? `${branchName}, ${officeAddress}` : officeAddress;
   }
   return branchName || '—';
 }
@@ -35,16 +42,27 @@ export function useReportHeaderDetails(
   reportTitle: string,
   dateFrom = '',
   dateTo = '',
+  branchNameOverride = '',
 ) {
   const { user: authUser } = useAuth();
   const { organization } = useOrganization();
+  const { activeBranch } = useTenantContext();
   const { records: users, error: userError } = useUsers();
   const { records: branches, loadError: branchError } = useBranches();
 
   return useMemo(() => {
-    const user = users.find((record) => record.email.toLowerCase() === authUser?.email.toLowerCase());
-    const branch = branches.find((record) => record.id === user?.branchId);
-    const branchName = branch?.name ?? '—';
+    const user = authUser?.email
+      ? users.find((record) => record.email.trim().toLowerCase() === authUser.email.trim().toLowerCase())
+      : undefined;
+    const { branch, branchName } = resolveReportHeaderBranch({
+      branches,
+      activeBranch,
+      branchId: user?.branchId || authUser?.branchId,
+      branchNameOverride,
+      authBranchName: authUser?.branchName,
+      userBranchName: user?.branchName,
+    });
+    const fallbackOfficeAddress = organization.officeAddress;
     const dateFromText = dateFrom ? formatReportDate(dateFrom) : '';
     const dateToText = dateTo ? formatReportDate(dateTo) : '';
     const reportDateRange = dateFromText && dateToText
@@ -61,12 +79,12 @@ export function useReportHeaderDetails(
     return {
       details: createReportHeaderDetails({
         branchName,
-        officeAddress: formatReportOfficeAddress(branch, organization.officeAddress),
+        officeAddress: formatReportOfficeAddress(branch, fallbackOfficeAddress, branchNameOverride),
         reportTitle,
         reportDateRange,
         reportDateLine,
       }, organization.nameNepali),
       error: userError || branchError ? 'प्रयोगकर्ताको शाखा विवरण लोड हुन सकेन।' : undefined,
     };
-  }, [authUser?.email, branches, branchError, dateFrom, dateTo, organization.nameNepali, organization.officeAddress, reportTitle, userError, users]);
+  }, [activeBranch, authUser, branches, branchError, branchNameOverride, dateFrom, dateTo, organization.nameNepali, organization.officeAddress, reportTitle, userError, users]);
 }

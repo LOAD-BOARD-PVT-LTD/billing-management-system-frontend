@@ -1,5 +1,6 @@
 export const MAHASANG_REPORT_COLUMN_OPTIONS = [
   { id: 'vehicleNumber', label: 'गाडी नं.', defaultVisible: true, required: true },
+  { id: 'finalDigits', label: 'अन्तिम अङ्क', defaultVisible: true, required: true },
   { id: 'previousVehicleNumber', label: 'पुरानो गाडी नं.', defaultVisible: true, required: false },
   { id: 'vehicleType', label: 'सवारी प्रकार', defaultVisible: true, required: false },
   { id: 'ownerName', label: 'धनीको नाम', defaultVisible: true, required: false },

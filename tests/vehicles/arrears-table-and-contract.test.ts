@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { parseMemberVehicleResource } from '@/features/members/api/member-vehicle.api';
 import { normalizeVehicleCompliancePayload } from '@/features/vehicle/api/vehicles-projected.api';
 import { createConcurrencyLimiter } from '@/features/vehicle/compliance/hooks/usePageTqmsCompliance';
-import type { ArrearsListRow } from '@/features/vehicle/compliance/utils/arrears-list';
+import { getArrearsListRows, type ArrearsListRow } from '@/features/vehicle/compliance/utils/arrears-list';
+import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import {
+  collectArrearsVehicleTypeOptions,
   DOCUMENT_STATUS_LABELS,
   formatArrearsDateBs,
   formatArrearsReceiptNumber,
@@ -19,6 +21,7 @@ import {
   sortArrearsRows,
   tqmsDetailsToVehicleCompliance,
 } from '@/features/vehicle/compliance/utils/arrears-table-helpers';
+import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 
 function makeRow(overrides: Partial<ArrearsListRow> = {}): ArrearsListRow {
   return {
@@ -539,5 +542,181 @@ describe('Bakyauta Myad table formatting, multi-owner logic, and API contract', 
     } else {
       assert.equal(relativeResult, undefined);
     }
+  });
+
+  test('normalizeVehicleCompliancePayload extracts projected vehicleTypes filter options and collectArrearsVehicleTypeOptions populates all types', () => {
+    const projected = normalizeVehicleCompliancePayload({
+      total: 1,
+      filterOptions: {
+        vehicleTypes: ['Bus', { name: 'Mini Truck' }, '—'],
+      },
+      rows: [
+        {
+          vehicleId: '101',
+          vehicleNumber: 'Ga Pra-01-001-KA-1111',
+          vehicleType: 'Tipper',
+          ownerName: 'Ram',
+        },
+      ],
+    }, { view: 'membership' });
+
+    assert.ok(projected);
+    assert.deepEqual(projected.vehicleTypes, ['Bus', 'Mini Truck']);
+
+    const merged = collectArrearsVehicleTypeOptions({
+      projectedVehicleTypes: projected.vehicleTypes,
+      tqmsVehicleTypes: [
+        { name: 'bus' },
+        { name: 'Bulker 12 wheeler' },
+        { name: 'Tractor' },
+        { name: '—' },
+      ],
+      rows: projected.rows,
+      legacyVehicles: [],
+      selectedVehicleType: 'Crane',
+    });
+
+    assert.deepEqual(merged, ['Bulker 12 wheeler', 'Bus', 'Crane', 'Mini Truck', 'Tipper', 'Tractor']);
+
+    const pageSource = readWorkspaceFile('features', 'vehicle', 'compliance', 'components', 'VehicleCompliancePage.tsx');
+    assert.ok(pageSource.includes('useTqmsVehicleTypes(true)'));
+    assert.ok(pageSource.includes('collectArrearsVehicleTypeOptions('));
+  });
+
+  test('paidExpired and monthlyPaid views enforce configured Admin Settings billing rules instead of bypassing them', () => {
+    const makeReceipt = (overrides: {
+      id: string;
+      vehicleId: string;
+      vehicleNumber: string;
+      ruleId: string;
+      fiscalYear: string;
+      billingDate: string;
+      periodEnd: string;
+    }): ReceiptRecord => ({
+      id: overrides.id,
+      receiptNumber: `MAIN-${overrides.id}`,
+      billingType: 'MEMBERSHIP',
+      fiscalYear: overrides.fiscalYear,
+      branchName: 'Main',
+      vehicleId: overrides.vehicleId,
+      vehicleNumber: overrides.vehicleNumber,
+      customerName: 'Owner',
+      paymentMethod: 'Cash',
+      billingDate: overrides.billingDate,
+      paymentDate: overrides.billingDate,
+      validUntil: overrides.periodEnd,
+      finalDigits: '1111',
+      status: 'PAID',
+      organizationName: 'Sangh',
+      userName: 'Admin',
+      printedCopyCount: 1,
+      subtotal: 500,
+      discount: 0,
+      totalAmount: 500,
+      bill: {
+        id: overrides.id,
+        receiptNumber: `MAIN-${overrides.id}`,
+        fiscalYear: overrides.fiscalYear,
+        status: 'PAID',
+        createdAt: `${overrides.billingDate}T00:00:00Z`,
+        content: {
+          fiscalYear: overrides.fiscalYear,
+          fiscalYearName: overrides.fiscalYear,
+          billingType: 'MEMBERSHIP',
+          branch: {
+            id: '1',
+            name: 'Main',
+            BranchCode: 'MAIN',
+            address: 'Hetauda',
+            phone: '057-520000',
+            contactPerson: 'Admin',
+          },
+          vehicle: {
+            id: overrides.vehicleId,
+            vehicleNumber: overrides.vehicleNumber,
+            vehicleType: 'Truck',
+            ownerName: 'Owner',
+            phone: '9800000000',
+            address: 'Hetauda',
+          },
+          billingDate: overrides.billingDate,
+          periodStart: overrides.billingDate,
+          periodEnd: overrides.periodEnd,
+          billingMonths: 1,
+          items: [
+            {
+              ruleId: overrides.ruleId,
+              feeHeadId: 'fh-1',
+              title: 'Fee',
+              billingEntityId: 'e1',
+              billingEntity: 'Sangh',
+              amount: 500,
+            },
+          ],
+          subtotal: 500,
+          discount: 0,
+          total: 500,
+          paymentMethod: 'Cash',
+          note: '',
+        },
+      },
+    } as ReceiptRecord);
+
+    const receipts: ReceiptRecord[] = [
+      // Matches rule-target and expired -> SHOULD appear in paidExpired
+      makeReceipt({
+        id: '1',
+        vehicleId: 'v1',
+        vehicleNumber: 'Ga 1 Kha 1111',
+        ruleId: 'rule-target',
+        fiscalYear: '2083/2084',
+        billingDate: '2024-01-01',
+        periodEnd: '2024-02-01',
+      }),
+      // Paid under OTHER rule and expired -> should NOT appear in paidExpired for rule-target
+      makeReceipt({
+        id: '2',
+        vehicleId: 'v2',
+        vehicleNumber: 'Ga 1 Kha 2222',
+        ruleId: 'rule-other',
+        fiscalYear: '2083/2084',
+        billingDate: '2024-01-01',
+        periodEnd: '2024-02-01',
+      }),
+      // Matches rule-target but NOT expired -> should NOT appear in paidExpired
+      makeReceipt({
+        id: '3',
+        vehicleId: 'v3',
+        vehicleNumber: 'Ga 1 Kha 3333',
+        ruleId: 'rule-target',
+        fiscalYear: '2083/2084',
+        billingDate: '2026-01-01',
+        periodEnd: '2099-01-01',
+      }),
+    ];
+
+    const paidExpiredRows = getArrearsListRows({
+      view: 'paidExpired',
+      vehicles: [],
+      receipts,
+      paidExpiredRuleId: 'rule-target',
+      monthlyFiscalYear: '',
+      monthlyRuleId: '',
+    });
+    assert.deepEqual(paidExpiredRows.map((row) => row.vehicleId), ['v1']);
+
+    const monthlyRows = getArrearsListRows({
+      view: 'monthlyPaid',
+      vehicles: [],
+      receipts,
+      paidExpiredRuleId: '',
+      monthlyFiscalYear: '2083-2084',
+      monthlyRuleId: 'rule-other',
+    });
+    assert.deepEqual(monthlyRows.map((row) => row.vehicleId), ['v2']);
+
+    const pageSource = readWorkspaceFile('features', 'vehicle', 'compliance', 'components', 'VehicleCompliancePage.tsx');
+    assert.ok(pageSource.includes("const isRuleDrivenView = viewType === 'paidExpired' || viewType === 'monthlyPaid';"));
+    assert.ok(pageSource.includes('isProjectedApiEnabled && !isRuleDrivenView'));
   });
 });

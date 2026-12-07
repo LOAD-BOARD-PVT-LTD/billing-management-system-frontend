@@ -2,11 +2,12 @@
 
 import { useMemo, useState } from 'react';
 import { AlertCircle, RefreshCw } from 'lucide-react';
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/auth-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
+import { useFilterVisibility } from '@/features/permissions/hooks/useFilterVisibility';
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
 import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
@@ -35,7 +36,6 @@ type FeeHeadReportRow = {
   amounts: Record<string, number>;
 };
 
-const DEFAULT_PAGE_SIZE = 15;
 const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 
 function resolveFiscalYear(
@@ -115,10 +115,16 @@ export function FeeHeadWiseReportPage() {
   const { user: authUser } = useAuth();
   const branchesQuery = useBranches();
   const usersQuery = useUsers();
+  const { showBranchFilter, showUserFilter } = useFilterVisibility();
   const receiptsQuery = useReceipts();
   const billingRules = useBillingRules();
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
-  const header = useReportHeaderDetails('शीर्षक अनुसार रिपोर्ट', filters.dateFrom, filters.dateTo);
+  const header = useReportHeaderDetails(
+    'शीर्षक अनुसार रिपोर्ट',
+    filters.dateFrom,
+    filters.dateTo,
+    filters.branch === 'all' ? '' : filters.branch,
+  );
   const [includeHeader, setIncludeHeader] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [page, setPage] = useState(1);
@@ -257,6 +263,8 @@ export function FeeHeadWiseReportPage() {
         users={users}
         feeHeads={feeHeadOptions}
         isFiltered={isFiltered}
+        showBranchFilter={showBranchFilter}
+        showUserFilter={showUserFilter}
         onUpdate={updateReportFilter}
         onClear={() => { clearFilters(); setPage(1); }}
         onGenerate={() => {

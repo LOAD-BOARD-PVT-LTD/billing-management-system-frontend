@@ -68,7 +68,7 @@ export function DataTable<TData>({
 	className,
 	tableClassName,
 	containerClassName,
-	stickyHeader = true,
+	stickyHeader = false,
 	footer,
 }: DataTableProps<TData>) {
 	return (

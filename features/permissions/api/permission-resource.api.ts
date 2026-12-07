@@ -18,6 +18,8 @@ import type {
   RolePermissionPolicy,
 } from '@/features/permissions/types/permission.types';
 import {
+  createDefaultUserPermissions,
+  isStandardUserRole,
   normalizePermissionCatalog,
   normalizePermissionsResponse,
   normalizeRolePolicy,
@@ -37,8 +39,15 @@ async function requestMyPermissions(
     if (!isNotFoundError(error)) {
       throw error;
     }
-    const legacyResponse = await apiClient.get<unknown>(endpoints.access.me);
-    return normalizePermissionsResponse(legacyResponse, user);
+    try {
+      const legacyResponse = await apiClient.get<unknown>(endpoints.access.me);
+      return normalizePermissionsResponse(legacyResponse, user);
+    } catch (legacyError) {
+      if (isNotFoundError(legacyError) && user && isStandardUserRole(user.role)) {
+        return createDefaultUserPermissions(user);
+      }
+      throw legacyError;
+    }
   }
 }
 

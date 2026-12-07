@@ -31,6 +31,8 @@ interface ReceiptFiltersProps {
   branches?: readonly (Pick<BranchRecord, 'name'> & { id?: string })[];
   users?: readonly (Pick<UserRecord, 'name' | 'email'> & { branchId?: string | null; branchName?: string | null })[];
   filters: ReceiptFiltersState;
+  showBranchFilter?: boolean;
+  showUserFilter?: boolean;
   onUpdate: <K extends keyof ReceiptFiltersState>(key: K, value: ReceiptFiltersState[K]) => void;
   onSearchCommit?: () => void;
   onClear: () => void;
@@ -42,6 +44,8 @@ export function ReceiptFilters({
   branches = [],
   users = [],
   filters,
+  showBranchFilter = true,
+  showUserFilter = true,
   onUpdate,
   onSearchCommit,
   onClear,
@@ -81,8 +85,12 @@ export function ReceiptFilters({
       <div className="mt-3 border-t border-border pt-3">
         <div className="mb-3 flex items-center gap-2 text-xs font-medium text-muted-foreground"><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />फिल्टर</div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[repeat(3,minmax(10rem,1fr))_auto]">
-          <div className="space-y-1.5"><label htmlFor="receipt-branch" className="text-xs font-medium">शाखा</label><Select value={filters.branch} onValueChange={(value) => onUpdate('branch', value)}><SelectTrigger id="receipt-branch" className="h-10"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">सबै शाखा</SelectItem>{branchOptions.map((branch) => <SelectItem key={branch} value={branch}>{branch}</SelectItem>)}</SelectContent></Select></div>
-          <div className="space-y-1.5"><label htmlFor="receipt-user" className="text-xs font-medium">प्रयोगकर्ता</label><Select value={filters.user} onValueChange={(value) => onUpdate('user', value)}><SelectTrigger id="receipt-user" className="h-10"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">सबै प्रयोगकर्ता</SelectItem>{userOptions.map((user) => <SelectItem key={user} value={user}>{user}</SelectItem>)}</SelectContent></Select></div>
+          {showBranchFilter ? (
+            <div className="space-y-1.5"><label htmlFor="receipt-branch" className="text-xs font-medium">शाखा</label><Select value={filters.branch} onValueChange={(value) => onUpdate('branch', value)}><SelectTrigger id="receipt-branch" className="h-10"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">सबै शाखा</SelectItem>{branchOptions.map((branch) => <SelectItem key={branch} value={branch}>{branch}</SelectItem>)}</SelectContent></Select></div>
+          ) : null}
+          {showUserFilter ? (
+            <div className="space-y-1.5"><label htmlFor="receipt-user" className="text-xs font-medium">प्रयोगकर्ता</label><Select value={filters.user} onValueChange={(value) => onUpdate('user', value)}><SelectTrigger id="receipt-user" className="h-10"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">सबै प्रयोगकर्ता</SelectItem>{userOptions.map((user) => <SelectItem key={user} value={user}>{user}</SelectItem>)}</SelectContent></Select></div>
+          ) : null}
           <div className="space-y-1.5"><label htmlFor="receipt-status" className="text-xs font-medium">स्थिति</label><Select value={filters.status} onValueChange={(value) => onUpdate('status', value)}><SelectTrigger id="receipt-status" className="h-10"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">सबै स्थिति</SelectItem><SelectItem value="PAID">भुक्तानी</SelectItem><SelectItem value="PENDING">बाँकी</SelectItem><SelectItem value="CANCELLED">रद्द</SelectItem></SelectContent></Select></div>
           <div className="flex items-end"><Button type="button" variant="ghost" size="sm" disabled={!isFiltered} onClick={onClear} className="gap-2 text-muted-foreground"><FilterX className="h-4 w-4" aria-hidden="true" />फिल्टर हटाउनुहोस्</Button></div>
         </div>

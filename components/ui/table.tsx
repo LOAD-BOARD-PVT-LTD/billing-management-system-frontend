@@ -8,12 +8,11 @@ export interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
 }
 
 const Table = React.forwardRef<HTMLTableElement, TableProps>(
-  ({ className, containerClassName, stickyHeader = true, ...props }, ref) => (
+  ({ className, containerClassName, stickyHeader = false, ...props }, ref) => (
     <div
       data-sticky-header={stickyHeader ? 'true' : 'false'}
       className={cn(
-        'relative w-full overflow-auto rounded-xl border border-border bg-card',
-        stickyHeader && 'max-h-[70vh]',
+        'relative w-full overflow-x-auto rounded-xl border border-border bg-card',
         containerClassName,
       )}
     >

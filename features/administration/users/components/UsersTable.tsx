@@ -118,9 +118,13 @@ export function UsersTable({
         />
       ),
       cell: (user) => (
-        <span className="whitespace-nowrap text-sm text-muted-foreground">
+        <button
+          type="button"
+          onClick={() => onView(user)}
+          className="whitespace-nowrap rounded text-left text-sm text-muted-foreground transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
           {formatLastLogin(user.lastLoginAt, t('users.neverLoggedIn'))}
-        </span>
+        </button>
       ),
     },
     {

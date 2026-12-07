@@ -141,7 +141,9 @@ export default function DashboardRouteLayout({ children }: { children: ReactNode
     };
   }, []);
 
-  if (!authReady || isLoading || !isAuthenticated) {
+  const isSessionLoading = !authReady || isLoading;
+
+  if (!isSessionLoading && !isAuthenticated) {
     return (
       <LoadingSpinner
         fullScreen
@@ -154,30 +156,45 @@ export default function DashboardRouteLayout({ children }: { children: ReactNode
 
   return (
     <SidebarProvider>
-      <SidebarNav />
+      <Suspense fallback={null}>
+        <SidebarNav />
+      </Suspense>
       <SidebarInset>
-        {!(isBillingHeaderToggleRoute && isBillingNewHeaderHidden) && <DashboardHeader />}
-        <Suspense
-          fallback={(
+        {isSessionLoading ? (
+          <div className="flex min-h-[60vh] flex-1 items-center justify-center p-6">
             <LoadingSpinner
-              fullScreen
               size="lg"
               label={t('system.loading')}
               description={t('system.loadingSubtitle')}
             />
-          )}
-        >
-          <main
-            key={pathname}
-            className={`${isBillingHeaderToggleRoute ? 'flex-1 p-2 lg:p-3' : 'flex-1 p-4 lg:p-6'} animate-in fade-in duration-150 motion-reduce:animate-none`}
-          >
-            <div className={isBillingHeaderToggleRoute ? 'w-full' : 'mx-auto max-w-7xl'}>
-              <RoutePermissionGuard pathname={pathname}>
-                {children}
-              </RoutePermissionGuard>
-            </div>
-          </main>
-        </Suspense>
+          </div>
+        ) : (
+          <>
+            {!(isBillingHeaderToggleRoute && isBillingNewHeaderHidden) && <DashboardHeader />}
+            <Suspense
+              fallback={(
+                <div className="flex min-h-[60vh] flex-1 items-center justify-center p-6">
+                  <LoadingSpinner
+                    size="lg"
+                    label={t('system.loading')}
+                    description={t('system.loadingSubtitle')}
+                  />
+                </div>
+              )}
+            >
+              <main
+                key={pathname}
+                className={`${isBillingHeaderToggleRoute ? 'flex-1 p-2 lg:p-3' : 'flex-1 p-4 lg:p-6'} animate-dash-enter motion-reduce:animate-none`}
+              >
+                <div className={isBillingHeaderToggleRoute ? 'w-full' : 'mx-auto max-w-7xl'}>
+                  <RoutePermissionGuard pathname={pathname}>
+                    {children}
+                  </RoutePermissionGuard>
+                </div>
+              </main>
+            </Suspense>
+          </>
+        )}
       </SidebarInset>
     </SidebarProvider>
   );

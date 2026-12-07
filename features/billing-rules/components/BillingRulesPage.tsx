@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { AlertCircle, Plus } from 'lucide-react';
 
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { ErrorState } from '@/components/feedback/ErrorState';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -29,7 +29,6 @@ import { useTranslations } from '@/utils/translations';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
 import { useRouter } from 'next/navigation';
 
-const DEFAULT_PAGE_SIZE = 10;
 
 type BillingRulesPageProps = {
   editRuleId?: string;

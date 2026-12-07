@@ -121,6 +121,7 @@ export function BillingCheckoutPanel({
             isLoadingRules={isLoadingBillingRules}
             rulesError={billingRulesError}
             periodicRuleId={summary.periodicRuleId}
+            monthlyPeriodicRuleIds={summary.availableMonthlyPeriodicRuleIds}
             billingMonths={billingMonths}
             onBillingMonthsChange={onBillingMonthsChange}
             allowManualAmountOverride={allowManualAmountOverride}

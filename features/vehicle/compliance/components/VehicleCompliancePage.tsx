@@ -15,7 +15,7 @@ import {
 import Link from 'next/link';
 import { useOrganization } from '@/contexts/organization-context';
 import { exportReportExcel, exportReportPdf, type ReportExportTemplate } from '@/shared/report-export';
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -64,6 +64,7 @@ import {
   type ArrearsView,
 } from '@/features/vehicle/compliance/utils/arrears-list';
 import {
+  collectArrearsVehicleTypeOptions,
   DOCUMENT_STATUS_LABELS,
   formatArrearsDateBs,
   formatArrearsReceiptNumber,
@@ -80,11 +81,11 @@ import {
   type DocumentViewKey,
 } from '@/features/vehicle/compliance/utils/arrears-table-helpers';
 import { useVehicleComplianceProjectedList } from '@/features/vehicle/hooks/useVehiclesProjected';
+import { useTqmsVehicleTypes } from '@/features/vehicle/mappings/tqms-vehicle-type/hooks/useTqmsVehicleTypes';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useUrlQueryState } from '@/hooks/use-url-query-state';
 import { toNepaliDigits } from '@/utils/numbers';
 
-const DEFAULT_PAGE_SIZE = 25;
 const DOCUMENT_OPTIONS = [
   { value: 'insurance', label: 'बीमा' },
   { value: 'bluebook', label: 'ब्लुबुक' },
@@ -263,7 +264,15 @@ export function VehicleCompliancePage() {
 
   const debouncedSearch = useDebouncedValue(filters.search, 300);
   const isDocumentView = ['insurance', 'bluebook', 'routePermit', 'checkPass'].includes(viewType);
+  const isRuleDrivenView = viewType === 'paidExpired' || viewType === 'monthlyPaid';
   const documentKey = isDocumentView ? (viewType as DocumentViewKey) : null;
+  const listRuleDisabled =
+    (viewType === 'paidExpired' && (!arrearsSettingsQuery.settings?.paidExpired.enabled || !arrearsSettingsQuery.settings?.paidExpired.billingRuleId))
+    || (viewType === 'monthlyPaid' && (
+      !arrearsSettingsQuery.settings?.monthlyPaid.enabled
+      || (!arrearsSettingsQuery.settings?.monthlyPaid.feeHeadId && !arrearsSettingsQuery.settings?.monthlyPaid.billingRuleId)
+      || !arrearsSettingsQuery.settings?.monthlyPaid.fiscalYear
+    ));
 
   const projectedQuery = useVehicleComplianceProjectedList({
     view: viewType,
@@ -279,13 +288,15 @@ export function VehicleCompliancePage() {
     sortOrder: sortDirection,
     page,
     pageSize,
-  }, isProjectedApiEnabled);
+  }, isProjectedApiEnabled && !isRuleDrivenView);
   const isStaleProjectedView = Boolean(
     projectedQuery.isPlaceholderData
     || (projectedQuery.data?.view && projectedQuery.data.view !== viewType),
   );
-  const useProjected = Boolean(isProjectedApiEnabled && projectedQuery.data);
-  const shouldRunLegacy = !isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data);
+  const useProjected = Boolean(isProjectedApiEnabled && !isRuleDrivenView && projectedQuery.data);
+  const shouldRunLegacy = isRuleDrivenView
+    ? (!arrearsSettingsQuery.isLoading && !listRuleDisabled)
+    : (!isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data));
 
   const {
     vehicles,
@@ -296,24 +307,36 @@ export function VehicleCompliancePage() {
     error: legacyError,
     reload: legacyReload,
   } = useMemberVehicles(shouldRunLegacy);
+  const tqmsVehicleTypesQuery = useTqmsVehicleTypes(true);
   const receiptsQuery = useReceipts({ enabled: shouldRunLegacy });
 
   const scopedVehicles = vehicles;
   const isLoadingList = useProjected
     ? ((projectedQuery.isLoading && !projectedQuery.data) || arrearsSettingsQuery.isLoading)
-    : ((isProjectedApiEnabled && projectedQuery.isLoading) || legacyLoading || receiptsQuery.isLoading || arrearsSettingsQuery.isLoading);
+    : isRuleDrivenView
+      ? (arrearsSettingsQuery.isLoading || (!listRuleDisabled && (legacyLoading || receiptsQuery.isLoading)))
+      : ((isProjectedApiEnabled && projectedQuery.isLoading) || legacyLoading || receiptsQuery.isLoading || arrearsSettingsQuery.isLoading);
   const isRefreshingList = useProjected ? projectedQuery.isFetching : legacyRefreshing;
   const reloadList = useProjected ? () => projectedQuery.refetch() : legacyReload;
   const combinedError = useProjected
     ? ((projectedQuery.error instanceof Error ? projectedQuery.error.message : null) || arrearsSettingsQuery.error)
     : (legacyError || receiptsQuery.error || arrearsSettingsQuery.error);
-  const listRuleDisabled = (viewType === 'paidExpired' && !arrearsSettingsQuery.settings?.paidExpired.enabled)
-    || (viewType === 'monthlyPaid' && !arrearsSettingsQuery.settings?.monthlyPaid.enabled);
 
   const vehicleTypes = useMemo(
-    () => [...new Set(scopedVehicles.map((vehicle) => vehicle.tqmsVehicleType).filter(Boolean))]
-      .sort((left, right) => left.localeCompare(right, 'ne')),
-    [scopedVehicles],
+    () => collectArrearsVehicleTypeOptions({
+      tqmsVehicleTypes: tqmsVehicleTypesQuery.data,
+      projectedVehicleTypes: projectedQuery.data?.vehicleTypes,
+      rows: projectedQuery.data?.rows,
+      legacyVehicles: scopedVehicles,
+      selectedVehicleType: filters.vehicleType,
+    }),
+    [
+      filters.vehicleType,
+      projectedQuery.data?.rows,
+      projectedQuery.data?.vehicleTypes,
+      scopedVehicles,
+      tqmsVehicleTypesQuery.data,
+    ],
   );
   const branches = useMemo(
     () => buildReportBranchOptions({
@@ -332,6 +355,7 @@ export function VehicleCompliancePage() {
         receipts: receiptsQuery.records,
         paidExpiredRuleId: arrearsSettingsQuery.settings?.paidExpired.billingRuleId ?? '',
         monthlyFiscalYear: arrearsSettingsQuery.settings?.monthlyPaid.fiscalYear ?? '',
+        monthlyFeeHeadId: arrearsSettingsQuery.settings?.monthlyPaid.feeHeadId ?? '',
         monthlyRuleId: arrearsSettingsQuery.settings?.monthlyPaid.billingRuleId ?? '',
         branchFilter,
       })

@@ -183,7 +183,7 @@ export function normalizeMembersProjectedListPayload(
       .map(toMemberListRecord),
     total: data.total,
     page: readNumber(data, ['page'], params?.page ?? 1),
-    pageSize: readNumber(data, ['pageSize', 'page_size'], params?.pageSize ?? 20),
+    pageSize: readNumber(data, ['pageSize', 'page_size'], params?.pageSize ?? 50),
   };
 }
 

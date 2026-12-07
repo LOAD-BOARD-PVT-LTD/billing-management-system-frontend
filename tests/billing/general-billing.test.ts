@@ -241,5 +241,23 @@ describe('3. General Billing & Feature Flags', () => {
       assert.equal(vatPayload.vatRatePct, 13);
       assert.deepEqual(vatPayload.vatBillingEntityIds, ['ENT-1']);
     });
+
+    test('keeps payment date (भुक्तानी मिति) system-assigned and non-editable in both General and Vehicle billing forms', () => {
+      const fs = require('node:fs') as typeof import('node:fs');
+      const path = require('node:path') as typeof import('node:path');
+      const generalSource = fs.readFileSync(
+        path.join(process.cwd(), 'features', 'billing', 'components', 'create-bill', 'GeneralBillingWorkspace.tsx'),
+        'utf8',
+      );
+      const vehicleSource = fs.readFileSync(
+        path.join(process.cwd(), 'features', 'billing', 'components', 'create-bill', 'VehicleBilling.tsx'),
+        'utf8',
+      );
+
+      assert.equal(generalSource.includes('setBillingDate'), false);
+      assert.ok(generalSource.includes('<NepaliDatePicker value={billingDate} isDisabled />'));
+      assert.equal(vehicleSource.includes('setBillingDate'), false);
+      assert.ok(vehicleSource.includes('value={billingDate}\n\t\t\t\t\t\tisDisabled'));
+    });
   });
 });

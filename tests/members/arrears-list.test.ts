@@ -142,6 +142,37 @@ describe('arrears and expiry list rows', () => {
     assert.deepEqual(rows.map((row) => row.receiptNumber), ['R-1']);
   });
 
+  test('limits monthly-paid rows by the configured fee head even when billing rules differ', () => {
+    const first = receipt('1', 'v-1', 'BA-1-KHA-1234', 'vehicle-rule-1', '2026-01-01', '', 'fy-1');
+    const second = receipt('2', 'v-2', 'BA-2-KHA-5678', 'vehicle-rule-2', '2026-01-02', '', 'fy-1');
+    const otherYear = receipt('3', 'v-3', 'BA-3-KHA-9012', 'vehicle-rule-1', '2026-01-03', '', 'fy-2');
+    const withFeeHead = (record: ReceiptRecord, feeHeadId: string): ReceiptRecord => ({
+      ...record,
+      bill: {
+        ...record.bill,
+        content: {
+          ...record.bill.content,
+          items: record.bill.content.items.map((item) => ({ ...item, feeHeadId })),
+        },
+      },
+    });
+
+    const rows = getArrearsListRows({
+      view: 'monthlyPaid',
+      vehicles: [],
+      receipts: [
+        withFeeHead(first, 'monthly-fee-head'),
+        withFeeHead(second, 'other-fee-head'),
+        withFeeHead(otherYear, 'monthly-fee-head'),
+      ],
+      paidExpiredRuleId: '',
+      monthlyFiscalYear: 'fy-1',
+      monthlyFeeHeadId: 'monthly-fee-head',
+    });
+
+    assert.deepEqual(rows.map((row) => row.receiptNumber), ['R-1']);
+  });
+
   test('uses billing branch from receipts rather than TQMS SanghBranch across views', () => {
     const tqmsVehicle = { ...vehicle('v-1', 'BA-1-KHA-1234'), branch: 'Loadboard sthaniya' };
     const unbilledVehicle = { ...vehicle('v-2', 'BA-2-KHA-5678'), branch: 'Loadboard sthaniya' };

@@ -163,6 +163,7 @@ describe('VehicleResource management tags', () => {
 		await removeMemberVehicleBlacklist({
 			vehicleId: 'V1',
 			vehicleNumber: 'Ba 1 Ja 1234',
+			blacklistRemovalReason: 'Membership dues settled',
 			performedBy: 'admin@example.com',
 		});
 
@@ -172,6 +173,26 @@ describe('VehicleResource management tags', () => {
 		assert.deepEqual(metadata.tags, ['swoyam', 'VIP']);
 		assert.equal(metadata.blacklistedReason, null);
 		assert.equal(metadata.blacklistedAt, null);
+		assert.equal(metadata.blacklistRemovalReason, 'Membership dues settled');
 		assert.equal(metadata.performedBy, 'admin@example.com');
+	});
+
+	it('requires a removal reason before updating the vehicle resource', async () => {
+		let requestCount = 0;
+		apiClient.get = async <T>(): Promise<T> => {
+			requestCount += 1;
+			return undefined as T;
+		};
+
+		await assert.rejects(
+			removeMemberVehicleBlacklist({
+				vehicleId: 'V1',
+				vehicleNumber: 'Ba 1 Ja 1234',
+				blacklistRemovalReason: '  ',
+				performedBy: 'admin@example.com',
+			}),
+			/reason for removing/i,
+		);
+		assert.equal(requestCount, 0);
 	});
 });

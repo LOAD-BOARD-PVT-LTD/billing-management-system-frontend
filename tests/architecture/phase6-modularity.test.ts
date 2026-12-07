@@ -132,7 +132,7 @@ describe('Phase 6: Shared ColumnVisibilityMenu & Monolithic Component Decomposit
       billingEntities: sampleEntities,
       manualItems: [],
       itemOverrides: {},
-      selectedItemIds: new Set(),
+      selectedItemIds: new Set(['rule-monthly', 'rule-annual']),
       suppressedLinkedItemIds: new Set(),
       existingBills: [],
       linkedFeeRuleSettings: null,
@@ -153,6 +153,7 @@ describe('Phase 6: Shared ColumnVisibilityMenu & Monolithic Component Decomposit
 
     assert.equal(summary.hasPeriodicBillingRule, true);
     assert.equal(summary.periodicRuleId, 'rule-monthly');
+    assert.equal(summary.availableMonthlyPeriodicRuleIds.has('rule-monthly'), true);
     assert.equal(summary.periodEndStrategy, 'END_OF_MONTH');
     assert.equal(summary.ruleAmounts['rule-monthly'], 900);
     assert.equal(summary.ruleAmounts['rule-annual'], 500);
@@ -160,6 +161,50 @@ describe('Phase 6: Shared ColumnVisibilityMenu & Monolithic Component Decomposit
     assert.equal(summary.vat.vatApplicable, true);
     assert.equal(summary.vat.vatAmount, 182);
     assert.deepEqual(summary.saveValidationMessages, []);
+
+    const unselectedSummary = computeWorkspaceBillingSummary({
+      vehicle: sampleVehicle,
+      mappedCategoryId: 'cat-bus',
+      fiscalYear: '2083/84',
+      billingMonths: 3,
+      discount: 0,
+      billingDetails: {
+        branchId: 'br-1',
+        branchName: 'Main Branch',
+        branchCode: 'MAIN',
+        branchAddress: 'Hetauda',
+        branchPhone: '057-520000',
+        branchContactPerson: 'Admin',
+        fiscalYear: '2083/84',
+        fiscalYearName: '2083/84',
+        billingMonths: 3,
+        billingDate: '2026-11-23',
+        periodStart: '2026-11-23',
+        periodEnd: '2027-02-22',
+        allowManualReceiptAmountOverride: false,
+      },
+      allFeeHeads: sampleFeeHeads,
+      allRules: sampleRules,
+      billingEntities: sampleEntities,
+      manualItems: [],
+      itemOverrides: {},
+      selectedItemIds: new Set(),
+      suppressedLinkedItemIds: new Set(),
+      existingBills: [],
+      linkedFeeRuleSettings: null,
+      vatSettings: null,
+      isLoadingRules: false,
+      isLoadingLinkedFeeRules: false,
+      linkedFeeRulesError: null,
+      isLoadingVatSettings: false,
+      vatSettingsError: null,
+      isCheckingBlacklist: false,
+      blacklistError: null,
+      isBlacklisted: false,
+    });
+    assert.equal(unselectedSummary.includedItems.length, 0);
+    assert.equal(unselectedSummary.subtotal, 0);
+    assert.equal(unselectedSummary.availableMonthlyPeriodicRuleIds.has('rule-monthly'), true);
   });
 
   test('decomposed container components delegate UI subtrees to focused subcomponents', () => {

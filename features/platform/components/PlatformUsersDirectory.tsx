@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { Building2, RefreshCw, Search, ShieldCheck, UserPlus, Users } from 'lucide-react';
 
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -32,7 +32,6 @@ import {
 import { mergeAvailableTenants } from '@/features/platform/utils/platform-access';
 import { cn } from '@/utils/cn';
 
-const DEFAULT_PAGE_SIZE = 10;
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
 export function PlatformUsersDirectory() {
@@ -260,9 +259,9 @@ export function PlatformUsersDirectory() {
           </Select>
         </div>
 
-        <div className="max-h-[70vh] overflow-auto">
+        <div className="overflow-x-auto">
           <table className="w-full min-w-[780px] text-left text-xs">
-            <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground shadow-[0_1px_0_0_var(--border)]">
+            <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground shadow-[0_1px_0_0_var(--border)]">
               <tr>
                 <th className="px-4 py-2.5 font-medium">User</th>
                 <th className="px-3 py-2.5 font-medium">Role</th>

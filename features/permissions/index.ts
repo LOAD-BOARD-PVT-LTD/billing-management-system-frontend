@@ -58,6 +58,11 @@ export { usePermissions } from '@/features/permissions/hooks/usePermissions';
 export { useCan, useCanAll, useCanAny } from '@/features/permissions/hooks/useCan';
 export { useBranchAccess } from '@/features/permissions/hooks/useBranchAccess';
 export {
+  resolveFilterVisibility,
+  useFilterVisibility,
+  type FilterVisibility,
+} from '@/features/permissions/hooks/useFilterVisibility';
+export {
   usePermissionResources,
   useRolePermissionPolicy,
 } from '@/features/permissions/hooks/usePermissionResources';

@@ -1,5 +1,6 @@
 import type { MemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
+import { normalizeFiscalYear } from '@/features/billing-rules/utils/fee-head-name-validation';
 import { normalizeVehicleNumber } from '@/features/vehicle/blacklist/utils/dedupe-vehicle-blacklist';
 import { parseTqmsDateToGregorian } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
@@ -37,7 +38,8 @@ interface ArrearsListOptions {
   receipts: ReceiptRecord[];
   paidExpiredRuleId: string;
   monthlyFiscalYear: string;
-  monthlyRuleId: string;
+  monthlyFeeHeadId?: string;
+  monthlyRuleId?: string;
   branchFilter?: string;
 }
 
@@ -170,24 +172,37 @@ export function getArrearsListRows(options: ArrearsListOptions): ArrearsListRow[
   }
 
   if (view === 'paidExpired') {
-    if (!options.paidExpiredRuleId) return [];
+    const targetRuleId = options.paidExpiredRuleId.trim();
+    if (!targetRuleId) return [];
     return latestByVehicle(membershipReceipts.filter((receipt) => (
-      receipt.bill.content.items.some((item) => item.ruleId === options.paidExpiredRuleId)
+      receipt.bill.content.items.some((item) => String(item.ruleId ?? '').trim() === targetRuleId)
     )))
       .filter((receipt) => isExpired(receipt.bill.content.periodEnd || receipt.validUntil))
       .map(toRow);
   }
 
   if (view === 'monthlyPaid') {
-    if (!options.monthlyFiscalYear || !options.monthlyRuleId) return [];
-    return latestByVehicle(membershipReceipts.filter((receipt) => (
-      (
-        receipt.bill.content.fiscalYear === options.monthlyFiscalYear
-        || receipt.bill.content.fiscalYearName === options.monthlyFiscalYear
-        || receipt.fiscalYear === options.monthlyFiscalYear
-      )
-      && receipt.bill.content.items.some((item) => item.ruleId === options.monthlyRuleId)
-    ))).map(toRow);
+    const targetFiscalYear = options.monthlyFiscalYear.trim();
+    const normalizedTargetYear = normalizeFiscalYear(targetFiscalYear);
+    const targetFeeHeadId = options.monthlyFeeHeadId?.trim() ?? '';
+    const legacyRuleId = options.monthlyRuleId?.trim() ?? '';
+    if (!targetFiscalYear || (!targetFeeHeadId && !legacyRuleId)) return [];
+    return latestByVehicle(membershipReceipts.filter((receipt) => {
+      const receiptYears = [
+        receipt.bill.content.fiscalYear,
+        receipt.bill.content.fiscalYearName,
+        receipt.fiscalYear,
+      ].filter((value): value is string => Boolean(value && value.trim()));
+      const matchesFiscalYear = receiptYears.some((year) => {
+        const trimmed = year.trim();
+        return trimmed === targetFiscalYear || (normalizedTargetYear !== '' && normalizeFiscalYear(trimmed) === normalizedTargetYear);
+      });
+      return matchesFiscalYear
+        && receipt.bill.content.items.some((item) => (
+          (targetFeeHeadId && String(item.feeHeadId ?? '').trim() === targetFeeHeadId)
+          || (legacyRuleId && String(item.ruleId ?? '').trim() === legacyRuleId)
+        ));
+    })).map(toRow);
   }
 
   if (!isDocumentView(view)) return [];

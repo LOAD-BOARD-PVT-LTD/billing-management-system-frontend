@@ -97,7 +97,7 @@ export function GeneralBillingWorkspace() {
   const [selectedEntityId, setSelectedEntityId] = useState('');
   const selectedFiscalYear = openBillingFiscalYears.find((year) => year.id === selectedFiscalYearId)
     ?? defaultFiscalYear;
-  const [billingDate, setBillingDate] = useState<Date>(new Date());
+  const [billingDate] = useState<Date>(() => new Date());
   const [charges, setCharges] = useState<ChargeDraft[]>([
     { id: 'general-charge-1', description: '', amount: '' },
   ]);
@@ -357,7 +357,7 @@ export function GeneralBillingWorkspace() {
           </label>
           <label className="space-y-1 text-sm font-medium">
             भुक्तानी मिति <span className="text-destructive">*</span>
-            <NepaliDatePicker value={billingDate} onChange={(date) => { if (date) setBillingDate(date); }} />
+            <NepaliDatePicker value={billingDate} isDisabled />
           </label>
         </div>
 

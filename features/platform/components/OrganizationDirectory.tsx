@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Building2, MoreHorizontal, Plus, RefreshCw, Search } from 'lucide-react';
 
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -29,7 +29,6 @@ import type {
 } from '@/features/platform/types/platform.types';
 import { cn } from '@/utils/cn';
 
-const DEFAULT_PAGE_SIZE = 8;
 const PAGE_SIZE_OPTIONS = [8, 25, 50, 100];
 
 function statusClass(status: PlatformOrganizationStatus) {
@@ -260,9 +259,9 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
           <span className="px-1 text-[11px] text-muted-foreground">{filtered.length} records</span>
         </div>
 
-        <div className="max-h-[70vh] overflow-auto">
+        <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] text-left text-xs">
-            <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground shadow-[0_1px_0_0_var(--border)]">
+            <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground shadow-[0_1px_0_0_var(--border)]">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Organization</th>
                 <th className="px-3 py-2.5 font-medium">Status</th>

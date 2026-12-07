@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import type { DataTableColumn } from '@/components/data-tables/DataTable';
+import { useToast } from '@/components/ui/use-toast';
 import { useAuth } from '@/contexts/auth-context';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
@@ -10,7 +11,8 @@ import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules'
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 import {
-  exportServerMahasangReport,
+  fetchAllServerReportRows,
+  fetchServerMahasangReport,
   type ServerReportQueryParams,
 } from '@/features/reports/api/reports-v1.api';
 import { MahasangReportColumnMenu } from '@/features/reports/components/MahasangReportColumnMenu';
@@ -32,7 +34,7 @@ import {
   buildMahasangFilterOptions,
   filterMahasangReceipts,
 } from '@/features/reports/utils/mahasang-report-filters';
-import { formatReportAmount, formatReportDate } from '@/features/reports/utils/report-format';
+import { formatReportAmount, formatReportDate, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 import { buildMahasangRows } from '@/features/reports/utils/summary-reports';
 import { resolveDefaultMahasangVehicleTypes } from '@/features/settings/api/mahasang-report-settings.api';
 import { useMahasangReportSettings } from '@/features/settings/hooks/useMahasangReportSettings';
@@ -74,6 +76,10 @@ function normalizeServerMahasangRow(raw: unknown, index: number): MahasangReport
   return {
     id: readServerText(rec, ['id', 'receiptId'], receiptNumber || vehicleNumber || String(index)),
     vehicleNumber,
+    finalDigits: resolveVehicleFinalDigits(
+      vehicleNumber,
+      readServerText(rec, ['finalDigits', 'final_digits']),
+    ),
     previousVehicleNumber: readServerText(rec, ['previousVehicleNumber', 'oldVehicleNumber']),
     vehicleType: readServerText(rec, ['vehicleType']),
     ownerName: readServerText(rec, ['ownerName', 'customerName']),
@@ -92,18 +98,8 @@ function normalizeServerMahasangRow(raw: unknown, index: number): MahasangReport
   };
 }
 
-function triggerServerBlobDownload(blob: Blob, filename: string) {
-  const objectUrl = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = objectUrl;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-}
-
 export function MahasangReportPage() {
+  const { toast } = useToast();
   const { user: authUser } = useAuth();
   const { isProjectedApiEnabled } = useBootstrapContext();
   const branchesQuery = useBranches();
@@ -123,7 +119,12 @@ export function MahasangReportPage() {
   );
   const selectedVehicleTypes = selectedVehicleTypesOverride ?? defaultVehicleTypes;
 
-  const header = useReportHeaderDetails('महासंघ रिपोर्ट', filters.dateFrom, filters.dateTo);
+  const header = useReportHeaderDetails(
+    'महासंघ रिपोर्ट',
+    filters.dateFrom,
+    filters.dateTo,
+    filters.branch === 'all' ? '' : filters.branch,
+  );
   const { visibleColumns, applyColumns } = useMahasangReportColumns();
   const validDateRange = hasValidIncomeReportDateRange(filters);
 
@@ -221,6 +222,7 @@ export function MahasangReportPage() {
   const columns = useMemo<DataTableColumn<MahasangReportRow>[]>(() => {
     const allColumns: Record<MahasangReportColumnId, DataTableColumn<MahasangReportRow>> = {
       vehicleNumber: { id: 'vehicleNumber', header: 'गाडी नं.', cell: (row) => row.vehicleNumber },
+      finalDigits: { id: 'finalDigits', header: 'अन्तिम अङ्क', cell: (row) => toNepaliDigits(row.finalDigits || '—') },
       previousVehicleNumber: { id: 'previousVehicleNumber', header: 'पुरानो गाडी नं.', cell: (row) => row.previousVehicleNumber },
       vehicleType: { id: 'vehicleType', header: 'सवारी प्रकार', cell: (row) => row.vehicleType },
       ownerName: {
@@ -262,23 +264,34 @@ export function MahasangReportPage() {
       includeHeader,
     });
   };
+  const getExportRows = async () => {
+    if (!canUseServerRows) return rows;
+    return (await fetchAllServerReportRows(fetchServerMahasangReport, serverQueryParams))
+      .map((entry, idx) => normalizeServerMahasangRow(entry, idx))
+      .filter((entry): entry is MahasangReportRow => entry !== null);
+  };
   const exportCsv = async () => {
-    if (canUseServerRows) {
-      try {
-        const exported = await exportServerMahasangReport(serverQueryParams, 'xlsx');
-        triggerServerBlobDownload(exported.blob, exported.filename || 'mahasang-report.xlsx');
-        return;
-      } catch {
-        // Fall back to client Excel export if server export endpoint is unavailable.
-      }
+    try {
+      exportReportExcel(buildExportTemplate(), await getExportRows());
+    } catch (cause) {
+      toast({
+        title: 'Excel निर्यात सुरु गर्न सकिएन',
+        description: cause instanceof Error ? cause.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
     }
-    exportReportExcel(buildExportTemplate(), rows);
   };
   const exportPdf = async () => {
     if (isExportingPdf) return;
     setIsExportingPdf(true);
     try {
-      await exportReportPdf(buildExportTemplate(), rows);
+      await exportReportPdf(buildExportTemplate(), await getExportRows());
+    } catch (cause) {
+      toast({
+        title: 'PDF निर्यात सुरु गर्न सकिएन',
+        description: cause instanceof Error ? cause.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
     } finally {
       setIsExportingPdf(false);
     }

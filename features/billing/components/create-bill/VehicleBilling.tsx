@@ -73,7 +73,7 @@ export const VehicleBilling = memo(function VehicleBilling({
 	onBillingDetailsChange,
 	assignedBranchId,
 }: VehicleBillingProps) {
-	const [billingDate, setBillingDate] = useState<Date | undefined>(() => parseDate(vehicle.billingDate) ?? new Date());
+	const [billingDate] = useState<Date>(() => new Date());
 	const [periodStart, setPeriodStart] = useState<Date | undefined>(() => parseDate(vehicle.periodStart) ?? new Date());
 	const [periodEnd, setPeriodEnd] = useState<Date | undefined>(() => parseDate(vehicle.periodEnd) ?? new Date());
 	const [periodEndManuallyEdited, setPeriodEndManuallyEdited] = useState(false);
@@ -229,7 +229,7 @@ export const VehicleBilling = memo(function VehicleBilling({
 					भुक्तानी मिति
 					<NepaliDatePicker
 						value={billingDate}
-						onChange={setBillingDate}
+						isDisabled
 						placeholder="भुक्तानी मिति छान्नुहोस्"
 						className="h-7 rounded-md"
 					/>

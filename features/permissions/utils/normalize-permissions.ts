@@ -31,6 +31,43 @@ export function isSuperAdminRole(role: string | null | undefined): boolean {
     && role.trim().toLocaleLowerCase().replace(/[\s_-]+/gu, '') === 'superadmin';
 }
 
+export function isStandardUserRole(role: string | null | undefined): boolean {
+  return typeof role === 'string' && role.trim().toLocaleLowerCase() === 'user';
+}
+
+export const DEFAULT_USER_ALLOW: PermissionMap = Object.freeze({
+  BillResource: ['CREATE', 'READ', 'PRINT', 'REPRINT'],
+  MemberResource: ['READ'],
+  VehicleResource: ['READ'],
+  ReportResource: ['READ', 'EXPORT'],
+});
+
+function mergeAllowWithDefaultUser(allow: PermissionMap): PermissionMap {
+  const merged: PermissionMap = { ...allow };
+  for (const [resource, defaultActions] of Object.entries(DEFAULT_USER_ALLOW)) {
+    const existing = merged[resource] ?? [];
+    merged[resource] = Array.from(new Set([...existing, ...defaultActions]));
+  }
+  return merged;
+}
+
+export function createDefaultUserPermissions(
+  user?: Pick<User, 'tenantId' | 'role' | 'branchIds'> | null,
+): NormalizedPermissions {
+  return {
+    loaded: true,
+    source: 'none',
+    schemaVersion: '1.0',
+    tenantId: user?.tenantId ?? null,
+    role: user?.role ?? 'User',
+    status: 'ACTIVE',
+    branchIds: Array.isArray(user?.branchIds) ? user.branchIds.map(String) : [],
+    allow: mergeAllowWithDefaultUser({}),
+    deny: {},
+    requireAudit: [],
+  };
+}
+
 export function createSuperAdminPermissions(
   user: Pick<User, 'tenantId' | 'role'>,
 ): NormalizedPermissions {
@@ -202,23 +239,34 @@ export function normalizePermissionsResponse(
   const candidate = unwrapPermissionEnvelope(raw);
   const record = asRecord(candidate);
   if (!record) {
+    if (user && isStandardUserRole(user.role)) {
+      return createDefaultUserPermissions(user);
+    }
     return createDenyAllPermissions('MISSING', user);
   }
 
   if ('allow' in record || 'deny' in record || 'schemaVersion' in record) {
     const policy = normalizeRolePolicy(record);
     if (!policy) {
+      if (user && isStandardUserRole(user.role)) {
+        return createDefaultUserPermissions(user);
+      }
       return createDenyAllPermissions('ERROR', user);
     }
+    const status = policy.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE';
+    const resolvedRole = policy.role || user?.role || null;
+    const allow = status === 'ACTIVE' && isStandardUserRole(resolvedRole)
+      ? mergeAllowWithDefaultUser(policy.allow)
+      : policy.allow;
     return {
       loaded: true,
       source: 'v1',
       schemaVersion: policy.schemaVersion,
       tenantId: policy.tenantId || user?.tenantId || null,
-      role: policy.role || user?.role || null,
-      status: policy.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
+      role: resolvedRole,
+      status,
       branchIds: policy.branchIds,
-      allow: policy.allow,
+      allow,
       deny: policy.deny,
       requireAudit: policy.requireAudit,
     };
@@ -227,23 +275,34 @@ export function normalizePermissionsResponse(
   if ('allowed' in record) {
     const legacy = legacyAccessResponseSchema.safeParse(record);
     if (!legacy.success) {
+      if (user && isStandardUserRole(user.role)) {
+        return createDefaultUserPermissions(user);
+      }
       return createDenyAllPermissions('ERROR', user);
     }
     const status = legacy.data.status?.toUpperCase() === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    const resolvedRole = legacy.data.role ?? user?.role ?? null;
+    const parsedAllow = parseLegacyAllowedEntries(legacy.data.allowed);
+    const allow = status === 'ACTIVE' && isStandardUserRole(resolvedRole)
+      ? mergeAllowWithDefaultUser(parsedAllow)
+      : parsedAllow;
     return {
       loaded: true,
       source: 'legacy',
       schemaVersion: '1.0',
       tenantId: user?.tenantId ?? null,
-      role: legacy.data.role ?? user?.role ?? null,
+      role: resolvedRole,
       status,
       branchIds: normalizeBranchIdList(legacy.data.branchIds),
-      allow: parseLegacyAllowedEntries(legacy.data.allowed),
+      allow,
       deny: {},
       requireAudit: [],
     };
   }
 
+  if (user && isStandardUserRole(user.role)) {
+    return createDefaultUserPermissions(user);
+  }
   return createDenyAllPermissions('MISSING', user);
 }
 

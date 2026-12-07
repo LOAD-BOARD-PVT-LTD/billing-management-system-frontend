@@ -3,17 +3,14 @@
 import { useMemo, useState } from 'react';
 import { AlertCircle, Download, FileDown, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { useToast } from '@/components/ui/use-toast';
 import { useAuth } from '@/contexts/auth-context';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
+import { useFilterVisibility } from '@/features/permissions/hooks/useFilterVisibility';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
-import {
-  exportServerIncomeReport,
-  type ServerReportQueryParams,
-} from '@/features/reports/api/reports-v1.api';
 import { IncomeReportColumnMenu } from '@/features/reports/components/IncomeReportColumnMenu';
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
 import { ReportHeader } from '@/features/reports/components/ReportHeader';
@@ -23,7 +20,16 @@ import { useIncomeReport } from '@/features/reports/hooks/use-income-report';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
 import { useReportFilterOptions, useServerIncomeReport } from '@/features/reports/hooks/useServerReports';
-import { buildAmdaniExportRows, createAmdaniReportTemplate } from '@/features/reports/templates/amdani-report.template';
+import {
+  fetchAllServerReportRows,
+  fetchServerIncomeReport,
+  type ServerReportQueryParams,
+} from '@/features/reports/api/reports-v1.api';
+import {
+  buildAmdaniExportRows,
+  buildAmdaniExportRowsFromIncomeRows,
+  createAmdaniReportTemplate,
+} from '@/features/reports/templates/amdani-report.template';
 import { filterIncomeReportRows, getIncomeReportExportLabel, hasValidIncomeReportDateRange } from '@/features/reports/utils/income-report-filters';
 import {
   buildReportBranchOptions,
@@ -33,12 +39,12 @@ import {
 } from '@/features/reports/utils/report-filter-options';
 import { useUrlQueryState } from '@/hooks/use-url-query-state';
 import { asRecord } from '@/lib/api/resource-utils';
+import { resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import type { IncomeReportFilters as IncomeReportFilterValues, IncomeReportRow } from '@/features/reports/types/income-report';
 import type { SortDirection } from '@/components/data-tables/DataTableColumnHeader';
 import { toNepaliDigits } from '@/utils/numbers';
 
-const DEFAULT_PAGE_SIZE = 15;
 const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 
 function readServerText(record: Record<string, unknown>, keys: readonly string[], fallback = ''): string {
@@ -84,8 +90,13 @@ function normalizeServerIncomeRow(raw: unknown, index: number): IncomeReportRow 
     periodEnd: readServerText(rec, ['periodEnd', 'toDate']),
     billingMonths: readServerNumber(rec, ['billingMonths', 'months'], 0),
     customerName: readServerText(rec, ['customerName', 'ownerName', 'memberName']),
+    customerPhone: readServerText(rec, ['customerPhone', 'customer_phone', 'phone']),
     operatorName: readServerText(rec, ['operatorName']),
     vehicleNumber: readServerText(rec, ['vehicleNumber']),
+    finalDigits: resolveVehicleFinalDigits(
+      readServerText(rec, ['vehicleNumber']),
+      readServerText(rec, ['finalDigits', 'final_digits']),
+    ),
     vehicleType: readServerText(rec, ['vehicleType']),
     branchName: readServerText(rec, ['branchName', 'branch']),
     userName: readServerText(rec, ['userName', 'collectedBy']),
@@ -103,17 +114,6 @@ function normalizeServerIncomeRow(raw: unknown, index: number): IncomeReportRow 
   };
 }
 
-function triggerServerBlobDownload(blob: Blob, filename: string) {
-  const objectUrl = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = objectUrl;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-}
-
 function sortValue(row: IncomeReportRow, column: IncomeReportSortKey): string | number {
   const value = row[column];
   return typeof value === 'number' ? value : String(value ?? '');
@@ -124,9 +124,15 @@ export function IncomeReportPage() {
   const { isProjectedApiEnabled } = useBootstrapContext();
   const branchesQuery = useBranches();
   const usersQuery = useUsers();
+  const { showBranchFilter, showUserFilter } = useFilterVisibility();
   const billingRules = useBillingRules();
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
-  const header = useReportHeaderDetails('दैनिक आम्दानी', filters.dateFrom, filters.dateTo);
+  const header = useReportHeaderDetails(
+    'दैनिक आम्दानी',
+    filters.dateFrom,
+    filters.dateTo,
+    filters.branch === 'all' ? '' : filters.branch,
+  );
   const { visibleColumns, applyColumns } = useIncomeReportColumns();
   const { toast } = useToast();
   const { state: queryState, setQueryValues } = useUrlQueryState({
@@ -299,34 +305,42 @@ export function IncomeReportPage() {
   const isTableLoading = canUseServerRows
     ? (serverQuery.isLoading && !serverQuery.data)
     : (isLoading && rows.length === 0);
-  const createExportContext = () => ({
-    rows: buildAmdaniExportRows(receipts, sortedRows.map((row) => row.receiptId)),
-    template: createAmdaniReportTemplate({
-      header: exportHeader,
-      filename: getIncomeReportExportLabel(filters),
-      includeHeader: includeHeaderDetails,
-    }),
-  });
+  const createExportContext = async () => {
+    const exportRows = canUseServerRows
+      ? buildAmdaniExportRowsFromIncomeRows(
+          (await fetchAllServerReportRows(fetchServerIncomeReport, serverQueryParams))
+            .map((entry, index) => normalizeServerIncomeRow(entry, index))
+            .filter((entry): entry is IncomeReportRow => entry !== null),
+        )
+      : buildAmdaniExportRows(receipts, sortedRows.map((row) => row.receiptId));
+    return {
+      rows: exportRows,
+      template: createAmdaniReportTemplate({
+        header: exportHeader,
+        filename: getIncomeReportExportLabel(filters),
+        includeHeader: includeHeaderDetails,
+      }),
+    };
+  };
 
   const exportExcel = async () => {
-    if (canUseServerRows) {
-      try {
-        const exported = await exportServerIncomeReport(serverQueryParams, 'xlsx');
-        triggerServerBlobDownload(exported.blob, exported.filename || `${getIncomeReportExportLabel(filters)}.xlsx`);
-        return;
-      } catch {
-        // Fall back to client Excel export if server export endpoint is unavailable.
-      }
+    try {
+      const { template, rows } = await createExportContext();
+      exportReportExcel(template, rows);
+    } catch (cause) {
+      toast({
+        title: 'Excel निर्यात सुरु गर्न सकिएन',
+        description: cause instanceof Error ? cause.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
     }
-    const { template, rows: amdaniRows } = createExportContext();
-    exportReportExcel(template, amdaniRows);
   };
   const exportPdf = async () => {
     if (isExportingPdf) return;
     setIsExportingPdf(true);
     try {
-      const { template, rows: amdaniRows } = createExportContext();
-      await exportReportPdf(template, amdaniRows);
+      const { template, rows } = await createExportContext();
+      await exportReportPdf(template, rows);
     } catch (cause) {
       toast({
         title: 'PDF निर्यात सुरु गर्न सकिएन',
@@ -379,6 +393,8 @@ export function IncomeReportPage() {
         users={users}
         feeHeads={feeHeads}
         isFiltered={isFiltered}
+        showBranchFilter={showBranchFilter}
+        showUserFilter={showUserFilter}
         onUpdate={updateReportFilter}
         onClear={() => { clearFilters(); setPage(1); }}
       />

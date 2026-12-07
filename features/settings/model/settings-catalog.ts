@@ -64,8 +64,8 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = [
     searchTerms: ['arrears', 'expired', 'तिरेको म्याद सकिएको'],
   },
   {
-    id: 'monthly-payment-rules', category: 'billing-rules', title: 'मासिक तिरेको नियम',
-    description: 'मासिक भुक्तानी देखाउन आर्थिक वर्ष र बिलिङ नियम छान्नुहोस्।', icon: CalendarDays,
+    id: 'monthly-payment-rules', category: 'billing-rules', title: 'मासिक तिरेको शीर्षक',
+    description: 'मासिक भुक्तानी देखाउन आर्थिक वर्ष र शुल्क शीर्षक छान्नुहोस्।', icon: CalendarDays,
     searchTerms: ['monthly payment', 'मासिक तिरेको'],
   },
   {

@@ -1,3 +1,7 @@
+'use client';
+
+import type { CSSProperties } from 'react';
+import { AnimatedNumber } from '@/components/common/AnimatedNumber';
 import type { CollectionItem } from '@/features/dashboard/data/dashboard-data';
 import { formatCurrency, toNepaliDigits } from '@/utils/numbers';
 
@@ -15,7 +19,7 @@ export function CollectionSummary({
   emptyText?: string;
 }) {
   return (
-    <section className="rounded-xl border border-border/80 bg-card p-4 shadow-sm" aria-label={title}>
+    <section className="rounded-xl border border-border/80 bg-card p-4 shadow-sm transition-shadow duration-200 hover:shadow-md" aria-label={title}>
       <div className="mb-4 flex items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-foreground">{title}</h2>
@@ -31,11 +35,18 @@ export function CollectionSummary({
       ) : (
         <ul className="space-y-3.5">
           {items.map((item, index) => (
-            <li key={`${item.label}-${index}`}>
+            <li
+              key={`${item.label}-${index}`}
+              className="animate-dash-enter"
+              style={{ '--dash-delay': `${90 + index * 45}ms` } as CSSProperties}
+            >
               <div className="mb-1.5 flex items-center justify-between gap-3 text-xs">
                 <span className="truncate font-medium text-foreground">{item.label}</span>
                 <span className="shrink-0 tabular-nums text-muted-foreground">
-                  रु {formatCurrency(item.amount)} ({toNepaliDigits(item.share)}%)
+                  <AnimatedNumber
+                    value={item.amount}
+                    formatter={(n) => `रु ${formatCurrency(Math.round(n))}`}
+                  /> ({toNepaliDigits(item.share)}%)
                 </span>
               </div>
               <div
@@ -46,7 +57,13 @@ export function CollectionSummary({
                 aria-valuemin={0}
                 aria-valuemax={100}
               >
-                <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${item.share}%` }} />
+                <div
+                  className="animate-dash-bar h-full rounded-full bg-primary transition-all duration-500 ease-out"
+                  style={{
+                    width: `${item.share}%`,
+                    '--dash-delay': `${140 + index * 55}ms`,
+                  } as CSSProperties}
+                />
               </div>
             </li>
           ))}

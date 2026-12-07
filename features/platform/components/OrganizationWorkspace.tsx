@@ -169,9 +169,9 @@ function OrganizationBranchesSection({ organization }: { organization: PlatformO
           <Link href="/dashboard/branches">Open Branch Management</Link>
         </Button>
       </div>
-      <div className="max-h-[65vh] overflow-auto">
+      <div className="overflow-x-auto">
         <table className="w-full min-w-[680px] text-left text-xs">
-          <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground">
+          <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground">
             <tr>
               <th className="px-4 py-2.5 font-medium">Branch</th>
               <th className="px-3 py-2.5 font-medium">Code</th>
@@ -224,9 +224,9 @@ function OrganizationUsersSection({ organization }: { organization: PlatformOrga
           <Link href="/dashboard/users">Manage Users</Link>
         </Button>
       </div>
-      <div className="max-h-[65vh] overflow-auto">
+      <div className="overflow-x-auto">
         <table className="w-full min-w-[680px] text-left text-xs">
-          <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground">
+          <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground">
             <tr>
               <th className="px-4 py-2.5 font-medium">User</th>
               <th className="px-3 py-2.5 font-medium">Email</th>

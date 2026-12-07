@@ -7,7 +7,7 @@ import { useToast } from '@/components/ui/use-toast';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useOrganization } from '@/contexts/organization-context';
 import { useTenantContext } from '@/contexts/tenant-context';
-import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { ReceiptColumnMenu } from '@/features/receipts/components/ReceiptColumnMenu';
 import { ReceiptFilters } from '@/features/receipts/components/ReceiptFilters';
 import { ReceiptHeader } from '@/features/receipts/components/ReceiptHeader';
@@ -21,6 +21,7 @@ import type { ReceiptColumnId } from '@/features/receipts/utils/receipt-table-co
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
+import { useFilterVisibility } from '@/features/permissions/hooks/useFilterVisibility';
 import {
   cancelReceipt,
   correctReceipt,
@@ -46,7 +47,6 @@ import { dashboardKeys, reportsKeys, smsKeys } from '@/lib/query/query-keys';
 import { exportReportExcel } from '@/shared/report-export';
 import { getReceiptBillIdSortValue } from '@/lib/receipts/receipt-bill-sort';
 
-const DEFAULT_PAGE_SIZE = 10;
 
 function sortValue(receipt: ReceiptRecord, column: string): string | number {
 	switch (column) {
@@ -108,6 +108,7 @@ export function ReceiptList() {
 	const { fiscalYears: managedFiscalYears } = useFiscalYearManagement();
 	const { records: branches } = useBranches();
 	const { records: users } = useUsers();
+	const { showBranchFilter, showUserFilter } = useFilterVisibility();
 	const { downloadReceipt: downloadReceiptFile } = useDownloadReceipt();
 	const { policy: cancelWindow, error: cancelWindowError } = useReceiptCancelWindow();
 	const { toast } = useToast();
@@ -391,6 +392,8 @@ export function ReceiptList() {
 				branches={branches}
 				users={users}
 				filters={filters}
+				showBranchFilter={showBranchFilter}
+				showUserFilter={showUserFilter}
 				onUpdate={updateReceiptFilter}
 				onSearchCommit={flushSearch}
 				onClear={() => { clearFilters(); setQueryValues({ search: '', page: '1' }); }}

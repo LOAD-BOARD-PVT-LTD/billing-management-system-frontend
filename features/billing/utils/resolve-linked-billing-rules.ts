@@ -1,4 +1,5 @@
 import type { BillingRule } from '@/features/billing-rules/model/types';
+import { normalizeFiscalYear } from '@/features/billing-rules/utils/fee-head-name-validation';
 import type { LinkedFeeRulesSettings } from '@/features/settings/api/linked-fee-rules.api';
 
 type LinkedFeeReceipt = {
@@ -59,9 +60,13 @@ export function resolveLinkedBillingRuleIds(params: {
 		if (!sourceFeeHeadId || processedFeeHeadIds.has(sourceFeeHeadId)) continue;
 		processedFeeHeadIds.add(sourceFeeHeadId);
 
+		const normalizedTargetFiscalYear = normalizeFiscalYear(params.fiscalYear);
 		for (const linkedRule of params.settings.rules) {
+			const fiscalYearMatches =
+				linkedRule.fiscalYear === params.fiscalYear
+				|| (normalizedTargetFiscalYear !== '' && normalizeFiscalYear(linkedRule.fiscalYear) === normalizedTargetFiscalYear);
 			if (!linkedRule.active
-				|| linkedRule.fiscalYear !== params.fiscalYear
+				|| !fiscalYearMatches
 				|| linkedRule.sourceFeeHeadId !== sourceFeeHeadId
 				|| (linkedRule.oncePerFiscalYear && params.coveredFeeHeadIds.has(linkedRule.linkedFeeHeadId))) {
 				continue;

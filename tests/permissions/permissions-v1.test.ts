@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import {
   canAccessRoute,
@@ -14,7 +15,12 @@ import {
   normalizePermissionCatalog,
   normalizePermissionsResponse,
   requiresAudit,
+  resolveFilterVisibility,
 } from '@/features/permissions';
+import { buildPermissionNav } from '@/components/common/layout/navigation/sidebar-config';
+import { ReceiptFilters } from '@/features/receipts/components/ReceiptFilters';
+import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
+import { assertExcludesText } from '@/tests/helpers/ui-test-utils';
 import { assertContainsText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
 
 describe('Permissions v1.0 normalization, deny-by-default evaluation, and route guards', () => {
@@ -164,5 +170,176 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
     );
     assertContainsText(html, 'Access Denied');
     assertContainsText(html, 'Permission policy inactive');
+  });
+
+  it('shows Main and Report navigation sections and allows standard routes for User role', () => {
+    const missingPolicyUser = normalizePermissionsResponse(null, {
+      tenantId: 'narayani',
+      role: 'User',
+    });
+    assert.equal(missingPolicyUser.loaded, true);
+    assert.equal(missingPolicyUser.status, 'ACTIVE');
+
+    const nav = buildPermissionNav(
+      (key) => key,
+      (reqs) => canAny(missingPolicyUser, reqs),
+    );
+    assert.ok(nav.main.length > 0);
+    assert.ok(nav.reports.length > 0);
+    assert.equal(nav.admin.length, 0);
+
+    assert.equal(canAccessRoute('/dashboard', missingPolicyUser), true);
+    assert.equal(canAccessRoute('/dashboard/billing-new', missingPolicyUser), true);
+    assert.equal(canAccessRoute('/dashboard/income-report', missingPolicyUser), true);
+    assert.equal(canAccessRoute('/dashboard/users', missingPolicyUser), false);
+    assert.equal(canAccessRoute('/dashboard/settings', missingPolicyUser), false);
+    assert.equal(canAccessRoute('/platform/roles', missingPolicyUser), false);
+
+    const partialUserWithDeny = normalizePermissionsResponse(
+      {
+        role: 'User',
+        status: 'ACTIVE',
+        allow: { BillResource: ['CREATE'] },
+        deny: { MemberResource: ['READ'] },
+      },
+      { tenantId: 'narayani', role: 'User' },
+    );
+    assert.equal(canAccessRoute('/dashboard/income-report', partialUserWithDeny), true);
+    assert.equal(canAccessRoute('/dashboard/members', partialUserWithDeny), false);
+  });
+
+  it('resolves branch and user filter visibility from permissions and hides restricted filters in receipts and reports', () => {
+    const standardUser = normalizePermissionsResponse(null, {
+      tenantId: 'narayani',
+      role: 'User',
+      branchIds: ['10'],
+    });
+    assert.deepEqual(resolveFilterVisibility(standardUser), {
+      showBranchFilter: false,
+      showUserFilter: false,
+    });
+
+    const adminUser = normalizePermissionsResponse({
+      role: 'Admin',
+      status: 'ACTIVE',
+      branchIds: ['*'],
+      allow: {
+        BranchResource: ['READ'],
+        UserResource: ['READ'],
+      },
+    });
+    assert.deepEqual(resolveFilterVisibility(adminUser), {
+      showBranchFilter: true,
+      showUserFilter: true,
+    });
+
+    const multiBranchAuditor = normalizePermissionsResponse({
+      role: 'Auditor',
+      status: 'ACTIVE',
+      branchIds: ['10', '20'],
+      allow: {
+        ReportResource: ['READ'],
+      },
+    });
+    assert.deepEqual(resolveFilterVisibility(multiBranchAuditor), {
+      showBranchFilter: true,
+      showUserFilter: false,
+    });
+
+    const receiptFilterHtml = renderComponentHtml(
+      createElement(ReceiptFilters, {
+        records: [],
+        filters: { search: '', dateFrom: '', dateTo: '', branch: 'all', user: 'all', status: 'all' },
+        showBranchFilter: false,
+        showUserFilter: false,
+        onUpdate: () => {},
+        onClear: () => {},
+        isFiltered: false,
+      }),
+    );
+    assertExcludesText(receiptFilterHtml, 'सबै शाखा');
+    assertExcludesText(receiptFilterHtml, 'सबै प्रयोगकर्ता');
+
+    const queryClient = new QueryClient();
+    const incomeFilterHtml = renderComponentHtml(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(IncomeReportFilters, {
+          filters: {
+            fiscalYear: 'all',
+            branch: 'all',
+            user: 'all',
+            billType: 'all',
+            feeHead: 'all',
+            dateFrom: '2026-04-14',
+            dateTo: '2026-04-14',
+            dateBasis: 'paymentDate',
+          },
+          fiscalYears: ['2082/2083'],
+          branches: ['Main'],
+          users: ['Admin'],
+          feeHeads: [],
+          isFiltered: false,
+          showBranchFilter: false,
+          showUserFilter: false,
+          onUpdate: () => {},
+          onClear: () => {},
+        }),
+      ),
+    );
+    assertExcludesText(incomeFilterHtml, 'income-branch');
+    assertExcludesText(incomeFilterHtml, 'income-user');
+  });
+
+  it('hides प्रशासन (admin) navigation section for User role while preserving it for Admin role', () => {
+    const userWithLookupReads = normalizePermissionsResponse(
+      {
+        role: 'User',
+        status: 'ACTIVE',
+        allow: {
+          BillResource: ['CREATE', 'READ'],
+          BillingEntityResource: ['READ'],
+          BillingRuleResource: ['READ'],
+          BranchResource: ['READ'],
+          VehicleCategoryResource: ['READ'],
+        },
+      },
+      { tenantId: 'narayani', role: 'User' },
+    );
+
+    const userNav = buildPermissionNav(
+      (key) => key,
+      (reqs) => canAny(userWithLookupReads, reqs),
+      { hideAdminSection: true },
+    );
+    assert.ok(userNav.main.length > 0);
+    assert.ok(userNav.reports.length > 0);
+    assert.equal(userNav.admin.length, 0);
+
+    const adminWithPermissions = normalizePermissionsResponse({
+      role: 'Admin',
+      status: 'ACTIVE',
+      allow: {
+        '*': ['*'],
+      },
+    });
+    const adminNav = buildPermissionNav(
+      (key) => key,
+      (reqs) => canAny(adminWithPermissions, reqs),
+      { hideAdminSection: false },
+    );
+    assert.ok(adminNav.main.length > 0);
+    assert.ok(adminNav.reports.length > 0);
+    assert.ok(adminNav.admin.length > 0);
+
+    const fs = require('node:fs') as typeof import('node:fs');
+    const path = require('node:path') as typeof import('node:path');
+    const sidebarSource = fs.readFileSync(
+      path.join(process.cwd(), 'components', 'common', 'layout', 'SidebarNav.tsx'),
+      'utf8',
+    );
+    assert.ok(sidebarSource.includes('const hideAdminSection = isStandardUser && !isAdmin;'));
+    assert.ok(sidebarSource.includes('buildPermissionNav(t, canAny, { hideAdminSection })'));
   });
 });
