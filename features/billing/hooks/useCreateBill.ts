@@ -2,8 +2,11 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@/components/ui/use-toast';
-import { organizationConfig } from '@/constants/organization';
+import { useAuth } from '@/contexts/auth-context';
+import { useOrganization } from '@/contexts/organization-context';
+import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import { createBill } from '@/features/billing/api/bill-resource.api';
+import { isBillingBranchAllowed } from '@/features/billing/utils/billing-branch-access';
 import type { CreateBillInput } from '@/features/billing/model/bill.types';
 import { archiveGeneratedBillPdf } from '@/features/receipts/services/receipt-pdf-archive';
 import {
@@ -12,19 +15,25 @@ import {
   receiptsKeys,
   reportsKeys,
 } from '@/lib/query/query-keys';
-import { DEFAULT_COMPANY_BRANDING } from '@/shared/document-generation/components/CompanyBranding';
+import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 
 export function useCreateBill() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { user } = useAuth();
+  const { organization } = useOrganization();
+  const { records: billingEntities } = useBillingEntities();
 
   const mutation = useMutation({
     mutationFn: async (input: CreateBillInput) => {
+      if (!isBillingBranchAllowed(input.details.branchId, user?.branchId)) {
+        throw new Error('तपाईंलाई तोकिएको शाखाबाट मात्र बिल बनाउन मिल्छ।');
+      }
       const savedBill = await createBill(input);
       try {
         return await archiveGeneratedBillPdf(savedBill, {
-          branding: DEFAULT_COMPANY_BRANDING,
-          branches: organizationConfig.branches,
+          branding: resolveBillBranding(savedBill, billingEntities, organization),
+          branches: organization.branches,
         });
       } catch (err) {
         toast({

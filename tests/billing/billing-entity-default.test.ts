@@ -10,7 +10,7 @@ const entityFields: BillingEntityFields = {
   panNumber: 'PAN-1',
   contactPerson: 'Contact',
   email: 'contact@example.com',
-  phoneNumber: '1234567890',
+  phoneNumber: '9841234567',
   hotlineNumber: '',
   website: '',
   address: 'Address',

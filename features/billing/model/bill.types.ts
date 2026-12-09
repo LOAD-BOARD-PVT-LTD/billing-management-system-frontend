@@ -72,6 +72,11 @@ export type BillResourceContent = {
 		ruleId: string | null;
 		amount: number;
 		billingMonths?: number;
+		frequency?: 'ONE_TIME' | 'PERIODIC';
+		period?: 'FISCAL_YEAR' | 'MONTH' | null;
+		validity?: 'SAME_DAY' | 'END_OF_MONTH' | 'END_OF_FISCAL_YEAR';
+		validUntil?: string;
+		note?: string;
 	}>;
 	subtotal: number;
 	discount: number;

@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import type { BillingVehicle } from '@/features/billing/model/types';
@@ -22,8 +23,9 @@ function ownerIdentifier(owner: Record<string, unknown>): string {
 }
 
 function OwnerSummary({ label, vehicle }: { label: string; vehicle: BillingVehicle }) {
-	const owners = Array.isArray(vehicle.resourceContent.Owners)
-		? vehicle.resourceContent.Owners.filter((owner): owner is Record<string, unknown> => (
+	const rawOwners = vehicle.resourceContent.Owners ?? vehicle.resourceContent.owners;
+	const owners = Array.isArray(rawOwners)
+		? rawOwners.filter((owner): owner is Record<string, unknown> => (
 			Boolean(owner) && typeof owner === 'object' && !Array.isArray(owner)
 		))
 		: [];
@@ -51,14 +53,16 @@ function OwnerSummary({ label, vehicle }: { label: string; vehicle: BillingVehic
 			},
 		];
 	return (
-		<div className="space-y-1">
+		<div className="min-w-0 space-y-1.5">
 			<h4 className="text-xs font-medium text-muted-foreground">{label}</h4>
-			{ownerRows.map((owner, index) => (
-				<div key={`${owner.role}-${owner.name}-${index}`} className="text-sm leading-5">
-					<p>{owner.role}: {owner.name}</p>
-					<p className="text-xs text-muted-foreground">धनी ID: {owner.id}</p>
-				</div>
-			))}
+			<div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+				{ownerRows.map((owner, index) => (
+					<div key={`${owner.role}-${owner.name}-${index}`} className="text-sm leading-5">
+						<p className="break-words">{owner.role}: {owner.name}</p>
+						<p className="break-words text-xs text-muted-foreground">धनी ID: {owner.id}</p>
+					</div>
+				))}
+			</div>
 		</div>
 	);
 }
@@ -73,55 +77,59 @@ export function OwnerChangeDecision({
 	onCancel,
 	onSave,
 }: OwnerChangeDecisionProps) {
-	return (
-		<div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/50 p-4" role="presentation">
+	const modal = (
+		<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="presentation">
 			<Card
 				role="dialog"
 				aria-modal="true"
 				aria-labelledby="owner-change-title"
-				className="w-full max-w-xl space-y-4 border-border/80 p-5 shadow-xl"
+				className="flex max-h-[calc(100dvh-2rem)] w-full max-w-xl flex-col gap-4 overflow-hidden border-border/80 p-5 shadow-xl"
 			>
-				<header>
+				<header className="shrink-0">
 					<h3 id="owner-change-title" className="text-lg font-semibold">धनीको विवरण परिवर्तन</h3>
 					<p className="mt-1 text-sm text-muted-foreground">
 						यो नाम सुधार हो वा धनी परिवर्तन हो, छान्नुहोस्। सदस्य नम्बर र पुराना रसिद बदलिने छैनन्।
 					</p>
 				</header>
-				<div className="grid gap-4 rounded-md border border-border/70 p-3 sm:grid-cols-2">
-					<OwnerSummary label="पहिलेको नाम" vehicle={billingVehicle} />
-					<OwnerSummary label="हालको नाम" vehicle={tqmsVehicle} />
+				<div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+					<div className="grid gap-4 rounded-md border border-border/70 p-3 sm:grid-cols-2">
+						<OwnerSummary label="पहिलेको नाम" vehicle={billingVehicle} />
+						<OwnerSummary label="हालको नाम" vehicle={tqmsVehicle} />
+					</div>
+					<fieldset className="space-y-2">
+						<legend className="text-sm font-medium">परिवर्तनको प्रकार</legend>
+						<label className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-sm">
+							<input
+								type="radio"
+								name="owner-change-type"
+								value="NAME_CORRECTION"
+								checked={value === 'NAME_CORRECTION'}
+								onChange={() => onChange('NAME_CORRECTION')}
+							/>
+							नाम सच्याइएको हो
+						</label>
+						<label className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-sm">
+							<input
+								type="radio"
+								name="owner-change-type"
+								value="OWNERSHIP_TRANSFER"
+								checked={value === 'OWNERSHIP_TRANSFER'}
+								onChange={() => onChange('OWNERSHIP_TRANSFER')}
+							/>
+							धनी परिवर्तन भएको हो
+						</label>
+					</fieldset>
+					{errorMessage ? (
+						<p role="alert" className="text-sm text-destructive">{errorMessage}</p>
+					) : null}
 				</div>
-				<fieldset className="space-y-2">
-					<legend className="text-sm font-medium">परिवर्तनको प्रकार</legend>
-					<label className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-sm">
-						<input
-							type="radio"
-							name="owner-change-type"
-							value="NAME_CORRECTION"
-							checked={value === 'NAME_CORRECTION'}
-							onChange={() => onChange('NAME_CORRECTION')}
-						/>
-						नाम सच्याइएको हो
-					</label>
-					<label className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-sm">
-						<input
-							type="radio"
-							name="owner-change-type"
-							value="OWNERSHIP_TRANSFER"
-							checked={value === 'OWNERSHIP_TRANSFER'}
-							onChange={() => onChange('OWNERSHIP_TRANSFER')}
-						/>
-						धनी परिवर्तन भएको हो
-					</label>
-				</fieldset>
-				{errorMessage ? (
-					<p role="alert" className="text-sm text-destructive">{errorMessage}</p>
-				) : null}
-				<div className="flex justify-end gap-2 border-t border-border/70 pt-3">
+				<div className="flex shrink-0 justify-end gap-2 border-t border-border/70 pt-3">
 					<Button type="button" variant="outline" onClick={onCancel} disabled={isSubmitting}>रद्द गर्नुहोस्</Button>
 					<Button type="button" onClick={onSave} disabled={!value || isSubmitting}>निर्णय सुरक्षित गर्नुहोस्</Button>
 				</div>
 			</Card>
 		</div>
 	);
+
+	return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

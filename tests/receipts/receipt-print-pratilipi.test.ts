@@ -42,7 +42,7 @@ describe('Client-Side Receipt Pratilipi Printing', () => {
     assertNoForbiddenPatterns(componentSource, ['buildReceiptPdfUrl'], 'PrintableBillReceipt');
   });
 
-  it('new bill PDFs use frontend organization branding while receipt reprints retain tenant branding', () => {
+  it('bill creation, workspace preview, archival, and receipt list print/download all use resolved tenant branding and runtime branches', () => {
     const createBillSource = readWorkspaceFile('features', 'billing', 'hooks', 'useCreateBill.ts');
     const memberBillingSource = readWorkspaceFile(
       'features',
@@ -58,14 +58,28 @@ describe('Client-Side Receipt Pratilipi Printing', () => {
       'create-bill',
       'GeneralBillingWorkspace.tsx',
     );
+    const printableReceiptSource = readWorkspaceFile('features', 'receipts', 'components', 'PrintableBillReceipt.tsx');
     const receiptPrintSource = readWorkspaceFile('features', 'receipts', 'hooks', 'use-print-receipt.ts');
+    const receiptDownloadSource = readWorkspaceFile('features', 'receipts', 'hooks', 'use-download-receipt.ts');
+    const receiptArchiveSource = readWorkspaceFile('features', 'receipts', 'services', 'receipt-pdf-archive.ts');
 
-    assert.ok(createBillSource.includes('branding: DEFAULT_COMPANY_BRANDING'));
-    assert.ok(createBillSource.includes('branches: organizationConfig.branches'));
-    assert.ok(memberBillingSource.includes('branding={DEFAULT_COMPANY_BRANDING}'));
-    assert.ok(generalBillingSource.includes('branding={DEFAULT_COMPANY_BRANDING}'));
-    assert.ok(receiptPrintSource.includes('resolveBillBranding('));
-    assert.ok(receiptPrintSource.includes('branches: organization.branches'));
+    for (const [label, source] of [
+      ['useCreateBill', createBillSource],
+      ['BillingWorkspace', memberBillingSource],
+      ['GeneralBillingWorkspace', generalBillingSource],
+      ['PrintableBillReceipt', printableReceiptSource],
+      ['usePrintReceipt', receiptPrintSource],
+      ['useDownloadReceipt', receiptDownloadSource],
+    ] as const) {
+      assert.ok(source.includes('resolveBillBranding('), `${label} must resolve dynamic branding`);
+      assert.ok(source.includes('organization.branches'), `${label} must pass runtime organization.branches`);
+      assertNoForbiddenPatterns(source, ['DEFAULT_COMPANY_BRANDING', 'organizationConfig.branches'], label);
+    }
+
+    assert.ok(
+      receiptArchiveSource.includes('showCopyLabel: options.showCopyLabel ?? false'),
+      'archived server PDF must omit pratilipi copy label by default',
+    );
   });
 
   it('generates multi-copy pratilipi PDF bytes cleanly with voided watermark and exact page count', async () => {

@@ -4,6 +4,8 @@ import {
   mapBillingRuleResource,
   unwrapBillingRuleResource,
   listBillingRuleResources,
+  createBillingRuleResource,
+  updateBillingRuleResource,
 } from '@/features/billing-rules/api/billingRuleResource';
 import { billingRulesApi } from '@/features/billing-rules/api/billingRulesApi';
 import { apiClient } from '@/lib/api/client';
@@ -18,7 +20,15 @@ import {
   getValidityForFrequency,
   validityOptionsByFrequency,
 } from '@/features/billing-rules/utils/rule-period-policy';
+import { createElement } from 'react';
 import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
+import {
+  assertContainsText,
+  assertExcludesText,
+  renderComponentHtml,
+} from '@/tests/helpers/ui-test-utils';
+import { FeeHeadManager } from '@/features/billing-rules/components/configuration/FeeHeadManager';
+import { BillingRuleDetailsDialog } from '@/features/billing-rules/components/BillingRuleDetailsDialog';
 
 describe('1. Billing Rule Configuration', () => {
   const originalGet = apiClient.get;
@@ -1414,6 +1424,179 @@ describe('1. Billing Rule Configuration', () => {
         }),
         /दोहोरिएको छ/u,
       );
+    });
+
+    test('renders compact FeeHeadManager with heading year selector, +-only add button, inline add support, and optimistic save without mutating existing displayOrder', () => {
+      const ruleConfigSource = readWorkspaceFile('features', 'billing-rules', 'hooks', 'useBillingRuleConfig.ts');
+      const rulesHookSource = readWorkspaceFile('features', 'billing-rules', 'hooks', 'useBillingRules.ts');
+      const managerSource = readWorkspaceFile('features', 'billing-rules', 'components', 'configuration', 'FeeHeadManager.tsx');
+
+      assert.ok(ruleConfigSource.includes('maxDisplayOrder'), 'addFeeHead should compute maxDisplayOrder instead of rewriting all existing fee heads');
+      assert.ok(!ruleConfigSource.includes('orderedFeeHeads.map((item, index) => ({'), 'addFeeHead must not reassign displayOrder for unchanged items');
+
+      assert.ok(rulesHookSource.includes('onMutate: async ({ nextConfig }) =>'), 'useBillingRules should optimistically update config on save');
+      assert.ok(rulesHookSource.includes('onError: (_error, _variables, context) =>'), 'useBillingRules should roll back optimistic config on error');
+      assert.ok(rulesHookSource.includes("predicate: (query) => query.queryKey[1] !== 'config'"), 'useBillingRules should avoid redundant full config refetch after save');
+
+      assert.ok(managerSource.includes('aria-label="शुल्क शीर्षक आर्थिक वर्ष छान्नुहोस्"'), 'FeeHeadManager should include heading fiscal year selector');
+      assert.ok(managerSource.includes('orderedFeeHeads.length'), 'FeeHeadManager heading should display filtered fee-head count');
+      assert.ok(managerSource.includes('max-h-40 overflow-y-auto'), 'FeeHeadManager list should be bounded in a compact scrollable area');
+      assert.ok(managerSource.includes('isAddingInline'), 'FeeHeadManager should support inline same-row fee head creation');
+
+      const html = renderComponentHtml(
+        createElement(FeeHeadManager, {
+          feeHeads: [
+            { id: 'fh-1', name: 'सदस्यता शुल्क', fiscalYear: '2083/84', status: 'ACTIVE', displayOrder: 0 },
+            { id: 'fh-2', name: 'पुरानो शुल्क', fiscalYear: '2082/83', status: 'ACTIVE', displayOrder: 1 },
+          ],
+          fiscalYears: [
+            { id: '2083/84', name: '2083/84', startDate: '2026-07-17', endDate: '2027-07-16', status: 'ACTIVE', isDefault: true },
+            { id: '2082/83', name: '2082/83', startDate: '2025-07-17', endDate: '2026-07-16', status: 'ACTIVE' },
+          ],
+          fiscalYear: '2083/84',
+          rules: [],
+          onCreate: () => {},
+          onUpdate: () => {},
+          onReorder: () => {},
+          isSaving: false,
+        }),
+      );
+
+      assertContainsText(html, 'शुल्क शीर्षक');
+      assertContainsText(html, '(1)');
+      assertContainsText(html, 'सदस्यता शुल्क');
+      assertExcludesText(html, 'पुरानो शुल्क');
+      assertContainsText(html, 'aria-label="शुल्क शीर्षक थप्नुहोस्"');
+      assertExcludesText(html, '>थप्नुहोस्<');
+      assertContainsText(html, 'max-h-40 overflow-y-auto');
+    });
+
+    test('parses, serializes, validates, and wires meetingDocument backend upload and preview in billing rules', async () => {
+      const sampleFileRef = {
+        id: 77,
+        storedName: '179679-meeting-minutes.pdf',
+        url: '/files/179679-meeting-minutes.pdf',
+      };
+
+      // 1. Schema validation
+      const baseRule = {
+        id: 'rule-doc-1',
+        feeHeadId: 'fh-1',
+        fiscalYear: '2083/84',
+        billingEntityId: 'ent-1',
+        scope: 'COMMON' as const,
+        vehicleCategoryId: null,
+        frequency: 'ONE_TIME' as const,
+        period: null,
+        validity: 'SAME_DAY' as const,
+        amount: 500,
+        status: 'ACTIVE' as const,
+      };
+      assert.equal(billingRuleSchema.safeParse({ ...baseRule, meetingDocument: sampleFileRef }).success, true);
+      assert.equal(
+        billingRuleSchema.safeParse({ ...baseRule, meetingDocument: { id: 0, storedName: '', url: '' } }).success,
+        false,
+      );
+
+      // 2. mapBillingRuleResource parses both camelCase meetingDocument and snake_case meeting_document
+      const mappedCamel = mapBillingRuleResource({
+        id: 'rule-doc-1',
+        resource_name: 'BillingRuleResource',
+        inner_content: {
+          resourceType: 'BILLING_RULE',
+          feeHead: { id: 'fh-1', name: 'दर्ता शुल्क', status: 'ACTIVE' },
+          fiscalYear: { id: '2083/84', name: '2083/84', status: 'ACTIVE' },
+          billingEntityId: 'ent-1',
+          scope: 'COMMON',
+          vehicleCategoryId: null,
+          frequency: 'ONE_TIME',
+          period: null,
+          validity: 'SAME_DAY',
+          amount: 500,
+          status: 'ACTIVE',
+          meetingDocument: sampleFileRef,
+        },
+      });
+      assert.deepEqual(mappedCamel.config.rules[0]?.meetingDocument, sampleFileRef);
+
+      const mappedSnake = mapBillingRuleResource({
+        id: 'rule-doc-2',
+        resource_name: 'BillingRuleResource',
+        inner_content: {
+          resourceType: 'BILLING_RULE',
+          feeHead: { id: 'fh-1', name: 'दर्ता शुल्क', status: 'ACTIVE' },
+          fiscalYear: { id: '2083/84', name: '2083/84', status: 'ACTIVE' },
+          billingEntityId: 'ent-1',
+          scope: 'COMMON',
+          vehicleCategoryId: null,
+          frequency: 'ONE_TIME',
+          period: null,
+          validity: 'SAME_DAY',
+          amount: 500,
+          status: 'ACTIVE',
+          meeting_document: sampleFileRef,
+        },
+      });
+      assert.deepEqual(mappedSnake.config.rules[0]?.meetingDocument, sampleFileRef);
+
+      // 3. createBillingRuleResource & updateBillingRuleResource serialize meetingDocument cleanly
+      const postedPayloads: Array<Record<string, unknown>> = [];
+      const putPayloads: Array<Record<string, unknown>> = [];
+      apiClient.post = (async <T>(_endpoint: string, body?: unknown): Promise<T> => {
+        postedPayloads.push((body ?? {}) as Record<string, unknown>);
+        return { id: '960', resource_name: 'BillingRuleResource', ...((body ?? {}) as object) } as T;
+      }) as typeof apiClient.post;
+      apiClient.put = (async <T>(_endpoint: string, body?: unknown): Promise<T> => {
+        putPayloads.push((body ?? {}) as Record<string, unknown>);
+        return { id: '960', resource_name: 'BillingRuleResource', ...((body ?? {}) as object) } as T;
+      }) as typeof apiClient.put;
+
+      const testConfig: BillingRuleConfig = {
+        version: 1,
+        feeHeads: [{ id: 'fh-1', name: 'दर्ता शुल्क', fiscalYear: '2083/84', status: 'ACTIVE' }],
+        fiscalYears: [{ id: '2083/84', name: '2083/84', startDate: '2026-07-17', endDate: '2027-07-16', status: 'ACTIVE' }],
+        rules: [],
+      };
+      await createBillingRuleResource(testConfig, { ...baseRule, meetingDocument: sampleFileRef });
+      assert.deepEqual(
+        (postedPayloads[0]?.inner_content as Record<string, unknown>)?.meetingDocument,
+        sampleFileRef,
+      );
+
+      await updateBillingRuleResource('960', testConfig, { ...baseRule, meetingDocument: undefined });
+      assert.equal(
+        'meetingDocument' in ((putPayloads[0]?.inner_content as Record<string, unknown>) ?? {}),
+        false,
+        'removing meetingDocument should omit it from inner_content on update',
+      );
+
+      // 4. UI wiring & no offline/disabled upload blocker
+      const formSource = readWorkspaceFile('features', 'billing-rules', 'components', 'BillingRuleForm.tsx');
+      const matrixSource = readWorkspaceFile('features', 'billing-rules', 'components', 'VehicleTypeRuleMatrix.tsx');
+      const detailsSource = readWorkspaceFile('features', 'billing-rules', 'components', 'BillingRuleDetailsDialog.tsx');
+
+      for (const [name, source] of [
+        ['BillingRuleForm', formSource],
+        ['VehicleTypeRuleMatrix', matrixSource],
+      ] as const) {
+        assert.ok(source.includes('<FileUploader'), `${name} must use FileUploader for backend upload & inline preview`);
+        assert.ok(source.includes('.jpg') && source.includes('.jpeg') && source.includes('.pdf'), `${name} must accept JPG, JPEG, and PDF`);
+        assert.equal(source.includes('अपलोड सुविधा उपलब्ध नभएकाले'), false, `${name} must not block uploads`);
+        assert.equal(source.includes('meetingDocumentUnavailable'), false, `${name} must not use unavailable error`);
+      }
+      assert.ok(detailsSource.includes('<FilePreviewList'), 'BillingRuleDetailsDialog must render inline FilePreviewList for meetingDocument');
+
+      const detailsHtml = renderComponentHtml(
+        createElement(BillingRuleDetailsDialog, {
+          open: false,
+          onOpenChange: () => {},
+          rule: { ...baseRule, meetingDocument: sampleFileRef },
+          feeHeads: testConfig.feeHeads,
+          fiscalYears: testConfig.fiscalYears,
+          billingEntities: [],
+        }),
+      );
+      assert.equal(typeof detailsHtml, 'string');
     });
   });
 });

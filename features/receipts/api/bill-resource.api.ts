@@ -1,6 +1,6 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
-import { isApiError } from '@/lib/api/errors';
+import { isApiError, isNotFoundError } from '@/lib/api/errors';
 import { logger } from '@/lib/observability/logger';
 import {
   fetchAllResourceRows,
@@ -11,6 +11,7 @@ import {
 import { receiptsKeys } from '@/lib/query/query-keys';
 import { formatBranchReceiptNumber } from '@/lib/receipts/receipt-number-display';
 import { parseStoredFileReference, parseStoredFileReferences } from '@/shared/files';
+import { deleteBillV1 } from '@/features/billing/api/bills-v1.api';
 import type { BillResourceContent, SavedBill } from '@/features/billing/model/bill.types';
 import { canonicalizeFiscalYearLabel } from '@/features/billing-rules/api/billingRuleResource';
 import {
@@ -204,6 +205,23 @@ export function parseBillResource(value: unknown): ReceiptRecord {
     const row = asRecord(item);
     if (!row) throw new Error(`Could not read receipt ${id}: item ${index + 1} is invalid.`);
     const billingMonths = number(row.billingMonths, 0);
+    const frequency: 'ONE_TIME' | 'PERIODIC' | undefined = (
+      row.frequency === 'ONE_TIME' || row.frequency === 'PERIODIC'
+        ? row.frequency
+        : undefined
+    );
+    const period: 'FISCAL_YEAR' | 'MONTH' | null | undefined = (
+      row.period === 'FISCAL_YEAR' || row.period === 'MONTH' || row.period === null
+        ? row.period
+        : undefined
+    );
+    const validity: 'SAME_DAY' | 'END_OF_MONTH' | 'END_OF_FISCAL_YEAR' | undefined = (
+      row.validity === 'SAME_DAY' || row.validity === 'END_OF_MONTH' || row.validity === 'END_OF_FISCAL_YEAR'
+        ? row.validity
+        : undefined
+    );
+    const validUntil = text(row.validUntil ?? row.valid_until);
+    const itemNote = text(row.note ?? row.remarks);
     return {
       feeHeadId: text(row.feeHeadId),
       title: text(row.title),
@@ -212,6 +230,11 @@ export function parseBillResource(value: unknown): ReceiptRecord {
       ruleId: text(row.ruleId) || null,
       amount: number(row.amount),
       ...(billingMonths > 0 ? { billingMonths } : {}),
+      ...(frequency ? { frequency } : {}),
+      ...(period !== undefined ? { period } : {}),
+      ...(validity ? { validity } : {}),
+      ...(validUntil ? { validUntil } : {}),
+      ...(itemNote ? { note: itemNote } : {}),
     };
   });
 
@@ -319,12 +342,20 @@ export function parseBillResource(value: unknown): ReceiptRecord {
   const lastPrintedAt = printHistory.map((entry) => text(entry.at)).filter(Boolean).at(-1);
   const lastCorrection = history.filter((entry) => entry.action === 'CORRECTED').at(-1);
 
+  const memberNumber = text(
+    vehicle.memberNumber
+    ?? vehicle.member_number
+    ?? content.memberNumber
+    ?? content.member_number,
+  ) || (billingType === 'GENERAL' ? '' : normalizedContent.vehicle.id);
+
   const parsedRecord: ReceiptRecord = {
     id,
     billingType,
     customerPhone,
     customerPanNumber: text(customer?.panNumber ?? customer?.pan),
     receiptNumber,
+    memberNumber,
     fiscalYear: normalizedContent.fiscalYearName,
     vehicleNumber: normalizedContent.vehicle.vehicleNumber,
     finalDigits,
@@ -453,6 +484,19 @@ export async function cancelReceipt(receipt: ReceiptRecord, reason: string): Pro
       { action: 'CANCELLED', reason: normalizedReason, at: cancelledAt },
     ],
   }, receipt.bill.content.fiscalYear));
+}
+
+export async function deleteReceipt(receipt: ReceiptRecord, reason: string): Promise<void> {
+  const normalizedReason = reason.trim();
+  if (!normalizedReason) throw new Error('रसिद हटाउने कारण लेख्नुहोस्।');
+  try {
+    await deleteBillV1(receipt.id);
+  } catch (error) {
+    if (!isNotFoundError(error)) {
+      throw error;
+    }
+    await apiClient.delete<void>(endpoints.resources.bill.delete(receipt.id));
+  }
 }
 
 export async function correctReceipt(
@@ -735,6 +779,7 @@ export async function fetchReceiptsByVehicle(
 
   const settingsPromise = getFiscalYearSettingsPromise(options?.fiscalYearSettings);
   let rows: unknown[] | null = null;
+  let usedUnifiedEndpoint = false;
   try {
     const unifiedPayload = await apiClient.get<unknown>(
       endpoints.bills.byVehicle({
@@ -749,6 +794,7 @@ export async function fetchReceiptsByVehicle(
     const extracted = extractRows(unifiedPayload);
     if (Array.isArray(extracted)) {
       rows = extracted;
+      usedUnifiedEndpoint = true;
     }
   } catch (error) {
     const isUnsupported = (
@@ -790,7 +836,7 @@ export async function fetchReceiptsByVehicle(
 
   const byId = new Map<string, ReceiptRecord>();
   for (const receipt of parsed) {
-    if (!receiptMatchesAnyVehicleTarget(receipt, targetNumberKeys, targetIdKeys)) continue;
+    if (!usedUnifiedEndpoint && !receiptMatchesAnyVehicleTarget(receipt, targetNumberKeys, targetIdKeys)) continue;
     if (!byId.has(receipt.id)) byId.set(receipt.id, receipt);
   }
   return Array.from(byId.values());

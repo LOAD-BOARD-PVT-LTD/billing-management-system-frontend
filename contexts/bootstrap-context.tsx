@@ -3,11 +3,10 @@
 import {
   createContext,
   useContext,
-  useEffect,
   useMemo,
   type ReactNode,
 } from 'react';
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 
 import { useAuth } from '@/contexts/auth-context';
 import {
@@ -37,7 +36,6 @@ const DEFAULT_BOOTSTRAP_CONTEXT: BootstrapContextValue = {
 };
 
 const BootstrapContext = createContext<BootstrapContextValue>(DEFAULT_BOOTSTRAP_CONTEXT);
-const BOOTSTRAP_GC_TIME = typeof window === 'undefined' ? Infinity : 30 * 60 * 1000;
 
 export function seedBootstrapCaches(
   queryClient: QueryClient,
@@ -87,38 +85,17 @@ export function seedBootstrapCaches(
 
 export function BootstrapProvider({ children }: { children: ReactNode }) {
   const { user, isAuthenticated, authReady } = useAuth();
-  const queryClient = useQueryClient();
 
   const enabled = authReady && isAuthenticated && Boolean(user);
   const query = useQuery<BootstrapPayload | null>({
     queryKey: bootstrapKeys.session(user?.id, user?.tenantId),
-    queryFn: async ({ signal }) => {
-      const payload = await fetchSessionBootstrap(signal, user);
-      seedBootstrapCaches(queryClient, payload, user);
-      return payload;
-    },
+    queryFn: async ({ signal }) => fetchSessionBootstrap(signal, user),
     enabled,
-    staleTime: 5 * 60 * 1000,
-    gcTime: BOOTSTRAP_GC_TIME,
     retry: false,
     refetchOnWindowFocus: false,
-    refetchOnMount: false,
   });
 
   const bootstrap = isAuthenticated ? (query.data ?? null) : null;
-
-  useEffect(() => {
-    if (!bootstrap || !user) return;
-    if (
-      (bootstrap.permissions && !queryClient.getQueryData(permissionsKeys.me(user.id, user.tenantId, user.role)))
-      || (bootstrap.access && !queryClient.getQueryData(accessKeys.selectableBranches()))
-      || (bootstrap.hasCompleteBranchDetails && bootstrap.branches.length > 0 && !queryClient.getQueryData(administrationKeys.branches()))
-      || (bootstrap.hasBillingEntities && !queryClient.getQueryData(administrationKeys.billingEntities()))
-      || (bootstrap.settingsResolved && !queryClient.getQueryData(settingsKeys.resolved()))
-    ) {
-      seedBootstrapCaches(queryClient, bootstrap, user);
-    }
-  }, [bootstrap, queryClient, user]);
 
   const isLoading = enabled && query.isLoading;
   const isProjectedApiEnabled = Boolean(bootstrap) || process.env.NEXT_PUBLIC_ENABLE_PROJECTED_API === 'true';

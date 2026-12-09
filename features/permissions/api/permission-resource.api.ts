@@ -29,6 +29,11 @@ import type { User } from '@/types/auth';
 const inFlightMyPermissions = new Map<string, Promise<NormalizedPermissions>>();
 let inFlightPermissionCatalog: Promise<PermissionCatalog> | null = null;
 
+function clearInFlightPermissionReads(): void {
+  inFlightMyPermissions.clear();
+  inFlightPermissionCatalog = null;
+}
+
 async function requestMyPermissions(
   user?: Pick<User, 'tenantId' | 'role' | 'branchIds'> | null,
 ): Promise<NormalizedPermissions> {
@@ -131,8 +136,10 @@ export async function getRolePolicy(
 export async function createRolePolicy(
   input: RolePermissionPolicyInput,
 ): Promise<RolePermissionPolicy | null> {
+  clearInFlightPermissionReads();
   const payload = rolePermissionPolicyInputSchema.parse(input);
   const response = await apiClient.post<unknown>(endpoints.permissions.create, payload);
+  clearInFlightPermissionReads();
   return normalizeRolePolicy(response);
 }
 
@@ -140,7 +147,9 @@ export async function updateRolePolicy(
   permissionId: string,
   input: Partial<RolePermissionPolicyInput>,
 ): Promise<RolePermissionPolicy | null> {
+  clearInFlightPermissionReads();
   const response = await apiClient.put<unknown>(endpoints.permissions.update(permissionId), input);
+  clearInFlightPermissionReads();
   return normalizeRolePolicy(response);
 }
 
@@ -159,10 +168,16 @@ export async function checkPermissionRemote(
 export async function seedDefaultRolePolicies(
   input: SeedDefaultPoliciesInput,
 ): Promise<unknown> {
+  clearInFlightPermissionReads();
   const payload = seedDefaultPoliciesRequestSchema.parse(input);
-  return apiClient.post<unknown>(endpoints.permissions.seedDefaults, payload);
+  const response = await apiClient.post<unknown>(endpoints.permissions.seedDefaults, payload);
+  clearInFlightPermissionReads();
+  return response;
 }
 
 export async function repairAccessControl(): Promise<unknown> {
-  return apiClient.post<unknown>(endpoints.permissions.repair, {});
+  clearInFlightPermissionReads();
+  const response = await apiClient.post<unknown>(endpoints.permissions.repair, {});
+  clearInFlightPermissionReads();
+  return response;
 }

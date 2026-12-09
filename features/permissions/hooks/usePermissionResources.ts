@@ -15,7 +15,7 @@ import type {
   RolePermissionPolicyInput,
   SeedDefaultPoliciesInput,
 } from '@/features/permissions/schemas/permission.schema';
-import { permissionsKeys } from '@/lib/query/query-keys';
+import { bootstrapKeys, permissionsKeys } from '@/lib/query/query-keys';
 
 export function usePermissionResources(tenantId?: string) {
   const queryClient = useQueryClient();
@@ -23,18 +23,17 @@ export function usePermissionResources(tenantId?: string) {
   const catalogQuery = useQuery({
     queryKey: permissionsKeys.catalog(),
     queryFn: fetchPermissionCatalog,
-    staleTime: 10 * 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
   });
 
   const policiesQuery = useQuery({
     queryKey: permissionsKeys.policies(tenantId),
     queryFn: () => listRolePolicies(tenantId),
-    staleTime: 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 10 * 60 * 1000,
   });
 
-  const invalidateAll = () => queryClient.invalidateQueries({ queryKey: permissionsKeys.all });
+  const invalidateAll = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: permissionsKeys.all }),
+    queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
+  ]);
 
   const createMutation = useMutation({
     mutationFn: (input: RolePermissionPolicyInput) => createRolePolicy(input),
@@ -92,7 +91,5 @@ export function useRolePermissionPolicy(
     queryKey: permissionsKeys.byTenantRole(normalizedTenant, normalizedRole),
     queryFn: () => getRolePolicy(normalizedTenant, normalizedRole),
     enabled: enabled && Boolean(normalizedRole),
-    staleTime: 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 10 * 60 * 1000,
   });
 }

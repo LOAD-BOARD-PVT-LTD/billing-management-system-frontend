@@ -26,6 +26,7 @@ export function mapIncomeReportRows(receipts: ReceiptRecord[]): IncomeReportRow[
       vehicleNumber: receipt.vehicleNumber,
       finalDigits: resolveVehicleFinalDigits(receipt.vehicleNumber, receipt.finalDigits),
       vehicleType: receipt.bill.content.vehicle.vehicleType,
+      branchId: receipt.bill.content.branch?.id || undefined,
       branchName: receipt.branchName,
       userName: receipt.userName,
       fiscalYear: receipt.fiscalYear,

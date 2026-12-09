@@ -10,6 +10,7 @@ import { useToast } from '@/components/ui/use-toast';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import type { BranchFields, BranchRecord, BranchStatus, BranchType } from '../types/branch.types';
 import { useBranches } from '../hooks/useBranches';
+import { parseBranchMutationError } from '../schemas/branch.schema';
 import { BranchDialog } from './BranchDialog';
 import { BranchDetailsDialog } from './BranchDetailsDialog';
 import { BranchesTable } from './BranchesTable';
@@ -70,7 +71,7 @@ function KpiCard({ title, value, detail, icon: Icon, tone, progress }: {
 }
 
 export function BranchesPage() {
-  const { records, isLoading, isSaving, error, create, update, reload } = useBranches();
+  const { records, isLoading, isSaving, loadError, create, update, reload } = useBranches();
   const { records: entities, error: entityError } = useBillingEntities();
   const { toast } = useToast();
   const [search, setSearch] = useState('');
@@ -126,7 +127,7 @@ export function BranchesPage() {
     } catch (statusError) {
       toast({
         title: 'शाखाको अवस्था परिवर्तन गर्न सकिएन',
-        description: statusError instanceof Error ? statusError.message : 'कृपया फेरि प्रयास गर्नुहोस्।',
+        description: parseBranchMutationError(statusError).message,
         variant: 'destructive',
       });
     } finally {
@@ -217,16 +218,16 @@ export function BranchesPage() {
           </div>
         </div>
 
-        {(error || entityError) && (
+        {(loadError || entityError) && (
           <div role="alert" className="mt-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-            <AlertCircle className="h-4 w-4 shrink-0" />{error ?? `बिलिङ इकाइ लोड भएन: ${entityError}`}
+            <AlertCircle className="h-4 w-4 shrink-0" />{loadError ?? `बिलिङ इकाइ लोड भएन: ${entityError}`}
           </div>
         )}
 
         <div className="mt-4">
           {isLoading ? (
             <div className="flex min-h-[240px] items-center justify-center text-sm text-muted-foreground">शाखाहरू लोड हुँदैछन्...</div>
-          ) : error && records.length === 0 ? (
+          ) : loadError && records.length === 0 ? (
             <div className="flex min-h-[240px] flex-col items-center justify-center text-center">
               <AlertCircle className="mb-3 h-9 w-9 text-muted-foreground" />
               <p className="font-medium">शाखाहरू लोड गर्न सकिएन</p>
@@ -262,6 +263,7 @@ export function BranchesPage() {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         record={editing}
+        existingBranches={records}
         entities={entities}
         isSaving={isSaving}
         onSubmit={handleSave}

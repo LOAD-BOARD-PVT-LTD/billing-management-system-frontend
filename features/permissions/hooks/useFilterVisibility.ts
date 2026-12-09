@@ -24,8 +24,17 @@ export function resolveFilterVisibility(
     resource: 'BranchResource',
     action: 'READ',
   });
+  const hasOrganizationBranchScope =
+    permissions.source !== 'none'
+    && permissions.branchIds.length === 0
+    && (
+      evaluatePermission(permissions, { resource: 'BillResource', action: 'READ' })
+      || evaluatePermission(permissions, { resource: 'ReportResource', action: 'READ' })
+    );
   const hasMultiBranchScope =
-    permissions.branchIds.includes('*') || permissions.branchIds.length > 1;
+    permissions.branchIds.includes('*')
+    || permissions.branchIds.length > 1
+    || hasOrganizationBranchScope;
 
   return {
     showBranchFilter: canReadBranches || hasMultiBranchScope,

@@ -10,13 +10,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/components/ui/use-toast';
 import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
-import { useAuth } from '@/contexts/auth-context';
-import { useBranches } from '@/features/administration/branches/hooks/useBranches';
-import { useUsers } from '@/features/administration/users/hooks/useUsers';
-import { useFilterVisibility } from '@/features/permissions/hooks/useFilterVisibility';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
+import { useReportBranchScope } from '@/features/reports/hooks/useReportBranchScope';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
@@ -27,7 +24,6 @@ import { createVehicleCategoryReportTemplate } from '@/features/reports/template
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import { hasValidIncomeReportDateRange } from '@/features/reports/utils/income-report-filters';
 import {
-  buildReportBranchOptions,
   buildReportFeeHeadOptions,
   buildReportFiscalYearOptions,
 } from '@/features/reports/utils/report-filter-options';
@@ -248,14 +244,12 @@ function getRowTotals(rows: VehicleIncomeRow[]) {
 }
 
 export function VehicleCategoryReportPage() {
-  const { user: authUser } = useAuth();
-  const branchesQuery = useBranches();
-  const usersQuery = useUsers();
-  const { showBranchFilter } = useFilterVisibility();
+  const branchScope = useReportBranchScope();
   const billingRules = useBillingRules();
-  const receiptsQuery = useReceipts();
+  const receiptsQuery = useReceipts({ enabled: branchScope.status === 'ready' });
   const vehicleTypeQuery = useVehicleTypes();
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
+  const reportFilters = useMemo(() => ({ ...filters, branch: 'all' }), [filters]);
   const { toast } = useToast();
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [vehicleTypeFilter, setVehicleTypeFilter] = useState('all');
@@ -267,26 +261,24 @@ export function VehicleCategoryReportPage() {
     'सवारी वर्गअनुसार मासिक आम्दानी रिपोर्ट',
     filters.dateFrom,
     filters.dateTo,
-    filters.branch === 'all' ? '' : filters.branch,
+    branchScope.isAssignedBranchUser ? branchScope.branchName ?? '' : '',
   );
   const validDateRange = hasValidIncomeReportDateRange(filters);
 
+  const scopedReceipts = useMemo(
+    () => receiptsQuery.records.filter((receipt) => branchScope.matchesReceipt(receipt)),
+    [branchScope, receiptsQuery.records],
+  );
   const fiscalYears = useMemo(() => buildReportFiscalYearOptions({
     fiscalYears: billingRules.config.fiscalYears,
-    receipts: receiptsQuery.records,
-  }), [billingRules.config.fiscalYears, receiptsQuery.records]);
-  const branches = useMemo(() => buildReportBranchOptions({
-    receipts: receiptsQuery.records,
-    systemBranches: branchesQuery.records,
-    authUser,
-    systemUsers: usersQuery.records,
-  }), [authUser, branchesQuery.records, receiptsQuery.records, usersQuery.records]);
+    receipts: scopedReceipts,
+  }), [billingRules.config.fiscalYears, scopedReceipts]);
   const feeHeads = useMemo(() => buildReportFeeHeadOptions({
     billingRuleFeeHeads: billingRules.config.feeHeads,
     fiscalYears: billingRules.config.fiscalYears,
-    receipts: receiptsQuery.records,
+    receipts: scopedReceipts,
     selectedFiscalYear: filters.fiscalYear,
-  }), [billingRules.config.feeHeads, billingRules.config.fiscalYears, filters.fiscalYear, receiptsQuery.records]);
+  }), [billingRules.config.feeHeads, billingRules.config.fiscalYears, filters.fiscalYear, scopedReceipts]);
   const categories = useMemo(
     () => Array.from(new Set(vehicleTypeQuery.records.map((record) => record.category)))
       .sort((first, second) => first.localeCompare(second, 'ne')),
@@ -300,23 +292,20 @@ export function VehicleCategoryReportPage() {
     [categoryFilter, vehicleTypeQuery.records],
   );
   const reportRows = useMemo(
-    () => makeRows(receiptsQuery.records, vehicleTypeQuery.records),
-    [receiptsQuery.records, vehicleTypeQuery.records],
+    () => makeRows(scopedReceipts, vehicleTypeQuery.records),
+    [scopedReceipts, vehicleTypeQuery.records],
   );
   const allFilteredRows = useMemo(() => reportRows.filter((row) => {
     const receipt = row.receipt;
     const date = receipt.billingDate;
-    const hasSelectedFeeHead = filters.feeHead === 'all'
-      || receipt.bill.content.items.some((item) => item.feeHeadId === filters.feeHead || item.title === filters.feeHead);
     return validDateRange
-      && (filters.fiscalYear === 'all' || receipt.fiscalYear === filters.fiscalYear)
-      && (filters.branch === 'all' || receipt.branchName === filters.branch)
-      && hasSelectedFeeHead
+      && (reportFilters.fiscalYear === 'all' || receipt.fiscalYear === reportFilters.fiscalYear)
+      && (reportFilters.feeHead === 'all' || receipt.bill.content.items.some((item) => item.feeHeadId === reportFilters.feeHead || item.title === reportFilters.feeHead))
       && (categoryFilter === 'all' || row.category === categoryFilter)
       && (vehicleTypeFilter === 'all' || row.vehicleType === vehicleTypeFilter)
-      && (!filters.dateFrom || date >= filters.dateFrom)
-      && (!filters.dateTo || date <= filters.dateTo);
-  }), [categoryFilter, filters.branch, filters.dateFrom, filters.dateTo, filters.feeHead, filters.fiscalYear, reportRows, validDateRange, vehicleTypeFilter]);
+      && (!reportFilters.dateFrom || date >= reportFilters.dateFrom)
+      && (!reportFilters.dateTo || date <= reportFilters.dateTo);
+  }), [categoryFilter, reportFilters.dateFrom, reportFilters.dateTo, reportFilters.feeHead, reportFilters.fiscalYear, reportRows, validDateRange, vehicleTypeFilter]);
   const pageCount = Math.max(1, Math.ceil(allFilteredRows.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const pageRows = useMemo(
@@ -325,8 +314,10 @@ export function VehicleCategoryReportPage() {
   );
   const pageTotals = useMemo(() => getRowTotals(pageRows), [pageRows]);
   const filteredTotals = useMemo(() => getRowTotals(allFilteredRows), [allFilteredRows]);
-  const error = receiptsQuery.error || vehicleTypeQuery.loadError;
-  const isLoading = (receiptsQuery.isLoading && receiptsQuery.records.length === 0) || vehicleTypeQuery.isLoading;
+  const error = branchScope.message || receiptsQuery.error || vehicleTypeQuery.loadError;
+  const isLoading = branchScope.isLoading
+    || (receiptsQuery.isLoading && receiptsQuery.records.length === 0)
+    || vehicleTypeQuery.isLoading;
 
   const updateReportFilter = (key: keyof IncomeReportFilters, value: string) => {
     updateFilter(key, value);
@@ -410,7 +401,7 @@ export function VehicleCategoryReportPage() {
     <section className="space-y-4 pb-8">
       <ReportPageShell
         title="सवारी वर्गअनुसार रिपोर्ट"
-        description="वित्तीय वर्ष, शाखा, आम्दानी शीर्षक, सवारी वर्ग र मितिअनुसार मासिक आम्दानी विवरण।"
+        description="वित्तीय वर्ष, आम्दानी शीर्षक, सवारी वर्ग र मितिअनुसार मासिक आम्दानी विवरण।"
         details={header.details}
         detailsError={header.error || vehicleTypeQuery.loadError || undefined}
         includeHeaderDetails={includeHeader}
@@ -430,16 +421,16 @@ export function VehicleCategoryReportPage() {
       ) : null}
 
       <ReportFilters
-        filters={filters}
+        filters={reportFilters}
         fiscalYears={fiscalYears}
-        branches={branches}
+        branches={[]}
         feeHeads={feeHeads}
         categories={categories}
         vehicleTypes={availableTypes}
         category={categoryFilter}
         vehicleType={vehicleTypeFilter}
         isFiltered={isFiltered || categoryFilter !== 'all' || vehicleTypeFilter !== 'all'}
-        showBranchFilter={showBranchFilter}
+        showBranchFilter={false}
         onUpdate={updateReportFilter}
         onCategoryChange={(value) => {
           setCategoryFilter(value);

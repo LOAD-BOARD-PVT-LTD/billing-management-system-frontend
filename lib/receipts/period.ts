@@ -131,7 +131,12 @@ export function resolveReceiptAutoPeriodToDateBs(input: {
   periodToDateManuallyEdited: boolean;
   currentPeriodToBs: string;
   selectedFiscalYear?: string | null;
+  enforceFiscalYearEnd?: boolean;
 }): string {
+  if (input.periodEndStrategy === 'FISCAL_YEAR_END' && input.enforceFiscalYearEnd) {
+    return resolveFiscalYearEndPeriodToDateBs(input.selectedFiscalYear) ?? '';
+  }
+
   if (input.periodToDateManuallyEdited) {
     return normalizeBsDate(input.currentPeriodToBs);
   }
@@ -153,7 +158,10 @@ export function resolveReceiptAutoPeriodToDateBs(input: {
     normalizedFrom,
     input.billingMonths,
     input.periodEndStrategy,
-    { advanceMatchStartDay: input.advanceMatchStartDay },
+    {
+      advanceMatchStartDay: input.advanceMatchStartDay,
+      selectedFiscalYear: input.selectedFiscalYear,
+    },
   );
 }
 
@@ -161,7 +169,7 @@ export function derivePeriodToDateBs(
   periodFromBs: string,
   billingMonths: number,
   periodEndStrategy: ReceiptPeriodEndStrategy = 'MATCH_START_DAY',
-  options: { advanceMatchStartDay?: boolean } = {},
+  options: { advanceMatchStartDay?: boolean; selectedFiscalYear?: string | null } = {},
 ): string {
   const normalizedFrom = normalizeBsDate(periodFromBs);
   if (!normalizedFrom) return '';
@@ -170,7 +178,7 @@ export function derivePeriodToDateBs(
   if (!from) return normalizedFrom;
 
   if (periodEndStrategy === 'FISCAL_YEAR_END') {
-    return normalizedFrom;
+    return resolveFiscalYearEndPeriodToDateBs(options.selectedFiscalYear) ?? normalizedFrom;
   }
 
   const monthSpan = clampBillingMonths(billingMonths);

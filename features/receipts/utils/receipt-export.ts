@@ -8,9 +8,12 @@ import { toNepaliDigits } from '@/utils/numbers';
 
 export const RECEIPT_EXPORT_HEADERS: Record<ReceiptColumnId, string> = {
   receiptNumber: 'रसिद नं.',
+  memberNumber: 'सदस्य नं.',
   vehicleNumber: 'सवारी नं.',
   finalDigits: 'अन्तिम अङ्क',
   customer: 'सदस्य नाम',
+  billingType: 'सदस्यता प्रकार',
+  fiscalYear: 'आर्थिक वर्ष',
   paymentDate: 'भु. मिति',
   validUntil: 'भु. मिति सम्म',
   paymentMethod: 'भु. विधि',
@@ -32,12 +35,18 @@ export function receiptExportValue(receipt: ReceiptRecord, column: ReceiptColumn
   switch (column) {
     case 'receiptNumber':
       return toNepaliDigits(receipt.receiptNumber);
+    case 'memberNumber':
+      return receipt.memberNumber || (receipt.billingType === 'GENERAL' ? '—' : receipt.bill.content.vehicle.id) || '—';
     case 'vehicleNumber':
       return receipt.billingType === 'GENERAL' ? 'सामान्य बिल' : receipt.vehicleNumber;
     case 'finalDigits':
       return toNepaliDigits(receipt.finalDigits);
     case 'customer':
       return exportOwnerName(receipt);
+    case 'billingType':
+      return receipt.billingType === 'GENERAL' ? 'सामान्य बिल' : 'सदस्यता बिल';
+    case 'fiscalYear':
+      return receipt.fiscalYear ? toNepaliDigits(receipt.fiscalYear) : '—';
     case 'paymentDate':
       return formatReceiptDate(receipt.billingDate);
     case 'validUntil':

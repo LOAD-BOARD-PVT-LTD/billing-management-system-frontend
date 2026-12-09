@@ -46,15 +46,21 @@ export function buildFeeHeadBillingItems(
         ? activeBillingEntities.find((entity) => entity.id === rule.billingEntityId)
         : undefined;
       const resolvedEntity = matchedActiveEntity ?? defaultBillingEntity;
+      const ruleBillingMonths = itemOverrides[rule.id]?.billingMonths ?? billingMonths;
+      const hasMonthlyBilling = rule.frequency === 'PERIODIC' && rule.period === 'MONTH';
       return {
         id: rule.id,
         ruleId: rule.id,
         title: feeHead.name,
         feeHeadId: feeHead.id,
-        amount: calculateBillingRuleAmount(rule, billingMonths),
+        frequency: rule.frequency,
+        period: rule.period,
+        validity: rule.validity,
+        amount: calculateBillingRuleAmount(rule, ruleBillingMonths),
+        ...(hasMonthlyBilling ? { billingMonths: ruleBillingMonths } : {}),
+        ...itemOverrides[rule.id],
         entity: resolvedEntity?.entity ?? '',
         entityId: resolvedEntity?.id ?? rule.billingEntityId ?? '',
-        ...itemOverrides[rule.id],
       };
     });
   });

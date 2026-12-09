@@ -159,6 +159,9 @@ async function fetchBackendJson(
 
 function extractBrandingEntities(payload: unknown): Array<{
   id: string;
+  entity: string;
+  address: string;
+  isDefault: boolean;
   registrationNumber: string;
   panNumber: string;
 }> {
@@ -167,7 +170,14 @@ function extractBrandingEntities(payload: unknown): Array<{
     rows.push(payload);
   }
 
-  const entities: Array<{ id: string; registrationNumber: string; panNumber: string }> = [];
+  const entities: Array<{
+    id: string;
+    entity: string;
+    address: string;
+    isDefault: boolean;
+    registrationNumber: string;
+    panNumber: string;
+  }> = [];
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue;
     const record = row as Record<string, unknown>;
@@ -186,9 +196,12 @@ function extractBrandingEntities(payload: unknown): Array<{
         ? rawInner as Record<string, unknown>
         : null;
     if (!inner) continue;
+    const entity = String(inner.entity ?? inner.name ?? '').trim();
+    const address = String(inner.address ?? '').trim();
+    const isDefault = Boolean(inner.isDefault ?? inner.is_default);
     const registrationNumber = String(inner.registrationNumber ?? inner.registration_number ?? '').trim();
     const panNumber = String(inner.panNumber ?? inner.pan_number ?? inner.pan ?? '').trim();
-    entities.push({ id, registrationNumber, panNumber });
+    entities.push({ id, entity, address, isDefault, registrationNumber, panNumber });
   }
   return entities;
 }

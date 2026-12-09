@@ -10,15 +10,11 @@ import {
 import type { RecordVehicleHistoryInput } from '@/features/vehicle/history/types/vehicle-history.types';
 import { vehicleHistoryKeys } from '@/lib/query/query-keys';
 
-const CLIENT_VEHICLE_HISTORY_GC_TIME = typeof window === 'undefined' ? Infinity : 10 * 60 * 1000;
-
 export function useVehicleHistoryList(enabled = true) {
   return useQuery({
     queryKey: vehicleHistoryKeys.list(),
     queryFn: ({ signal }) => fetchVehicleHistoryList(signal),
     enabled,
-    staleTime: 60 * 1000,
-    gcTime: CLIENT_VEHICLE_HISTORY_GC_TIME,
   });
 }
 
@@ -28,8 +24,6 @@ export function useVehicleHistoryByIdentifier(identifier: string, enabled = true
     queryKey: vehicleHistoryKeys.byIdentifier(trimmed),
     queryFn: ({ signal }) => fetchVehicleHistoryByIdentifier(trimmed, signal),
     enabled: enabled && Boolean(trimmed),
-    staleTime: 60 * 1000,
-    gcTime: CLIENT_VEHICLE_HISTORY_GC_TIME,
   });
 }
 

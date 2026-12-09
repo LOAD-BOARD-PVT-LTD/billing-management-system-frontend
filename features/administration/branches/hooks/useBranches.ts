@@ -14,8 +14,6 @@ export function useBranches(options?: { enabled?: boolean }) {
     queryKey: BRANCHES_QUERY_KEY,
     queryFn: fetchBranches,
     enabled: options?.enabled ?? true,
-    staleTime: 30 * 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
   });
   const createMutation = useMutation({
     mutationFn: createBranch,

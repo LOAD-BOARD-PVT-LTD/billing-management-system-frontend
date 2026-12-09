@@ -44,6 +44,7 @@ export async function updateVehicleType(id: string | number, payload: VehicleCat
     resource_name: 'VehicleCategoryResource',
     inner_content: {
       category_name: payload.categoryName,
+      category: payload.categoryName,
       vehicle_types: payload.vehicleTypes,
     },
     external_content: null,

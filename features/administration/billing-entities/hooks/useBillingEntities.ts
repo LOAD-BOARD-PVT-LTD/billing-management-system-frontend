@@ -13,8 +13,6 @@ export function useBillingEntities() {
   const query = useQuery({
     queryKey: BILLING_ENTITIES_QUERY_KEY,
     queryFn: fetchBillingEntities,
-    staleTime: 30 * 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
   });
 
   const createMutation = useMutation({

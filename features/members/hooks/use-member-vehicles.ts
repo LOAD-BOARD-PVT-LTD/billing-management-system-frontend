@@ -15,7 +15,6 @@ export function useMemberVehicles(enabled = true) {
   );
   const query = useVehicleResourceList(selectVehicles, {
     enabled: enabled && !branchFilter.error,
-    staleTime: Infinity,
   });
 
   const vehicles = query.data ?? [];

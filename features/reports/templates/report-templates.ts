@@ -326,8 +326,8 @@ function roundCurrency(amount: number): number {
 }
 
 export interface MemberTransactionExportRow {
-  vehicleNumber: string;
-  finalDigits: string;
+  vehicleNumber?: string;
+  finalDigits?: string;
   paymentDate: string;
   validUntil: string;
   receiptNumber: string;
@@ -351,24 +351,24 @@ export function createMemberTransactionReportTemplate(options: {
     orientation: 'landscape',
     includeHeader,
     header: {
-      ...buildStandardHeader(header),
+      organizationName: header.organizationName,
+      title: header.reportTitle,
+      leftMeta: `कार्यालय: ${header.officeAddress}`,
+      continuationLine: `${header.organizationName} | ${header.reportTitle}`,
       metaPairs: profile.map(([label, value]) => ({ label, value: value || '—' })),
     },
     columns: [
-      { id: 'serial', label: 'सि.नं.', width: 36, align: 'center', pdfValue: (_r, i) => toNepaliDigits(i + 1), excelValue: (_r, i) => i + 1 },
-      { id: 'vehicleNumber', label: 'सवारी नं.', width: 78, align: 'left', pdfValue: (r) => r.vehicleNumber || '-' },
-      { id: 'finalDigits', label: 'अन्तिम अङ्क', width: 44, align: 'center', pdfValue: (r) => toNepaliDigits(r.finalDigits || '-') },
-      { id: 'paymentDate', label: 'मिति', width: 72, align: 'center', pdfValue: (r) => formatReportDate(r.paymentDate) },
-      { id: 'validUntil', label: 'मिति सम्म', width: 72, align: 'center', pdfValue: (r) => formatReportDate(r.validUntil) },
-      { id: 'receiptNumber', label: 'रसिद नं.', width: 72, align: 'left', pdfValue: (r) => r.receiptNumber },
-      { id: 'remarks', label: 'कैफियत', width: 180, align: 'left', pdfValue: (r) => r.remarks || '-' },
-      { id: 'totalAmount', label: 'रकम रु.', width: 78, align: 'right', pdfValue: (r) => formatReportAmount(r.totalAmount), excelValue: (r) => r.totalAmount },
-      { id: 'extraAmount', label: 'जम्मा मध्ये अतिरिक्त', width: 88, align: 'right', pdfValue: (r) => formatReportAmount(r.extraAmount), excelValue: (r) => r.extraAmount },
+      { id: 'serial', label: 'सि.नं.', width: 38, align: 'center', pdfValue: (_r, i) => toNepaliDigits(i + 1), excelValue: (_r, i) => i + 1 },
+      { id: 'paymentDate', label: 'मिति', width: 76, align: 'center', pdfValue: (r) => formatReportDate(r.paymentDate) },
+      { id: 'validUntil', label: 'मिति सम्म', width: 76, align: 'center', pdfValue: (r) => formatReportDate(r.validUntil) },
+      { id: 'receiptNumber', label: 'रसिद नं.', width: 82, align: 'left', pdfValue: (r) => r.receiptNumber },
+      { id: 'remarks', label: 'कैफियत', width: 210, align: 'left', pdfValue: (r) => r.remarks || '-' },
+      { id: 'totalAmount', label: 'रकम रु.', width: 84, align: 'right', pdfValue: (r) => formatReportAmount(r.totalAmount), excelValue: (r) => r.totalAmount },
+      { id: 'extraAmount', label: 'जम्मा मध्ये अतिरिक्त', width: 94, align: 'right', pdfValue: () => formatReportAmount(0), excelValue: () => 0 },
     ],
     totalsRow: (rows) => {
       if (rows.length === 0) return null;
       const total = roundCurrency(rows.reduce((sum, r) => sum + r.totalAmount, 0));
-      const extra = roundCurrency(rows.reduce((sum, r) => sum + r.extraAmount, 0));
       return {
         label: `जम्मा (${toNepaliDigits(rows.length)} वटा)`,
         labelAlign: 'right',
@@ -379,8 +379,8 @@ export function createMemberTransactionReportTemplate(options: {
             align: 'right',
           },
           extraAmount: {
-            pdfValue: formatReportAmount(extra),
-            excelValue: extra,
+            pdfValue: formatReportAmount(0),
+            excelValue: 0,
             align: 'right',
           },
         },

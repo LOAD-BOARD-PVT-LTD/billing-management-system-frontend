@@ -18,6 +18,7 @@ export function VehicleTypeDialog({
   open,
   onOpenChange,
   record,
+  existingCategories = [],
   assignedTypeCategories,
   isSaving,
   onSubmit,
@@ -25,6 +26,7 @@ export function VehicleTypeDialog({
   open: boolean;
   onOpenChange: (nextOpen: boolean) => void;
   record: VehicleTypeRecord | null;
+  existingCategories?: VehicleTypeRecord[];
   assignedTypeCategories: Record<string, string>;
   isSaving: boolean;
   onSubmit: (payload: VehicleTypeFormSubmission) => Promise<void> | void;
@@ -86,6 +88,8 @@ export function VehicleTypeDialog({
           key={`${record?.id ?? 'new'}-${open ? 'open' : 'closed'}`}
           mode={record ? 'edit' : 'create'}
           initialValue={record ? initialValue : EMPTY_DRAFT}
+          existingCategories={existingCategories}
+          editingCategoryId={record?.id ?? null}
           assignedTypeCategories={assignedTypeCategories}
           enabled={open}
           isSubmitting={isSaving}

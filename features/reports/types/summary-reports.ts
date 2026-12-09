@@ -21,6 +21,8 @@ export type MahasangReportRow = {
   id: string;
   vehicleNumber: string;
   finalDigits: string;
+  branchId?: string;
+  branchName?: string;
   previousVehicleNumber: string;
   vehicleType: string;
   ownerName: string;
@@ -34,6 +36,8 @@ export type MahasangReportRow = {
   periodMonths: number;
   paymentMethod: string;
   billingDate: string;
+  paymentDate?: string;
+  createdAt?: string;
   periodStart: string;
   periodEnd: string;
 };

@@ -8,7 +8,7 @@ import {
   type ReceiptColumnId,
 } from '@/features/receipts/utils/receipt-table-columns';
 
-const PREFERENCE_KEY = 'billing.receipts.visible-columns.v1';
+const PREFERENCE_KEY = 'billing.receipts.visible-columns.v2';
 const VALID_RECEIPT_COLUMN_IDS = RECEIPT_COLUMN_OPTIONS.map((column) => column.id);
 
 export function useReceiptColumns() {

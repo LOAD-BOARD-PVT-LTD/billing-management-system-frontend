@@ -29,17 +29,110 @@ function displayDate(value: string) {
 	}
 }
 
-function belongsToVehicle(receipt: ReceiptRecord, vehicleId: string, vehicleNumber: string) {
-	const billVehicleId = receipt.bill.content.vehicle.id.trim();
-	if (vehicleId && billVehicleId) return billVehicleId === vehicleId;
+function normalizeVehicleNumberKey(value: string | undefined): string {
+	return (value ?? '').trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+}
 
-	return receipt.vehicleNumber.trim().toLocaleLowerCase()
-		=== vehicleNumber.trim().toLocaleLowerCase();
+function normalizeIdToken(value: unknown): string {
+	return typeof value === 'string' || typeof value === 'number'
+		? String(value).trim().toLocaleLowerCase()
+		: '';
+}
+
+function extractLinkedVehicleKeys(receipt: ReceiptRecord): string[] {
+	const content = receipt.bill.content;
+	const raw = receipt.resourceContent;
+	const keys: string[] = [];
+
+	const vehicleId = normalizeIdToken(content.vehicle?.id);
+	if (vehicleId) keys.push(`id:${vehicleId}`);
+
+	const vehicleResourceId = normalizeIdToken(
+		content.vehicle?.vehicleResourceId ?? content.vehicleResourceId ?? raw?.vehicleResourceId,
+	);
+	if (vehicleResourceId) keys.push(`vr:${vehicleResourceId}`);
+
+	const cacheId = normalizeIdToken(
+		content.vehicle?.cacheId ?? content.cacheId ?? raw?.cacheId,
+	);
+	if (cacheId) keys.push(`cache:${cacheId}`);
+
+	return keys;
+}
+
+function directlyMatchesVehicle(receipt: ReceiptRecord, vehicleId: string, vehicleNumber: string): boolean {
+	const normalizedTargetId = normalizeIdToken(vehicleId);
+	const normalizedBillVehicleId = normalizeIdToken(receipt.bill.content.vehicle?.id);
+	if (normalizedTargetId && normalizedBillVehicleId && normalizedBillVehicleId === normalizedTargetId) {
+		return true;
+	}
+
+	const normalizedTargetNumber = normalizeVehicleNumberKey(vehicleNumber);
+	const normalizedReceiptNumber = normalizeVehicleNumberKey(
+		receipt.bill.content.vehicle?.vehicleNumber || receipt.vehicleNumber,
+	);
+	return Boolean(
+		normalizedTargetNumber
+		&& normalizedReceiptNumber
+		&& normalizedReceiptNumber === normalizedTargetNumber,
+	);
 }
 
 function dateSortValue(receipt: ReceiptRecord) {
 	const billingDate = Date.parse(`${receipt.billingDate}T00:00:00`);
 	return Number.isNaN(billingDate) ? Date.parse(receipt.bill.createdAt) || 0 : billingDate;
+}
+
+function timestampSortValue(receipt: ReceiptRecord): number {
+	const paidAt = receipt.bill.content.paidAt ? Date.parse(receipt.bill.content.paidAt) : Number.NaN;
+	if (!Number.isNaN(paidAt)) return paidAt;
+	const createdAt = Date.parse(receipt.bill.createdAt);
+	return Number.isNaN(createdAt) ? 0 : createdAt;
+}
+
+function compareReceiptsNewestFirst(left: ReceiptRecord, right: ReceiptRecord): number {
+	const dateDiff = dateSortValue(right) - dateSortValue(left);
+	if (dateDiff !== 0) return dateDiff;
+
+	const timeDiff = timestampSortValue(right) - timestampSortValue(left);
+	if (timeDiff !== 0) return timeDiff;
+
+	const leftId = Number(left.id);
+	const rightId = Number(right.id);
+	if (Number.isFinite(leftId) && Number.isFinite(rightId) && leftId !== rightId) {
+		return rightId - leftId;
+	}
+	return String(right.id).localeCompare(String(left.id));
+}
+
+/**
+ * Filters non-cancelled receipts belonging to a vehicle (including linked rename-chain bills)
+ * and returns up to the 5 most recent entries.
+ */
+export function filterMembershipHistory(
+	records: readonly ReceiptRecord[],
+	vehicleId: string,
+	vehicleNumber: string,
+): ReceiptRecord[] {
+	const activeReceipts = records.filter((receipt) => receipt.status !== 'CANCELLED');
+	const linkedKeys = new Set<string>();
+	const directMatches = new Set<ReceiptRecord>();
+
+	for (const receipt of activeReceipts) {
+		if (!directlyMatchesVehicle(receipt, vehicleId, vehicleNumber)) continue;
+		directMatches.add(receipt);
+		for (const key of extractLinkedVehicleKeys(receipt)) {
+			linkedKeys.add(key);
+		}
+	}
+
+	return activeReceipts
+		.filter((receipt) => (
+			directMatches.has(receipt)
+			|| extractLinkedVehicleKeys(receipt).some((key) => linkedKeys.has(key))
+		))
+		.sort(compareReceiptsNewestFirst)
+		.slice(0, 5);
 }
 
 export const MembershipHistory = memo(function MembershipHistory({
@@ -52,11 +145,10 @@ export const MembershipHistory = memo(function MembershipHistory({
 	onDownloadReceipt,
 	downloadingReceiptId,
 }: MembershipHistoryProps) {
-	const history = useMemo(() => {
-		return records
-			.filter((receipt) => belongsToVehicle(receipt, vehicleId, vehicleNumber))
-			.sort((left, right) => dateSortValue(right) - dateSortValue(left));
-	}, [records, vehicleId, vehicleNumber]);
+	const history = useMemo(
+		() => filterMembershipHistory(records, vehicleId, vehicleNumber),
+		[records, vehicleId, vehicleNumber],
+	);
 
 	return (
 		<section className="overflow-hidden rounded-md border border-border bg-card">

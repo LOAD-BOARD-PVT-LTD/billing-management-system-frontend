@@ -375,6 +375,51 @@ describe('Reconciliation Regression & Comprehensive UI Suites', () => {
       assertContainsText(html, 'धनी ID: 4');
     });
 
+    it('bounds OwnerChangeDecision dialog height and makes multi-owner lists scrollable for 3+ owners', () => {
+      const billing = createTestBillingVehicle({
+        ownerName: 'Owner One',
+        resourceContent: {
+          Owners: [{ Name: 'Owner One', OwnerId: 101 }],
+        },
+      });
+      const tqmsOwners = [
+        { Name: 'Owner One', OwnerId: 101 },
+        { Name: 'Owner Two', OwnerId: 102 },
+        { Name: 'Owner Three', OwnerId: 103 },
+        { Name: 'Owner Four', OwnerId: 104 },
+        { Name: 'Owner Five', OwnerId: 105 },
+      ];
+      const tqms = createTestBillingVehicle({
+        operatorName: 'Owner One',
+        ownerName: 'Owner Two',
+        resourceContent: {
+          Owners: tqmsOwners,
+        },
+      });
+
+      const html = renderComponentHtml(
+        createElement(OwnerChangeDecision, {
+          billingVehicle: billing,
+          tqmsVehicle: tqms,
+          value: null,
+          onChange: () => {},
+          onCancel: () => {},
+          onSave: () => {},
+        }),
+      );
+
+      assertContainsText(html, 'max-h-[calc(100dvh-2rem)]');
+      assertContainsText(html, 'overflow-hidden');
+      assertContainsText(html, 'max-h-40');
+      assertContainsText(html, 'overflow-y-auto');
+      for (const owner of tqmsOwners) {
+        assertContainsText(html, owner.Name);
+        assertContainsText(html, `धनी ID: ${owner.OwnerId}`);
+      }
+      assertContainsText(html, 'रद्द गर्नुहोस्');
+      assertContainsText(html, 'निर्णय सुरक्षित गर्नुहोस्');
+    });
+
     it('renders ReconciliationComparisonTable without sthaniya rows and shows empty state when no diffs change', () => {
       const a = createTestBillingVehicle({ branch: 'Old Sakha' });
       const b = createTestBillingVehicle({ branch: 'New Sakha' });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useRef } from 'react';
 
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
@@ -8,27 +8,14 @@ import { billingRulesApi } from '@/features/billing-rules/api/billingRulesApi';
 import { EMPTY_BILLING_RULE_CONFIG } from '@/features/billing-rules/model/defaults';
 import type { BillingRuleConfig } from '@/features/billing-rules/model/types';
 import type { BillingRuleResourceDocument } from '@/features/billing-rules/api/billingRuleResource';
-import type { GroupedSettingsDocument } from '@/features/settings/api/grouped-settings.api';
-import { billingRulesKeys, settingsKeys } from '@/lib/query/query-keys';
-
-const BILLING_RULES_GC_TIME = typeof window === 'undefined' ? Infinity : 30 * 60 * 1000;
-
-function getCachedGroupedSettings(queryClient: QueryClient): GroupedSettingsDocument | null {
-  return (
-    queryClient.getQueryData<GroupedSettingsDocument>(settingsKeys.grouped())
-    ?? queryClient.getQueryData<GroupedSettingsDocument>(settingsKeys.resolvedGrouped())
-    ?? null
-  );
-}
+import { billingRulesKeys } from '@/lib/query/query-keys';
 
 export function useBillingRules() {
   const queryClient = useQueryClient();
 
   const query = useQuery({
     queryKey: billingRulesKeys.config(),
-    queryFn: () => billingRulesApi.list({ groupedSettings: getCachedGroupedSettings(queryClient) }),
-    staleTime: 30 * 60 * 1000,
-    gcTime: BILLING_RULES_GC_TIME,
+    queryFn: () => billingRulesApi.list(),
   });
 
   const setConfig = useCallback((nextConfig: BillingRuleConfig) => {
@@ -43,13 +30,33 @@ export function useBillingRules() {
   const activeSaveRef = useRef<Promise<BillingRuleConfig> | null>(null);
 
   const saveMutation = useMutation({
-    mutationFn: async (nextConfig: BillingRuleConfig) => {
-      const current = queryClient.getQueryData<BillingRuleResourceDocument>(billingRulesKeys.config());
-      return billingRulesApi.save(nextConfig, current?.config ?? EMPTY_BILLING_RULE_CONFIG);
+    mutationFn: async ({
+      nextConfig,
+      previousConfig,
+    }: {
+      nextConfig: BillingRuleConfig;
+      previousConfig: BillingRuleConfig;
+    }) => billingRulesApi.save(nextConfig, previousConfig),
+    onMutate: async ({ nextConfig }) => {
+      await queryClient.cancelQueries({ queryKey: billingRulesKeys.config() });
+      const previous = queryClient.getQueryData<BillingRuleResourceDocument>(billingRulesKeys.config());
+      queryClient.setQueryData<BillingRuleResourceDocument>(billingRulesKeys.config(), {
+        resourceId: previous?.resourceId ?? null,
+        config: nextConfig,
+      });
+      return { previous };
+    },
+    onError: (_error, _variables, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(billingRulesKeys.config(), context.previous);
+      }
     },
     onSuccess: (savedDocument) => {
       queryClient.setQueryData(billingRulesKeys.config(), savedDocument);
-      void queryClient.invalidateQueries({ queryKey: billingRulesKeys.all });
+      void queryClient.invalidateQueries({
+        queryKey: billingRulesKeys.all,
+        predicate: (query) => query.queryKey[1] !== 'config',
+      });
     },
   });
 
@@ -57,8 +64,10 @@ export function useBillingRules() {
     if (activeSaveRef.current) {
       return activeSaveRef.current;
     }
+    const previousConfig = queryClient.getQueryData<BillingRuleResourceDocument>(billingRulesKeys.config())?.config
+      ?? EMPTY_BILLING_RULE_CONFIG;
     const promise = saveMutation
-      .mutateAsync(nextConfig)
+      .mutateAsync({ nextConfig, previousConfig })
       .then((saved) => saved.config)
       .finally(() => {
         if (activeSaveRef.current === promise) {
@@ -67,7 +76,7 @@ export function useBillingRules() {
       });
     activeSaveRef.current = promise;
     return promise;
-  }, [saveMutation]);
+  }, [queryClient, saveMutation]);
 
   const load = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: billingRulesKeys.config() });
@@ -111,15 +120,10 @@ export function useActiveBillingRules(
       : billingRulesKeys.config(),
     queryFn: ({ signal }) => (
       isProjectedApiEnabled
-        ? billingRulesApi.listActive(normalizedFiscalYear, {
-            groupedSettings: getCachedGroupedSettings(queryClient),
-            signal,
-          })
-        : billingRulesApi.list({ groupedSettings: getCachedGroupedSettings(queryClient) })
+        ? billingRulesApi.listActive(normalizedFiscalYear, { signal })
+        : billingRulesApi.list()
     ),
     enabled,
-    staleTime: 30 * 60 * 1000,
-    gcTime: BILLING_RULES_GC_TIME,
   });
 
   const load = useCallback(() => {

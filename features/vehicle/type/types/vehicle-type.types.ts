@@ -31,6 +31,7 @@ export type VehicleCategoryUpdateRequest = {
   resource_name: 'VehicleCategoryResource';
   inner_content: {
     category_name: string;
+    category?: string;
     vehicle_types: string[];
   };
   external_content: null;

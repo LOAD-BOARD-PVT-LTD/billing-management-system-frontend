@@ -12,8 +12,9 @@ export function shouldRetryQuery(failureCount: number, error: unknown): boolean 
 export const createQueryClient = () => new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 60_000,
-      gcTime: typeof window === 'undefined' ? Infinity : 10 * 60 * 1000,
+      staleTime: 0,
+      gcTime: typeof window === 'undefined' ? Infinity : 0,
+      refetchOnMount: 'always',
       refetchOnWindowFocus: false,
       retry: shouldRetryQuery,
     },

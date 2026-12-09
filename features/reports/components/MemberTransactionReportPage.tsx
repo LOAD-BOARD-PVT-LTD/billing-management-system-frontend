@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Check, Columns3, Download, FileDown, Search, X } from 'lucide-react';
 import type { DataTableColumn } from '@/components/data-tables/DataTable';
 import { DataTable, type DataTableColumn as DataTableColumnType } from '@/components/data-tables/DataTable';
@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { TableCell, TableFooter, TableRow } from '@/components/ui/table';
 import { useToast } from '@/components/ui/use-toast';
 import { useMembers } from '@/features/members/hooks/use-members';
 import { parseMemberVehicleDetails, type MemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
@@ -21,7 +22,6 @@ import { useVehicleReceipts } from '@/features/receipts/hooks/use-receipts';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { searchMemberTransactionVehicles } from '@/features/reports/api/reports-v1.api';
 import { searchVehicleResourcesByField } from '@/features/vehicle/api/vehicle-resource-stream.api';
-import { parseTqmsMemberRegistry } from '@/features/vehicle/tqms/api/tqms-member-registry.api';
 import type { MemberTransactionRow } from '@/features/reports/types/summary-reports';
 import {
   buildMemberTransactionCandidates,
@@ -29,15 +29,17 @@ import {
   buildMemberTransactionProfileEntries,
   isReportableMemberTransactionReceipt,
   resolveMemberTransactionOwners,
-  searchMemberTransactionCandidates,
+  summarizeMemberTransactionRows,
   type MemberTransactionCandidate,
+  type MemberTransactionSummaryTotals,
 } from '@/features/reports/utils/member-transaction-report';
-import { formatReportAmount, formatReportDate, normalizeReportKey, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
+import { formatReportAmount, formatReportDate, normalizeReportKey } from '@/features/reports/utils/report-format';
 import { createMemberTransactionReportTemplate } from '@/features/reports/templates/report-templates';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
+import { useReportBranchScope } from '@/features/reports/hooks/useReportBranchScope';
 import { formatTqmsPeriodToBs } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
-import { receiptsKeys, reportsKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
+import { reportsKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
 import { toEnglishDigits, toNepaliDigits } from '@/utils/numbers';
 
 const DEBOUNCE_MS = 250;
@@ -66,13 +68,17 @@ function formatComplianceDate(
   });
 }
 
-function getExtraAmount(row: MemberTransactionRow): number {
-  const billItemAmount = row.receipt.bill.content.items.reduce((total, item) => total + item.amount, 0);
-  return Math.max(0, row.receipt.totalAmount - billItemAmount);
+function getBranchRemark(row: MemberTransactionRow): string {
+  return row.receipt.branchName?.trim() || row.receipt.bill.content.branch?.name?.trim() || '—';
+}
+
+function getExtraAmount(_row: MemberTransactionRow): number {
+  void _row;
+  return 0;
 }
 
 export function MemberTransactionReportPage() {
-  const queryClient = useQueryClient();
+  const branchScope = useReportBranchScope();
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const { fiscalYears, error: fiscalYearsError } = useFiscalYearManagement();
   const { toast } = useToast();
@@ -82,6 +88,10 @@ export function MemberTransactionReportPage() {
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [selectedCandidateInfo, setSelectedCandidateInfo] = useState<Omit<MemberTransactionCandidate, 'transactions'> | null>(null);
   const selectedCandidateId = selectedCandidateInfo?.id ?? '';
+  const selectedCandidateInScope = Boolean(
+    selectedCandidateInfo
+    && branchScope.matchesBranch(undefined, selectedCandidateInfo.branchName),
+  );
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const [visibleColumns, setVisibleColumns] = useState<ReportColumnId[]>(
     REPORT_COLUMNS.filter((column) => column.defaultVisible).map((column) => column.id),
@@ -91,10 +101,10 @@ export function MemberTransactionReportPage() {
   const header = useReportHeaderDetails('सदस्यता तथा कारोबार रिपोर्ट');
 
   const { memberResources, error: memberResourcesError } = useMembers({
-    enabled: Boolean(selectedCandidateInfo),
+    enabled: selectedCandidateInScope,
   });
   const { records: blacklistedVehicles, error: blacklistError } = useVehicleBlacklist({
-    enabled: Boolean(selectedCandidateInfo),
+    enabled: selectedCandidateInScope,
   });
 
   useEffect(() => {
@@ -121,7 +131,7 @@ export function MemberTransactionReportPage() {
     ?? '';
 
   const candidateSearchQuery = useQuery({
-    queryKey: reportsKeys.memberSearch(debouncedSearch),
+    queryKey: [...reportsKeys.memberSearch(debouncedSearch), branchScope.branchId ?? 'all'],
     queryFn: async ({ signal }): Promise<MemberTransactionCandidate[]> => {
       const mergedByKey = new Map<string, MemberTransactionCandidate>();
       const registerCandidate = (candidate: MemberTransactionCandidate) => {
@@ -143,23 +153,7 @@ export function MemberTransactionReportPage() {
         });
       };
 
-      const cachedReceipts = queryClient.getQueryData<ReceiptRecord[]>(receiptsKeys.lists());
-      const cachedRawVehicles = queryClient.getQueryData<unknown>(vehicleResourceKeys.list());
-      const cachedRegistry = cachedRawVehicles ? parseTqmsMemberRegistry(cachedRawVehicles) : [];
-      if (cachedReceipts?.length) {
-        const memberReceipts = cachedReceipts.filter(isReportableMemberTransactionReceipt);
-        const cachedMemberDetails = calculateMembers(
-          memberReceipts,
-          fiscalYears,
-          activeFiscalYearId,
-          memberResources,
-          blacklistedVehicles,
-        ).records;
-        const cachedCandidates = buildMemberTransactionCandidates(memberReceipts, cachedRegistry, cachedMemberDetails);
-        searchMemberTransactionCandidates(cachedCandidates, debouncedSearch).forEach(registerCandidate);
-      }
-
-      if (debouncedSearch.length >= 2) {
+      if (debouncedSearch.length >= 1) {
         const [serverResult, vehicleResult] = await Promise.allSettled([
           searchMemberTransactionVehicles(debouncedSearch, signal),
           searchVehicleResourcesByField('VehicleNumber', debouncedSearch, 20, signal),
@@ -167,6 +161,7 @@ export function MemberTransactionReportPage() {
 
         if (serverResult.status === 'fulfilled') {
           for (const match of serverResult.value) {
+            if (!branchScope.matchesBranch(undefined, match.branch)) continue;
             const vehicleNumber = toEnglishDigits(match.vehicleNumber);
             const id = normalizeReportKey(vehicleNumber);
             if (!id) continue;
@@ -187,6 +182,7 @@ export function MemberTransactionReportPage() {
         if (vehicleResult.status === 'fulfilled') {
           const parsedVehicles = parseMemberVehicleDetails(vehicleResult.value);
           for (const vehicle of parsedVehicles) {
+            if (!branchScope.matchesBranch(undefined, vehicle.branch)) continue;
             const vehicleNumber = toEnglishDigits(vehicle.vehicleNumber);
             const id = normalizeReportKey(vehicleNumber);
             if (!id) continue;
@@ -218,15 +214,14 @@ export function MemberTransactionReportPage() {
       return Array.from(mergedByKey.values())
         .sort((first, second) => first.vehicleNumber.localeCompare(second.vehicleNumber, 'ne'));
     },
-    enabled: debouncedSearch.length >= 1,
-    staleTime: 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 15 * 60 * 1000,
+    enabled: debouncedSearch.length >= 1 && branchScope.status === 'ready',
   });
 
-  const matchingCandidates = candidateSearchQuery.data ?? [];
+  const matchingCandidates = (candidateSearchQuery.data ?? [])
+    .filter((candidate) => branchScope.matchesBranch(undefined, candidate.branchName));
 
   const vehicleReceiptsQuery = useVehicleReceipts(
-    selectedCandidateInfo
+    selectedCandidateInScope && selectedCandidateInfo
       ? { vehicleNumber: selectedCandidateInfo.vehicleNumber }
       : null,
   );
@@ -235,13 +230,6 @@ export function MemberTransactionReportPage() {
     queryFn: async ({ signal }): Promise<MemberVehicleDetails | null> => {
       const targetKey = normalizeReportKey(toEnglishDigits(selectedCandidateInfo?.vehicleNumber ?? ''));
       if (!targetKey) return null;
-      const cachedRaw = queryClient.getQueryData<unknown>(vehicleResourceKeys.list());
-      if (cachedRaw) {
-        const cachedMatch = parseMemberVehicleDetails(cachedRaw).find(
-          (vehicle) => normalizeReportKey(toEnglishDigits(vehicle.vehicleNumber)) === targetKey,
-        );
-        if (cachedMatch) return cachedMatch;
-      }
       const rows = await searchVehicleResourcesByField(
         'VehicleNumber',
         selectedCandidateInfo?.vehicleNumber ?? '',
@@ -253,12 +241,10 @@ export function MemberTransactionReportPage() {
         (vehicle) => normalizeReportKey(toEnglishDigits(vehicle.vehicleNumber)) === targetKey,
       ) ?? parsed[0] ?? null;
     },
-    enabled: Boolean(selectedCandidateInfo?.vehicleNumber),
-    staleTime: 2 * 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 15 * 60 * 1000,
+    enabled: selectedCandidateInScope && Boolean(selectedCandidateInfo?.vehicleNumber),
   });
 
-  const records = vehicleReceiptsQuery.records;
+  const records = vehicleReceiptsQuery.records.filter((receipt) => branchScope.matchesReceipt(receipt));
   const memberReceipts = useMemo(
     () => records.filter(isReportableMemberTransactionReceipt),
     [records],
@@ -267,21 +253,21 @@ export function MemberTransactionReportPage() {
   const memberVehiclesError = selectedVehicleQuery.error instanceof Error
     ? selectedVehicleQuery.error.message
     : null;
-  const isLoading = Boolean(selectedCandidateInfo) && vehicleReceiptsQuery.isLoading;
+  const isLoading = branchScope.isLoading || (selectedCandidateInScope && vehicleReceiptsQuery.isLoading);
   const isSearchingCandidates = candidateSearchQuery.isFetching;
-  const error = vehicleReceiptsQuery.error
+  const error = branchScope.message ?? vehicleReceiptsQuery.error
     ?? (candidateSearchQuery.error instanceof Error ? candidateSearchQuery.error.message : null);
 
   const memberDetails = useMemo(
     () => (
-      selectedCandidateInfo && memberReceipts.length > 0
+      selectedCandidateInScope && selectedCandidateInfo && memberReceipts.length > 0
         ? calculateMembers(memberReceipts, fiscalYears, activeFiscalYearId, memberResources, blacklistedVehicles).records
         : []
     ),
-    [selectedCandidateInfo, memberReceipts, fiscalYears, activeFiscalYearId, memberResources, blacklistedVehicles],
+    [selectedCandidateInScope, selectedCandidateInfo, memberReceipts, fiscalYears, activeFiscalYearId, memberResources, blacklistedVehicles],
   );
   const selectedRows = useMemo<MemberTransactionRow[]>(() => {
-    if (!selectedCandidateInfo) return [];
+    if (!selectedCandidateInScope || !selectedCandidateInfo) return [];
     const candidatesFromReceipts = buildMemberTransactionCandidates(memberReceipts, [], memberDetails);
     const matched = candidatesFromReceipts.find(
       (candidate) => candidate.id === normalizeReportKey(toEnglishDigits(selectedCandidateInfo.vehicleNumber)),
@@ -295,9 +281,9 @@ export function MemberTransactionReportPage() {
         memberNumber: selectedCandidateInfo.memberNumber || '—',
         previousVehicleNumber: '—',
       }));
-  }, [memberDetails, memberReceipts, selectedCandidateInfo]);
+  }, [memberDetails, memberReceipts, selectedCandidateInScope, selectedCandidateInfo]);
 
-  const selectedCandidate: MemberTransactionCandidate | undefined = selectedCandidateInfo
+  const selectedCandidate: MemberTransactionCandidate | undefined = selectedCandidateInScope && selectedCandidateInfo
     ? { ...selectedCandidateInfo, transactions: selectedRows }
     : undefined;
   const { details: tqmsVehicle, error: tqmsVehicleError } = useTqmsVehicleDetails(selectedCandidate?.vehicleNumber ?? '');
@@ -342,17 +328,15 @@ export function MemberTransactionReportPage() {
   const pageRows = selectedRows
     .slice((currentPage - 1) * pageSize, currentPage * pageSize)
     .map((row, index) => ({ ...row, displayNumber: (currentPage - 1) * pageSize + index + 1 }));
-  const totalPaid = selectedRows.reduce(
-    (total, row) => total + (row.receipt.status === 'PAID' ? row.receipt.totalAmount : 0),
-    0,
-  );
+  const pageTotals = summarizeMemberTransactionRows(pageRows);
+  const allTotals = summarizeMemberTransactionRows(selectedRows);
 
   const columns = useMemo<DataTableColumn<MemberTransactionRow>[]>(() => {
     const allColumns: Record<ReportColumnId, DataTableColumnType<MemberTransactionRow>> = {
       date: { id: 'date', header: 'मिति', cell: (row) => formatReportDate(row.receipt.paymentDate) },
       periodEnd: { id: 'periodEnd', header: 'मिति सम्म', cell: (row) => formatReportDate(row.receipt.validUntil) },
       receiptNumber: { id: 'receiptNumber', header: 'रसिद नं.', cell: (row) => toNepaliDigits(row.receipt.receiptNumber) },
-      details: { id: 'details', header: 'कैफियत', cell: (row) => row.receipt.bill.content.note || row.feeTitles },
+      details: { id: 'details', header: 'कैफियत', cell: (row) => getBranchRemark(row) },
       amount: { id: 'amount', header: <div className="text-right">रकम रु.</div>, cell: (row) => <div className="text-right tabular-nums">{formatReportAmount(row.receipt.totalAmount)}</div>, cellClassName: 'text-right' },
       extra: { id: 'extra', header: <div className="text-right">जम्मा मध्ये अतिरिक्त</div>, cell: (row) => <div className="text-right tabular-nums">{formatReportAmount(getExtraAmount(row))}</div>, cellClassName: 'text-right' },
     };
@@ -361,6 +345,47 @@ export function MemberTransactionReportPage() {
       ...visibleColumns.map((column) => allColumns[column]),
     ];
   }, [visibleColumns]);
+
+  const firstSummaryIndex = columns.findIndex((column) => column.id === 'amount' || column.id === 'extra');
+  const renderSummaryRow = (
+    label: string,
+    totals: MemberTransactionSummaryTotals,
+    rowClassName: string,
+  ) => (
+    <TableRow className={rowClassName}>
+      <TableCell colSpan={firstSummaryIndex} className="text-right font-semibold text-foreground">
+        {label}
+      </TableCell>
+      {columns.slice(firstSummaryIndex).map((column) => {
+        if (column.id === 'amount' || column.id === 'extra') {
+          return (
+            <TableCell key={column.id} className="whitespace-nowrap text-right font-semibold tabular-nums text-foreground">
+              {formatReportAmount(totals[column.id])}
+            </TableCell>
+          );
+        }
+        return (
+          <TableCell key={column.id} className="text-center text-muted-foreground">
+            —
+          </TableCell>
+        );
+      })}
+    </TableRow>
+  );
+  const tableFooter = firstSummaryIndex > 0 ? (
+    <TableFooter>
+      {renderSummaryRow(
+        'यस पृष्ठको जम्मा',
+        pageTotals,
+        'bg-muted/40 font-semibold text-foreground hover:bg-muted/40',
+      )}
+      {renderSummaryRow(
+        'छानिएका सबै रेकर्डको जम्मा',
+        allTotals,
+        'bg-card font-semibold text-foreground hover:bg-card',
+      )}
+    </TableFooter>
+  ) : null;
 
   const normalizedSearch = search.trim();
   const isDebouncing = normalizedSearch.length > 0 && normalizedSearch !== debouncedSearch;
@@ -430,14 +455,12 @@ export function MemberTransactionReportPage() {
   const buildMemberExport = () => {
     if (!selectedCandidate) return null;
     const rows = selectedRows.map((row) => ({
-      vehicleNumber: row.receipt.vehicleNumber,
-      finalDigits: resolveVehicleFinalDigits(row.receipt.vehicleNumber, row.receipt.finalDigits),
       paymentDate: row.receipt.paymentDate,
       validUntil: row.receipt.validUntil,
       receiptNumber: row.receipt.receiptNumber,
-      remarks: row.receipt.bill.content.note || row.feeTitles,
+      remarks: getBranchRemark(row),
       totalAmount: row.receipt.totalAmount,
-      extraAmount: getExtraAmount(row),
+      extraAmount: 0,
     }));
     const template = createMemberTransactionReportTemplate({
       header: header.details,
@@ -597,22 +620,27 @@ export function MemberTransactionReportPage() {
         ) : (
           <>
             <div className="grid gap-x-6 gap-y-2 border-t border-border/60 pt-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
-              {selectedProfileEntries.map((entry) => (
-                <div key={entry.key} className="space-y-0.5">
-                  {entry.lines.map((line) => (
-                    <p key={line.label}>
-                      <span className="text-muted-foreground">{line.label}:</span> <strong>{line.value || '—'}</strong>
-                    </p>
-                  ))}
-                </div>
-              ))}
+              {selectedProfileEntries.map((entry) => {
+                const isMultiLineOwner = entry.lines.length > 1;
+                return (
+                  <div key={entry.key} className="space-y-0.5">
+                    {entry.lines.map((line) => (
+                      <p key={line.label}>
+                        <span className={isMultiLineOwner ? 'text-muted-foreground' : 'text-foreground'}>
+                          {line.label}:
+                        </span>{' '}
+                        <span className="font-normal text-foreground">{line.value || '—'}</span>
+                      </p>
+                    ))}
+                  </div>
+                );
+              })}
             </div>
             {tqmsVehicleError ? <p role="status" className="text-xs text-amber-700">TQMS का बीमा तथा अनुपालन विवरण लोड भएन: {tqmsVehicleError}</p> : null}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-semibold">कारोबार इतिहास</h3>
               <div className="flex items-center gap-3 text-sm">
                 <span className="text-muted-foreground">{toNepaliDigits(selectedRows.length)} कारोबार</span>
-                <span className="font-semibold">भुक्तानी भएको जम्मा रु. {formatReportAmount(totalPaid)}</span>
                 <Popover>
                   <PopoverTrigger asChild>
                     <Button type="button" variant="outline" size="sm" className="gap-2">
@@ -645,8 +673,8 @@ export function MemberTransactionReportPage() {
               emptyState={{ title: 'कारोबार इतिहास भेटिएन', description: 'यस सदस्यका लागि BillResource कारोबार उपलब्ध छैन।' }}
               tableClassName="min-w-[760px]"
               containerClassName="rounded-md border-border/80"
+              footer={tableFooter}
             />
-            <p className="text-right text-sm font-semibold">जम्मा मध्ये अतिरिक्त रु. {formatReportAmount(selectedRows.reduce((total, row) => total + getExtraAmount(row), 0))}</p>
             <DataTablePagination
               page={currentPage}
               pageSize={pageSize}

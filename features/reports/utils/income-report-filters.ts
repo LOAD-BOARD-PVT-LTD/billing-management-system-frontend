@@ -58,7 +58,7 @@ export function readIncomeReportFilters(
   return {
     fiscalYear: searchParams.get('fiscalYear') || getNepaliFiscalYear(referenceDate),
     branch: searchParams.get('branch') || 'all',
-    user: searchParams.get('user') || 'all',
+    user: 'all',
     billType: normalizeBillTypeFilter(searchParams.get('billType')),
     feeHead: searchParams.get('billingTitle') || searchParams.get('feeHead') || 'all',
     dateFrom: resolveDateFilterParam(searchParams.get('dateFrom'), today),
@@ -75,6 +75,11 @@ export function buildUpdatedIncomeReportSearchParams(
 ): URLSearchParams {
   const next = new URLSearchParams(currentParams.toString());
   const normalizedValue = value.trim();
+
+  if (key === 'user') {
+    next.delete('user');
+    return next;
+  }
 
   if (key === 'fiscalYear') {
     next.delete('feeHead');
@@ -126,6 +131,7 @@ export function isIncomeReportFiltered(
     if (key === 'dateBasis') return value !== 'paymentDate';
     if (key === 'fiscalYear') return value !== defaultFiscalYear;
     if (key === 'billType') return normalizeBillTypeFilter(value) !== 'all';
+    if (key === 'user') return false;
     return value !== 'all';
   });
 }

@@ -211,7 +211,6 @@ describe('Bakyauta Myad table formatting, multi-owner logic, and API contract', 
       ),
       {
         primary: 'Rastriya Beema Company Limited',
-        secondary: 'Third Party • POL-4386',
         downloadUrl: 'https://tqms.example/ins.pdf',
       },
     );
@@ -438,7 +437,6 @@ describe('Bakyauta Myad table formatting, multi-owner logic, and API contract', 
       getDocumentDetailDisplay(resolveDocumentPeriodForRow(insSameDay, 'insurance'), 'insurance'),
       {
         primary: 'CHANGE insurance',
-        secondary: 'natural calamities • 1234',
         downloadUrl: undefined,
       },
     );

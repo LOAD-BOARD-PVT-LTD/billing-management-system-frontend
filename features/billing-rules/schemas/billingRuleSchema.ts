@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { storedFileReferenceSchema } from '@/shared/files';
 
 import type { BillingRule, BillingRuleConfig } from '@/features/billing-rules/model/types';
 import {
@@ -37,6 +38,7 @@ export const billingRuleSchema = z.object({
   validity: z.enum(['SAME_DAY', 'END_OF_MONTH', 'END_OF_FISCAL_YEAR']),
   amount: z.number().nonnegative('रकम ० वा सोभन्दा बढी हुनुपर्छ।'),
   status: z.enum(['ACTIVE', 'INACTIVE']),
+  meetingDocument: storedFileReferenceSchema.optional(),
 }).superRefine((rule, context) => {
   if (!validityOptionsByFrequency[rule.frequency].some((option) => option.value === rule.validity)) {
     context.addIssue({

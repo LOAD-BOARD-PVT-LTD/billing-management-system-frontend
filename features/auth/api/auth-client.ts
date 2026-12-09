@@ -176,6 +176,7 @@ export async function loginRequest(
 
   const response = await fetch(buildApiUrl(endpoints.auth.login), {
     method: 'POST',
+    cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
     },

@@ -27,6 +27,7 @@ import {
   validateSmsProviderConfig,
 } from '@/features/notifications/api/notification-settings.api';
 import { useNotificationSettings } from '@/features/notifications/hooks/useNotificationSettings';
+import { isValidPhoneNumber } from '@/lib/validation/phone';
 import type {
   SmsProviderConfig,
   SmsProviderId,
@@ -147,8 +148,7 @@ export function SmsProviderSettingsControl() {
   const handleSendTest = () => {
     setValidationError(null);
     setTestNotice(null);
-    const cleanedPhone = testPhone.replace(/[\s()-]/gu, '').trim();
-    if (!/^\+?\d{7,15}$/u.test(cleanedPhone)) {
+    if (!isValidPhoneNumber(testPhone)) {
       setValidationError('परीक्षण SMS पठाउन मान्य मोबाइल नम्बर लेख्नुहोस्।');
       return;
     }

@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/auth-context';
+import { useOrganization } from '@/contexts/organization-context';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import { getDefaultBillingEntityId } from '@/features/administration/billing-entities/utils/billing-entity-default';
@@ -47,6 +48,7 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { useDownloadReceipt } from '@/features/receipts/hooks/use-download-receipt';
 import { useLinkedFeeRules } from '@/features/settings/hooks/useLinkedFeeRules';
 import { useVehicleBlacklist } from '@/features/vehicle/blacklist/hooks/useVehicleBlacklist';
+import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
 import {
   buildVerifiedDistinctKey,
   canonicalizeVehicleNumber,
@@ -57,15 +59,22 @@ import {
   type SimilarPhysicalVehicleCandidate,
 } from '@/features/vehicle/identity';
 import { PrintableBillReceipt } from '@/features/receipts/components/PrintableBillReceipt';
-import { DEFAULT_COMPANY_BRANDING } from '@/shared/document-generation/components/CompanyBranding';
+import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 import { useVatSettings } from '@/features/settings/hooks/useVatSettings';
+import { useCan } from '@/features/permissions';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
+import { isBillingBranchAllowed } from '@/features/billing/utils/billing-branch-access';
 
 import { getBillValidationMessages } from '@/features/billing/utils/bill-validation';
+import { resolveFiscalYearEndPeriodToDateBs } from '@/lib/receipts/period';
+import { bikramSambatToGregorian, parseBikramSambatDate } from '@/utils/nepali-calender-dates/nepali-date';
 
 export function BillingWorkspace() {
   const queryClient = useQueryClient();
   const { user: authUser } = useAuth();
+  const { organization } = useOrganization();
+  const canConfirmNumberChange = useCan('VehicleResource', 'CONFIRM_NUMBER_CHANGE');
+  useVehicleTypes();
   const { records: users } = useUsers();
   const fiscalYearManagement = useFiscalYearManagement();
   const [selectedFiscalYear, setSelectedFiscalYear] = useState('');
@@ -194,7 +203,7 @@ export function BillingWorkspace() {
     () => users.find((user) => user.email.toLocaleLowerCase() === authUser?.email.toLocaleLowerCase()),
     [users, authUser?.email],
   );
-  const assignedBranchId = currentUserRecord?.branchId;
+  const assignedBranchId = authUser?.branchId?.trim() || currentUserRecord?.branchId?.trim();
   const billCreator = useMemo(() => (authUser ? {
     id: currentUserRecord?.id ?? authUser.id,
     name: currentUserRecord?.name.trim() || authUser.name?.trim() || authUser.email,
@@ -268,6 +277,16 @@ export function BillingWorkspace() {
       },
     ]);
   }, [billingEntities]);
+
+  const deleteManualItem = useCallback((id: string) => {
+    setManualItems((current) => current.filter((item) => item.id !== id));
+    setSelectedItemIds((current) => {
+      if (!current.has(id)) return current;
+      const next = new Set(current);
+      next.delete(id);
+      return next;
+    });
+  }, []);
 
   const getSelectedOwnerIndex = useCallback((vehicle: BillingVehicle): number => {
     const owners = extractVehicleOwnersList(
@@ -507,6 +526,16 @@ export function BillingWorkspace() {
       return;
     }
     if (!selectedVehicle || !billingDetails) return;
+    if (!isBillingBranchAllowed(billingDetails.branchId, assignedBranchId)) {
+      const message = 'तपाईंलाई तोकिएको शाखाबाट मात्र बिल बनाउन मिल्छ।';
+      setDuplicateCheckError(message);
+      toast({
+        title: 'बिल सेभ गर्न मिलेन',
+        description: message,
+        variant: 'destructive',
+      });
+      return;
+    }
 
     setDuplicateCheckError(null);
     setIsCheckingDuplicates(true);
@@ -528,11 +557,32 @@ export function BillingWorkspace() {
     }
     setIsCheckingDuplicates(false);
 
+    const activeFiscalYear = availableFiscalYears.find((year) => year.id === fiscalYear);
+    const resolveFiscalYearEndIso = (): string => {
+      if (activeFiscalYear?.endDate && /^\d{4}-\d{2}-\d{2}/u.test(activeFiscalYear.endDate.trim())) {
+        return activeFiscalYear.endDate.trim().slice(0, 10);
+      }
+      const fiscalYearEndBs = resolveFiscalYearEndPeriodToDateBs(
+        activeFiscalYear?.code ?? activeFiscalYear?.name ?? billingDetails.fiscalYearName ?? billingDetails.fiscalYear,
+      );
+      const parsedBs = fiscalYearEndBs ? parseBikramSambatDate(fiscalYearEndBs) : null;
+      if (parsedBs) {
+        const endDate = bikramSambatToGregorian(parsedBs);
+        return `${endDate.getFullYear()}-${String(endDate.getMonth() + 1).padStart(2, '0')}-${String(endDate.getDate()).padStart(2, '0')}`;
+      }
+      return billingDetails.periodEnd;
+    };
+    const fiscalYearEndIso = resolveFiscalYearEndIso();
     const billedItems = items.map((item) => (
-      item.ruleId && monthlyPeriodicRuleIds.has(item.ruleId)
-        ? { ...item, billingMonths }
+      item.validity === 'END_OF_FISCAL_YEAR' && fiscalYearEndIso
+        ? { ...item, validUntil: fiscalYearEndIso }
         : item
     ));
+    const periodBillingMonths = hasPeriodicBillingRule
+      ? Math.max(1, ...items
+        .filter((item) => item.ruleId && monthlyPeriodicRuleIds.has(item.ruleId))
+        .map((item) => item.billingMonths ?? billingMonths))
+      : 0;
     const vat = calculateConfiguredVat({
       items: billedItems,
       subtotal,
@@ -549,7 +599,7 @@ export function BillingWorkspace() {
       ...(billCreator ? { createdBy: billCreator } : {}),
       details: {
         ...billingDetails,
-        billingMonths: hasPeriodicBillingRule ? billingMonths : 0,
+        billingMonths: periodBillingMonths,
       },
       items: billedItems,
       subtotal,
@@ -594,6 +644,10 @@ export function BillingWorkspace() {
 
   const handleDuplicateConfirmation = async () => {
     if (!pendingSubmit) return;
+    if (!isBillingBranchAllowed(pendingSubmit.details.branchId, assignedBranchId)) {
+      setDuplicateCheckError('तपाईंलाई तोकिएको शाखाबाट मात्र बिल बनाउन मिल्छ।');
+      return;
+    }
     if (!pendingMappedCategoryId || selectedVehicle?.id !== pendingSubmit.vehicle.id) {
       setDuplicateCheckError('बिलिङ जारी राख्नुअघि चयन गरिएको सवारीको श्रेणी म्यापिङ पुष्टि गर्नुहोस्।');
       return;
@@ -672,6 +726,7 @@ export function BillingWorkspace() {
         isLoadingReceipts={false}
         receiptsError={null}
         isSubmitting={isSubmittingReconciliation}
+        canConfirmNumberChange={canConfirmNumberChange}
         onCancel={() => setReconciliationData(null)}
         onConfirm={handleReconciliationConfirm}
       />
@@ -682,7 +737,8 @@ export function BillingWorkspace() {
     return (
       <PrintableBillReceipt
         bill={savedBill}
-        branding={DEFAULT_COMPANY_BRANDING}
+        branding={resolveBillBranding(savedBill, billingEntities, organization)}
+        branches={organization.branches}
         onBack={() => {
           setSavedBill(null);
           setSelectedVehicle(null);
@@ -891,11 +947,11 @@ export function BillingWorkspace() {
                   onFiscalYearChange={setSelectedFiscalYear}
                   onReloadBillingRules={reloadBillingRules}
                   onBillingDetailsChange={handleBillingDetailsChange}
-                  onBillingMonthsChange={setBillingMonths}
                   onUpdateItem={updateItem}
                   onSelectItemForReceipt={selectItemForReceipt}
                   onDeselectItemFromReceipt={deselectItemFromReceipt}
                   onAddManualItem={addManualItem}
+                  onDeleteManualItem={deleteManualItem}
                   onDiscountChange={setDiscount}
                   onSaveBill={(paymentMethod, note) => void handleSaveBill(
                     summary.includedItems,

@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { ArrowLeft, Ban, Download, LoaderCircle, MessageSquareText, Pencil, Printer } from 'lucide-react';
+import { ArrowLeft, Ban, Download, LoaderCircle, MessageSquareText, Pencil, Printer, Trash2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -12,12 +12,12 @@ import { Textarea } from '@/components/ui/textarea';
 import { TableActionIconButton } from '@/components/ui/table-action-icon-button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import type { ReceiptCorrection } from '@/features/receipts/api/bill-resource.api';
-import { Can } from '@/features/permissions';
+import { useCanAny } from '@/features/permissions';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
 import { formatCurrency, toNepaliDigits } from '@/utils/numbers';
 
-type ReceiptAction = 'print' | 'download' | 'sms' | 'cancel' | 'correct';
+type ReceiptAction = 'print' | 'download' | 'sms' | 'cancel' | 'correct' | 'delete';
 
 const PAYMENT_METHODS = ['नगद', 'बैंक', 'अनलाइन'];
 
@@ -58,6 +58,12 @@ interface ReceiptActionsProps {
 	onSendSms: (receipt: ReceiptRecord) => Promise<void>;
 	onCancel: (receipt: ReceiptRecord, reason: string) => Promise<void>;
 	onCorrect: (receipt: ReceiptRecord, correction: ReceiptCorrection, reason: string) => Promise<void>;
+	onDelete?: (receipt: ReceiptRecord, reason: string) => Promise<void>;
+	actionAccess?: {
+		canUpdate: boolean;
+		canVoid: boolean;
+		canDelete: boolean;
+	};
 	canCancel: boolean;
 	cancelUnavailableReason?: string;
 }
@@ -106,12 +112,31 @@ export function ReceiptActions({
 	onSendSms,
 	onCancel,
 	onCorrect,
+	onDelete,
+	actionAccess,
 	canCancel,
 	cancelUnavailableReason,
 }: ReceiptActionsProps) {
 	const [pending, setPending] = useState<ReceiptAction | null>(null);
 	const [cancelOpen, setCancelOpen] = useState(false);
 	const [correctOpen, setCorrectOpen] = useState(false);
+	const [deleteOpen, setDeleteOpen] = useState(false);
+	const receiptBranchId = receipt.bill.content.branch?.id || receipt.branchName || undefined;
+	const fallbackCanUpdate = useCanAny([
+		{ resource: 'BillResource', action: 'UPDATE', branchId: receiptBranchId },
+		{ resource: 'BillResource', action: 'CORRECT', branchId: receiptBranchId },
+		{ resource: 'BillResource', action: 'REPAIR_INVOICE', branchId: receiptBranchId },
+	]);
+	const fallbackCanVoid = useCanAny([
+		{ resource: 'BillResource', action: 'VOID', branchId: receiptBranchId },
+		{ resource: 'BillResource', action: 'CANCEL', branchId: receiptBranchId },
+	]);
+	const fallbackCanDelete = useCanAny([
+		{ resource: 'BillResource', action: 'DELETE', branchId: receiptBranchId },
+	]);
+	const allowUpdate = actionAccess ? actionAccess.canUpdate : fallbackCanUpdate;
+	const allowVoid = actionAccess ? actionAccess.canVoid : fallbackCanVoid;
+	const allowDelete = actionAccess ? actionAccess.canDelete : fallbackCanDelete;
 	const [reason, setReason] = useState('');
 	const [formError, setFormError] = useState('');
 	const [correction, setCorrection] = useState<ReceiptCorrection | null>(null);
@@ -169,6 +194,22 @@ export function ReceiptActions({
 		}
 	};
 
+	const submitDeletion = async (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		if (!onDelete) return;
+		setFormError('');
+		setPending('delete');
+		try {
+			await onDelete(receipt, reason);
+			setDeleteOpen(false);
+			setReason('');
+		} catch (error) {
+			setFormError(error instanceof Error ? error.message : 'रसिद हटाउन सकिएन।');
+		} finally {
+			setPending(null);
+		}
+	};
+
 	return (
 		<TooltipProvider delayDuration={200}>
 			<div className="flex items-center justify-end gap-1">
@@ -188,20 +229,18 @@ export function ReceiptActions({
 				</ActionButton>
 				{receipt.status === 'PAID' ? (
 					<>
-				{receipt.billingType === 'MEMBERSHIP' ? (
-					<Can resource="BillResource" action="UPDATE">
-						<ActionButton
-							label="रसिद सुधार"
-							onClick={() => {
-								setReason('');
-								setFormError('');
-								setCorrection(createReceiptCorrection(receipt));
-								setCorrectOpen(true);
-							}}
-						>
-							<Pencil className="size-4" aria-hidden="true" />
-						</ActionButton>
-					</Can>
+				{receipt.billingType === 'MEMBERSHIP' && allowUpdate ? (
+					<ActionButton
+						label="रसिद सुधार"
+						onClick={() => {
+							setReason('');
+							setFormError('');
+							setCorrection(createReceiptCorrection(receipt));
+							setCorrectOpen(true);
+						}}
+					>
+						<Pencil className="size-4" aria-hidden="true" />
+					</ActionButton>
 				) : null}
 				{receipt.billingType === 'MEMBERSHIP' ? (
 					<ActionButton
@@ -212,7 +251,7 @@ export function ReceiptActions({
 						<MessageSquareText className="size-4" aria-hidden="true" />
 					</ActionButton>
 				) : null}
-				<Can resource="BillResource" action="CANCEL">
+				{allowVoid ? (
 					<ActionButton
 						label={receipt.status !== 'PAID' ? 'भुक्तानी भएको रसिद मात्र रद्द गर्न मिल्छ' : canCancel ? 'रसिद रद्द' : cancelUnavailableReason ?? 'रसिद रद्द गर्न मिल्दैन'}
 						destructive
@@ -225,12 +264,25 @@ export function ReceiptActions({
 					>
 						<Ban className="size-4" aria-hidden="true" />
 					</ActionButton>
-				</Can>
+				) : null}
+				{onDelete && allowDelete ? (
+					<ActionButton
+						label="रसिद हटाउनुहोस्"
+						destructive
+						onClick={() => {
+							setReason('');
+							setFormError('');
+							setDeleteOpen(true);
+						}}
+					>
+						<Trash2 className="size-4" aria-hidden="true" />
+					</ActionButton>
+				) : null}
 					</>
 				) : null}
 			</div>
 
-			{receipt.status === 'PAID' ? <Dialog open={cancelOpen} onOpenChange={(open) => { if (pending !== 'cancel') setCancelOpen(open); }}>
+			{receipt.status === 'PAID' && allowVoid ? <Dialog open={cancelOpen} onOpenChange={(open) => { if (pending !== 'cancel') setCancelOpen(open); }}>
 				<DialogContent className="max-w-2xl">
 					<form onSubmit={(event) => void submitCancellation(event)} className="space-y-4">
 						<DialogHeader>
@@ -250,7 +302,7 @@ export function ReceiptActions({
 				</DialogContent>
 			</Dialog> : null}
 
-			{receipt.status === 'PAID' && receipt.billingType === 'MEMBERSHIP' ? <Dialog open={correctOpen} onOpenChange={(open) => { if (pending !== 'correct') setCorrectOpen(open); }}>
+			{receipt.status === 'PAID' && receipt.billingType === 'MEMBERSHIP' && allowUpdate ? <Dialog open={correctOpen} onOpenChange={(open) => { if (pending !== 'correct') setCorrectOpen(open); }}>
 				<DialogContent className="max-h-[92vh] max-w-6xl gap-0 overflow-y-auto p-0 sm:max-w-6xl">
 					<form onSubmit={(event) => void submitCorrection(event)} className="space-y-4 p-5 sm:p-6">
 						<div className="flex items-start justify-between gap-4">
@@ -298,7 +350,26 @@ export function ReceiptActions({
 								</div>
 								<div className="space-y-1.5">
 									<label htmlFor={`correction-period-end-${receipt.id}`} className="text-sm font-medium">सम्म मिति (BS)</label>
-									<NepaliDatePicker id={`correction-period-end-${receipt.id}`} required value={dateValue(correctionValues.periodEnd)} onChange={(date) => setCorrection({ ...correctionValues, periodEnd: dateString(date) })} />
+									{(() => {
+										const hasOnlyFiscalYearEndItems = correctionValues.items.length > 0
+											&& correctionValues.items.every((item) => item.validity === 'END_OF_FISCAL_YEAR');
+										return (
+											<>
+												<NepaliDatePicker
+													id={`correction-period-end-${receipt.id}`}
+													required
+													value={dateValue(correctionValues.periodEnd)}
+													isDisabled={hasOnlyFiscalYearEndItems}
+													onChange={(date) => setCorrection({ ...correctionValues, periodEnd: dateString(date) })}
+												/>
+												{hasOnlyFiscalYearEndItems ? (
+													<p className="text-[11px] text-muted-foreground">
+														आर्थिक वर्ष अन्त्य नियम भएकाले समाप्ति मिति स्थिर छ।
+													</p>
+												) : null}
+											</>
+										);
+									})()}
 								</div>
 							</div>
 
@@ -372,6 +443,38 @@ export function ReceiptActions({
 					</form>
 				</DialogContent>
 			</Dialog> : null}
+
+			{onDelete && allowDelete ? (
+				<Dialog open={deleteOpen} onOpenChange={(open) => { if (pending !== 'delete') setDeleteOpen(open); }}>
+					<DialogContent className="max-w-lg">
+						<form onSubmit={(event) => void submitDeletion(event)} className="space-y-4">
+							<DialogHeader>
+								<DialogTitle>रसिद हटाउनुहोस्</DialogTitle>
+								<DialogDescription>
+									यो कार्यले रसिद नं. {receipt.receiptNumber} स्थायी रूपमा हटाउँछ। कृपया हटाउने कारण उल्लेख गर्नुहोस्।
+								</DialogDescription>
+							</DialogHeader>
+							<div className="space-y-2">
+								<label htmlFor={`delete-reason-${receipt.id}`} className="text-sm font-medium">हटाउने कारण</label>
+								<Input
+									id={`delete-reason-${receipt.id}`}
+									autoFocus
+									required
+									value={reason}
+									onChange={(event) => setReason(event.target.value)}
+									placeholder="उदाहरण: दोहोरिएको / परीक्षण रसिद"
+									maxLength={500}
+								/>
+							</div>
+							{formError ? <p role="alert" className="text-sm text-destructive">{formError}</p> : null}
+							<DialogFooter>
+								<Button type="button" variant="outline" disabled={pending === 'delete'} onClick={() => setDeleteOpen(false)}>रद्द गर्नुहोस्</Button>
+								<Button type="submit" variant="destructive" loading={pending === 'delete'} disabled={!reason.trim()}>रसिद हटाउनुहोस्</Button>
+							</DialogFooter>
+						</form>
+					</DialogContent>
+				</Dialog>
+			) : null}
 		</TooltipProvider>
 	);
 }

@@ -49,16 +49,12 @@ export const PaymentSection = memo(function PaymentSection({
 					vatEnabled={vatEnabled}
 					vatApplicable={vatApplicable}
 				/>
-				<div className="grid min-w-0 gap-2 sm:grid-cols-[100px_minmax(0,1fr)_120px_auto] sm:items-end">
-					<label className="space-y-0.5 text-xs text-muted-foreground">
-						छुट रकम
-						<Input type="number" min="0" max={total} value={discount} onChange={(event) => onDiscountChange(Math.max(0, Number(event.target.value) || 0))} className="h-8 rounded-md px-2 py-0 text-sm" />
-					</label>
+				<div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_100px_120px_auto] sm:items-end">
 					<label className="space-y-0.5 text-xs text-muted-foreground">
 						टिप्पणी (ऐच्छिक)
 						<Input value={note} onChange={(event) => setNote(event.target.value)} placeholder="उदाहरण: काउन्टरमा नगद बुझियो" className="h-8 rounded-md px-2 py-0 text-sm" />
 					</label>
-					<label className="space-y-0.5 text-xs text-muted-foreground">
+					<label className="mr-6 space-y-0.5 text-xs text-muted-foreground">
 						भुक्तानी प्रकार
 						<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)} className="flex h-8 w-full rounded-md border border-input bg-background px-2 py-0 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
 							{paymentMethods.map((method) => <option key={method} value={method}>{method}</option>)}

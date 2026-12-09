@@ -4,14 +4,11 @@ import { useMemo, useState } from 'react';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Button } from '@/components/ui/button';
-import { useAuth } from '@/contexts/auth-context';
-import { useBranches } from '@/features/administration/branches/hooks/useBranches';
-import { useUsers } from '@/features/administration/users/hooks/useUsers';
-import { useFilterVisibility } from '@/features/permissions/hooks/useFilterVisibility';
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
 import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
+import { useReportBranchScope } from '@/features/reports/hooks/useReportBranchScope';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
 import type { FeeHead, FiscalYear } from '@/features/billing-rules/model/types';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
@@ -21,10 +18,7 @@ import { createFeeHeadWiseReportTemplate } from '@/features/reports/templates/re
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import { filterIncomeReportRows, hasValidIncomeReportDateRange } from '@/features/reports/utils/income-report-filters';
 import {
-  buildReportBranchOptions,
-  buildReportFeeHeadOptions,
   buildReportFiscalYearOptions,
-  buildReportUserOptions,
 } from '@/features/reports/utils/report-filter-options';
 import { formatReportAmount, formatReportDate } from '@/features/reports/utils/report-format';
 import { toNepaliDigits } from '@/utils/numbers';
@@ -112,18 +106,21 @@ function FeeHeadList({ feeHeads, allFeeHeads }: { feeHeads: FeeHead[]; allFeeHea
 }
 
 export function FeeHeadWiseReportPage() {
-  const { user: authUser } = useAuth();
-  const branchesQuery = useBranches();
-  const usersQuery = useUsers();
-  const { showBranchFilter, showUserFilter } = useFilterVisibility();
-  const receiptsQuery = useReceipts();
+  const branchScope = useReportBranchScope();
+  const receiptsQuery = useReceipts({ enabled: branchScope.status === 'ready' });
   const billingRules = useBillingRules();
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
+  const reportFilters = useMemo(() => ({
+    ...filters,
+    branch: 'all',
+    user: 'all',
+    feeHead: 'all',
+  }), [filters]);
   const header = useReportHeaderDetails(
     'शीर्षक अनुसार रिपोर्ट',
     filters.dateFrom,
     filters.dateTo,
-    filters.branch === 'all' ? '' : filters.branch,
+    branchScope.isAssignedBranchUser ? branchScope.branchName ?? '' : '',
   );
   const [includeHeader, setIncludeHeader] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -131,41 +128,26 @@ export function FeeHeadWiseReportPage() {
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const validDateRange = hasValidIncomeReportDateRange(filters);
 
-  const rawRows = useMemo(() => mapIncomeReportRows(receiptsQuery.records), [receiptsQuery.records]);
+  const scopedReceipts = useMemo(
+    () => receiptsQuery.records.filter((receipt) => branchScope.matchesReceipt(receipt)),
+    [branchScope, receiptsQuery.records],
+  );
+  const rawRows = useMemo(() => mapIncomeReportRows(scopedReceipts), [scopedReceipts]);
   const optionFiscalYears = useMemo(() => buildReportFiscalYearOptions({
     fiscalYears: billingRules.config.fiscalYears,
-    receipts: receiptsQuery.records,
-  }), [billingRules.config.fiscalYears, receiptsQuery.records]);
-  const branches = useMemo(() => buildReportBranchOptions({
-    receipts: receiptsQuery.records,
-    systemBranches: branchesQuery.records,
-    authUser,
-    systemUsers: usersQuery.records,
-  }), [authUser, branchesQuery.records, receiptsQuery.records, usersQuery.records]);
-  const users = useMemo(() => buildReportUserOptions({
-    receipts: receiptsQuery.records,
-    systemUsers: usersQuery.records,
-    systemBranches: branchesQuery.records,
-    selectedBranch: filters.branch,
-  }), [branchesQuery.records, filters.branch, receiptsQuery.records, usersQuery.records]);
+    receipts: scopedReceipts,
+  }), [billingRules.config.fiscalYears, scopedReceipts]);
 
   const selectedFiscalYear = resolveFiscalYear(billingRules.config.fiscalYears, filters.fiscalYear);
   const configuredFeeHeads = useMemo(() => billingRules.config.feeHeads
     .filter((feeHead) => !selectedFiscalYear || feeHead.fiscalYear === selectedFiscalYear.id),
   [billingRules.config.feeHeads, selectedFiscalYear]);
-  const feeHeadOptions = useMemo(() => buildReportFeeHeadOptions({
-    billingRuleFeeHeads: billingRules.config.feeHeads,
-    fiscalYears: billingRules.config.fiscalYears,
-    receipts: receiptsQuery.records,
-    selectedFiscalYear: filters.fiscalYear,
-  }), [billingRules.config.feeHeads, billingRules.config.fiscalYears, filters.fiscalYear, receiptsQuery.records]);
-
   const filteredReceipts = useMemo(() => {
     if (!validDateRange) return [];
     const matchingReceiptIds = new Set(
-      filterIncomeReportRows(rawRows, filters, usersQuery.records).map((row) => row.receiptId),
+      filterIncomeReportRows(rawRows, reportFilters).map((row) => row.receiptId),
     );
-    return receiptsQuery.records
+    return scopedReceipts
       .filter((receipt) => matchingReceiptIds.has(receipt.id))
       .filter((receipt) => (
         !selectedFiscalYear
@@ -175,16 +157,15 @@ export function FeeHeadWiseReportPage() {
       ))
       .sort((first, second) => second.billingDate.localeCompare(first.billingDate)
         || second.receiptNumber.localeCompare(first.receiptNumber, 'ne'));
-  }, [filters, rawRows, receiptsQuery.records, selectedFiscalYear, usersQuery.records, validDateRange]);
+  }, [rawRows, reportFilters, scopedReceipts, selectedFiscalYear, validDateRange]);
 
   const allRows = useMemo(() => makeReportRows(filteredReceipts, configuredFeeHeads), [filteredReceipts, configuredFeeHeads]);
   const visibleFeeHeads = useMemo(() => {
     const amounts = totalsForRows(allRows, configuredFeeHeads).amounts;
     return configuredFeeHeads.filter((feeHead) =>
-      (filters.feeHead === 'all' || feeHead.id === filters.feeHead)
-      && (amounts[feeHead.id] ?? 0) !== 0,
+      (amounts[feeHead.id] ?? 0) !== 0,
     );
-  }, [allRows, configuredFeeHeads, filters.feeHead]);
+  }, [allRows, configuredFeeHeads]);
   const pageCount = Math.max(1, Math.ceil(allRows.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const pageRows = allRows.slice((currentPage - 1) * pageSize, currentPage * pageSize)
@@ -228,8 +209,10 @@ export function FeeHeadWiseReportPage() {
     void receiptsQuery.reload();
     billingRules.load();
   };
-  const error = receiptsQuery.error || billingRules.error;
-  const isLoading = (receiptsQuery.isLoading && receiptsQuery.records.length === 0) || billingRules.isLoading;
+  const error = branchScope.message || receiptsQuery.error || billingRules.error;
+  const isLoading = branchScope.isLoading
+    || (receiptsQuery.isLoading && receiptsQuery.records.length === 0)
+    || billingRules.isLoading;
   const headerColumns = 7 + visibleFeeHeads.length;
 
   return (
@@ -257,14 +240,15 @@ export function FeeHeadWiseReportPage() {
       ) : null}
 
       <IncomeReportFilters
-        filters={filters}
+        filters={reportFilters}
         fiscalYears={optionFiscalYears}
-        branches={branches}
-        users={users}
-        feeHeads={feeHeadOptions}
+        branches={[]}
+        users={[]}
+        feeHeads={[]}
         isFiltered={isFiltered}
-        showBranchFilter={showBranchFilter}
-        showUserFilter={showUserFilter}
+        showBranchFilter={false}
+        showUserFilter={false}
+        showFeeHeadFilter={false}
         onUpdate={updateReportFilter}
         onClear={() => { clearFilters(); setPage(1); }}
         onGenerate={() => {

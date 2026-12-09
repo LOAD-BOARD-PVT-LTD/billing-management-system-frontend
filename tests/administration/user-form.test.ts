@@ -402,7 +402,7 @@ describe('User form validation, role normalization, and modal popup', () => {
 
     assert.deepEqual(readOffPayload.branchIds, []);
     assert.deepEqual(readOffPayload.allow.BillResource, ['CREATE', 'PRINT']);
-    assert.deepEqual(readOffPayload.deny.BillResource, ['DELETE']);
+    assert.deepEqual([...(readOffPayload.deny.BillResource ?? [])].sort(), ['DELETE', 'READ']);
     assert.deepEqual(readOffPayload.allow.MemberResource, ['READ', 'UPDATE']);
     assert.deepEqual(readOffPayload.allow.ReportResource, ['READ']);
     assert.deepEqual(readOffPayload.allow.VehicleResource, ['READ', 'BLACKLIST', 'CONFIRM_NUMBER_CHANGE']);

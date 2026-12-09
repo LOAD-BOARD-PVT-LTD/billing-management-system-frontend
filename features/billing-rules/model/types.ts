@@ -1,3 +1,5 @@
+import type { StoredFileReference } from '@/shared/files';
+
 export type Scope = 'COMMON' | 'VEHICLE_TYPE';
 export type Frequency = 'ONE_TIME' | 'PERIODIC';
 export type Period = 'FISCAL_YEAR' | 'MONTH';
@@ -37,6 +39,7 @@ export interface BillingRule {
   status: RuleStatus;
   effectiveDate?: string;
   meetingReference?: string;
+  meetingDocument?: StoredFileReference;
   createdAt?: string;
   updatedAt?: string;
 }

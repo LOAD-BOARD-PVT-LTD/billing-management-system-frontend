@@ -42,10 +42,10 @@ function formatPaddedSerial(index: number): string {
   return toNepaliDigits(String(index + 1).padStart(4, '0'));
 }
 
-function formatDateDash(value: string): string {
+function formatDateSlash(value: string): string {
   if (!value) return '-';
   const formatted = formatReportDate(value);
-  return formatted === '—' ? '-' : formatted.replaceAll('/', '-');
+  return formatted === '—' ? '-' : formatted;
 }
 
 function buildOwnerLines(row: AmdaniExportRow): string[] {
@@ -143,6 +143,24 @@ export function createAmdaniReportTemplate(options: {
     sheetName: 'दैनिक आम्दानी',
     orientation: 'landscape',
     includeHeader,
+    pdfLayout: {
+      marginX: 16,
+      marginTop: 16,
+      marginBottom: 18,
+      cellFontSize: 7.0,
+      cellLineHeight: 8.6,
+      cellPaddingX: 2.5,
+      cellPaddingY: 1.8,
+      minRowHeight: 13.5,
+      headerFontSize: 7.4,
+      headerLineHeight: 9,
+      groupHeaderHeight: 13,
+      minSubHeaderHeight: 17,
+      rowBorders: 'vertical-only',
+      headerFill: 'none',
+      compactHeader: true,
+      pageNumbers: true,
+    },
     header: {
       organizationName: header.organizationName,
       subtitle: branchLine,
@@ -155,7 +173,7 @@ export function createAmdaniReportTemplate(options: {
       {
         id: 'serial',
         label: 'क्र.सं.',
-        width: 34,
+        width: 28,
         align: 'center',
         pdfValue: (_row, index) => formatPaddedSerial(index),
         excelValue: (_row, index) => index + 1,
@@ -163,7 +181,7 @@ export function createAmdaniReportTemplate(options: {
       {
         id: 'vehicleNumber',
         label: 'गाडी नं.',
-        width: 86,
+        width: 108,
         align: 'left',
         pdfValue: (row) => row.vehicleNumber,
         excelValue: (row) => formatVehicleNumberWithoutFinalDigits(row.vehicleNumber, row.finalDigits),
@@ -173,15 +191,16 @@ export function createAmdaniReportTemplate(options: {
         label: 'अन्तिम अंक',
         width: 44,
         align: 'center',
+        pdfHidden: true,
         pdfValue: (row) => toNepaliDigits(row.finalDigits || '-'),
         excelValue: (row) => row.finalDigits || '-',
       },
       {
         id: 'ownerName',
         label: 'सवारी धनीको नाम',
-        width: 102,
+        width: 116,
         align: 'left',
-        pdfValue: (row) => buildOwnerLines(row),
+        pdfValue: (row) => buildOwnerLines(row).join(' / '),
         excelValue: (row) => buildOwnerLines(row).join('\n'),
       },
       {
@@ -189,19 +208,20 @@ export function createAmdaniReportTemplate(options: {
         label: 'धनीको फोन',
         width: 64,
         align: 'left',
+        pdfHidden: true,
         pdfValue: (row) => row.phone,
       },
       {
         id: 'remarks',
         label: 'विवरण',
-        width: 60,
+        width: 70,
         align: 'left',
         pdfValue: (row) => row.remarks,
       },
       {
         id: 'receiptNumber',
         label: 'बिल नं.',
-        width: 50,
+        width: 52,
         align: 'left',
         pdfValue: (row) => row.receiptNumber,
       },
@@ -209,7 +229,7 @@ export function createAmdaniReportTemplate(options: {
         id: 'membershipAmount',
         label: 'सदस्यता',
         group: 'आम्दानी शिर्षक',
-        width: 52,
+        width: 60,
         align: 'right',
         pdfValue: (row) => formatFixedNepaliAmount(row.membershipAmount),
         excelValue: (row) => row.membershipAmount,
@@ -218,7 +238,7 @@ export function createAmdaniReportTemplate(options: {
         id: 'otherAmount',
         label: 'अन्य',
         group: 'आम्दानी शिर्षक',
-        width: 44,
+        width: 60,
         align: 'right',
         pdfValue: (row) => formatFixedNepaliAmount(row.otherAmount),
         excelValue: (row) => row.otherAmount,
@@ -227,33 +247,33 @@ export function createAmdaniReportTemplate(options: {
         id: 'totalAmount',
         label: 'जम्मा रु.',
         group: 'आम्दानी शिर्षक',
-        width: 52,
+        width: 64,
         align: 'right',
         pdfValue: (row) => formatFixedNepaliAmount(row.totalAmount),
         excelValue: (row) => row.totalAmount,
       },
       {
         id: 'billingMonths',
-        label: '(महिना)',
-        width: 34,
+        label: 'अवधी (महिना)',
+        width: 32,
         align: 'center',
         pdfValue: (row) => (row.billingMonths > 0 ? toNepaliDigits(row.billingMonths) : '-'),
         excelValue: (row) => row.billingMonths,
       },
       {
         id: 'paymentMethod',
-        label: 'तरिका',
-        width: 38,
+        label: 'भुक्तानी तरिका',
+        width: 40,
         align: 'center',
         pdfValue: (row) => row.paymentMethod,
       },
       {
         id: 'transactionDate',
-        label: 'मिति',
+        label: 'कारोबार मिति',
         group: 'कारोबार मिति',
         width: 54,
         align: 'center',
-        pdfValue: (row) => formatDateDash(row.transactionDate),
+        pdfValue: (row) => formatDateSlash(row.transactionDate),
       },
       {
         id: 'periodStart',
@@ -261,7 +281,7 @@ export function createAmdaniReportTemplate(options: {
         group: 'कारोबार मिति',
         width: 54,
         align: 'center',
-        pdfValue: (row) => formatDateDash(row.periodStart),
+        pdfValue: (row) => formatDateSlash(row.periodStart),
       },
       {
         id: 'periodEnd',
@@ -269,7 +289,7 @@ export function createAmdaniReportTemplate(options: {
         group: 'कारोबार मिति',
         width: 54,
         align: 'center',
-        pdfValue: (row) => formatDateDash(row.periodEnd),
+        pdfValue: (row) => formatDateSlash(row.periodEnd),
       },
     ],
     totalsRow: (rows) => {

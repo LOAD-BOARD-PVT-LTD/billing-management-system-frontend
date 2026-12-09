@@ -34,7 +34,7 @@ export function FilePreviewList({
   return (
     <div className={cn('space-y-2', className)}>
       {title ? <p className="text-xs font-medium text-foreground">{title}</p> : null}
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className={cn('grid gap-2', files.length > 1 ? 'sm:grid-cols-2' : 'grid-cols-1')}>
         {files.map((file, index) => {
           const key = typeof file === 'string'
             ? `${index}-${file}`

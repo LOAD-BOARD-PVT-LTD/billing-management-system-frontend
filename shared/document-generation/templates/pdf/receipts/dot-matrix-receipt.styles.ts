@@ -15,7 +15,7 @@ export const dotMatrixReceiptStyles = `
     display: flex;
     justify-content: space-between;
     gap: 12px;
-    border-bottom: 1px solid #aebbd2;
+    border-bottom: 1.5px solid #aebbd2;
     padding-bottom: 5px;
     color: #475569;
     font-size: 11px;
@@ -26,7 +26,7 @@ export const dotMatrixReceiptStyles = `
     align-items: center;
     gap: 12px;
     min-height: 104px;
-    border-bottom: 1px solid #aebbd2;
+    border-bottom: 1.5px solid #aebbd2;
     padding: 10px 0;
   }
   .dot-matrix-logo { display: flex; align-items: center; justify-content: center; }
@@ -48,7 +48,7 @@ export const dotMatrixReceiptStyles = `
     display: grid;
     grid-template-columns: 1fr auto 1fr;
     gap: 8px;
-    border-bottom: 1px solid #aebbd2;
+    border-bottom: 1.5px solid #aebbd2;
     padding: 7px 4px;
   }
   .dot-matrix-identifiers span:nth-child(2) { text-align: center; }
@@ -63,7 +63,7 @@ export const dotMatrixReceiptStyles = `
   .dot-matrix-party strong { font-weight: 600; }
   .dot-matrix-period { grid-column: 1 / -1; }
   .dot-matrix-items { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  .dot-matrix-items th, .dot-matrix-items td { border: 1px solid #aebbd2; padding: 6px 8px; }
+  .dot-matrix-items th, .dot-matrix-items td { border: 1.5px solid #aebbd2; padding: 6px 8px; }
   .dot-matrix-items th { background: #ebf0fa; color: #1e293b; font-weight: 600; text-align: center; }
   .dot-matrix-items th:first-child { width: 9%; }
   .dot-matrix-items th:last-child { width: 25%; }
@@ -71,8 +71,8 @@ export const dotMatrixReceiptStyles = `
   .dot-matrix-center { text-align: center; }
   .dot-matrix-total td { font-weight: 700; }
   .dot-matrix-total td:nth-child(2) { text-align: right; }
-  .dot-matrix-summary { margin-top: 9px; border: 1px solid #aebbd2; }
-  .dot-matrix-summary p { margin: 0; border-bottom: 1px solid #d7deea; padding: 6px 9px; }
+  .dot-matrix-summary { margin-top: 9px; border: 1.5px solid #aebbd2; }
+  .dot-matrix-summary p { margin: 0; border-bottom: 1.5px solid #d7deea; padding: 6px 9px; }
   .dot-matrix-summary p:last-child { border-bottom: 0; }
   .dot-matrix-note { overflow-wrap: anywhere; }
   .dot-matrix-signatures {

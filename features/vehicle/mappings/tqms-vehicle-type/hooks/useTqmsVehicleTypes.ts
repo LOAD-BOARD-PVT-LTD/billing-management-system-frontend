@@ -13,8 +13,6 @@ export function useTqmsVehicleTypes(enabled: boolean) {
 		queryKey: tqmsVehicleTypeKeys.lists(),
 		queryFn: fetchTqmsVehicleTypes,
 		enabled,
-		staleTime: 60 * 60 * 1000,
-		gcTime: 60 * 60 * 1000,
 	});
 	const syncMutation = useMutation({
 		mutationFn: syncTqmsVehicleTypes,

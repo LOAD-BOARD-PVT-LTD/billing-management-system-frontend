@@ -181,14 +181,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             void queryClient?.prefetchQuery({
               queryKey: permissionsKeys.me(result.user.id, result.user.tenantId, result.user.role),
               queryFn: () => fetchMyPermissions(result.user),
-              staleTime: 5 * 60 * 1000,
             });
           }
         } else {
           void queryClient?.prefetchQuery({
             queryKey: permissionsKeys.me(result.user.id, result.user.tenantId, result.user.role),
             queryFn: () => fetchMyPermissions(result.user),
-            staleTime: 5 * 60 * 1000,
           });
         }
 

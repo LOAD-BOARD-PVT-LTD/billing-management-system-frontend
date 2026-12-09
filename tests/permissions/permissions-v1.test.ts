@@ -18,6 +18,10 @@ import {
   resolveFilterVisibility,
 } from '@/features/permissions';
 import { buildPermissionNav } from '@/components/common/layout/navigation/sidebar-config';
+import {
+  buildPolicyInputFromAccessDraft,
+  extractUserAccessPermissionsDraft,
+} from '@/features/administration/users/components/UserPermissionConfigPanel';
 import { ReceiptFilters } from '@/features/receipts/components/ReceiptFilters';
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
 import { assertExcludesText } from '@/tests/helpers/ui-test-utils';
@@ -341,5 +345,80 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
     );
     assert.ok(sidebarSource.includes('const hideAdminSection = isStandardUser && !isAdmin;'));
     assert.ok(sidebarSource.includes('buildPermissionNav(t, canAny, { hideAdminSection })'));
+  });
+
+  it('shows branch filter for org-wide User policy and enforces BillResource:READ deny override', () => {
+    const orgWideUser = normalizePermissionsResponse(
+      {
+        schemaVersion: '1.0',
+        tenantId: 'loadboard-sthaniya',
+        role: 'User',
+        status: 'ACTIVE',
+        branchIds: [],
+        allow: {
+          BillResource: ['CREATE', 'READ', 'UPDATE', 'VOID'],
+        },
+      },
+      { tenantId: 'loadboard-sthaniya', role: 'User', branchIds: ['6'] },
+    );
+    assert.deepEqual(resolveFilterVisibility(orgWideUser), {
+      showBranchFilter: true,
+      showUserFilter: false,
+    });
+
+    const singleBranchUser = normalizePermissionsResponse(
+      {
+        schemaVersion: '1.0',
+        tenantId: 'loadboard-sthaniya',
+        role: 'User',
+        status: 'ACTIVE',
+        branchIds: ['6'],
+        allow: {
+          BillResource: ['CREATE', 'READ'],
+        },
+      },
+      { tenantId: 'loadboard-sthaniya', role: 'User', branchIds: ['6'] },
+    );
+    assert.deepEqual(resolveFilterVisibility(singleBranchUser), {
+      showBranchFilter: false,
+      showUserFilter: false,
+    });
+
+    const draft = extractUserAccessPermissionsDraft(
+      {
+        id: '11',
+        schemaVersion: '1.0',
+        tenantId: 'loadboard-sthaniya',
+        role: 'User',
+        status: 'ACTIVE',
+        branchIds: ['6'],
+        allow: { BillResource: ['CREATE', 'READ', 'PRINT'] },
+        deny: {},
+        requireAudit: [],
+      },
+      '6',
+    );
+    const readOffPolicy = buildPolicyInputFromAccessDraft(
+      null,
+      {
+        ...draft,
+        dirty: true,
+        invoiceRepair: {
+          ...draft.invoiceRepair,
+          read: false,
+          update: false,
+          void: false,
+          delete: false,
+        },
+      },
+      { tenantId: 'loadboard-sthaniya', role: 'User', fallbackBranchId: '6' },
+    );
+    const evaluated = normalizePermissionsResponse(readOffPolicy, {
+      tenantId: 'loadboard-sthaniya',
+      role: 'User',
+      branchIds: ['6'],
+    });
+    assert.equal(evaluatePermission(evaluated, { resource: 'BillResource', action: 'READ' }), false);
+    assert.equal(canAccessRoute('/dashboard/receipts', evaluated), false);
   });
 });

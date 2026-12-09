@@ -8,6 +8,7 @@ export interface ReceiptRecord {
   customerPhone?: string;
   customerPanNumber?: string;
   receiptNumber: string;
+  memberNumber?: string;
   fiscalYear: string;
   vehicleNumber: string;
   finalDigits: string;

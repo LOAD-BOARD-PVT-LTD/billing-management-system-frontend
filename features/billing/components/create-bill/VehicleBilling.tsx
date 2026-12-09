@@ -1,9 +1,10 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
+import { filterBranchesByAssignedBranch } from '@/features/billing/utils/billing-branch-access';
 import type { FiscalYear } from '@/features/billing-rules/model/types';
 import type { BillingVehicle } from '@/features/billing/model/types';
 import type { BillDetails } from '@/features/billing/model/bill.types';
@@ -12,7 +13,10 @@ import {
 	formatBikramSambatDate,
 	parseBikramSambatDate,
 } from '@/utils/nepali-calender-dates/nepali-date';
-import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
+import {
+	formatFiscalYearForDisplay,
+	getFiscalYearInputDateRange,
+} from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 import {
 	resolveReceiptAutoPeriodToDateBs,
 	type ReceiptPeriodEndStrategy,
@@ -46,6 +50,16 @@ function parseGregorianDate(value: string): Date | undefined {
 			: undefined;
 }
 
+export function resolveFiscalYearStartDate(fiscalYear: FiscalYear | undefined): Date | undefined {
+	if (!fiscalYear) return undefined;
+	const directStart = fiscalYear.startDate ? parseGregorianDate(fiscalYear.startDate) : undefined;
+	if (directStart) return directStart;
+	const label = fiscalYear.code ?? fiscalYear.name;
+	if (!label) return undefined;
+	const range = getFiscalYearInputDateRange(label);
+	return range?.from ? parseGregorianDate(range.from) : undefined;
+}
+
 type VehicleBillingProps = {
 	vehicle: BillingVehicle;
 	fiscalYears: FiscalYear[];
@@ -53,7 +67,9 @@ type VehicleBillingProps = {
 	isLoadingBillingRules: boolean;
 	billingRulesError: string | null;
 	billingMonths: number;
+	hasRecurringRule: boolean;
 	periodEndStrategy: ReceiptPeriodEndStrategy | null;
+	lockPeriodEndToFiscalYearEnd?: boolean;
 	onFiscalYearChange: (id: string) => void;
 	onReloadBillingRules: () => void;
 	onBillingDetailsChange: (details: BillDetails) => void;
@@ -67,7 +83,9 @@ export const VehicleBilling = memo(function VehicleBilling({
 	isLoadingBillingRules,
 	billingRulesError,
 	billingMonths,
+	hasRecurringRule,
 	periodEndStrategy,
+	lockPeriodEndToFiscalYearEnd = false,
 	onFiscalYearChange,
 	onReloadBillingRules,
 	onBillingDetailsChange,
@@ -78,6 +96,7 @@ export const VehicleBilling = memo(function VehicleBilling({
 	const [periodEnd, setPeriodEnd] = useState<Date | undefined>(() => parseDate(vehicle.periodEnd) ?? new Date());
 	const [periodEndManuallyEdited, setPeriodEndManuallyEdited] = useState(false);
 	const [selectedBranchId, setSelectedBranchId] = useState('');
+	const previousFiscalYearRef = useRef(selectedFiscalYear);
 	const fiscalYearValue = selectedFiscalYear;
 	const activeFiscalYear = fiscalYears.find((fiscalYear) => fiscalYear.id === fiscalYearValue);
 	const { records: branches, isLoading: isLoadingBranches, loadError: branchError, reload: reloadBranches } = useBranches();
@@ -85,19 +104,46 @@ export const VehicleBilling = memo(function VehicleBilling({
 		() => branches.filter((branch) => branch.status === 'ACTIVE'),
 		[branches],
 	);
+	const billingBranches = useMemo(
+		() => filterBranchesByAssignedBranch(activeBranches, assignedBranchId),
+		[activeBranches, assignedBranchId],
+	);
 	const vehicleBranch = vehicle.branch.trim().toLocaleLowerCase();
 	const matchedBranch = activeBranches.find((branch) =>
 		[branch.name, branch.code].some((value) => value.trim().toLocaleLowerCase() === vehicleBranch),
 	);
-	const assignedBranch = activeBranches.find((branch) => branch.id === assignedBranchId);
-	const branchValue = selectedBranchId || assignedBranch?.id || matchedBranch?.id || activeBranches[0]?.id || '';
-	const selectedBranch = activeBranches.find((branch) => branch.id === branchValue);
+	const hasAssignedBranch = Boolean(assignedBranchId?.trim());
+	const assignedBranch = billingBranches[0];
+	const branchValue = hasAssignedBranch
+		? assignedBranch?.id ?? ''
+		: selectedBranchId || matchedBranch?.id || activeBranches[0]?.id || '';
+	const selectedBranch = billingBranches.find((branch) => branch.id === branchValue);
 	const toDateValue = (date: Date | undefined) => (date
 		? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 		: '');
 
 	useEffect(() => {
-		if (!periodStart || !periodEndStrategy || periodEndManuallyEdited) return;
+		const previousFiscalYear = previousFiscalYearRef.current;
+		previousFiscalYearRef.current = selectedFiscalYear;
+		setPeriodEndManuallyEdited(false);
+
+		if (!previousFiscalYear || !selectedFiscalYear || previousFiscalYear === selectedFiscalYear) {
+			return;
+		}
+		const fiscalYearStart = resolveFiscalYearStartDate(activeFiscalYear);
+		if (!fiscalYearStart) return;
+		setPeriodStart(fiscalYearStart);
+		setPeriodEnd(fiscalYearStart);
+	}, [selectedFiscalYear, activeFiscalYear]);
+
+	useEffect(() => {
+		if (lockPeriodEndToFiscalYearEnd) {
+			setPeriodEndManuallyEdited(false);
+		}
+	}, [lockPeriodEndToFiscalYearEnd]);
+
+	useEffect(() => {
+		if (!periodStart || !periodEndStrategy || (periodEndManuallyEdited && !lockPeriodEndToFiscalYearEnd)) return;
 		if (periodEndStrategy === 'FISCAL_YEAR_END' && activeFiscalYear?.endDate) {
 			const fiscalYearEnd = parseGregorianDate(activeFiscalYear.endDate);
 			if (fiscalYearEnd) {
@@ -111,11 +157,12 @@ export const VehicleBilling = memo(function VehicleBilling({
 			periodFromBs: formatBikramSambatDate(periodStart),
 			billingMonths,
 			periodEndStrategy,
-			hasRecurringRule: true,
-			advanceMatchStartDay: periodEndStrategy === 'MATCH_START_DAY',
+			hasRecurringRule: hasRecurringRule || periodEndStrategy === 'END_OF_MONTH',
+			advanceMatchStartDay: hasRecurringRule && periodEndStrategy === 'MATCH_START_DAY',
 			periodToDateManuallyEdited: periodEndManuallyEdited,
 			currentPeriodToBs: periodEnd ? formatBikramSambatDate(periodEnd) : '',
 			selectedFiscalYear: activeFiscalYear?.code ?? activeFiscalYear?.name,
+			enforceFiscalYearEnd: Boolean(lockPeriodEndToFiscalYearEnd),
 		});
 		const periodToDate = parseBikramSambatDate(periodToBs);
 		if (periodToDate) {
@@ -124,7 +171,7 @@ export const VehicleBilling = memo(function VehicleBilling({
 				current?.getTime() === nextPeriodEnd.getTime() ? current : nextPeriodEnd
 			));
 		}
-	}, [billingMonths, periodEnd, periodEndManuallyEdited, periodEndStrategy, periodStart, activeFiscalYear?.code, activeFiscalYear?.endDate, activeFiscalYear?.name]);
+	}, [billingMonths, hasRecurringRule, lockPeriodEndToFiscalYearEnd, periodEnd, periodEndManuallyEdited, periodEndStrategy, periodStart, activeFiscalYear?.code, activeFiscalYear?.endDate, activeFiscalYear?.name]);
 
 	useEffect(() => {
 		onBillingDetailsChange({
@@ -163,16 +210,16 @@ export const VehicleBilling = memo(function VehicleBilling({
 			<div className="grid gap-x-2 gap-y-1 p-1 sm:grid-cols-2 xl:grid-cols-5">
 				<label className="space-y-0.5 text-xs text-muted-foreground">
 					शाखा
-					<Select value={branchValue} onValueChange={setSelectedBranchId} disabled={isLoadingBranches || Boolean(branchError) || activeBranches.length === 0}>
+					<Select value={branchValue} onValueChange={setSelectedBranchId} disabled={isLoadingBranches || Boolean(branchError) || billingBranches.length === 0 || hasAssignedBranch}>
 						<SelectTrigger aria-label="बिलिङ शाखा छान्नुहोस्" className="h-7 rounded-md px-2 py-0 text-sm">
 							{isLoadingBranches
 								? <span className="flex items-center gap-2"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />शाखा लोड हुँदैछ...</span>
 								: <SelectValue placeholder="बिलिङ शाखा छान्नुहोस्" />}
 						</SelectTrigger>
 						<SelectContent>
-							{activeBranches.map((branch) => (
+							{billingBranches.map((branch) => (
 								<SelectItem key={branch.id} value={branch.id}>
-									{branch.name} ({branch.code})
+									{branch.name}
 								</SelectItem>
 							))}
 						</SelectContent>
@@ -184,7 +231,9 @@ export const VehicleBilling = memo(function VehicleBilling({
 								पुनः प्रयास
 							</Button>
 						</span>
-					) : !isLoadingBranches && activeBranches.length === 0 ? (
+					) : !isLoadingBranches && hasAssignedBranch && billingBranches.length === 0 ? (
+						<span role="alert" className="block text-xs text-destructive">तपाईंलाई तोकिएको सक्रिय शाखा उपलब्ध छैन। बिलिङ गर्न प्रशासकसँग सम्पर्क गर्नुहोस्।</span>
+					) : !isLoadingBranches && billingBranches.length === 0 ? (
 						<span role="status" className="block text-xs text-muted-foreground">कुनै सक्रिय शाखा उपलब्ध छैन।</span>
 					) : null}
 				</label>
@@ -256,9 +305,15 @@ export const VehicleBilling = memo(function VehicleBilling({
 							setPeriodEndManuallyEdited(date !== undefined);
 						}}
 						fromDate={periodStart}
+						isDisabled={Boolean(lockPeriodEndToFiscalYearEnd)}
 						placeholder="अन्त्य मिति छान्नुहोस्"
 						className="h-7 rounded-md"
 					/>
+					{lockPeriodEndToFiscalYearEnd ? (
+						<span className="block text-[10px] font-medium text-primary">
+							आर्थिक वर्ष अन्त्यसम्म मान्य
+						</span>
+					) : null}
 				</label>
 			</div>
 		</section>

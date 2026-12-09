@@ -24,7 +24,7 @@ export function useDownloadReceipt() {
 				const publicUrl = resolvePublicFileUrl(receipt.bill.content.receiptPdf);
 				if (publicUrl) {
 					try {
-						const response = await fetch(publicUrl);
+						const response = await fetch(publicUrl, { cache: 'no-store' });
 						if (response.ok) {
 							const storedBlob = await response.blob();
 							if (storedBlob.size > 0 && (!storedBlob.type || storedBlob.type === 'application/pdf')) {

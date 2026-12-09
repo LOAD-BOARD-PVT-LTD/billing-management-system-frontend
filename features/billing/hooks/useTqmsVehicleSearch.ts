@@ -22,7 +22,6 @@ export function useTqmsVehicleSearch(query: string, enabled = true) {
 	const searchQuery = useQuery({
 		queryKey: billingKeys.tqmsVehicleSearch(debouncedQuery),
 		queryFn: ({ signal }) => searchTqmsVehicleMatches(debouncedQuery, signal),
-		staleTime: 60 * 1000,
 		enabled: debouncedQuery.length >= MIN_QUERY_LENGTH && canSearch && !isDebouncing,
 	});
 	const matches = canSearch && !isDebouncing && !searchQuery.isFetching

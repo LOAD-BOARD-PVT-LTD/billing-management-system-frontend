@@ -11,7 +11,7 @@ import { convertADtoBS } from '@/utils/nepali-calender-dates/nepali-fiscal-year'
 
 export type IncomeReportSortKey = keyof Pick<
   IncomeReportRow,
-  'vehicleNumber' | 'vehicleType' | 'customerName' | 'receiptNumber' | 'membershipIncome' | 'otherIncome' | 'receiptTotal' | 'billingMonths' | 'paymentMethod' | 'paymentDate' | 'periodStart' | 'periodEnd'
+  'vehicleNumber' | 'vehicleType' | 'customerName' | 'customerPhone' | 'receiptNumber' | 'membershipIncome' | 'otherIncome' | 'receiptTotal' | 'billingMonths' | 'paymentMethod' | 'paymentDate' | 'periodStart' | 'periodEnd'
 >;
 
 export type IncomeReportSummaryTotals = {
@@ -137,6 +137,12 @@ export function IncomeReportTable({ rows, allRows, visibleColumns, sortColumn, s
         );
       },
       headerClassName: 'min-w-44',
+    },
+    customerPhone: {
+      id: 'customerPhone',
+      header: heading('धनीको फोन', 'customerPhone', sortColumn, sortDirection, onSort),
+      cell: (row) => <span className="whitespace-nowrap tabular-nums">{row.customerPhone || '—'}</span>,
+      headerClassName: 'min-w-32',
     },
     note: {
       id: 'note',

@@ -2,6 +2,7 @@ export const INCOME_REPORT_COLUMN_OPTIONS = [
   { id: 'vehicleNumber', label: 'गाडी नं.', defaultVisible: true, required: true },
   { id: 'vehicleType', label: 'सवारी प्रकार', defaultVisible: true, required: false },
   { id: 'customerName', label: 'धनीको नाम', defaultVisible: true, required: false },
+  { id: 'customerPhone', label: 'धनीको फोन', defaultVisible: true, required: false },
   { id: 'note', label: 'कैफियत', defaultVisible: true, required: false },
   { id: 'receiptNumber', label: 'रसिद नं.', defaultVisible: true, required: true },
   { id: 'membershipIncome', label: 'सदस्यताबाट', defaultVisible: true, required: false },

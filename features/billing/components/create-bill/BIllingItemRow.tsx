@@ -14,14 +14,15 @@ type BillingItemRowProps = {
 	entities: BillingEntityRecord[];
 	showBillingMonths: boolean;
 	billingMonths: number;
-	onBillingMonthsChange: (months: number) => void;
 	allowManualAmountOverride: boolean;
 	allowSelection: boolean;
 	isSelected: boolean;
 	isLinkedAutoSelected: boolean;
+	isPaidInFiscalYear?: boolean;
 	onChange: (id: string, changes: Partial<BillingLine>) => void;
 	onSelectForReceipt: (id: string) => void;
 	onDeselectFromReceipt: (id: string, isLinkedAutoSelected?: boolean) => void;
+	onDeleteManualItem: (id: string) => void;
 };
 
 export const BillingItemRow = memo(function BillingItemRow({
@@ -31,14 +32,15 @@ export const BillingItemRow = memo(function BillingItemRow({
 	entities,
 	showBillingMonths,
 	billingMonths,
-	onBillingMonthsChange,
 	allowManualAmountOverride,
 	allowSelection,
 	isSelected,
 	isLinkedAutoSelected,
+	isPaidInFiscalYear = false,
 	onChange,
 	onSelectForReceipt,
 	onDeselectFromReceipt,
+	onDeleteManualItem,
 }: BillingItemRowProps) {
 	const [isAmountFocused, setIsAmountFocused] = useState(false);
 
@@ -86,6 +88,16 @@ export const BillingItemRow = memo(function BillingItemRow({
 				<span className="col-start-2 flex min-w-0 items-center justify-between gap-2 sm:col-start-auto">
 					<span className="truncate text-sm" title={item.title}>{item.title}</span>
 					<span className="flex shrink-0 items-center gap-1.5">
+						{item.frequency === 'ONE_TIME' && item.validity === 'END_OF_FISCAL_YEAR' ? (
+							<span className="rounded-full border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 whitespace-nowrap">
+								आर्थिक वर्ष अन्त्य
+							</span>
+						) : null}
+						{item.frequency === 'ONE_TIME' && item.validity === 'END_OF_FISCAL_YEAR' && isPaidInFiscalYear ? (
+							<span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 whitespace-nowrap">
+								यस आ.व. मा भुक्तानी भइसकेको
+							</span>
+						) : null}
 						{item.isUnconfigured ? (
 							<span className="whitespace-nowrap text-xs text-muted-foreground">नियम छैन</span>
 						) : null}
@@ -98,7 +110,10 @@ export const BillingItemRow = memo(function BillingItemRow({
 									min="1"
 									max="12"
 									value={billingMonths}
-									onChange={(event) => onBillingMonthsChange(Math.max(1, Math.min(12, Number(event.target.value) || 1)))}
+									onChange={(event) => onChange(
+										item.id,
+										{ billingMonths: Math.max(1, Math.min(12, Number(event.target.value) || 1)) },
+									)}
 									className="h-6 w-12 rounded-md px-1 py-0 text-center text-xs"
 								/>
 							</label>
@@ -125,7 +140,7 @@ export const BillingItemRow = memo(function BillingItemRow({
 						? 'h-7 min-w-0 flex-1 rounded-md border-ring px-2 py-0 text-right text-sm tabular-nums ring-1 ring-inset ring-ring focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0'
 						: 'h-7 min-w-0 flex-1 rounded-md px-2 py-0 text-right text-sm tabular-nums focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0'}
 				/>
-				{allowSelection && isSelected && (isAmountFocused || isLinkedAutoSelected) ? (
+				{!item.isManual && allowSelection && isSelected && (isAmountFocused || isLinkedAutoSelected) ? (
 					<button
 						type="button"
 						aria-label={`${item.title || 'शुल्क'} लाई रसिदबाट हटाउनुहोस्`}
@@ -137,25 +152,46 @@ export const BillingItemRow = memo(function BillingItemRow({
 						<Trash2 aria-hidden="true" className="size-4" />
 					</button>
 				) : null}
+				{item.isManual ? (
+					<button
+						type="button"
+						aria-label={`${item.title || 'Manual शुल्क'} हटाउनुहोस्`}
+						title="Manual शुल्क हटाउनुहोस्"
+						onClick={() => onDeleteManualItem(item.id)}
+						className="grid size-7 shrink-0 place-items-center rounded-md border border-destructive/40 bg-background text-destructive shadow-xs transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
+					>
+						<Trash2 aria-hidden="true" className="size-4" />
+					</button>
+				) : null}
 			</div>
 			<div className="col-start-2 min-w-0 sm:col-start-auto">
-				<Select
-					value={item.entityId ?? ''}
-					onValueChange={(entityId) => {
-						const entity = entities.find((record) => record.id === entityId);
-						if (entity) onChange(item.id, { entityId, entity: entity.entity });
-					}}
-					disabled={entities.length === 0}
-				>
-					<SelectTrigger aria-label={`Billing Entity ${index + 1}`} className="h-7 w-full px-2 py-0 text-sm">
-						<SelectValue placeholder="संस्था छान्नुहोस्" />
-					</SelectTrigger>
-					<SelectContent>
-						{entities.map((entity) => (
-							<SelectItem key={entity.id} value={entity.id}>{entity.entity}</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
+				{item.isManual ? (
+					<Select
+						value={item.entityId ?? ''}
+						onValueChange={(entityId) => {
+							const entity = entities.find((record) => record.id === entityId);
+							if (entity) onChange(item.id, { entityId, entity: entity.entity });
+						}}
+						disabled={entities.length === 0}
+					>
+						<SelectTrigger aria-label={`Billing Entity ${index + 1}`} className="h-7 w-full px-2 py-0 text-sm">
+							<SelectValue placeholder="संस्था छान्नुहोस्" />
+						</SelectTrigger>
+						<SelectContent>
+							{entities.map((entity) => (
+								<SelectItem key={entity.id} value={entity.id}>{entity.entity}</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				) : (
+					<div
+						aria-label={`Billing Entity ${index + 1}`}
+						className="flex h-7 w-full items-center truncate rounded-md border border-input bg-muted/40 px-2 text-sm"
+						title={item.entity || 'Billing Entity उपलब्ध छैन'}
+					>
+						{item.entity || 'Billing Entity उपलब्ध छैन'}
+					</div>
+				)}
 			</div>
 		</div>
 	);

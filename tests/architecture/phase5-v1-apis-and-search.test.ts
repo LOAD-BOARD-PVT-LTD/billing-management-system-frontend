@@ -203,48 +203,76 @@ describe('Phase 5: Postman v1 Domain APIs, GlobalSearch & Waterfall Reduction', 
     }
   });
 
-  test('executeGlobalSearch searches backend member-transactions/search and cached rules/receipts without /api/search', async () => {
+  test('executeGlobalSearch searches live backend APIs for members, rules, and receipts without reading QueryClient caches or /api/search', async () => {
     const queryClient = new QueryClient();
     const originalFetch = globalThis.fetch;
+    const requestedUrls: string[] = [];
 
-    queryClient.setQueryData(billingRulesKeys.config(), {
-      resourceId: 'rules-1',
-      config: {
-        version: 1,
-        feeHeads: [{ id: 'fh-1', name: 'नवीकरण शुल्क', fiscalYear: null, status: 'ACTIVE' }],
-        fiscalYears: [],
-        rules: [
+    globalThis.fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      requestedUrls.push(url);
+      if (url.includes('member-transactions/search')) {
+        return new Response(JSON.stringify({
+          data: [
+            {
+              vehicleId: 'v-1',
+              vehicleNumber: 'NA-6-KHA-1023',
+              ownerName: 'Raju Thapa',
+              branch: 'Main Branch',
+              status: 'ACTIVE',
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url.includes('BillingRuleResource')) {
+        return new Response(JSON.stringify([
           {
-            id: 'r-1',
-            feeHeadId: 'fh-1',
-            fiscalYear: '2083/84',
-            billingEntityId: '1',
-            scope: 'COMMON',
-            vehicleCategoryId: null,
-            frequency: 'PERIODIC',
-            period: 'FISCAL_YEAR',
-            validity: 'END_OF_FISCAL_YEAR',
-            amount: 1200,
-            status: 'ACTIVE',
+            id: 'rules-1',
+            inner_content: {
+              version: 1,
+              feeHeads: [{ id: 'fh-1', name: 'नवीकरण शुल्क', fiscalYear: null, status: 'ACTIVE' }],
+              fiscalYears: [],
+              rules: [
+                {
+                  id: 'r-1',
+                  feeHeadId: 'fh-1',
+                  fiscalYear: '2083/84',
+                  billingEntityId: '1',
+                  scope: 'COMMON',
+                  vehicleCategoryId: null,
+                  frequency: 'PERIODIC',
+                  period: 'FISCAL_YEAR',
+                  validity: 'END_OF_FISCAL_YEAR',
+                  amount: 1200,
+                  status: 'ACTIVE',
+                },
+              ],
+            },
           },
-        ],
-      },
-    });
-    queryClient.setQueryData(receiptsKeys.lists(), [
-      createTestReceipt('10', { vehicleNumber: 'NA-6-KHA-1023', customerName: 'Raju Thapa' }),
-    ]);
-
-    globalThis.fetch = async () => new Response(JSON.stringify({
-      data: [
-        {
-          vehicleId: 'v-1',
+        ]), { status: 200 });
+      }
+      if (url.includes('BillResource')) {
+        const sampleReceipt = createTestReceipt('10', {
           vehicleNumber: 'NA-6-KHA-1023',
-          ownerName: 'Raju Thapa',
-          branch: 'Main Branch',
-          status: 'ACTIVE',
-        },
-      ],
-    }), { status: 200 });
+          customerName: 'Raju Thapa',
+        });
+        return new Response(JSON.stringify([
+          {
+            id: '10',
+            inner_content: {
+              ...sampleReceipt.bill.content,
+              id: '10',
+              receiptNumber: 'MAIN.10',
+              paymentDate: sampleReceipt.paymentDate,
+              status: 'PAID',
+              totalAmount: sampleReceipt.totalAmount,
+              customerName: 'Raju Thapa',
+            },
+          },
+        ]), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    };
 
     try {
       const results = await executeGlobalSearch('1023', { queryClient });
@@ -252,9 +280,31 @@ describe('Phase 5: Postman v1 Domain APIs, GlobalSearch & Waterfall Reduction', 
       assert.equal(results.members[0]?.vehicleNumber, 'NA-6-KHA-1023');
       assert.equal(results.receipts.length, 1);
       assert.equal(results.receipts[0]?.receiptNumber, 'MAIN.10');
+      assert.ok(requestedUrls.some((url) => url.includes('member-transactions/search')));
+      assert.ok(requestedUrls.some((url) => url.includes('BillingRuleResource')));
+      assert.ok(requestedUrls.some((url) => url.includes('BillResource')));
 
       const matchedRules = filterBillingRulesForSearch(
-        (queryClient.getQueryData(billingRulesKeys.config()) as { config: never } | undefined)?.config,
+        {
+          version: 1,
+          feeHeads: [{ id: 'fh-1', name: 'नवीकरण शुल्क', fiscalYear: null, status: 'ACTIVE' }],
+          fiscalYears: [],
+          rules: [
+            {
+              id: 'r-1',
+              feeHeadId: 'fh-1',
+              fiscalYear: '2083/84',
+              billingEntityId: '1',
+              scope: 'COMMON',
+              vehicleCategoryId: null,
+              frequency: 'PERIODIC',
+              period: 'FISCAL_YEAR',
+              validity: 'END_OF_FISCAL_YEAR',
+              amount: 1200,
+              status: 'ACTIVE',
+            },
+          ],
+        },
         'नवीकरण',
       );
       assert.equal(matchedRules.length, 1);
@@ -265,7 +315,7 @@ describe('Phase 5: Postman v1 Domain APIs, GlobalSearch & Waterfall Reduction', 
       );
       assert.equal(matchedReceipts.length, 1);
 
-      // Verify fallback to cached vehicles if backend member-transactions/search fails
+      // Even if QueryClient has stale data, failed live backend search must not serve stale cache.
       queryClient.setQueryData(vehicleResourceKeys.list(), [
         {
           vehicleId: 'v-2',
@@ -293,9 +343,7 @@ describe('Phase 5: Postman v1 Domain APIs, GlobalSearch & Waterfall Reduction', 
         },
       ]);
       globalThis.fetch = async () => new Response('Server error', { status: 500 });
-      const fallbackResults = await executeGlobalSearch('9999', { queryClient });
-      assert.equal(fallbackResults.members.length, 1);
-      assert.equal(fallbackResults.members[0]?.name, 'Mina KC');
+      await assert.rejects(() => executeGlobalSearch('9999', { queryClient }));
     } finally {
       globalThis.fetch = originalFetch;
       queryClient.clear();

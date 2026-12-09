@@ -62,10 +62,7 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
     queryKey: permissionsKeys.me(user?.id, user?.tenantId, user?.role),
     queryFn: () => fetchMyPermissions(user),
     enabled: authReady && isAuthenticated && Boolean(user) && !bootstrapLoading && !isSuperAdmin,
-    staleTime: 5 * 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
     refetchOnWindowFocus: false,
-    refetchOnMount: false,
     refetchOnReconnect: true,
     retry: (failureCount, error) => (
       failureCount < 2 && !(isApiError(error) && error.status >= 400 && error.status < 500)

@@ -11,6 +11,15 @@ export type MemberCounts = Record<
   number
 >;
 
+export function isActiveMemberRecord(
+  record: Pick<MemberListRecord, 'isActive' | 'status' | 'billingStatus'>,
+): boolean {
+  return record.isActive
+    && record.billingStatus === 'ACTIVE'
+    && record.status !== 'INACTIVE'
+    && record.status !== 'NEW';
+}
+
 function vehicleId(receipt: ReceiptRecord): string {
   return receipt.bill.content.vehicle.id.trim();
 }

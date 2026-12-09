@@ -24,8 +24,6 @@ import { useGroupedSettingsQuery } from '@/features/settings/hooks/useGroupedSet
 import { isApiError } from '@/lib/api/errors';
 import { platformKeys } from '@/lib/query/query-keys';
 
-const PLATFORM_OVERVIEW_GC_TIME = typeof window === 'undefined' ? Infinity : 15 * 60 * 1000;
-
 export function usePlatformOverview(auditLimit = 12) {
   const { isProjectedApiEnabled } = useBootstrapContext();
   const { can } = usePermissions();
@@ -35,8 +33,6 @@ export function usePlatformOverview(auditLimit = 12) {
     queryKey: platformKeys.overview(),
     queryFn: ({ signal }) => fetchPlatformOverview(signal),
     enabled: isProjectedApiEnabled,
-    staleTime: 60 * 1000,
-    gcTime: PLATFORM_OVERVIEW_GC_TIME,
     retry: false,
   });
 

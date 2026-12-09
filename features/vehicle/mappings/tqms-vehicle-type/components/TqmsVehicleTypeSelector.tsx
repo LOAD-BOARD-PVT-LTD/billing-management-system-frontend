@@ -148,13 +148,13 @@ export function TqmsVehicleTypeSelector({
             </div>
           ) : filteredTypes.length > 0 ? (
             <div className="space-y-1">
-              {filteredTypes.map((option) => {
+              {filteredTypes.map((option, index) => {
                 const selected = selectedTypeIds.includes(option.id);
                 const assignedCategory = assignedTypeCategories?.[option.id.trim().toLocaleLowerCase()];
-                const unavailable = Boolean(assignedCategory);
+                const unavailable = Boolean(assignedCategory) && !selected;
                 return (
                   <button
-                    key={option.id}
+                    key={`${option.id}-${index}`}
                     type="button"
                     onClick={() => toggleType(option.id)}
                     disabled={unavailable}

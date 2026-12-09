@@ -14,15 +14,11 @@ import {
 } from '@/features/reports/api/reports-v1.api';
 import { reportsKeys } from '@/lib/query/query-keys';
 
-const CLIENT_REPORT_GC_TIME = typeof window === 'undefined' ? Infinity : 10 * 60 * 1000;
-
 export function useReportFilterOptions(enabled = true) {
   return useQuery({
     queryKey: reportsKeys.filterOptions(),
     queryFn: ({ signal }) => fetchReportFilterOptions(signal),
     enabled,
-    staleTime: 5 * 60 * 1000,
-    gcTime: CLIENT_REPORT_GC_TIME,
   });
 }
 
@@ -31,8 +27,6 @@ export function useServerIncomeReport(params: ServerReportQueryParams = {}, enab
     queryKey: reportsKeys.income(params),
     queryFn: ({ signal }) => fetchServerIncomeReport(params, signal),
     enabled,
-    staleTime: 60 * 1000,
-    gcTime: CLIENT_REPORT_GC_TIME,
     placeholderData: keepPreviousData,
   });
 }
@@ -42,8 +36,6 @@ export function useServerFeeHeadReport(params: ServerReportQueryParams = {}, ena
     queryKey: reportsKeys.feeHeadWise(params),
     queryFn: ({ signal }) => fetchServerFeeHeadReport(params, signal),
     enabled,
-    staleTime: 60 * 1000,
-    gcTime: CLIENT_REPORT_GC_TIME,
     placeholderData: keepPreviousData,
   });
 }
@@ -53,8 +45,6 @@ export function useServerVehicleCategoryReport(params: ServerReportQueryParams =
     queryKey: reportsKeys.vehicleCategory(params),
     queryFn: ({ signal }) => fetchServerVehicleCategoryReport(params, signal),
     enabled,
-    staleTime: 60 * 1000,
-    gcTime: CLIENT_REPORT_GC_TIME,
     placeholderData: keepPreviousData,
   });
 }
@@ -62,10 +52,22 @@ export function useServerVehicleCategoryReport(params: ServerReportQueryParams =
 export function useServerMahasangReport(params: ServerReportQueryParams = {}, enabled = true) {
   return useQuery({
     queryKey: reportsKeys.mahasang(params),
-    queryFn: ({ signal }) => fetchServerMahasangReport(params, signal),
+    queryFn: async ({ signal }) => {
+      const firstPage = await fetchServerMahasangReport(params, signal);
+      if (firstPage.rows.length === 0 || firstPage.total <= firstPage.rows.length) {
+        return firstPage;
+      }
+      const allRows = [...firstPage.rows];
+      const basePage = params.page ?? 1;
+      const pageSize = params.pageSize ?? firstPage.pageSize;
+      for (let offset = 1; offset < 100 && allRows.length < firstPage.total; offset += 1) {
+        const nextPage = await fetchServerMahasangReport({ ...params, page: basePage + offset, pageSize }, signal);
+        if (nextPage.rows.length === 0) break;
+        allRows.push(...nextPage.rows);
+      }
+      return { ...firstPage, rows: allRows };
+    },
     enabled,
-    staleTime: 60 * 1000,
-    gcTime: CLIENT_REPORT_GC_TIME,
     placeholderData: keepPreviousData,
   });
 }
@@ -76,8 +78,6 @@ export function useMemberTransactionVehicleSearch(query: string, enabled = true)
     queryKey: reportsKeys.memberSearch(trimmed),
     queryFn: ({ signal }) => searchMemberTransactionVehicles(trimmed, signal),
     enabled: enabled && trimmed.length >= 2,
-    staleTime: 30 * 1000,
-    gcTime: CLIENT_REPORT_GC_TIME,
   });
 }
 
@@ -91,8 +91,6 @@ export function useServerMemberTransactions(
     queryKey: reportsKeys.memberTransactions(trimmed, params),
     queryFn: ({ signal }) => fetchServerMemberTransactions(trimmed, params, signal),
     enabled: enabled && Boolean(trimmed),
-    staleTime: 60 * 1000,
-    gcTime: CLIENT_REPORT_GC_TIME,
     placeholderData: keepPreviousData,
   });
 }

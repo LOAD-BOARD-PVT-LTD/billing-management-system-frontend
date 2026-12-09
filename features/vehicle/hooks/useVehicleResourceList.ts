@@ -15,7 +15,7 @@ export { fetchRawVehicleResources, searchVehicleResourcesByField };
 
 export function useVehicleResourceList<TSelected = unknown>(
   select?: (payload: unknown) => TSelected,
-  options?: { enabled?: boolean; staleTime?: number },
+  options?: { enabled?: boolean },
 ) {
   const queryClient = useQueryClient();
 
@@ -36,8 +36,6 @@ export function useVehicleResourceList<TSelected = unknown>(
       });
     },
     enabled: options?.enabled ?? true,
-    staleTime: options?.staleTime ?? 2 * 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
     select,
   });
 }
@@ -45,6 +43,5 @@ export function useVehicleResourceList<TSelected = unknown>(
 export function useMemberVehicleResourceList(enabled = true) {
   return useVehicleResourceList(parseMemberVehicleDetails, {
     enabled,
-    staleTime: Infinity,
   });
 }

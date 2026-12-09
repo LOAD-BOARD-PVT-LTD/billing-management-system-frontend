@@ -4,6 +4,7 @@ import type { IncomingMessage } from 'node:http';
 import { NextRequest, NextResponse } from 'next/server';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 type RouteContext = {
   params: Promise<{ path: string[] }>;
@@ -106,12 +107,13 @@ function responseHeaders(response: IncomingMessage, pathSegments: string[]): Hea
       }
     }
   }
-  const cacheControl = response.headers['cache-control'];
   if (streaming) {
     headers.set('x-accel-buffering', 'no');
-    if (!cacheControl) {
-      headers.set('cache-control', 'no-cache');
-    }
+    headers.set('cache-control', 'no-store, no-cache, must-revalidate');
+    headers.set('pragma', 'no-cache');
+  } else if (pathSegments[0] !== 'public') {
+    headers.set('cache-control', 'no-store, no-cache, must-revalidate');
+    headers.set('pragma', 'no-cache');
   }
   return headers;
 }

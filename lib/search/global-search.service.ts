@@ -11,7 +11,6 @@ import {
 } from '@/features/reports/api/reports-v1.api';
 import { endpoints } from '@/lib/api/endpoints';
 import { searchResourceFast } from '@/lib/api/stream-resource';
-import { billingRulesKeys, receiptsKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
 
 export type MemberSearchResult = {
   id: string;
@@ -279,10 +278,9 @@ async function searchBackendReceiptsTargeted(
 export async function executeGlobalSearch(
   query: string,
   {
-    queryClient,
     signal,
   }: {
-    queryClient: QueryClient;
+    queryClient?: QueryClient;
     signal?: AbortSignal;
   },
 ): Promise<GlobalSearchResults> {
@@ -291,26 +289,12 @@ export async function executeGlobalSearch(
     return { members: [], billingRules: [], receipts: [] };
   }
 
-  const cachedReceipts = queryClient.getQueryData<ReceiptRecord[]>(receiptsKeys.lists());
-
   const [membersResult, rulesResult, receiptsResult] = await Promise.allSettled([
-    searchMemberTransactionVehicles(trimmed, signal).then((matches) => {
-      if (matches.length > 0) {
-        return mapMemberVehicleMatchesToSearchResults(matches);
-      }
-      const cachedVehicles = queryClient.getQueryData<MemberVehicleDetails[]>(vehicleResourceKeys.list());
-      return cachedVehicles ? filterCachedVehiclesForSearch(cachedVehicles, trimmed) : [];
-    }),
-    queryClient
-      .ensureQueryData({
-        queryKey: billingRulesKeys.config(),
-        queryFn: () => billingRulesApi.list(),
-        staleTime: 5 * 60 * 1000,
-      })
-      .then((doc) => filterBillingRulesForSearch(doc.config, trimmed)),
-    cachedReceipts
-      ? Promise.resolve(filterReceiptsForSearch(cachedReceipts, trimmed))
-      : searchBackendReceiptsTargeted(trimmed, signal),
+    searchMemberTransactionVehicles(trimmed, signal).then((matches) => (
+      matches.length > 0 ? mapMemberVehicleMatchesToSearchResults(matches) : []
+    )),
+    billingRulesApi.list().then((doc) => filterBillingRulesForSearch(doc.config, trimmed)),
+    searchBackendReceiptsTargeted(trimmed, signal),
   ]);
 
   if (
@@ -323,15 +307,8 @@ export async function executeGlobalSearch(
       : new Error('Search failed');
   }
 
-  const cachedVehicles = queryClient.getQueryData<MemberVehicleDetails[]>(vehicleResourceKeys.list());
-  const members = membersResult.status === 'fulfilled'
-    ? membersResult.value
-    : cachedVehicles
-      ? filterCachedVehiclesForSearch(cachedVehicles, trimmed)
-      : [];
-
   return {
-    members,
+    members: membersResult.status === 'fulfilled' ? membersResult.value : [],
     billingRules: rulesResult.status === 'fulfilled' ? rulesResult.value : [],
     receipts: receiptsResult.status === 'fulfilled' ? receiptsResult.value : [],
   };

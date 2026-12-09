@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { isApiError } from '@/lib/api/errors';
+import { validatePhoneNumber } from '@/lib/validation/phone';
+import { toEnglishDigits } from '@/utils/numbers';
 import type { BranchFields, BranchRecord } from '../types/branch.types';
 
 const branchContentSchema = z.object({
@@ -132,4 +135,232 @@ export function parseBranchList(value: unknown): BranchRecord[] {
     }
   }
   return parsedList;
+}
+
+export const DUPLICATE_BRANCH_CODE_ERROR =
+  'यो शाखा कोड पहिले नै प्रयोग भइसकेको छ। कृपया फरक शाखा कोड राख्नुहोस्।';
+
+export const DUPLICATE_BRANCH_NAME_ERROR =
+  'यो शाखाको नाम पहिले नै दर्ता भइसकेको छ। कृपया फरक शाखाको नाम राख्नुहोस्।';
+
+export const DUPLICATE_BRANCH_ERROR =
+  'यो शाखाको नाम वा कोड पहिले नै दर्ता भइसकेको छ। कृपया फरक विवरण राख्नुहोस्।';
+
+export function normalizeBranchCode(code: string): string {
+  return toEnglishDigits(code).trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+}
+
+export function normalizeBranchName(name: string): string {
+  return toEnglishDigits(name).trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+}
+
+export function findDuplicateBranchByCode<T extends Pick<BranchRecord, 'id' | 'code'>>(
+  code: string,
+  existingBranches: readonly T[],
+  excludeId?: string,
+): T | null {
+  const normalizedTarget = normalizeBranchCode(code);
+  if (!normalizedTarget) return null;
+
+  return (
+    existingBranches.find(
+      (record) =>
+        (!excludeId || record.id !== excludeId)
+        && normalizeBranchCode(record.code) === normalizedTarget,
+    ) ?? null
+  );
+}
+
+export function findDuplicateBranchByName<T extends Pick<BranchRecord, 'id' | 'name'>>(
+  name: string,
+  existingBranches: readonly T[],
+  excludeId?: string,
+): T | null {
+  const normalizedTarget = normalizeBranchName(name);
+  if (!normalizedTarget) return null;
+
+  return (
+    existingBranches.find(
+      (record) =>
+        (!excludeId || record.id !== excludeId)
+        && normalizeBranchName(record.name) === normalizedTarget,
+    ) ?? null
+  );
+}
+
+export type BranchValidationIssue = {
+  field?: 'name' | 'code' | 'phone';
+  code?: string;
+  message: string;
+};
+
+export function validateBranch(
+  fields: BranchFields,
+  options?: {
+    existingBranches?: readonly Pick<BranchRecord, 'id' | 'name' | 'code'>[];
+    excludeId?: string;
+  },
+): BranchValidationIssue | null {
+  if (!fields.name.trim() || !fields.code.trim()) {
+    return { message: 'शाखाको नाम र कोड आवश्यक छ।' };
+  }
+
+  const phoneError = validatePhoneNumber(fields.phone, { required: false });
+  if (phoneError) {
+    return {
+      field: 'phone',
+      code: 'INVALID_PHONE',
+      message: phoneError,
+    };
+  }
+
+  if (options?.existingBranches) {
+    if (findDuplicateBranchByCode(fields.code, options.existingBranches, options.excludeId)) {
+      return {
+        field: 'code',
+        code: 'DUPLICATE_BRANCH_CODE',
+        message: DUPLICATE_BRANCH_CODE_ERROR,
+      };
+    }
+
+    if (findDuplicateBranchByName(fields.name, options.existingBranches, options.excludeId)) {
+      return {
+        field: 'name',
+        code: 'DUPLICATE_BRANCH_NAME',
+        message: DUPLICATE_BRANCH_NAME_ERROR,
+      };
+    }
+  }
+
+  return null;
+}
+
+export type ParsedBranchMutationError = {
+  field?: 'name' | 'code' | 'phone';
+  code?: string;
+  status?: number;
+  message: string;
+};
+
+function asObjectRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function readStringValue(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function extractNestedErrorCode(payload: unknown): string | undefined {
+  const root = asObjectRecord(payload);
+  if (!root) return undefined;
+
+  const detailObj = asObjectRecord(root.detail);
+  const errorObj = asObjectRecord(root.error);
+
+  return (
+    readStringValue(root.code)
+    ?? readStringValue(root.error_code)
+    ?? readStringValue(root.errorCode)
+    ?? readStringValue(detailObj?.code)
+    ?? readStringValue(detailObj?.error_code)
+    ?? readStringValue(detailObj?.errorCode)
+    ?? readStringValue(errorObj?.code)
+    ?? readStringValue(errorObj?.error_code)
+    ?? readStringValue(errorObj?.errorCode)
+  );
+}
+
+function extractNestedErrorMessage(payload: unknown): string | undefined {
+  const root = asObjectRecord(payload);
+  if (!root) return undefined;
+
+  const detailObj = asObjectRecord(root.detail);
+  const errorObj = asObjectRecord(root.error);
+
+  return (
+    readStringValue(errorObj?.message)
+    ?? readStringValue(errorObj?.detail)
+    ?? readStringValue(detailObj?.message)
+    ?? readStringValue(detailObj?.detail)
+    ?? readStringValue(root.detail)
+    ?? readStringValue(root.message)
+    ?? readStringValue(root.error)
+  );
+}
+
+function stripRequestPrefix(message: string): string {
+  return message.replace(/^Request failed \(\d+\):\s*/iu, '').trim();
+}
+
+export function parseBranchMutationError(error: unknown): ParsedBranchMutationError {
+  const status = isApiError(error) ? error.status : undefined;
+  const payload = isApiError(error) ? error.payload : undefined;
+  const code = (isApiError(error) ? readStringValue(error.code) : undefined) ?? extractNestedErrorCode(payload);
+  const rawFromError = isApiError(error)
+    ? (extractNestedErrorMessage(payload) ?? readStringValue(error.detail) ?? error.message)
+    : error instanceof Error
+      ? error.message
+      : '';
+  const rawMessage = stripRequestPrefix(rawFromError);
+  const combined = `${code ?? ''} ${rawMessage}`.toLowerCase();
+
+  const suffix = code
+    ? ` (${code})`
+    : status
+      ? ` (HTTP ${status})`
+      : '';
+
+  const appendSuffix = (base: string) => (
+    suffix && !base.includes(code ?? `HTTP ${status}`) ? `${base}${suffix}` : base
+  );
+
+  const isDuplicateSignal =
+    status === 409
+    || /duplicate|already\s*exists|unique|conflict|exists|पहिले नै/iu.test(combined);
+
+  const mentionsCode =
+    /duplicate_branch_code|branch_code_exists|inner_content\.code|branch[_\s-]?code|\bcode\b/iu.test(combined);
+  const mentionsName =
+    /duplicate_branch_name|branch_name_exists|inner_content\.name|branch[_\s-]?name|\bname\b/iu.test(combined);
+
+  if (
+    /duplicate_branch_code|branch_code_exists/iu.test(combined)
+    || (isDuplicateSignal && mentionsCode && !mentionsName)
+  ) {
+    return {
+      field: 'code',
+      code,
+      status,
+      message: appendSuffix(DUPLICATE_BRANCH_CODE_ERROR),
+    };
+  }
+
+  if (
+    /duplicate_branch_name|branch_name_exists/iu.test(combined)
+    || (isDuplicateSignal && mentionsName && !mentionsCode)
+  ) {
+    return {
+      field: 'name',
+      code,
+      status,
+      message: appendSuffix(DUPLICATE_BRANCH_NAME_ERROR),
+    };
+  }
+
+  if (isDuplicateSignal) {
+    return {
+      code,
+      status,
+      message: appendSuffix(DUPLICATE_BRANCH_ERROR),
+    };
+  }
+
+  const baseMessage = rawMessage || 'शाखा सुरक्षित गर्न सकिएन।';
+  return {
+    code,
+    status,
+    message: appendSuffix(baseMessage),
+  };
 }

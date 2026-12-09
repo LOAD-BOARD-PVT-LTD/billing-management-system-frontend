@@ -20,6 +20,7 @@ export function BranchDialog({
   open,
   onOpenChange,
   record,
+  existingBranches = [],
   entities,
   isSaving,
   onSubmit,
@@ -27,6 +28,7 @@ export function BranchDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   record: BranchRecord | null;
+  existingBranches?: readonly Pick<BranchRecord, 'id' | 'name' | 'code'>[];
   entities: BillingEntityRecord[];
   isSaving: boolean;
   onSubmit: (fields: BranchFields) => Promise<void>;
@@ -41,6 +43,8 @@ export function BranchDialog({
         <BranchForm
           key={`${record?.id ?? 'new'}-${open ? 'open' : 'closed'}`}
           initialValue={record ?? EMPTY_BRANCH}
+          existingBranches={existingBranches}
+          editingId={record?.id}
           entities={entities}
           isSaving={isSaving}
           onSubmit={onSubmit}

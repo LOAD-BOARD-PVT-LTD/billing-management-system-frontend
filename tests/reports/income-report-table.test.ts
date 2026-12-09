@@ -122,9 +122,11 @@ describe('IncomeReportTable footer totals', () => {
     );
 
     assertContainsText(html, '<tfoot');
+    assertContainsText(html, 'धनीको फोन');
+    assertContainsText(html, '9800000000');
     assertContainsText(html, 'यस पृष्ठको जम्मा');
     assertContainsText(html, 'छानिएका सबै रेकर्डको जम्मा');
-    assertContainsText(html, 'colSpan="6"');
+    assertContainsText(html, 'colSpan="7"');
     assertContainsText(html, toNepaliDigits(formatCurrency(3007)));
     assertContainsText(html, toNepaliDigits(formatCurrency(3507)));
     assertContainsText(html, toNepaliDigits(formatCurrency(6007)));

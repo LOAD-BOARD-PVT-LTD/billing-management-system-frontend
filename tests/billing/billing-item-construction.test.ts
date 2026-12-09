@@ -94,7 +94,54 @@ test('builds a zero-amount row for fee heads without an applicable rule, in conf
   assert.equal(items[1].ruleId, 'rule-2');
 });
 
-test('falls back to active default billing entity when rule billingEntityId is missing or inactive, while preserving explicit overrides', () => {
+test('uses independent month counts for monthly fee rules', () => {
+  const feeHeads: FeeHead[] = [
+    { id: 'fee-1', fiscalYear: 'year-1', name: 'Monthly One', status: 'ACTIVE', displayOrder: 0 },
+    { id: 'fee-2', fiscalYear: 'year-1', name: 'Monthly Two', status: 'ACTIVE', displayOrder: 1 },
+  ];
+  const rules: BillingRule[] = [
+    {
+      id: 'rule-1',
+      feeHeadId: 'fee-1',
+      fiscalYear: 'year-1',
+      billingEntityId: null,
+      scope: 'COMMON',
+      vehicleCategoryId: null,
+      frequency: 'PERIODIC',
+      period: 'MONTH',
+      validity: 'SAME_DAY',
+      amount: 100,
+      status: 'ACTIVE',
+    },
+    {
+      id: 'rule-2',
+      feeHeadId: 'fee-2',
+      fiscalYear: 'year-1',
+      billingEntityId: null,
+      scope: 'COMMON',
+      vehicleCategoryId: null,
+      frequency: 'PERIODIC',
+      period: 'MONTH',
+      validity: 'SAME_DAY',
+      amount: 100,
+      status: 'ACTIVE',
+    },
+  ];
+  const items = buildFeeHeadBillingItems(
+    feeHeads,
+    rules,
+    [],
+    { 'rule-2': { billingMonths: 5 } },
+    2,
+  );
+
+  assert.deepEqual(items.map(({ billingMonths, amount }) => ({ billingMonths, amount })), [
+    { billingMonths: 2, amount: 200 },
+    { billingMonths: 5, amount: 500 },
+  ]);
+});
+
+test('falls back to active default billing entity when rule billingEntityId is missing or inactive and preserves rule entity binding', () => {
   const feeHeads: FeeHead[] = [
     { id: 'fee-1', fiscalYear: 'year-1', name: 'Late Fee', status: 'ACTIVE', displayOrder: 0 },
     { id: 'fee-2', fiscalYear: 'year-1', name: 'Renewal Fee', status: 'ACTIVE', displayOrder: 1 },
@@ -178,8 +225,8 @@ test('falls back to active default billing entity when rule billingEntityId is m
 
   assert.equal(items[0].entityId, '10');
   assert.equal(items[0].entity, 'Narayani Default Entity');
-  assert.equal(items[1].entityId, '12');
-  assert.equal(items[1].entity, 'Secondary Active Entity');
+  assert.equal(items[1].entityId, '10');
+  assert.equal(items[1].entity, 'Narayani Default Entity');
 
   const withoutEntities = buildFeeHeadBillingItems([feeHeads[0]], [rules[0]], [], {});
   assert.equal(withoutEntities[0].entityId, '4');

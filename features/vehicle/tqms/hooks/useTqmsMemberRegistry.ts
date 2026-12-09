@@ -16,7 +16,6 @@ export function useTqmsMemberRegistry(enabled = true) {
   );
   const query = useVehicleResourceList(selectRegistry, {
     enabled: enabled && !branchFilter.error,
-    staleTime: 5 * 60 * 1000,
   });
 
   const vehicles = query.data ?? [];

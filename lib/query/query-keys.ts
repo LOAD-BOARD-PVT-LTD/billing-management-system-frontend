@@ -127,7 +127,7 @@ export const tqmsMemberRegistryKeys = {
 
 export const vehicleBlacklistKeys = {
   all: vehicleResourceKeys.all,
-  list: (branchName = '') => vehicleResourceKeys.search('isBlacklisted', `true:${branchName}`),
+  list: (branchName = '') => vehicleResourceKeys.search('status', `BLACKLISTED:${branchName}`),
 };
 
 export const globalSearchKeys = {

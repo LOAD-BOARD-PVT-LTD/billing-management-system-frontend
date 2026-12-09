@@ -253,6 +253,7 @@ export function buildPolicyInputFromAccessDraft(
     deny = updateMapActions(deny, 'BillResource', INVOICE_REPAIR_READ_ACTIONS, 'remove');
   } else {
     allow = updateMapActions(allow, 'BillResource', INVOICE_REPAIR_READ_ACTIONS, 'remove');
+    deny = updateMapActions(deny, 'BillResource', INVOICE_REPAIR_READ_ACTIONS, 'add');
   }
 
   if (effectiveUpdate) {
@@ -515,7 +516,7 @@ export function UserPermissionConfigPanel({
             </h2>
           </div>
           <p className="text-xs text-muted-foreground">
-            चयन गरिएको भूमिकाको रसिद सुधार र सवारी नम्बर परिवर्तन अधिकार यहाँबाट व्यवस्थित गर्नुहोस्।
+            चयन गरिएको भूमिकाको रसिद सुधार र सवारी नम्बर परिवर्तन अधिकार यहाँबाट व्यवस्थित गर्नुहोस् (यो नीति यही संस्थाका समान भूमिकाका प्रयोगकर्तामा लागू हुन्छ)।
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">

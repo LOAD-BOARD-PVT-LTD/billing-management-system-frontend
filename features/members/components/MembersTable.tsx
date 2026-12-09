@@ -1,20 +1,17 @@
 'use client';
 
 import { useMemo } from 'react';
-import { Eye, Flag, Shield, ShieldOff, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { DataTable, type DataTableColumn } from '@/components/data-tables/DataTable';
 import { DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CardContent } from '@/components/ui/card';
-import { TableActionIconButton } from '@/components/ui/table-action-icon-button';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   formatVehicleTagLabel,
   type VehicleEditableTags,
   type VehicleManagementTag,
 } from '@/features/billing/api/vehicle-resource.api';
-import { MemberRowTagPopover } from '@/features/members/components/MemberRowTagPopover';
 import type { MemberListRecord } from '@/features/members/model/member';
 import { MemberStatusBadge } from '@/features/members/components/MemberStatusBadge';
 import type { MemberColumnId } from '@/features/members/utils/member-table-columns';
@@ -53,7 +50,6 @@ export function MembersTable({
   records,
   isLoading,
   isSaving,
-  displacedTaggingEnabled,
   error,
   page,
   pageSize,
@@ -61,15 +57,7 @@ export function MembersTable({
   visibleColumns,
   onPageChange,
   onPageSizeChange,
-  onView,
-  onTagDisplaced,
-  onRemoveDisplaced,
-  onTagBlacklist,
-  onRemoveBlacklist,
-  onLoadTags,
-  onSaveTags,
   onQuickRemoveTag,
-  onOpenBlacklist,
   onRetry,
 }: MembersTableProps) {
   const allColumns = useMemo<Record<MemberColumnId, DataTableColumn<MemberListRecord>>>(() => ({
@@ -83,17 +71,18 @@ export function MembersTable({
       id: 'member',
       header: 'नाम',
       headerClassName: 'min-w-44',
+      cellClassName: 'max-w-56',
       cell: (record) => {
         const ownerLines = getMemberOwnerDisplayLines(
           record.sawariDhaniName || record.ownerName,
           record.ownerCount > 1 ? record.sanchalakName : '',
         );
         return (
-          <div className="space-y-0.5">
+          <div className="max-w-56 space-y-0.5">
             {ownerLines.map((line) => (
-              <p key={`${line.label}-${line.name}`} className="text-xs">
+              <p key={`${line.label}-${line.name}`} className="whitespace-normal text-xs">
                 {line.label ? <span className="text-muted-foreground">{line.label}</span> : null}
-                {line.label ? ' ' : ''}<span className="font-medium">{line.name}{line.suffix}</span>
+                {line.label ? ' ' : ''}<span className="break-words font-medium [overflow-wrap:anywhere]">{line.name}{line.suffix}</span>
               </p>
             ))}
           </div>
@@ -181,7 +170,7 @@ export function MembersTable({
     },
     phone: {
       id: 'phone',
-      header: 'फोन नम्बर',
+      header: 'फोन नं.',
       headerClassName: 'min-w-32',
       cell: (record) => record.phone || '—',
     },
@@ -209,84 +198,9 @@ export function MembersTable({
     },
   }), [isSaving, onQuickRemoveTag]);
 
-  const actionsColumn = useMemo<DataTableColumn<MemberListRecord>>(() => ({
-    id: 'actions',
-    header: 'कार्य',
-    headerClassName: 'min-w-36',
-    cell: (record) => (
-      <TooltipProvider delayDuration={200}>
-        <div className="flex items-center gap-1">
-          <ActionTooltipButton
-            label="सदस्य विवरण हेर्नुहोस्"
-            onClick={() => onView(record)}
-          >
-            <Eye className="size-4" aria-hidden="true" />
-          </ActionTooltipButton>
-          <MemberRowTagPopover
-            record={record}
-            displacedTaggingEnabled={displacedTaggingEnabled}
-            isSaving={isSaving}
-            onLoadTags={onLoadTags}
-            onSaveTags={onSaveTags}
-            onTagDisplaced={onTagDisplaced}
-            onRemoveDisplaced={onRemoveDisplaced}
-            onTagBlacklist={onTagBlacklist}
-            onRemoveBlacklist={onRemoveBlacklist}
-            onOpenBlacklist={onOpenBlacklist}
-          />
-          {displacedTaggingEnabled ? (
-            <ActionTooltipButton
-              label={record.isDisplaced ? 'विस्थापित ट्याग हटाउनुहोस्' : 'विस्थापित सदस्यको रूपमा चिन्ह लगाउनुहोस्'}
-              className={record.isDisplaced
-                ? 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 hover:text-amber-800'
-                : undefined}
-              onClick={() => record.isDisplaced ? onRemoveDisplaced(record) : onTagDisplaced(record)}
-              disabled={isSaving}
-            >
-              <Flag className={`size-4 ${record.isDisplaced ? 'fill-current' : ''}`} aria-hidden="true" />
-            </ActionTooltipButton>
-          ) : null}
-          <ActionTooltipButton
-            label={record.isBlacklisted ? (onRemoveBlacklist ? 'कालोसूची हटाउनुहोस्' : 'कालोसूची व्यवस्थापन हेर्नुहोस्') : 'सवारीलाई कालोसूचीमा राख्नुहोस्'}
-            onClick={() => {
-              if (record.isBlacklisted) {
-                if (onRemoveBlacklist) {
-                  onRemoveBlacklist(record);
-                } else {
-                  onOpenBlacklist();
-                }
-              } else {
-                onTagBlacklist(record);
-              }
-            }}
-            disabled={isSaving}
-          >
-            {record.isBlacklisted
-              ? <Shield className="size-4 fill-current" aria-hidden="true" />
-              : <ShieldOff className="size-4" aria-hidden="true" />}
-          </ActionTooltipButton>
-        </div>
-      </TooltipProvider>
-    ),
-  }), [
-    displacedTaggingEnabled,
-    isSaving,
-    onLoadTags,
-    onOpenBlacklist,
-    onRemoveBlacklist,
-    onRemoveDisplaced,
-    onSaveTags,
-    onTagBlacklist,
-    onTagDisplaced,
-    onView,
-  ]);
-
   const columns = useMemo(
-    () => [
-      ...visibleColumns.map((id) => allColumns[id]).filter(Boolean),
-      actionsColumn,
-    ],
-    [actionsColumn, allColumns, visibleColumns],
+    () => visibleColumns.map((id) => allColumns[id]).filter(Boolean),
+    [allColumns, visibleColumns],
   );
 
   return (
@@ -318,39 +232,6 @@ export function MembersTable({
         className="mt-3"
       />
     </CardContent>
-  );
-}
-
-function ActionTooltipButton({
-  label,
-  className,
-  onClick,
-  disabled = false,
-  children,
-}: {
-  label: string;
-  className?: string;
-  onClick: () => void;
-  disabled?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="inline-flex">
-          <TableActionIconButton
-            aria-label={label}
-            title={label}
-            className={className}
-            onClick={onClick}
-            disabled={disabled}
-          >
-            {children}
-          </TableActionIconButton>
-        </span>
-      </TooltipTrigger>
-      <TooltipContent side="top">{label}</TooltipContent>
-    </Tooltip>
   );
 }
 

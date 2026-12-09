@@ -19,8 +19,6 @@ export function useVehicleTypes(options?: { enabled?: boolean }) {
     queryKey: vehicleTypeKeys.lists(),
     queryFn: fetchVehicleTypes,
     enabled: options?.enabled ?? true,
-    staleTime: 60 * 60 * 1000,
-    gcTime: 60 * 60 * 1000,
   });
 
   const createMutation = useMutation({

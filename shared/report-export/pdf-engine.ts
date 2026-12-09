@@ -1,24 +1,49 @@
 import fontkit from '@pdf-lib/fontkit';
 import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from 'pdf-lib';
 import { fontasyFromUnicode } from '@/utils/fontasy-himali/fromUnicode';
+import { toNepaliDigits } from '@/utils/numbers';
 import type {
   ReportAssetLoader,
   ReportCellAlign,
   ReportColumnTotalsRow,
   ReportExportColumn,
   ReportExportTemplate,
+  ReportPdfLayoutOptions,
   ReportSummaryBox,
 } from './types';
 
 const A4_SHORT = 595.28;
 const A4_LONG = 841.89;
-const MARGIN_X = 24;
-const MARGIN_TOP = 26;
-const MARGIN_BOTTOM = 26;
+const DEFAULT_MARGIN_X = 24;
+const DEFAULT_MARGIN_TOP = 26;
+const DEFAULT_MARGIN_BOTTOM = 26;
 const HEADER_FILL = rgb(0.87, 0.91, 0.95);
 const BORDER_COLOR = rgb(0.22, 0.26, 0.31);
 const TEXT_COLOR = rgb(0.08, 0.08, 0.08);
 const MUTED_TEXT_COLOR = rgb(0.28, 0.32, 0.36);
+
+type ResolvedPdfLayout = Required<ReportPdfLayoutOptions>;
+
+function resolvePdfLayout(options?: ReportPdfLayoutOptions): ResolvedPdfLayout {
+  return {
+    marginX: options?.marginX ?? DEFAULT_MARGIN_X,
+    marginTop: options?.marginTop ?? DEFAULT_MARGIN_TOP,
+    marginBottom: options?.marginBottom ?? DEFAULT_MARGIN_BOTTOM,
+    cellFontSize: options?.cellFontSize ?? 7.6,
+    cellLineHeight: options?.cellLineHeight ?? 10,
+    cellPaddingX: options?.cellPaddingX ?? 3.5,
+    cellPaddingY: options?.cellPaddingY ?? 3.5,
+    minRowHeight: options?.minRowHeight ?? 16,
+    headerFontSize: options?.headerFontSize ?? 8,
+    headerLineHeight: options?.headerLineHeight ?? 10,
+    groupHeaderHeight: options?.groupHeaderHeight ?? 16,
+    minSubHeaderHeight: options?.minSubHeaderHeight ?? 19,
+    rowBorders: options?.rowBorders ?? 'grid',
+    headerFill: options?.headerFill ?? 'tinted',
+    compactHeader: options?.compactHeader ?? false,
+    pageNumbers: options?.pageNumbers ?? false,
+  };
+}
 // Include full Devanagari block (U+0900–U+097F, including Danda `।` U+0964 and Double Danda `॥` U+0965) plus ZWJ/ZWNJ.
 const DEVANAGARI_CHAR = /[\u0900-\u097F\u200C\u200D]/u;
 
@@ -208,23 +233,49 @@ function drawAlignedCell(
   bold = false,
   verticalCenter = false,
   fill?: ReturnType<typeof rgb>,
+  padX = 3.5,
+  padY = 3.5,
+  verticalBordersOnly = false,
 ): void {
   const bottomY = page.getHeight() - top - height;
-  page.drawRectangle({
-    x,
-    y: bottomY,
-    width,
-    height,
-    color: fill,
-    borderColor: BORDER_COLOR,
-    borderWidth: 0.5,
-  });
+  if (verticalBordersOnly) {
+    if (fill) {
+      page.drawRectangle({
+        x,
+        y: bottomY,
+        width,
+        height,
+        color: fill,
+      });
+    }
+    page.drawLine({
+      start: { x, y: bottomY },
+      end: { x, y: bottomY + height },
+      thickness: 0.5,
+      color: BORDER_COLOR,
+    });
+    page.drawLine({
+      start: { x: x + width, y: bottomY },
+      end: { x: x + width, y: bottomY + height },
+      thickness: 0.5,
+      color: BORDER_COLOR,
+    });
+  } else {
+    page.drawRectangle({
+      x,
+      y: bottomY,
+      width,
+      height,
+      color: fill,
+      borderColor: BORDER_COLOR,
+      borderWidth: 0.5,
+    });
+  }
 
-  const padX = 3.5;
   const textBlockHeight = lines.length * lineHeight;
   const startTop = verticalCenter
-    ? top + Math.max(3, (height - textBlockHeight) / 2)
-    : top + 3.5;
+    ? top + Math.max(padY, (height - textBlockHeight) / 2)
+    : top + padY;
 
   lines.forEach((line, index) => {
     const lineWidth = measureText(line, size, fonts, bold);
@@ -234,6 +285,21 @@ function drawAlignedCell(
         ? x + Math.max(padX, width - lineWidth - padX)
         : x + padX;
     drawTextLine(page, line, textX, startTop + index * lineHeight, size, fonts, bold);
+  });
+}
+
+function drawHorizontalTableBorder(
+  page: PDFPage,
+  top: number,
+  marginX: number,
+  pageWidth: number,
+): void {
+  const y = page.getHeight() - top;
+  page.drawLine({
+    start: { x: marginX, y },
+    end: { x: pageWidth - marginX, y },
+    thickness: 0.5,
+    color: BORDER_COLOR,
   });
 }
 
@@ -295,45 +361,55 @@ function drawFirstPageBanner<TRow>(
   template: ReportExportTemplate<TRow>,
   pageWidth: number,
   fonts: ReportFonts,
+  layout: ResolvedPdfLayout,
 ): number {
   const { header } = template;
   const centerX = pageWidth / 2;
-  let top = MARGIN_TOP;
+  let top = layout.marginTop;
+  const compact = layout.compactHeader;
+  const orgSize = compact ? 12.5 : 14;
+  const orgStep = compact ? 14.5 : 17;
+  const subSize = compact ? 8.5 : 9.5;
+  const subStep = compact ? 11 : 13;
+  const titleSize = compact ? 10.5 : 12;
+  const titleStep = compact ? 13 : 16;
+  const metaSize = compact ? 7.8 : 8.5;
+  const metaStep = compact ? 10.5 : 14;
 
   if (template.includeHeader !== false) {
     if (header.organizationName) {
-      const orgWidth = measureText(header.organizationName, 14, fonts, true);
-      drawTextLine(page, header.organizationName, centerX - orgWidth / 2, top, 14, fonts, true);
-      top += 17;
+      const orgWidth = measureText(header.organizationName, orgSize, fonts, true);
+      drawTextLine(page, header.organizationName, centerX - orgWidth / 2, top, orgSize, fonts, true);
+      top += orgStep;
     }
     if (header.subtitle) {
-      const subWidth = measureText(header.subtitle, 9.5, fonts, false);
-      drawTextLine(page, header.subtitle, centerX - subWidth / 2, top, 9.5, fonts, false, MUTED_TEXT_COLOR);
-      top += 13;
+      const subWidth = measureText(header.subtitle, subSize, fonts, false);
+      drawTextLine(page, header.subtitle, centerX - subWidth / 2, top, subSize, fonts, false, MUTED_TEXT_COLOR);
+      top += subStep;
     }
     if (header.title) {
-      const titleWidth = measureText(header.title, 12, fonts, true);
-      drawTextLine(page, header.title, centerX - titleWidth / 2, top, 12, fonts, true);
-      top += 16;
+      const titleWidth = measureText(header.title, titleSize, fonts, true);
+      drawTextLine(page, header.title, centerX - titleWidth / 2, top, titleSize, fonts, true);
+      top += titleStep;
     }
     if (header.leftMeta || header.rightMeta) {
       if (header.leftMeta) {
-        drawTextLine(page, header.leftMeta, MARGIN_X, top, 8.5, fonts, false, MUTED_TEXT_COLOR);
+        drawTextLine(page, header.leftMeta, layout.marginX, top, metaSize, fonts, false, MUTED_TEXT_COLOR);
       }
       if (header.rightMeta) {
-        const rightWidth = measureText(header.rightMeta, 8.5, fonts, false);
-        drawTextLine(page, header.rightMeta, pageWidth - MARGIN_X - rightWidth, top, 8.5, fonts, false, MUTED_TEXT_COLOR);
+        const rightWidth = measureText(header.rightMeta, metaSize, fonts, false);
+        drawTextLine(page, header.rightMeta, pageWidth - layout.marginX - rightWidth, top, metaSize, fonts, false, MUTED_TEXT_COLOR);
       }
-      top += 14;
+      top += metaStep;
     }
   } else if (header.title) {
-    const titleWidth = measureText(header.title, 12, fonts, true);
-    drawTextLine(page, header.title, centerX - titleWidth / 2, top, 12, fonts, true);
-    top += 16;
+    const titleWidth = measureText(header.title, titleSize, fonts, true);
+    drawTextLine(page, header.title, centerX - titleWidth / 2, top, titleSize, fonts, true);
+    top += titleStep;
   }
 
   if (header.metaPairs?.length) {
-    const innerWidth = pageWidth - MARGIN_X * 2;
+    const innerWidth = pageWidth - layout.marginX * 2;
     const colsPerRow = 3;
     const cellW = innerWidth / colsPerRow;
     for (let i = 0; i < header.metaPairs.length; i += colsPerRow) {
@@ -348,7 +424,7 @@ function drawFirstPageBanner<TRow>(
         drawAlignedCell(
           page,
           lines,
-          MARGIN_X + colIndex * cellW,
+          layout.marginX + colIndex * cellW,
           top,
           cellW,
           cellH,
@@ -366,22 +442,32 @@ function drawFirstPageBanner<TRow>(
     top += 6;
   }
 
-  return top + 2;
+  return top + (compact ? 1 : 2);
 }
 
 function drawContinuationHeader<TRow>(
   page: PDFPage,
   template: ReportExportTemplate<TRow>,
   fonts: ReportFonts,
+  layout: ResolvedPdfLayout,
 ): number {
   const { header } = template;
   const line = header.continuationLine
     || [header.organizationName, header.title, header.rightMeta].filter(Boolean).join(' | ');
   if (line) {
-    drawTextLine(page, line, MARGIN_X, MARGIN_TOP, 8, fonts, false, MUTED_TEXT_COLOR);
-    return MARGIN_TOP + 13;
+    drawTextLine(
+      page,
+      line,
+      layout.marginX,
+      layout.marginTop,
+      layout.compactHeader ? 7.5 : 8,
+      fonts,
+      false,
+      MUTED_TEXT_COLOR,
+    );
+    return layout.marginTop + (layout.compactHeader ? 10.5 : 13);
   }
-  return MARGIN_TOP;
+  return layout.marginTop;
 }
 
 function drawTableHeader<TRow>(
@@ -391,61 +477,138 @@ function drawTableHeader<TRow>(
   widths: number[],
   groups: HeaderGroupSpan[] | null,
   fonts: ReportFonts,
+  layout: ResolvedPdfLayout,
 ): number {
-  const headerFontSize = 8;
-  const lineHeight = 10;
-  let currentTop = top;
+  const headerFontSize = layout.headerFontSize;
+  const lineHeight = layout.headerLineHeight;
+  const fill = layout.headerFill === 'none' ? undefined : HEADER_FILL;
+  const padX = layout.cellPaddingX;
+  const wrappedLabels = columns.map((col, idx) => (
+    wrapSingleLine(col.label, widths[idx] - padX * 2, headerFontSize, fonts, true)
+  ));
 
-  if (groups) {
-    const groupRowHeight = 16;
-    let x = MARGIN_X;
-    for (const group of groups) {
-      const spanWidth = widths.slice(group.startIndex, group.startIndex + group.span).reduce((a, b) => a + b, 0);
+  if (!groups) {
+    const maxLines = Math.max(1, ...wrappedLabels.map((lines) => lines.length));
+    const subHeaderHeight = Math.max(layout.minSubHeaderHeight, maxLines * lineHeight + 6);
+    let x = layout.marginX;
+    columns.forEach((_col, idx) => {
       drawAlignedCell(
         page,
-        group.label ? [group.label] : [''],
+        wrappedLabels[idx],
         x,
-        currentTop,
-        spanWidth,
-        groupRowHeight,
+        top,
+        widths[idx],
+        subHeaderHeight,
         headerFontSize,
         lineHeight,
         fonts,
         'center',
         true,
         true,
-        HEADER_FILL,
+        fill,
+        padX,
+        2,
       );
-      x += spanWidth;
-    }
-    currentTop += groupRowHeight;
+      x += widths[idx];
+    });
+    return top + subHeaderHeight;
   }
 
-  const wrappedLabels = columns.map((col, idx) => wrapSingleLine(col.label, widths[idx] - 7, headerFontSize, fonts, true));
-  const maxLines = Math.max(1, ...wrappedLabels.map((lines) => lines.length));
-  const subHeaderHeight = Math.max(19, maxLines * lineHeight + 7);
+  const groupRowHeight = layout.groupHeaderHeight;
+  const groupedIndices = new Set<number>();
+  for (const group of groups) {
+    if (group.label) {
+      for (let i = group.startIndex; i < group.startIndex + group.span; i += 1) {
+        groupedIndices.add(i);
+      }
+    }
+  }
+  const maxGroupedLines = Math.max(
+    1,
+    ...columns.map((_col, idx) => (groupedIndices.has(idx) ? wrappedLabels[idx].length : 1)),
+  );
+  const maxUngroupedLines = Math.max(
+    1,
+    ...columns.map((_col, idx) => (!groupedIndices.has(idx) ? wrappedLabels[idx].length : 1)),
+  );
+  const subHeaderHeight = Math.max(
+    layout.minSubHeaderHeight,
+    maxGroupedLines * lineHeight + 5,
+    maxUngroupedLines * lineHeight + 6 - groupRowHeight,
+  );
+  const combinedHeight = groupRowHeight + subHeaderHeight;
 
-  let x = MARGIN_X;
-  columns.forEach((col, idx) => {
+  let x = layout.marginX;
+  for (const group of groups) {
+    const spanWidth = widths.slice(group.startIndex, group.startIndex + group.span).reduce((a, b) => a + b, 0);
+    if (!group.label) {
+      for (let offset = 0; offset < group.span; offset += 1) {
+        const colIdx = group.startIndex + offset;
+        drawAlignedCell(
+          page,
+          wrappedLabels[colIdx],
+          x,
+          top,
+          widths[colIdx],
+          combinedHeight,
+          headerFontSize,
+          lineHeight,
+          fonts,
+          'center',
+          true,
+          true,
+          fill,
+          padX,
+          2,
+        );
+        x += widths[colIdx];
+      }
+      continue;
+    }
+
     drawAlignedCell(
       page,
-      wrappedLabels[idx],
+      [group.label],
       x,
-      currentTop,
-      widths[idx],
-      subHeaderHeight,
+      top,
+      spanWidth,
+      groupRowHeight,
       headerFontSize,
       lineHeight,
       fonts,
       'center',
       true,
       true,
-      HEADER_FILL,
+      fill,
+      padX,
+      1.5,
     );
-    x += widths[idx];
-  });
+    let subX = x;
+    for (let offset = 0; offset < group.span; offset += 1) {
+      const colIdx = group.startIndex + offset;
+      drawAlignedCell(
+        page,
+        wrappedLabels[colIdx],
+        subX,
+        top + groupRowHeight,
+        widths[colIdx],
+        subHeaderHeight,
+        headerFontSize,
+        lineHeight,
+        fonts,
+        'center',
+        true,
+        true,
+        fill,
+        padX,
+        1.5,
+      );
+      subX += widths[colIdx];
+    }
+    x += spanWidth;
+  }
 
-  return currentTop + subHeaderHeight;
+  return top + combinedHeight;
 }
 
 function drawSummaryFooter(
@@ -453,11 +616,12 @@ function drawSummaryFooter(
   top: number,
   summaryBoxes: ReportSummaryBox[],
   innerWidth: number,
+  marginX: number,
   fonts: ReportFonts,
 ): number {
   const totalWeight = summaryBoxes.reduce((sum, box) => sum + Math.max(1, box.widthWeight ?? 1), 0);
   const boxHeight = 34;
-  let x = MARGIN_X;
+  let x = marginX;
 
   summaryBoxes.forEach((box) => {
     const width = (Math.max(1, box.widthWeight ?? 1) / totalWeight) * innerWidth;
@@ -493,9 +657,13 @@ function prepareColumnTotalsRow<TRow>(
   widths: number[],
   totals: ReportColumnTotalsRow,
   fonts: ReportFonts,
+  layout: ResolvedPdfLayout,
 ): PreparedTotalsRow {
-  const fontSize = 7.6;
-  const lineHeight = 10;
+  const fontSize = layout.cellFontSize;
+  const lineHeight = layout.cellLineHeight;
+  const padX = layout.cellPaddingX;
+  const padY = layout.cellPaddingY;
+  const totalsFill = layout.headerFill === 'none' ? rgb(0.95, 0.96, 0.97) : HEADER_FILL;
   const matchedIndices = columns
     .map((col, idx) => (Object.prototype.hasOwnProperty.call(totals.cells, col.id) ? idx : -1))
     .filter((idx) => idx >= 0);
@@ -503,14 +671,14 @@ function prepareColumnTotalsRow<TRow>(
 
   const labelSpanWidth = widths.slice(0, firstTotalIdx).reduce((acc, w) => acc + w, 0);
   const labelLines = firstTotalIdx > 0
-    ? wrapCellValue(totals.label, labelSpanWidth - 7, fontSize, fonts, true)
+    ? wrapCellValue(totals.label, labelSpanWidth - padX * 2, fontSize, fonts, true)
     : [];
 
   const trailingLines = columns.slice(firstTotalIdx).map((col, offset) => {
     const colIdx = firstTotalIdx + offset;
     const cell = totals.cells[col.id];
     if (!cell) return [''];
-    return wrapCellValue(cell.pdfValue, widths[colIdx] - 7, fontSize, fonts, true);
+    return wrapCellValue(cell.pdfValue, widths[colIdx] - padX * 2, fontSize, fonts, true);
   });
 
   const maxLines = Math.max(
@@ -518,12 +686,12 @@ function prepareColumnTotalsRow<TRow>(
     labelLines.length,
     ...trailingLines.map((lines) => lines.length),
   );
-  const rowHeight = Math.max(20, maxLines * lineHeight + 8);
+  const rowHeight = Math.max(layout.minRowHeight + 2, maxLines * lineHeight + padY * 2 + 2);
 
   return {
     height: rowHeight,
     draw: (targetPage, targetTop) => {
-      let x = MARGIN_X;
+      let x = layout.marginX;
       if (firstTotalIdx > 0) {
         drawAlignedCell(
           targetPage,
@@ -538,7 +706,9 @@ function prepareColumnTotalsRow<TRow>(
           totals.labelAlign ?? 'right',
           true,
           true,
-          HEADER_FILL,
+          totalsFill,
+          padX,
+          padY,
         );
         x += labelSpanWidth;
       }
@@ -560,7 +730,9 @@ function prepareColumnTotalsRow<TRow>(
           cell?.align ?? col.align ?? 'right',
           true,
           true,
-          HEADER_FILL,
+          totalsFill,
+          padX,
+          padY,
         );
         x += widths[colIdx];
       }
@@ -573,29 +745,37 @@ export async function generateReportPdfBytes<TRow>(
   rows: TRow[],
   options: { loadAsset?: ReportAssetLoader } = {},
 ): Promise<Uint8Array> {
+  const layout = resolvePdfLayout(template.pdfLayout);
   const orientation = template.orientation ?? 'landscape';
   const pageWidth = orientation === 'landscape' ? A4_LONG : A4_SHORT;
   const pageHeight = orientation === 'landscape' ? A4_SHORT : A4_LONG;
-  const innerWidth = pageWidth - MARGIN_X * 2;
-  const maxBottomY = pageHeight - MARGIN_BOTTOM;
+  const innerWidth = pageWidth - layout.marginX * 2;
+  const maxBottomY = pageHeight - layout.marginBottom;
 
+  const pdfColumns = template.columns.filter((col) => !col.pdfHidden);
   const pdf = await PDFDocument.create();
   const fonts = await loadFonts(pdf, options.loadAsset ?? fetchBrowserAsset);
-  const widths = normalizeColumnWidths(template.columns, innerWidth);
-  const groups = computeHeaderGroups(template.columns);
+  const widths = normalizeColumnWidths(pdfColumns, innerWidth);
+  const groups = computeHeaderGroups(pdfColumns);
 
-  const cellFontSize = 7.6;
-  const cellLineHeight = 10;
+  const cellFontSize = layout.cellFontSize;
+  const cellLineHeight = layout.cellLineHeight;
+  const padX = layout.cellPaddingX;
+  const padY = layout.cellPaddingY;
+  const verticalBordersOnly = layout.rowBorders === 'vertical-only';
 
   let page = pdf.addPage([pageWidth, pageHeight]);
-  let top = drawFirstPageBanner(page, template, pageWidth, fonts);
-  top = drawTableHeader(page, top, template.columns, widths, groups, fonts);
+  let top = drawFirstPageBanner(page, template, pageWidth, fonts, layout);
+  top = drawTableHeader(page, top, pdfColumns, widths, groups, fonts, layout);
+
+  const totals = template.totalsRow?.(rows) ?? null;
+  let rowsDrawnOnPage = 0;
 
   if (rows.length === 0) {
     drawAlignedCell(
       page,
       [template.emptyMessage || 'कुनै विवरण भेटिएन।'],
-      MARGIN_X,
+      layout.marginX,
       top,
       innerWidth,
       24,
@@ -610,21 +790,25 @@ export async function generateReportPdfBytes<TRow>(
   } else {
     for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
       const row = rows[rowIndex];
-      const cellLines = template.columns.map((col, colIdx) => {
+      const cellLines = pdfColumns.map((col, colIdx) => {
         const raw = col.pdfValue(row, rowIndex);
-        return wrapCellValue(raw, widths[colIdx] - 7, cellFontSize, fonts, false);
+        return wrapCellValue(raw, widths[colIdx] - padX * 2, cellFontSize, fonts, false);
       });
       const maxLines = Math.max(1, ...cellLines.map((lines) => lines.length));
-      const rowHeight = Math.max(16, maxLines * cellLineHeight + 6);
+      const rowHeight = Math.max(layout.minRowHeight, maxLines * cellLineHeight + padY * 2);
 
       if (top + rowHeight > maxBottomY) {
+        if (verticalBordersOnly && rowsDrawnOnPage > 0) {
+          drawHorizontalTableBorder(page, top, layout.marginX, pageWidth);
+        }
         page = pdf.addPage([pageWidth, pageHeight]);
-        top = drawContinuationHeader(page, template, fonts);
-        top = drawTableHeader(page, top, template.columns, widths, groups, fonts);
+        top = drawContinuationHeader(page, template, fonts, layout);
+        top = drawTableHeader(page, top, pdfColumns, widths, groups, fonts, layout);
+        rowsDrawnOnPage = 0;
       }
 
-      let x = MARGIN_X;
-      template.columns.forEach((col, colIdx) => {
+      let x = layout.marginX;
+      pdfColumns.forEach((col, colIdx) => {
         drawAlignedCell(
           page,
           cellLines[colIdx],
@@ -637,21 +821,32 @@ export async function generateReportPdfBytes<TRow>(
           fonts,
           col.align ?? 'left',
           false,
-          false,
+          maxLines === 1,
+          undefined,
+          padX,
+          padY,
+          verticalBordersOnly,
         );
         x += widths[colIdx];
       });
       top += rowHeight;
+      rowsDrawnOnPage += 1;
+    }
+
+    if (verticalBordersOnly && rowsDrawnOnPage > 0 && !totals) {
+      drawHorizontalTableBorder(page, top, layout.marginX, pageWidth);
     }
   }
 
-  const totals = template.totalsRow?.(rows) ?? null;
   if (totals) {
-    const preparedTotals = prepareColumnTotalsRow(template.columns, widths, totals, fonts);
+    const preparedTotals = prepareColumnTotalsRow(pdfColumns, widths, totals, fonts, layout);
     if (top + preparedTotals.height > maxBottomY) {
+      if (verticalBordersOnly && rowsDrawnOnPage > 0) {
+        drawHorizontalTableBorder(page, top, layout.marginX, pageWidth);
+      }
       page = pdf.addPage([pageWidth, pageHeight]);
-      top = drawContinuationHeader(page, template, fonts);
-      top = drawTableHeader(page, top, template.columns, widths, groups, fonts);
+      top = drawContinuationHeader(page, template, fonts, layout);
+      top = drawTableHeader(page, top, pdfColumns, widths, groups, fonts, layout);
     }
     preparedTotals.draw(page, top);
     top += preparedTotals.height;
@@ -662,11 +857,22 @@ export async function generateReportPdfBytes<TRow>(
     const summaryHeight = 42;
     if (top + summaryHeight > maxBottomY) {
       page = pdf.addPage([pageWidth, pageHeight]);
-      top = drawContinuationHeader(page, template, fonts);
+      top = drawContinuationHeader(page, template, fonts, layout);
     } else {
       top += 8;
     }
-    drawSummaryFooter(page, top, summaryBoxes, innerWidth, fonts);
+    drawSummaryFooter(page, top, summaryBoxes, innerWidth, layout.marginX, fonts);
+  }
+
+  if (layout.pageNumbers) {
+    const pages = pdf.getPages();
+    const totalPagesText = toNepaliDigits(pages.length);
+    const footerTop = pageHeight - Math.max(10, layout.marginBottom - 5);
+    pages.forEach((pdfPage, index) => {
+      const label = `पृष्ठ ${toNepaliDigits(index + 1)} / ${totalPagesText}`;
+      const labelWidth = measureText(label, 6.8, fonts, false);
+      drawTextLine(pdfPage, label, pageWidth - layout.marginX - labelWidth, footerTop, 6.8, fonts, false, MUTED_TEXT_COLOR);
+    });
   }
 
   const bytes = await pdf.save();

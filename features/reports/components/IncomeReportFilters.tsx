@@ -28,6 +28,7 @@ type IncomeReportFiltersProps = {
   isFiltered: boolean;
   showBranchFilter?: boolean;
   showUserFilter?: boolean;
+  showFeeHeadFilter?: boolean;
   onUpdate: (key: keyof IncomeReportFilterValues, value: string) => void;
   onClear: () => void;
   onGenerate?: () => void;
@@ -42,6 +43,7 @@ export function IncomeReportFilters({
   isFiltered,
   showBranchFilter = true,
   showUserFilter = true,
+  showFeeHeadFilter = true,
   onUpdate,
   onClear,
   onGenerate,
@@ -53,7 +55,7 @@ export function IncomeReportFilters({
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <h2 className="text-sm font-semibold">रिपोर्ट फिल्टर</h2>
-          <p className="text-[11px] text-muted-foreground">शाखा र मितिअनुसार आम्दानी विवरण छान्नुहोस्।</p>
+          <p className="text-[11px] text-muted-foreground">आवश्यक फिल्टरअनुसार आम्दानी विवरण छान्नुहोस्।</p>
         </div>
         <div className="flex items-center gap-1.5">
           {isFiltered ? (
@@ -95,7 +97,9 @@ export function IncomeReportFilters({
           options={INCOME_BILL_TYPE_OPTIONS}
           onChange={(value) => onUpdate('billType', value)}
         />
-        <ReportFilterSelect id="income-fee-head" label="आम्दानी शीर्षक" value={filters.feeHead} options={feeHeads} onChange={(value) => onUpdate('feeHead', value)} />
+        {showFeeHeadFilter ? (
+          <ReportFilterSelect id="income-fee-head" label="आम्दानी शीर्षक" value={filters.feeHead} options={feeHeads} onChange={(value) => onUpdate('feeHead', value)} />
+        ) : null}
         <div className="min-w-0 space-y-1.5">
           <label htmlFor="income-date-from" className="block text-xs font-medium leading-snug text-foreground">बाट मिति</label>
           <NepaliDatePicker id="income-date-from" className="h-9 px-2.5 py-1.5 text-xs" value={toReportDateValue(filters.dateFrom)} onChange={(date) => onUpdate('dateFrom', fromReportDateValue(date))} placeholder="मिति छान्नुहोस्" />

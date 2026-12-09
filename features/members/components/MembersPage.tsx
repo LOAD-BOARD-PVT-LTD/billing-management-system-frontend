@@ -25,7 +25,7 @@ import {
 } from '@/features/billing/api/vehicle-resource.api';
 import { resolveMembersWithDirectory } from '@/features/members/api/members-directory.api';
 import type { MemberListRecord } from '@/features/members/model/member';
-import { calculateMembers } from '@/features/members/utils/member-calculations';
+import { calculateMembers, isActiveMemberRecord } from '@/features/members/utils/member-calculations';
 import { exportMembers } from '@/features/members/utils/export-members';
 import { useFiscalYearManagement } from '@/features/settings/hooks/useFiscalYearManagement';
 import { useDisplacedTaggingSetting } from '@/features/settings/hooks/useDisplacedTaggingSetting';
@@ -130,6 +130,27 @@ export function MembersPage() {
   }, isProjectedApiEnabled && fiscalYearReady);
 
   const useProjectedMembers = Boolean(isProjectedApiEnabled && countsQuery.data && projectedListQuery.data);
+  const hasUnresolvedBlacklistedRows = Boolean(
+    useProjectedMembers
+    && projectedListQuery.data?.rows.some((row) => row.isBlacklisted && row.billingStatus === 'BLACKLISTED'),
+  );
+  const activeMembersLookupQuery = useMembersProjectedList(
+    {
+      tab: 'active',
+      fiscalYear: apiFiscalYear,
+      page: 1,
+      pageSize: Math.max(countsQuery.data?.counts.active ?? 0, 100),
+    },
+    useProjectedMembers && tab !== 'active' && tab !== 'inactive' && hasUnresolvedBlacklistedRows,
+  );
+  const activeProjectedVehicleIds = useMemo(
+    () => (
+      activeMembersLookupQuery.data
+        ? new Set(activeMembersLookupQuery.data.rows.map((row) => row.vehicleId))
+        : null
+    ),
+    [activeMembersLookupQuery.data],
+  );
   const shouldRunLegacy = fiscalYearReady && (
     !isProjectedApiEnabled
     || (!countsQuery.isLoading && !projectedListQuery.isLoading && (!countsQuery.data || !projectedListQuery.data))
@@ -332,11 +353,24 @@ export function MembersPage() {
   );
   const filteredRecords = useMemo(() => {
     if (useProjectedMembers && projectedListQuery.data) {
-      return projectedListQuery.data.rows.map((row) => (
-        memberTagsByVehicleId[row.vehicleId]
-          ? { ...row, tags: memberTagsByVehicleId[row.vehicleId] }
-          : row
-      ));
+      return projectedListQuery.data.rows
+        .filter((row) => tab !== 'active' || isActiveMemberRecord(row))
+        .map((row) => {
+          const resolvedStatus = (
+            row.isBlacklisted && row.billingStatus === 'BLACKLISTED' && activeProjectedVehicleIds !== null
+          )
+            ? (activeProjectedVehicleIds.has(row.vehicleId)
+              ? { billingStatus: 'ACTIVE' as const, isActive: true }
+              : { billingStatus: 'INACTIVE' as const, isActive: false })
+            : {};
+          return {
+            ...row,
+            ...resolvedStatus,
+            ...(memberTagsByVehicleId[row.vehicleId]
+              ? { tags: memberTagsByVehicleId[row.vehicleId] }
+              : {}),
+          };
+        });
     }
     const normalizedSearch = deferredSearch.trim().toLocaleLowerCase();
     if (!normalizedSearch) {
@@ -345,7 +379,7 @@ export function MembersPage() {
     return sortedSearchableRecords
       .filter((entry) => entry.searchText.includes(normalizedSearch))
       .map((entry) => entry.record);
-  }, [deferredSearch, memberTagsByVehicleId, projectedListQuery.data, sortedSearchableRecords, useProjectedMembers]);
+  }, [activeProjectedVehicleIds, deferredSearch, memberTagsByVehicleId, projectedListQuery.data, sortedSearchableRecords, tab, useProjectedMembers]);
   const totalFilteredCount = useProjectedMembers && projectedListQuery.data
     ? projectedListQuery.data.total
     : filteredRecords.length;
@@ -353,7 +387,7 @@ export function MembersPage() {
   const currentPage = Math.min(page, pageCount);
   const pageRecords = useMemo(() => {
     const baseSlice = useProjectedMembers && projectedListQuery.data
-      ? projectedListQuery.data.rows
+      ? filteredRecords
       : filteredRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize);
     return baseSlice.map((row) => (
       memberTagsByVehicleId[row.vehicleId]
@@ -390,16 +424,11 @@ export function MembersPage() {
   };
 
   const handleLoadMemberTags = async (record: MemberListRecord): Promise<VehicleEditableTags> => {
-    const tags = await queryClient.fetchQuery({
-      queryKey: [...vehicleResourceKeys.detail(record.vehicleId), 'tags'],
-      queryFn: () => readVehicleTags(
-        record.vehicleId,
-        record.vehicleNumber,
-        record.vehicleResourceId || record.cacheId,
-      ),
-      staleTime: 60_000,
-      gcTime: typeof window === 'undefined' ? Infinity : 10 * 60 * 1000,
-    });
+    const tags = await readVehicleTags(
+      record.vehicleId,
+      record.vehicleNumber,
+      record.vehicleResourceId || record.cacheId,
+    );
     setMemberTagsByVehicleId((prev) => ({
       ...prev,
       [record.vehicleId]: tags.allTags,
@@ -423,10 +452,6 @@ export function MembersPage() {
         ...prev,
         [record.vehicleId]: saved.allTags,
       }));
-      queryClient.setQueryData(
-        [...vehicleResourceKeys.detail(record.vehicleId), 'tags'],
-        saved,
-      );
       toast({ title: 'ट्याग सुरक्षित भयो।' });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: memberKeys.all }),

@@ -10,7 +10,6 @@ import {
 } from '../api/user-login-logs.api';
 
 const EMPTY_LOGIN_LOGS: UserLoginLogEntry[] = [];
-const LOGIN_LOGS_GC_TIME = typeof window === 'undefined' ? Infinity : 10 * 60 * 1000;
 
 export function useUserLoginLogs({
   tenantScope,
@@ -26,8 +25,6 @@ export function useUserLoginLogs({
     queryKey: auditKeys.loginLogs(normalizedScope, limit),
     queryFn: ({ signal }) => fetchTenantUserLoginLogs(limit, signal),
     enabled: Boolean(enabled && normalizedScope),
-    staleTime: 60 * 1000,
-    gcTime: LOGIN_LOGS_GC_TIME,
     retry: false,
     refetchOnWindowFocus: false,
   });

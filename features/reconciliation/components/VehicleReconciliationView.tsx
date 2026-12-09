@@ -29,6 +29,7 @@ export type VehicleReconciliationViewProps = {
 	isLoadingReceipts: boolean;
 	receiptsError: string | null;
 	isSubmitting: boolean;
+	canConfirmNumberChange?: boolean;
 	onCancel: () => void;
 	onConfirm: (option: ReconciliationOption | null, ownerChangeType: OwnerChangeType | null, reason: string) => Promise<void> | void;
 };
@@ -42,6 +43,7 @@ export function VehicleReconciliationView({
 	isLoadingReceipts,
 	receiptsError,
 	isSubmitting,
+	canConfirmNumberChange = true,
 	onCancel,
 	onConfirm,
 }: VehicleReconciliationViewProps) {
@@ -56,6 +58,8 @@ export function VehicleReconciliationView({
 	const vehicleDiffs = diffs.filter((diff) => !isOwnerReconciliationDiff(diff));
 	const changedVehicleDetails = vehicleDiffs.some((diff) => diff.isChanged);
 	const changedDiffs = diffs.filter((diff) => diff.isChanged);
+	const hasVehicleNumberChange = diffs.some((diff) => diff.key === 'vehicleNumber' && diff.isChanged);
+	const isNumberChangeBlocked = hasVehicleNumberChange && !canConfirmNumberChange;
 	const showHistory = hasReconciliationHistory(billingVehicle, billingResource, receipts, tqmsVehicle);
 	const showHistoryStatus = isLoadingReceipts || Boolean(receiptsError);
 
@@ -70,6 +74,10 @@ export function VehicleReconciliationView({
 	};
 
 	const handleSubmit = async () => {
+		if (isNumberChangeBlocked) {
+			setValidationError('सवारी नम्बर परिवर्तन पुष्टि गर्ने अधिकार तपाईंलाई छैन। कृपया प्रशासक (Admin) सँग सम्पर्क गर्नुहोस्।');
+			return;
+		}
 		if (changedVehicleDetails && !selectedOption) {
 			setValidationError('सवारी विवरणका लागि अगाडि बढ्ने विकल्प छान्नुहोस्।');
 			return;
@@ -131,10 +139,18 @@ export function VehicleReconciliationView({
 				<ReconciliationReasonField reason={reason} onReasonChange={handleReasonChange} />
 			)}
 			<ReconciliationValidationMessage message={validationError} />
+			{isNumberChangeBlocked ? (
+				<p
+					role="alert"
+					className="rounded-lg border border-amber-300/80 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+				>
+					सवारी नम्बर परिवर्तन पुष्टि गर्ने अधिकार तपाईंलाई छैन। कृपया प्रशासक (Admin) सँग सम्पर्क गर्नुहोस्।
+				</p>
+			) : null}
 			{changedVehicleDetails ? (
 				<ReconciliationActions
 					isSubmitting={isSubmitting}
-					canConfirm={Boolean(selectedOption && (!changedOwnerDetails || ownerChangeType))}
+					canConfirm={Boolean(selectedOption && (!changedOwnerDetails || ownerChangeType) && !isNumberChangeBlocked)}
 					onCancel={onCancel}
 					onConfirm={() => void handleSubmit()}
 				/>

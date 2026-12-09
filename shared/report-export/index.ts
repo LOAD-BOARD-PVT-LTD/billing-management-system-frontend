@@ -9,6 +9,7 @@ export type {
   ReportExportOrientation,
   ReportExportTemplate,
   ReportHeaderMetaPair,
+  ReportPdfLayoutOptions,
   ReportSummaryBox,
   ReportTotalsCell,
 } from './types';

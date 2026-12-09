@@ -222,3 +222,21 @@ export function searchMemberTransactionCandidates(
     return values.some((value) => normalizeSearchValue(value).includes(search));
   });
 }
+
+export interface MemberTransactionSummaryTotals {
+  amount: number;
+  extra: number;
+}
+
+/** Sums visible-report transaction totals (`रकम रु.` and always-zero `जम्मा मध्ये अतिरिक्त`). */
+export function summarizeMemberTransactionRows(
+  rows: readonly Pick<MemberTransactionRow, 'receipt'>[],
+): MemberTransactionSummaryTotals {
+  return rows.reduce<MemberTransactionSummaryTotals>(
+    (totals, row) => ({
+      amount: totals.amount + (Number.isFinite(row.receipt.totalAmount) ? row.receipt.totalAmount : 0),
+      extra: 0,
+    }),
+    { amount: 0, extra: 0 },
+  );
+}

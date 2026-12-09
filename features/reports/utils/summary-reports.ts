@@ -1,8 +1,12 @@
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import type { MemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
+import type { IncomeReportDateBasis } from '@/features/reports/types/income-report';
 import type { FeeHeadSummaryRow, MahasangReportRow, VehicleCategorySummaryRow } from '@/features/reports/types/summary-reports';
 import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
 import { normalizeReportKey, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
+import { getReceiptBillIdSortValue } from '@/lib/receipts/receipt-bill-sort';
+import { bikramSambatStringToGregorianIsoDate } from '@/utils/nepali-calender-dates/nepali-date';
+import { toEnglishDigits } from '@/utils/numbers';
 
 export function buildFeeHeadSummary(receipts: ReceiptRecord[]): FeeHeadSummaryRow[] {
   const groups = new Map<string, FeeHeadSummaryRow & { receiptIds: Set<string> }>();
@@ -69,9 +73,108 @@ export function buildVehicleCategorySummary(
     .sort((first, second) => first.category.localeCompare(second.category, 'ne'));
 }
 
+function parseChronologicalDateDayMs(rawValue?: string): number | null {
+  const normalized = toEnglishDigits((rawValue ?? '').trim());
+  if (!normalized || normalized === '-' || normalized === '—') return null;
+
+  const ymdMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/u.exec(normalized);
+  if (ymdMatch) {
+    const year = Number(ymdMatch[1]);
+    const month = Number(ymdMatch[2]);
+    const day = Number(ymdMatch[3]);
+    if (year >= 2060) {
+      try {
+        const adIso = bikramSambatStringToGregorianIsoDate(`${year}-${month}-${day}`);
+        const [adYear, adMonth, adDay] = adIso.split('-').map(Number);
+        if (Number.isFinite(adYear) && Number.isFinite(adMonth) && Number.isFinite(adDay)) {
+          return Date.UTC(adYear, adMonth - 1, adDay);
+        }
+      } catch {
+        // Fall through to generic Date parsing when BS conversion is out of range.
+      }
+    } else if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const utcMs = Date.UTC(year, month - 1, day);
+      if (Number.isFinite(utcMs)) return utcMs;
+    }
+  }
+
+  const parsedMs = Date.parse(normalized);
+  if (Number.isNaN(parsedMs)) return null;
+  const parsedDate = new Date(parsedMs);
+  return Date.UTC(parsedDate.getUTCFullYear(), parsedDate.getUTCMonth(), parsedDate.getUTCDate());
+}
+
+function parseExactChronologicalTimestampMs(rawValue?: string): number | null {
+  const normalized = toEnglishDigits((rawValue ?? '').trim());
+  if (!normalized || normalized === '-' || normalized === '—') return null;
+  if (!/[T\s]\d{1,2}:\d{2}/u.test(normalized)) return null;
+  // parseBillResource synthesizes `YYYY-MM-DDT00:00:00` (without TZ) when a timestamp is absent.
+  if (/^\d{4}-\d{2}-\d{2}T00:00:00$/u.test(normalized)) return null;
+  const parsedMs = Date.parse(normalized);
+  return Number.isNaN(parsedMs) ? null : parsedMs;
+}
+
+function resolvePrimaryChronologicalDate(
+  row: Pick<MahasangReportRow, 'billingDate' | 'paymentDate'>,
+  dateBasis: IncomeReportDateBasis,
+): string {
+  return dateBasis === 'billingDate'
+    ? (row.billingDate || row.paymentDate || '')
+    : (row.paymentDate || row.billingDate || '');
+}
+
+/**
+ * Sorts Mahasangh report rows in FIFO chronological order (earliest receipt first).
+ */
+export function sortMahasangReportRows(
+  rows: readonly MahasangReportRow[],
+  dateBasis: IncomeReportDateBasis = 'paymentDate',
+): MahasangReportRow[] {
+  return [...rows].sort((first, second) => {
+    const firstPrimaryDate = resolvePrimaryChronologicalDate(first, dateBasis);
+    const secondPrimaryDate = resolvePrimaryChronologicalDate(second, dateBasis);
+    const firstDayMs = parseChronologicalDateDayMs(firstPrimaryDate);
+    const secondDayMs = parseChronologicalDateDayMs(secondPrimaryDate);
+
+    if (firstDayMs !== secondDayMs) {
+      if (firstDayMs === null) return 1;
+      if (secondDayMs === null) return -1;
+      return firstDayMs - secondDayMs;
+    }
+
+    const firstTimestampMs = parseExactChronologicalTimestampMs(first.createdAt || firstPrimaryDate);
+    const secondTimestampMs = parseExactChronologicalTimestampMs(second.createdAt || secondPrimaryDate);
+    if (firstTimestampMs !== null && secondTimestampMs !== null && firstTimestampMs !== secondTimestampMs) {
+      return firstTimestampMs - secondTimestampMs;
+    }
+
+    const firstReceiptOrder = getReceiptBillIdSortValue(first.receiptNumber, first.id);
+    const secondReceiptOrder = getReceiptBillIdSortValue(second.receiptNumber, second.id);
+    if (firstReceiptOrder !== secondReceiptOrder) {
+      if (firstReceiptOrder === null) return 1;
+      if (secondReceiptOrder === null) return -1;
+      return firstReceiptOrder < secondReceiptOrder ? -1 : 1;
+    }
+
+    const receiptCompare = toEnglishDigits(first.receiptNumber).localeCompare(
+      toEnglishDigits(second.receiptNumber),
+      'en',
+      { numeric: true, sensitivity: 'base' },
+    );
+    if (receiptCompare !== 0) return receiptCompare;
+
+    return toEnglishDigits(first.id).localeCompare(
+      toEnglishDigits(second.id),
+      'en',
+      { numeric: true, sensitivity: 'base' },
+    );
+  });
+}
+
 export function buildMahasangRows(
   receipts: ReceiptRecord[],
   vehicles: Pick<MemberVehicleDetails, 'vehicleId' | 'vehicleNumber' | 'previousVehicleIds' | 'previousVehicleNumbers'>[] = [],
+  options?: { dateBasis?: IncomeReportDateBasis },
 ): MahasangReportRow[] {
   const vehiclesById = new Map<string, typeof vehicles[number]>();
   const vehiclesByPreviousId = new Map<string, typeof vehicles[number]>();
@@ -92,7 +195,7 @@ export function buildMahasangRows(
     }
   }
 
-  return receipts.map((receipt) => {
+  const mappedRows = receipts.map((receipt) => {
     const bill = receipt.bill.content;
     const snapshotVehicleNumber = bill.vehicle.vehicleNumber || receipt.vehicleNumber;
     const vehicleId = bill.vehicle.id.trim().toLocaleLowerCase();
@@ -124,8 +227,12 @@ export function buildMahasangRows(
       periodMonths: bill.billingMonths,
       paymentMethod: bill.paymentMethod || '—',
       billingDate: bill.billingDate,
+      paymentDate: receipt.paymentDate || bill.billingDate,
+      createdAt: receipt.bill.createdAt || bill.paidAt || '',
       periodStart: bill.periodStart,
       periodEnd: bill.periodEnd,
     };
   });
+
+  return sortMahasangReportRows(mappedRows, options?.dateBasis);
 }

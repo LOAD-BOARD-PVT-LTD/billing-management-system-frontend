@@ -72,6 +72,7 @@ export interface ReportFiltersCardProps {
   selectedVehicleTypes?: readonly string[];
   vehicleTypeGroups?: readonly MahasangVehicleTypeGroup[];
   defaultVehicleTypes?: readonly string[];
+  showBranchFilter?: boolean;
   onVehicleTypesChange?: (next: string[]) => void;
   isFiltered: boolean;
   onUpdate: (key: keyof IncomeReportFilters, value: string | IncomeReportDateBasis) => void;
@@ -93,6 +94,7 @@ export function ReportFiltersCard({
   selectedVehicleTypes = [],
   vehicleTypeGroups = [],
   defaultVehicleTypes = [],
+  showBranchFilter = true,
   onVehicleTypesChange,
   isFiltered,
   onUpdate,
@@ -125,7 +127,7 @@ export function ReportFiltersCard({
         </div>
       </div>
 
-      <div className={`grid grid-cols-1 items-end gap-2.5 sm:grid-cols-2 md:grid-cols-4 ${hasFourthField ? 'lg:grid-cols-7' : 'lg:grid-cols-6'}`}>
+      <div className={`grid grid-cols-1 items-end gap-2.5 sm:grid-cols-2 md:grid-cols-4 ${hasFourthField || showBranchFilter ? 'lg:grid-cols-7' : 'lg:grid-cols-6'}`}>
         <div className="min-w-0 space-y-1.5">
           <label className="block text-xs font-medium leading-snug text-foreground" htmlFor={`${idPrefix}-fiscal-year`}>वित्तीय वर्ष</label>
           <FiscalYearSelect
@@ -138,14 +140,16 @@ export function ReportFiltersCard({
           />
         </div>
 
-        <ReportFilterSelect
-          id={`${idPrefix}-branch`}
-          label="शाखा"
-          value={filters.branch}
-          allLabel="सबै शाखा"
-          options={branches.map((value) => ({ value, label: value }))}
-          onChange={(value) => onUpdate('branch', value)}
-        />
+        {showBranchFilter ? (
+          <ReportFilterSelect
+            id={`${idPrefix}-branch`}
+            label="शाखा"
+            value={filters.branch}
+            allLabel="सबै शाखा"
+            options={branches.map((value) => ({ value, label: value }))}
+            onChange={(value) => onUpdate('branch', value)}
+          />
+        ) : null}
 
         <ReportFilterSelect
           id={`${idPrefix}-fee-head`}

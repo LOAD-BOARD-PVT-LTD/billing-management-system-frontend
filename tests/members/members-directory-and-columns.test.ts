@@ -14,7 +14,7 @@ import { MemberColumnMenu } from '@/features/members/components/MemberColumnMenu
 import { MembersTable } from '@/features/members/components/MembersTable';
 import { MemberStatusBadge } from '@/features/members/components/MemberStatusBadge';
 import type { MemberListRecord } from '@/features/members/model/member';
-import type { MemberCounts } from '@/features/members/utils/member-calculations';
+import { isActiveMemberRecord, type MemberCounts } from '@/features/members/utils/member-calculations';
 import {
   DEFAULT_MEMBER_COLUMNS,
   MEMBER_COLUMN_OPTIONS,
@@ -151,7 +151,6 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assertContainsText(tableHtml, 'विस्थापित');
     assertContainsText(tableHtml, 'सक्रिय');
     assertContainsText(tableHtml, 'bg-amber-50');
-    assertContainsText(tableHtml, 'text-amber-700');
 
     const projected = normalizeMembersProjectedListPayload({
       rows: [
@@ -188,10 +187,10 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
         { id: 'status', label: 'स्थिति', defaultVisible: true, required: true },
         { id: 'tags', label: 'ट्याग', defaultVisible: true, required: false },
         { id: 'lastPayment', label: 'समाप्ति मिति', defaultVisible: true, required: true },
-        { id: 'phone', label: 'फोन नम्बर', defaultVisible: false, required: false },
-        { id: 'email', label: 'इमेल', defaultVisible: false, required: false },
-        { id: 'address', label: 'ठेगाना', defaultVisible: false, required: false },
-        { id: 'registrationDate', label: 'दर्ता मिति', defaultVisible: false, required: false },
+        { id: 'phone', label: 'फोन नं.', defaultVisible: true, required: false },
+        { id: 'email', label: 'इमेल', defaultVisible: true, required: false },
+        { id: 'address', label: 'ठेगाना', defaultVisible: true, required: false },
+        { id: 'registrationDate', label: 'दर्ता मिति', defaultVisible: true, required: false },
       ],
     );
 
@@ -203,6 +202,10 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
       'status',
       'tags',
       'lastPayment',
+      'phone',
+      'email',
+      'address',
+      'registrationDate',
     ]);
     assert.deepEqual(REQUIRED_MEMBER_COLUMNS, [
       'vehicleId',
@@ -213,7 +216,8 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     ]);
   });
 
-  test('MemberColumnMenu & MembersTable omit शाखा, expose updated columns, and always render कार्य', () => {
+  test('MemberColumnMenu & MembersTable omit अन्तिम बिल, शाखा, and कार्य while rendering समाप्ति मिति, फोन नं., इमेल, ठेगाना, and दर्ता मिति', () => {
+    const longMemberName = 'SindhuBikasBankLimitedWithoutSpaces';
     const menuHtml = renderComponentHtml(
       createElement(MemberColumnMenu, {
         visibleColumns: DEFAULT_MEMBER_COLUMNS,
@@ -224,7 +228,11 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
 
     const tableHtml = renderComponentHtml(
       createElement(MembersTable, {
-        records: [sampleMember({ tags: ['swoyam', 'VIP'] })],
+        records: [sampleMember({
+          tags: ['swoyam', 'VIP'],
+          ownerName: longMemberName,
+          sawariDhaniName: longMemberName,
+        })],
         isLoading: false,
         isSaving: false,
         displacedTaggingEnabled: true,
@@ -232,13 +240,7 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
         page: 1,
         pageSize: 10,
         total: 1,
-        visibleColumns: [
-          ...DEFAULT_MEMBER_COLUMNS,
-          'phone',
-          'email',
-          'address',
-          'registrationDate',
-        ],
+        visibleColumns: DEFAULT_MEMBER_COLUMNS,
         onPageChange: () => {},
         onView: () => {},
         onTagDisplaced: () => {},
@@ -258,16 +260,20 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assertContainsText(tableHtml, 'ट्याग');
     assertContainsText(tableHtml, 'स्वयम्');
     assertContainsText(tableHtml, 'VIP');
-    assertContainsText(tableHtml, 'ट्याग थप्नुहोस् / हटाउनुहोस्');
     assertContainsText(tableHtml, 'समाप्ति मिति');
-    assertContainsText(tableHtml, 'फोन नम्बर');
+    assertContainsText(tableHtml, 'फोन नं.');
     assertContainsText(tableHtml, 'इमेल');
     assertContainsText(tableHtml, 'ठेगाना');
     assertContainsText(tableHtml, 'दर्ता मिति');
-    assertContainsText(tableHtml, 'कार्य');
+    assertContainsText(tableHtml, '9845000001');
     assertContainsText(tableHtml, 'ram@example.org');
+    assertContainsText(tableHtml, longMemberName);
     assertContainsText(tableHtml, 'Hetauda-4');
+    assertContainsText(tableHtml, 'break-words');
+    assertContainsText(tableHtml, '[overflow-wrap:anywhere]');
     assertExcludesText(tableHtml, '>शाखा<');
+    assertExcludesText(tableHtml, '>अन्तिम बिल<');
+    assertExcludesText(tableHtml, '>कार्य<');
     assertExcludesText(tableHtml, 'Main Branch');
   });
 
@@ -373,6 +379,21 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assert.equal(richResult.records[0]?.email, 'ram@example.org');
     assert.equal(richResult.records[0]?.registrationDate, '2026-07-18');
 
+    const mixedActiveResult = resolveMembersWithDirectory({
+      tab: 'active',
+      calculatedRecords: calcRecords,
+      calculatedCounts: sampleCounts,
+      vehicleDetailsById: vehicleMap,
+      category: parseMembersDirectoryPayload(
+        [
+          { vehicleId: '101', status: 'ACTIVE' },
+          { vehicleId: '102', status: 'INACTIVE' },
+        ],
+        'ACTIVE',
+      ),
+    });
+    assert.deepEqual(mixedActiveResult.records.map((record) => record.vehicleId), ['101']);
+
     // 2. Identifier-only rows from /members/active
     const idResult = resolveMembersWithDirectory({
       tab: 'active',
@@ -400,6 +421,27 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assert.equal(countOnlyResult.counts.active, 7);
     assert.equal(countOnlyResult.counts.total, 10);
     assert.equal(countOnlyResult.records.length, 1);
+  });
+
+  test('active membership predicate excludes inactive but preserves active displaced records', () => {
+    assert.equal(isActiveMemberRecord(sampleMember()), true);
+    assert.equal(isActiveMemberRecord(sampleMember({
+      isActive: false,
+      status: 'INACTIVE',
+      billingStatus: 'INACTIVE',
+    })), false);
+    assert.equal(isActiveMemberRecord(sampleMember({
+      isDisplaced: true,
+      status: 'DISPLACED',
+    })), true);
+    assert.equal(isActiveMemberRecord(sampleMember({
+      isActive: true,
+      status: 'INACTIVE',
+      billingStatus: 'INACTIVE',
+    })), false);
+    assert.equal(isActiveMemberRecord(sampleMember({
+      billingStatus: 'INACTIVE',
+    })), false);
   });
 
   test('enriches an existing member from its reconciled resource without changing bill fields', () => {
@@ -453,5 +495,145 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assert.equal(result.records[0]?.ownerName, 'New Owner');
     assert.equal(result.records[0]?.phone, '9800000000');
     assert.equal(result.records[0]?.billNumber, 'MAIN.001');
+  });
+
+  test('preserves original ACTIVE or INACTIVE status for blacklisted members in projected list payloads', () => {
+    const activePayload = normalizeMembersProjectedListPayload({
+      rows: [
+        {
+          id: 11675,
+          vehicleId: '36062',
+          vehicleNumber: 'State-4-E-AA-5699',
+          ownerName: 'Test Owner',
+          status: 'BLACKLISTED',
+          isDisplaced: false,
+          isBlacklisted: true,
+        },
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 50,
+    }, { tab: 'active' });
+
+    const activeRow = activePayload?.rows[0];
+    assert.ok(activeRow);
+    assert.equal(activeRow.isBlacklisted, true);
+    assert.equal(activeRow.billingStatus, 'ACTIVE');
+    assert.equal(activeRow.isActive, true);
+    assert.equal(isActiveMemberRecord(activeRow), true);
+
+    const activeBadgeHtml = renderComponentHtml(createElement(MemberStatusBadge, {
+      status: activeRow.status,
+      billingStatus: activeRow.billingStatus,
+      isDisplaced: activeRow.isDisplaced,
+      isBlacklisted: activeRow.isBlacklisted,
+    }));
+    assertContainsText(activeBadgeHtml, 'सक्रिय');
+    assertContainsText(activeBadgeHtml, 'कालोसूची');
+    assertExcludesText(activeBadgeHtml, 'निष्क्रिय');
+
+    const inactivePayload = normalizeMembersProjectedListPayload({
+      rows: [
+        {
+          id: 6634,
+          vehicleId: '36108',
+          vehicleNumber: 'BA-09-KHA-5557',
+          ownerName: 'Inactive Owner',
+          status: 'BLACKLISTED',
+          isDisplaced: false,
+          isBlacklisted: true,
+        },
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 50,
+    }, { tab: 'inactive' });
+
+    const inactiveRow = inactivePayload?.rows[0];
+    assert.ok(inactiveRow);
+    assert.equal(inactiveRow.isBlacklisted, true);
+    assert.equal(inactiveRow.billingStatus, 'INACTIVE');
+    assert.equal(inactiveRow.isActive, false);
+
+    const inactiveBadgeHtml = renderComponentHtml(createElement(MemberStatusBadge, {
+      status: inactiveRow.status,
+      billingStatus: inactiveRow.billingStatus,
+      isDisplaced: inactiveRow.isDisplaced,
+      isBlacklisted: inactiveRow.isBlacklisted,
+    }));
+    assertContainsText(inactiveBadgeHtml, 'निष्क्रिय');
+    assertContainsText(inactiveBadgeHtml, 'कालोसूची');
+  });
+
+  test('normalizeMembersProjectedListPayload reads currentTags and current_tags so MembersTable renders tags immediately', () => {
+    const payload = normalizeMembersProjectedListPayload({
+      rows: [
+        {
+          id: 11675,
+          memberNumber: '',
+          vehicleId: '36062',
+          vehicleNumber: 'State-4-E-AA-5699',
+          vehicleType: 'Bussy',
+          tqmsVehicleType: 'Container 10 Wheeler 17 Ton',
+          ownerName: '',
+          sanchalakName: '',
+          status: 'BLACKLISTED',
+          validUntil: '2026-12-15',
+          phone: '',
+          email: '',
+          address: '',
+          registrationDate: '',
+          isDisplaced: false,
+          isBlacklisted: true,
+          currentTags: ['blacklisted', 'swoyam'],
+        },
+        {
+          id: 11676,
+          vehicleId: '36063',
+          vehicleNumber: 'State-4-E-AA-5700',
+          ownerName: 'Snake Case Owner',
+          status: 'ACTIVE',
+          current_tags: ['sangh', 'VIP'],
+        },
+        {
+          id: 11677,
+          vehicleId: '36064',
+          vehicleNumber: 'State-4-E-AA-5701',
+          ownerName: 'System Tag Only',
+          status: 'BLACKLISTED',
+          currentTags: ['blacklisted'],
+        },
+      ],
+      total: 3,
+      page: 1,
+      pageSize: 50,
+    });
+
+    assert.ok(payload);
+    assert.deepEqual(payload.rows[0]?.tags, ['swoyam']);
+    assert.deepEqual(payload.rows[1]?.tags, ['sangh', 'VIP']);
+    assert.equal(payload.rows[2]?.tags, undefined);
+
+    const tableHtml = renderComponentHtml(createElement(MembersTable, {
+      records: [payload.rows[0]!],
+      isLoading: false,
+      isSaving: false,
+      displacedTaggingEnabled: false,
+      error: null,
+      page: 1,
+      pageSize: 50,
+      total: 1,
+      visibleColumns: DEFAULT_MEMBER_COLUMNS,
+      onPageChange: () => {},
+      onView: () => {},
+      onTagDisplaced: () => {},
+      onRemoveDisplaced: () => {},
+      onTagBlacklist: () => {},
+      onOpenBlacklist: () => {},
+      onRetry: () => {},
+    }));
+
+    assertContainsText(tableHtml, 'State-4-E-AA-5699');
+    assertContainsText(tableHtml, 'स्वयम्');
   });
 });

@@ -28,6 +28,53 @@ function resolveAcceptHeader(headers: HeadersInit | undefined): string {
   return new Headers(headers).get('accept') ?? 'application/json';
 }
 
+function readNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function asRecordObject(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function extractErrorDetails(parsed: unknown, fallbackBody: string): { message: string; code?: string } {
+  const root = asRecordObject(parsed);
+  if (!root) {
+    return { message: fallbackBody };
+  }
+
+  const errorObj = asRecordObject(root.error);
+  const detailObj = asRecordObject(root.detail);
+
+  const code =
+    readNonEmptyString(errorObj?.code)
+    ?? readNonEmptyString(errorObj?.error_code)
+    ?? readNonEmptyString(errorObj?.errorCode)
+    ?? readNonEmptyString(detailObj?.code)
+    ?? readNonEmptyString(detailObj?.error_code)
+    ?? readNonEmptyString(detailObj?.errorCode)
+    ?? readNonEmptyString(root.code)
+    ?? readNonEmptyString(root.error_code)
+    ?? readNonEmptyString(root.errorCode);
+
+  let message =
+    readNonEmptyString(errorObj?.message)
+    ?? readNonEmptyString(errorObj?.detail)
+    ?? readNonEmptyString(detailObj?.message)
+    ?? readNonEmptyString(detailObj?.detail)
+    ?? readNonEmptyString(root.detail)
+    ?? readNonEmptyString(root.message)
+    ?? readNonEmptyString(root.error)
+    ?? fallbackBody;
+
+  if (code && message !== fallbackBody && !message.includes(code)) {
+    message = `${message} (${code})`;
+  }
+
+  return { message, code };
+}
+
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
@@ -56,6 +103,40 @@ function readHeaderCaseInsensitive(headers: HeadersInit | undefined, targetName:
 
 const inFlightGetRequests = new Map<string, Promise<unknown>>();
 
+const CREATE_PATH_PATTERNS: readonly RegExp[] = [
+  /^create\/[^/]+$/u,
+  /^bills\/create$/u,
+  /^permissions$/u,
+  /^access\/permission$/u,
+  /^access\/branches\/user\/[^/]+$/u,
+  /^vehicles\/history$/u,
+];
+
+/**
+ * Clears any deduplicated in-flight GET promises so subsequent reads fetch fresh data.
+ */
+export function clearInFlightGetRequests(): void {
+  inFlightGetRequests.clear();
+}
+
+/**
+ * Returns true when an API call targets a resource creation endpoint.
+ */
+export function isResourceCreateRequest(method: string, path: string): boolean {
+  if (method.trim().toUpperCase() !== 'POST') {
+    return false;
+  }
+  const normalizedPath = path
+    .replace(/^\/+/u, '')
+    .split('?')[0]
+    .replace(/\/+$/u, '')
+    .toLowerCase();
+  if (!normalizedPath) {
+    return false;
+  }
+  return CREATE_PATH_PATTERNS.some((pattern) => pattern.test(normalizedPath));
+}
+
 async function executeApiRequest<T>(
   path: string,
   url: string,
@@ -76,6 +157,9 @@ async function executeApiRequest<T>(
       deduplicated: false,
       ok: response.ok,
     });
+    if (method !== 'GET' && method !== 'HEAD') {
+      clearInFlightGetRequests();
+    }
     runResponseInterceptors({
       path,
       method,
@@ -90,18 +174,11 @@ async function executeApiRequest<T>(
       let parsedPayload: unknown;
 
       try {
-        const parsed = JSON.parse(body) as {
-          detail?: string;
-          message?: string;
-          code?: string;
-          error?: { message?: string; code?: string };
-        };
+        const parsed = JSON.parse(body) as unknown;
         parsedPayload = parsed;
-        parsedCode = parsed.error?.code ?? parsed.code;
-        message = parsed.error?.message ?? parsed.detail ?? parsed.message ?? body;
-        if (parsedCode && message !== body) {
-          message = `${message} (${parsedCode})`;
-        }
+        const extracted = extractErrorDetails(parsed, body);
+        parsedCode = extracted.code;
+        message = extracted.message;
       } catch {
         // Keep original text if JSON parsing fails.
       }
@@ -189,6 +266,9 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   const canDeduplicateGet = method === 'GET' && !intercepted.init.signal;
 
   if (!canDeduplicateGet) {
+    if (method !== 'GET' && method !== 'HEAD') {
+      clearInFlightGetRequests();
+    }
     return executeApiRequest<T>(intercepted.path, intercepted.url, method, intercepted.init);
   }
 

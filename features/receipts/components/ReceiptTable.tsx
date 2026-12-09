@@ -20,6 +20,12 @@ interface ReceiptTableProps {
 	onSendSms: (receipt: ReceiptRecord) => Promise<void>;
 	onCancel: (receipt: ReceiptRecord, reason: string) => Promise<void>;
 	onCorrect: (receipt: ReceiptRecord, correction: import('@/features/receipts/api/bill-resource.api').ReceiptCorrection, reason: string) => Promise<void>;
+	onDelete?: (receipt: ReceiptRecord, reason: string) => Promise<void>;
+	resolveActionAccess?: (receipt: ReceiptRecord) => {
+		canUpdate: boolean;
+		canVoid: boolean;
+		canDelete: boolean;
+	};
 	canCancel: (receipt: ReceiptRecord) => boolean;
 	cancelUnavailableReason: (receipt: ReceiptRecord) => string | undefined;
 	onPrefetchReceipt?: (receipt: ReceiptRecord) => void;
@@ -30,13 +36,23 @@ function heading(label: string, id: string, sortColumn: string, sortDirection: S
 	return <DataTableColumnHeader label={label} sortDirection={sortColumn === id ? sortDirection : null} onSortChange={(direction) => onSort(id, direction)} />;
 }
 
-export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, onSort, onPrint, printingReceiptId, onDownload, onSendSms, onCancel, onCorrect, canCancel, cancelUnavailableReason, onPrefetchReceipt, isLoading = false }: ReceiptTableProps) {
+export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, onSort, onPrint, printingReceiptId, onDownload, onSendSms, onCancel, onCorrect, onDelete, resolveActionAccess, canCancel, cancelUnavailableReason, onPrefetchReceipt, isLoading = false }: ReceiptTableProps) {
 	const allColumns: Record<ReceiptColumnId, DataTableColumn<ReceiptRecord>> = {
 		receiptNumber: {
 			id: 'receiptNumber',
 			header: heading('रसिद नम्बर', 'receiptNumber', sortColumn, sortDirection, onSort),
 			cell: (receipt) => <span className={`whitespace-nowrap font-medium ${receipt.status === 'CANCELLED' ? 'text-red-600 line-through decoration-red-600 decoration-2' : ''}`}>{toEnglishDigits(receipt.receiptNumber)}</span>,
 			headerClassName: 'min-w-32',
+		},
+		memberNumber: {
+			id: 'memberNumber',
+			header: heading('सदस्य नं.', 'memberNumber', sortColumn, sortDirection, onSort),
+			cell: (receipt) => {
+				const value = receipt.memberNumber || (receipt.billingType === 'GENERAL' ? '' : receipt.bill.content.vehicle.id);
+				return <span className="whitespace-nowrap font-medium tabular-nums">{value ? toEnglishDigits(value) : '—'}</span>;
+			},
+			cellClassName: 'whitespace-nowrap',
+			headerClassName: 'min-w-28',
 		},
 		vehicleNumber: {
 			id: 'vehicleNumber',
@@ -72,7 +88,7 @@ export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, 
 				return (
 					<div className="max-w-56 space-y-0.5">
 						{ownerLines.map((line) => (
-							<p key={`${line.label}-${line.name}`} className="line-clamp-2 break-words">
+							<p key={`${line.label}-${line.name}`} className="whitespace-normal break-words [overflow-wrap:anywhere]">
 								{line.label ? <span className="text-muted-foreground">{line.label}</span> : null}
 								{line.label ? ' ' : ''}{line.name}{line.suffix}
 							</p>
@@ -81,6 +97,31 @@ export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, 
 				);
 			},
 			headerClassName: 'min-w-48',
+		},
+		billingType: {
+			id: 'billingType',
+			header: heading('सदस्यता प्रकार', 'billingType', sortColumn, sortDirection, onSort),
+			cell: (receipt) => {
+				const isGeneral = receipt.billingType === 'GENERAL';
+				return (
+					<span className={`inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+						isGeneral
+							? 'border-slate-200 bg-slate-50 text-slate-700'
+							: 'border-sky-200 bg-sky-50 text-sky-700'
+					}`}>
+						{isGeneral ? 'सामान्य बिल' : 'सदस्यता बिल'}
+					</span>
+				);
+			},
+			cellClassName: 'whitespace-nowrap',
+			headerClassName: 'min-w-32',
+		},
+		fiscalYear: {
+			id: 'fiscalYear',
+			header: heading('आर्थिक वर्ष', 'fiscalYear', sortColumn, sortDirection, onSort),
+			cell: (receipt) => <span className="whitespace-nowrap tabular-nums">{receipt.fiscalYear ? toNepaliDigits(receipt.fiscalYear) : '—'}</span>,
+			cellClassName: 'whitespace-nowrap',
+			headerClassName: 'min-w-28',
 		},
 		paymentDate: {
 			id: 'paymentDate',
@@ -129,6 +170,8 @@ export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, 
 			onSendSms={onSendSms}
 			onCancel={onCancel}
 			onCorrect={onCorrect}
+			onDelete={onDelete}
+			actionAccess={resolveActionAccess?.(receipt)}
 			canCancel={canCancel(receipt)}
 			cancelUnavailableReason={cancelUnavailableReason(receipt)}
 		/>,

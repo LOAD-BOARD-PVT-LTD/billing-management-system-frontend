@@ -16,14 +16,15 @@ type BillingItemsProps = {
 	periodicRuleId: string | null;
 	monthlyPeriodicRuleIds?: ReadonlySet<string>;
 	billingMonths: number;
-	onBillingMonthsChange: (months: number) => void;
 	allowManualAmountOverride: boolean;
 	selectedItemIds: Set<string>;
 	autoLinkedItemIds: Set<string>;
+	paidFiscalYearFeeHeadIds?: ReadonlySet<string>;
 	onChange: (id: string, changes: Partial<BillingLine>) => void;
 	onSelectItemForReceipt: (id: string) => void;
 	onDeselectItemFromReceipt: (id: string, isLinkedAutoSelected?: boolean) => void;
 	onAddManualItem: () => void;
+	onDeleteManualItem: (id: string) => void;
 	onReloadRules: () => void;
 };
 
@@ -36,14 +37,15 @@ export const BillingItems = memo(function BillingItems({
 	periodicRuleId,
 	monthlyPeriodicRuleIds,
 	billingMonths,
-	onBillingMonthsChange,
 	allowManualAmountOverride,
 	selectedItemIds,
 	autoLinkedItemIds,
+	paidFiscalYearFeeHeadIds,
 	onChange,
 	onSelectItemForReceipt,
 	onDeselectItemFromReceipt,
 	onAddManualItem,
+	onDeleteManualItem,
 	onReloadRules,
 }: BillingItemsProps) {
 	const activeEntities = useMemo(
@@ -94,15 +96,16 @@ export const BillingItems = memo(function BillingItems({
 										: item.ruleId === periodicRuleId
 								),
 							)}
-							billingMonths={billingMonths}
-							onBillingMonthsChange={onBillingMonthsChange}
+							billingMonths={item.billingMonths ?? billingMonths}
 							allowManualAmountOverride={allowManualAmountOverride}
 							allowSelection={Boolean(item.ruleId || item.isManual || item.isUnconfigured)}
 							isSelected={selectedItemIds.has(item.id)}
 							isLinkedAutoSelected={autoLinkedItemIds.has(item.id)}
+							isPaidInFiscalYear={Boolean(item.feeHeadId && paidFiscalYearFeeHeadIds?.has(item.feeHeadId))}
 							onChange={onChange}
 							onSelectForReceipt={onSelectItemForReceipt}
 							onDeselectFromReceipt={onDeselectItemFromReceipt}
+							onDeleteManualItem={onDeleteManualItem}
 						/>
 					))}
 				</div>

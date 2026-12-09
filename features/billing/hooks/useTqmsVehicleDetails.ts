@@ -9,7 +9,6 @@ export function useTqmsVehicleDetails(vehicleNumber: string) {
 		queryKey: billingKeys.tqmsVehicleDetails(vehicleNumber),
 		queryFn: ({ signal }) => getTqmsVehicleDetails(vehicleNumber, signal),
 		enabled: Boolean(vehicleNumber.trim()),
-		staleTime: 5 * 60 * 1000,
 	});
 
 	return {

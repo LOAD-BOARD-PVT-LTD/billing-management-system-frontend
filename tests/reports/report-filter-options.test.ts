@@ -104,6 +104,15 @@ describe('Reusable Report Filter Options (Fiscal Year Fee Heads, Admin Branches,
       systemUsers,
     });
     assert.deepEqual(operatorBranches, ['पोखरा शाखा']);
+
+    const userIncomeBranches = buildReportBranchOptions({
+      receipts,
+      systemBranches,
+      authUser: { id: 'u-op', email: 'pokhara@sangh.com', name: 'Pokhara Staff', role: Role.User },
+      systemUsers,
+      includeAllBranches: true,
+    });
+    assert.deepEqual(userIncomeBranches, ['चितवन शाखा', 'पोखरा शाखा', 'मुख्य कार्यालय', 'वीरगञ्ज शाखा']);
   });
 
   it('shows only users of the selected branch when a branch is selected, and all users when branch is all', () => {

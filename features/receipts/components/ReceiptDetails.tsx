@@ -39,11 +39,35 @@ export function ReceiptDetails({ receipt, open, onOpenChange }: { receipt: Recei
 		['कुल रकम', `रु. ${toNepaliDigits(formatCurrency(receipt.totalAmount))}`],
 	];
 
+	const hasFiscalYearEndItems = receipt.bill.content.items.some(
+		(item) => item.validity === 'END_OF_FISCAL_YEAR',
+	);
+
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
 				<DialogHeader><DialogTitle>रसिद विवरण</DialogTitle><DialogDescription>{receipt.receiptNumber}</DialogDescription></DialogHeader>
-				<dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">{values.map(([label, value]) => <div key={label} className="min-w-0 border-b border-border/70 pb-2"><dt className="text-[10px] text-muted-foreground">{label}</dt><dd className="mt-1 break-words text-sm font-medium">{value || '—'}</dd></div>)}</dl>
+				<dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2">{values.map(([label, value]) => <div key={label} className="min-w-0 border-b border-border/70 pb-2"><dt className="text-[10px] text-muted-foreground">{label}</dt><dd className="mt-1 break-words [overflow-wrap:anywhere] text-sm font-medium">{value || '—'}</dd></div>)}</dl>
+				{hasFiscalYearEndItems ? (
+					<div className="space-y-1.5 rounded-md border border-border/70 p-3">
+						<p className="text-xs font-medium">शुल्क शीर्षक र मान्यता विवरण</p>
+						<ul className="space-y-1 text-xs">
+							{receipt.bill.content.items.map((item, idx) => (
+								<li key={`${item.feeHeadId}-${idx}`} className="flex flex-wrap items-center justify-between gap-2">
+									<span className="flex flex-wrap items-center gap-1.5">
+										<span className="font-medium text-foreground">{item.title}</span>
+										{item.validity === 'END_OF_FISCAL_YEAR' ? (
+											<span className="rounded-full border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700">
+												आर्थिक वर्ष अन्त्य{item.validUntil ? ` (${item.validUntil})` : ''}
+											</span>
+										) : null}
+									</span>
+									<span className="tabular-nums text-muted-foreground">रु. {toNepaliDigits(formatCurrency(item.amount))}</span>
+								</li>
+							))}
+						</ul>
+					</div>
+				) : null}
 				<div className="rounded-md bg-muted/40 p-3"><p className="text-xs font-medium">कैफियत</p><p className="mt-1 text-xs text-muted-foreground">{receipt.bill.content.note || 'कैफियत छैन।'}</p></div>
 				{receipt.bill.content.receiptPdf ? (
 					<FilePreviewList

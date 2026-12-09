@@ -26,13 +26,15 @@ export function useIncomeReportFilters() {
     hasCheckedInitialLoad.current = true;
 
     const navigationEntry = window.performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
-    if (navigationEntry?.type !== 'reload') return;
-
     const next = new URLSearchParams(searchParams.toString());
-    const hadReportFilters = INCOME_REPORT_FILTER_KEYS.some((key) => next.has(key));
-    if (!hadReportFilters) return;
-
-    INCOME_REPORT_FILTER_KEYS.forEach((key) => next.delete(key));
+    const resetReportFilters = navigationEntry?.type === 'reload'
+      && INCOME_REPORT_FILTER_KEYS.some((key) => next.has(key));
+    if (resetReportFilters) {
+      INCOME_REPORT_FILTER_KEYS.forEach((key) => next.delete(key));
+    } else {
+      next.delete('user');
+    }
+    if (next.toString() === searchParams.toString()) return;
     const query = next.toString();
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }, [pathname, router, searchParams]);

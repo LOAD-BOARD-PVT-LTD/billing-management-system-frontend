@@ -21,6 +21,7 @@ export async function authenticatedFetch(
 
   const response = await fetch(input, {
     ...init,
+    cache: init.cache ?? 'no-store',
     headers,
   });
 

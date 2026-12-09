@@ -40,8 +40,28 @@ export interface ReportExportColumn<TRow> {
   group?: string;
   width: number;
   align?: ReportCellAlign;
+  pdfHidden?: boolean;
   pdfValue: (row: TRow, index: number) => string | string[];
   excelValue?: (row: TRow, index: number) => string | number;
+}
+
+export interface ReportPdfLayoutOptions {
+  marginX?: number;
+  marginTop?: number;
+  marginBottom?: number;
+  cellFontSize?: number;
+  cellLineHeight?: number;
+  cellPaddingX?: number;
+  cellPaddingY?: number;
+  minRowHeight?: number;
+  headerFontSize?: number;
+  headerLineHeight?: number;
+  groupHeaderHeight?: number;
+  minSubHeaderHeight?: number;
+  rowBorders?: 'grid' | 'vertical-only';
+  headerFill?: 'tinted' | 'none';
+  compactHeader?: boolean;
+  pageNumbers?: boolean;
 }
 
 export interface ReportExportTemplate<TRow> {
@@ -54,6 +74,7 @@ export interface ReportExportTemplate<TRow> {
   columns: ReportExportColumn<TRow>[];
   totalsRow?: (rows: TRow[]) => ReportColumnTotalsRow | null;
   summaryFooter?: (rows: TRow[]) => ReportSummaryBox[];
+  pdfLayout?: ReportPdfLayoutOptions;
   emptyMessage?: string;
 }
 

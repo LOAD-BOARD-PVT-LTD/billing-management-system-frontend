@@ -12,8 +12,6 @@ import { useTenantContext } from '@/contexts/tenant-context';
 import { memberKeys } from '@/lib/query/member-keys';
 import { dashboardKeys, vehicleBlacklistKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
 
-const BLACKLIST_STALE_TIME = 5 * 60 * 1000;
-
 export function useVehicleBlacklist(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
   const { sanghBranch } = useTenantContext();
@@ -22,8 +20,6 @@ export function useVehicleBlacklist(options?: { enabled?: boolean }) {
     queryKey: vehicleBlacklistKeys.list(branchName),
     queryFn: ({ signal }) => fetchVehicleBlacklist(signal, branchName),
     enabled: options?.enabled ?? true,
-    staleTime: BLACKLIST_STALE_TIME,
-    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
   });
   const createMutation = useMutation({
     mutationFn: createVehicleBlacklist,
@@ -58,8 +54,7 @@ export function useVehicleBlacklist(options?: { enabled?: boolean }) {
     ensureRecords: () => queryClient.fetchQuery({
       queryKey: vehicleBlacklistKeys.list(branchName),
       queryFn: ({ signal }) => fetchVehicleBlacklist(signal, branchName),
-      staleTime: BLACKLIST_STALE_TIME,
-      gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
+      staleTime: 0,
     }),
     createRecord: createMutation.mutateAsync,
     createMemberRecord: createMemberMutation.mutateAsync,

@@ -17,8 +17,6 @@ export function PlatformIntegrationsConsole() {
   const smsTemplatesQuery = useQuery({
     queryKey: smsKeys.templates(),
     queryFn: ({ signal }) => fetchSmsTemplatesV1(signal),
-    staleTime: 2 * 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 15 * 60 * 1000,
   });
 
   const settings = settingsQuery.data?.settings;

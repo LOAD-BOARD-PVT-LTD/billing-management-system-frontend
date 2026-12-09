@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { toEnglishDigits } from '@/utils/numbers';
+import { INVALID_PHONE_NUMBER_ERROR_EN, isValidPhoneNumber } from '@/lib/validation/phone';
 import type { BillingEntityFields, BillingEntityRecord } from '../types/billing-entity.types';
 
 const billingEntityFieldsSchema = z.object({
@@ -9,8 +10,15 @@ const billingEntityFieldsSchema = z.object({
   'PAN number': z.string().trim().min(1, 'PAN number is required.'),
   'Contact Person': z.string().trim().min(1, 'Contact person is required.'),
   Email: z.string().trim().email('Enter a valid email address.'),
-  'Phone Number': z.string().trim().min(1, 'Phone number is required.'),
-  'Hotline Number': z.string().trim(),
+  'Phone Number': z
+    .string()
+    .trim()
+    .min(1, 'Phone number is required.')
+    .refine((value) => isValidPhoneNumber(value), INVALID_PHONE_NUMBER_ERROR_EN),
+  'Hotline Number': z
+    .string()
+    .trim()
+    .refine((value) => !value || isValidPhoneNumber(value, { allowHotline: true }), INVALID_PHONE_NUMBER_ERROR_EN),
   Website: z.string().trim(),
   Address: z.string().trim().min(1, 'Address is required.'),
   Status: z.enum(['ACTIVE', 'INACTIVE']),

@@ -6,8 +6,10 @@ import {
   isReportableMemberTransactionReceipt,
   resolveMemberTransactionOwners,
   searchMemberTransactionCandidates,
+  summarizeMemberTransactionRows,
   type MemberTransactionCandidate,
 } from '@/features/reports/utils/member-transaction-report';
+import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 import { toEnglishDigits } from '@/utils/numbers';
 
 const candidates: MemberTransactionCandidate[] = [
@@ -233,4 +235,24 @@ test('member transaction owner resolution and profile handle all edge cases clea
   });
   assert.equal(malformedTqms.hasMultipleOwners, false);
   assert.equal(malformedTqms.dhaniName, 'Fallback Owner');
+});
+
+test('summarizeMemberTransactionRows computes totals and MemberTransactionReportPage renders them inside TableFooter', () => {
+  assert.deepEqual(summarizeMemberTransactionRows([]), { amount: 0, extra: 0 });
+  assert.deepEqual(
+    summarizeMemberTransactionRows([
+      { receipt: { totalAmount: 1131 } as never },
+      { receipt: { totalAmount: 3390 } as never },
+      { receipt: { totalAmount: 6780 } as never },
+    ]),
+    { amount: 11301, extra: 0 },
+  );
+
+  const pageSource = readWorkspaceFile('features', 'reports', 'components', 'MemberTransactionReportPage.tsx');
+  assert.ok(pageSource.includes('<TableFooter>'));
+  assert.ok(pageSource.includes("'यस पृष्ठको जम्मा'"));
+  assert.ok(pageSource.includes("'छानिएका सबै रेकर्डको जम्मा'"));
+  assert.ok(pageSource.includes('footer={tableFooter}'));
+  assert.equal(pageSource.includes('भुक्तानी भएको जम्मा रु.'), false);
+  assert.equal(pageSource.includes('जम्मा मध्ये अतिरिक्त रु.'), false);
 });

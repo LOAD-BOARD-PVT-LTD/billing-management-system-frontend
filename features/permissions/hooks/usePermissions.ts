@@ -37,10 +37,7 @@ export function usePermissions() {
     queryKey: permissionsKeys.me(user?.id, user?.tenantId, user?.role),
     queryFn: () => fetchMyPermissions(user),
     enabled: !sharedContext && !isSuperAdmin && authReady && isAuthenticated && Boolean(user),
-    staleTime: 5 * 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
     refetchOnWindowFocus: false,
-    refetchOnMount: false,
   });
 
   const permissions: NormalizedPermissions = useMemo(() => {

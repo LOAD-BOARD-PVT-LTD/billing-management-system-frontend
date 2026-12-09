@@ -4,10 +4,17 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
+import { useAuth } from '@/contexts/auth-context';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useOrganization } from '@/contexts/organization-context';
 import { useTenantContext } from '@/contexts/tenant-context';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import {
+  ForbiddenState,
+  evaluatePermission,
+  filterAllowedBranches,
+  usePermissions,
+} from '@/features/permissions';
 import { ReceiptColumnMenu } from '@/features/receipts/components/ReceiptColumnMenu';
 import { ReceiptFilters } from '@/features/receipts/components/ReceiptFilters';
 import { ReceiptHeader } from '@/features/receipts/components/ReceiptHeader';
@@ -25,10 +32,16 @@ import { useFilterVisibility } from '@/features/permissions/hooks/useFilterVisib
 import {
   cancelReceipt,
   correctReceipt,
+  deleteReceipt,
   receiptsKeys,
   searchReceiptsByField,
   type ReceiptCorrection,
 } from '@/features/receipts/api/bill-resource.api';
+import {
+  canViewReceiptByScope,
+  resolveLockedReceiptBranchName,
+  resolveReceiptActionPermissions,
+} from '@/features/receipts/utils/receipt-permissions';
 import { fetchSmsTemplatesV1, normalizeSmsTemplateV1, type SmsTemplateV1 } from '@/features/notifications/api/sms-v1.api';
 import {
   resolvePaidSmsTemplateId,
@@ -43,7 +56,7 @@ import { createReceiptsExportTemplate } from '@/features/receipts/utils/receipt-
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useUrlQueryState } from '@/hooks/use-url-query-state';
 import { memberKeys } from '@/lib/query/member-keys';
-import { dashboardKeys, reportsKeys, smsKeys } from '@/lib/query/query-keys';
+import { dashboardKeys, reportsKeys } from '@/lib/query/query-keys';
 import { exportReportExcel } from '@/shared/report-export';
 import { getReceiptBillIdSortValue } from '@/lib/receipts/receipt-bill-sort';
 
@@ -65,6 +78,9 @@ function sortValue(receipt: ReceiptRecord, column: string): string | number {
 		case 'status': return receipt.status;
 		case 'paymentMethod': return receipt.paymentMethod;
 		case 'vehicleNumber': return receipt.vehicleNumber;
+		case 'memberNumber': return receipt.memberNumber || (receipt.billingType === 'GENERAL' ? '' : receipt.bill.content.vehicle.id);
+		case 'billingType': return receipt.billingType === 'GENERAL' ? 'सामान्य बिल' : 'सदस्यता बिल';
+		case 'fiscalYear': return receipt.fiscalYear;
 		default: return receipt.receiptNumber;
 	}
 }
@@ -79,9 +95,11 @@ function downloadCsv(
 }
 
 export function ReceiptList() {
+	const { user } = useAuth();
 	const { organization } = useOrganization();
 	const { bootstrap, isProjectedApiEnabled } = useBootstrapContext();
 	const { sanghBranch, tenantId } = useTenantContext();
+	const { permissions, isLoading: permissionsLoading, isReady: permissionsReady } = usePermissions();
 	const queryClient = useQueryClient();
 	const { state: queryState, setQueryValues } = useUrlQueryState({
 		page: '1',
@@ -109,6 +127,15 @@ export function ReceiptList() {
 	const { records: branches } = useBranches();
 	const { records: users } = useUsers();
 	const { showBranchFilter, showUserFilter } = useFilterVisibility();
+	const canReadReceipts = evaluatePermission(permissions, { resource: 'BillResource', action: 'READ' });
+	const allowedBranches = useMemo(
+		() => filterAllowedBranches(branches, permissions),
+		[branches, permissions],
+	);
+	const lockedBranchName = useMemo(
+		() => resolveLockedReceiptBranchName(permissions, branches),
+		[branches, permissions],
+	);
 	const { downloadReceipt: downloadReceiptFile } = useDownloadReceipt();
 	const { policy: cancelWindow, error: cancelWindowError } = useReceiptCancelWindow();
 	const { toast } = useToast();
@@ -149,7 +176,7 @@ export function ReceiptList() {
 		pageSize,
 		fiscalYear: fiscalYear !== 'all' ? fiscalYear : undefined,
 		search: debouncedSearch.trim() || undefined,
-		branch: filters.branch !== 'all' ? filters.branch : undefined,
+		branch: lockedBranchName ?? (filters.branch !== 'all' ? filters.branch : undefined),
 		user: filters.user !== 'all' ? filters.user : undefined,
 		status: filters.status !== 'all' ? filters.status : undefined,
 		dateFrom: filters.dateFrom || undefined,
@@ -157,11 +184,11 @@ export function ReceiptList() {
 		sortBy: sortColumn || undefined,
 		sortDir: sortDirection ?? undefined,
 		...(includeFilterOptions ? {} : { includeFilterOptions: false }),
-	}, isProjectedApiEnabled);
+	}, isProjectedApiEnabled && canReadReceipts);
 
 	const projectedBillsPage = isProjectedApiEnabled ? (billsListQuery.data ?? null) : null;
 	const useProjectedList = Boolean(isProjectedApiEnabled && projectedBillsPage);
-	const shouldRunLegacyReceipts = !isProjectedApiEnabled || (!billsListQuery.isLoading && !billsListQuery.data);
+	const shouldRunLegacyReceipts = canReadReceipts && (!isProjectedApiEnabled || (!billsListQuery.isLoading && !billsListQuery.data));
 
 	const { records: streamRecords, isLoading: legacyLoading, error: legacyError, reload: legacyReload } = useReceipts({
 		fiscalYear: fiscalYear !== 'all' ? fiscalYear : undefined,
@@ -178,9 +205,7 @@ export function ReceiptList() {
 	const quickSearchQuery = useQuery({
 		queryKey: receiptsKeys.search('vehicleNumber', trimmedSearch),
 		queryFn: ({ signal }) => searchReceiptsByField('vehicleNumber', trimmedSearch, { searchLimit: 25, signal }),
-		enabled: shouldRunLegacyReceipts && legacyLoading && streamRecords.length === 0 && trimmedSearch.length >= 3,
-		staleTime: 30 * 1000,
-		gcTime: typeof window === 'undefined' ? Infinity : 10 * 60 * 1000,
+		enabled: canReadReceipts && shouldRunLegacyReceipts && legacyLoading && streamRecords.length === 0 && trimmedSearch.length >= 3,
 	});
 	const records = useMemo(() => {
 		if (useProjectedList && projectedBillsPage) return projectedBillsPage.rows;
@@ -195,16 +220,36 @@ export function ReceiptList() {
 		[bootstrap?.fiscalYears?.selectableYears, managedFiscalYears, records],
 	);
 	const activeFilteredRecords = useMemo(() => {
-		if (useProjectedList && projectedBillsPage) return projectedBillsPage.rows;
-		if (streamRecords.length > 0) return legacyFilteredRecords;
-		if (!quickSearchQuery.data?.length) return baseFilteredRecords;
-		return filterReceiptRecords({
-			records: quickSearchQuery.data,
-			filters: { ...filters, search: debouncedSearch },
-			fiscalYear,
-			systemUsers: users,
-		});
-	}, [baseFilteredRecords, debouncedSearch, filters, fiscalYear, legacyFilteredRecords, projectedBillsPage, quickSearchQuery.data, streamRecords.length, useProjectedList, users]);
+		let candidateRows: ReceiptRecord[];
+		if (useProjectedList && projectedBillsPage) {
+			candidateRows = projectedBillsPage.rows;
+		} else if (streamRecords.length > 0) {
+			candidateRows = legacyFilteredRecords;
+		} else if (!quickSearchQuery.data?.length) {
+			candidateRows = baseFilteredRecords;
+		} else {
+			candidateRows = filterReceiptRecords({
+				records: quickSearchQuery.data,
+				filters: { ...filters, search: debouncedSearch },
+				fiscalYear,
+				systemUsers: users,
+			});
+		}
+		return candidateRows.filter((receipt) => canViewReceiptByScope(receipt, permissions, branches));
+	}, [
+		baseFilteredRecords,
+		branches,
+		debouncedSearch,
+		filters,
+		fiscalYear,
+		legacyFilteredRecords,
+		permissions,
+		projectedBillsPage,
+		quickSearchQuery.data,
+		streamRecords.length,
+		useProjectedList,
+		users,
+	]);
 	const error = useProjectedList
 		? (billsListQuery.error instanceof Error ? billsListQuery.error.message : null)
 		: legacyError;
@@ -271,25 +316,15 @@ export function ReceiptList() {
 	const sendReceiptSms = async (receipt: ReceiptRecord) => {
 		try {
 			const fullReceipt = await ensureFullReceipt(receipt);
-			let templates = queryClient.getQueryData<SmsTemplateV1[]>(smsKeys.templates());
-			if (!templates) {
+			let templates: SmsTemplateV1[] | undefined;
+			try {
+				templates = await fetchSmsTemplatesV1();
+			} catch {
 				const rawBootstrapTemplates = (bootstrap?.settingsResolved as {
 					notifications?: { sms?: { templates?: unknown } };
 				} | null | undefined)?.notifications?.sms?.templates;
 				if (Array.isArray(rawBootstrapTemplates) && rawBootstrapTemplates.length > 0) {
 					templates = rawBootstrapTemplates.map((entry, index) => normalizeSmsTemplateV1(entry, index));
-					queryClient.setQueryData(smsKeys.templates(), templates);
-				}
-			}
-			if (!templates) {
-				try {
-					templates = await queryClient.fetchQuery({
-						queryKey: smsKeys.templates(),
-						queryFn: ({ signal }) => fetchSmsTemplatesV1(signal),
-						staleTime: 15 * 60 * 1000,
-					});
-				} catch {
-					templates = undefined;
 				}
 			}
 			const templateId = resolvePaidSmsTemplateId(templates);
@@ -321,6 +356,15 @@ export function ReceiptList() {
 	const cancelReceiptRecord = async (receipt: ReceiptRecord, reason: string) => {
 		try {
 			const fullReceipt = await ensureFullReceipt(receipt);
+			const access = resolveReceiptActionPermissions({
+				receipt: fullReceipt,
+				permissions,
+				user,
+				branches,
+			});
+			if (!access.canVoid) {
+				throw new Error('तपाईंलाई यो शाखाको रसिद रद्द गर्ने अनुमति छैन।');
+			}
 			if (!canCancel(fullReceipt)) {
 				throw new Error(cancelUnavailableReason(fullReceipt) ?? 'रसिद रद्द गर्ने समय सीमा सकिएको छ।');
 			}
@@ -339,12 +383,45 @@ export function ReceiptList() {
 	const correctReceiptRecord = async (receipt: ReceiptRecord, correction: ReceiptCorrection, reason: string) => {
 		try {
 			const fullReceipt = await ensureFullReceipt(receipt);
+			const access = resolveReceiptActionPermissions({
+				receipt: fullReceipt,
+				permissions,
+				user,
+				branches,
+			});
+			if (!access.canUpdate) {
+				throw new Error('तपाईंलाई यो शाखाको रसिद सुधार गर्ने अनुमति छैन।');
+			}
 			await correctReceipt(fullReceipt, correction, reason);
 			toast({ title: 'रसिद सुधार भयो', description: `${fullReceipt.receiptNumber} सुधार गरिएको छ।` });
 			await Promise.all([reload(), invalidateRelatedQueries()]);
 		} catch (cause) {
 			toast({
 				title: 'रसिद सुधार गर्न सकिएन',
+				description: cause instanceof Error ? cause.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+				variant: 'destructive',
+			});
+			throw cause;
+		}
+	};
+	const deleteReceiptRecord = async (receipt: ReceiptRecord, reason: string) => {
+		try {
+			const fullReceipt = await ensureFullReceipt(receipt);
+			const access = resolveReceiptActionPermissions({
+				receipt: fullReceipt,
+				permissions,
+				user,
+				branches,
+			});
+			if (!access.canDelete) {
+				throw new Error('तपाईंलाई यो शाखाको रसिद हटाउने अनुमति छैन।');
+			}
+			await deleteReceipt(fullReceipt, reason);
+			toast({ title: 'रसिद हटाइयो', description: `${fullReceipt.receiptNumber} हटाइएको छ।` });
+			await Promise.all([reload(), invalidateRelatedQueries()]);
+		} catch (cause) {
+			toast({
+				title: 'रसिद हटाउन सकिएन',
 				description: cause instanceof Error ? cause.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
 				variant: 'destructive',
 			});
@@ -366,6 +443,10 @@ export function ReceiptList() {
 		if (!Number.isFinite(Date.parse(receipt.bill.createdAt))) return 'रसिदको भुक्तानी समय उपलब्ध छैन';
 		return 'रद्द गर्ने समय सीमा सकिएको छ';
 	};
+
+	if (permissionsReady && !permissionsLoading && !canReadReceipts) {
+		return <ForbiddenState reason="तपाईंलाई रसिद हेर्ने अनुमति छैन।" />;
+	}
 
 	return (
 		<section className="space-y-4 pb-8">
@@ -389,7 +470,7 @@ export function ReceiptList() {
 
 			<ReceiptFilters
 				records={records}
-				branches={branches}
+				branches={allowedBranches}
 				users={users}
 				filters={filters}
 				showBranchFilter={showBranchFilter}
@@ -417,6 +498,13 @@ export function ReceiptList() {
 					onSendSms={sendReceiptSms}
 					onCancel={cancelReceiptRecord}
 					onCorrect={correctReceiptRecord}
+					onDelete={deleteReceiptRecord}
+					resolveActionAccess={(receipt) => resolveReceiptActionPermissions({
+						receipt,
+						permissions,
+						user,
+						branches,
+					})}
 					canCancel={canCancel}
 					cancelUnavailableReason={cancelUnavailableReason}
 					onPrefetchReceipt={(receipt) => prefetchBill(receipt.id)}

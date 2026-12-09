@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import type { BillingRule, FeeHead, FiscalYear } from '@/features/billing-rules/model/types';
 import { getPeriodForFrequency, getPeriodLabel, getValidityLabel } from '@/features/billing-rules/utils/rule-period-policy';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
+import { FilePreviewList } from '@/shared/files';
 
 export interface BillingRuleDetailsDialogProps {
   open: boolean;
@@ -68,14 +69,24 @@ export function BillingRuleDetailsDialog({
           <DialogDescription>यस नियममा सुरक्षित गरिएको सम्पूर्ण कन्फिगरेसन।</DialogDescription>
         </DialogHeader>
         {rule ? (
-          <dl className="grid gap-0 divide-y divide-border/70 rounded-lg border border-border px-4">
-            {details.map(([label, value]) => (
-              <div key={label} className="grid gap-1 py-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] sm:gap-4">
-                <dt className="text-sm text-muted-foreground">{label}</dt>
-                <dd className="break-words text-sm font-medium text-foreground">{value}</dd>
-              </div>
-            ))}
-          </dl>
+          <div className="space-y-4">
+            <dl className="grid gap-0 divide-y divide-border/70 rounded-lg border border-border px-4">
+              {details.map(([label, value]) => (
+                <div key={label} className="grid gap-1 py-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] sm:gap-4">
+                  <dt className="text-sm text-muted-foreground">{label}</dt>
+                  <dd className="break-words text-sm font-medium text-foreground">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="rounded-lg border border-border px-4 py-3">
+              <FilePreviewList
+                files={rule.meetingDocument ? [rule.meetingDocument] : []}
+                title="मिटिङ कागजात"
+                emptyText="मिटिङ कागजात संलग्न छैन।"
+                compact
+              />
+            </div>
+          </div>
         ) : null}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>बन्द गर्नुहोस्</Button>

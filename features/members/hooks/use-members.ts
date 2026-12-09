@@ -12,8 +12,6 @@ export function useMembers(options?: { enabled?: boolean }) {
     queryKey: memberKeys.lists(),
     queryFn: ({ signal }) => fetchMemberResources(signal),
     enabled: options?.enabled ?? true,
-    staleTime: 60_000,
-    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
   });
   const tagMutation = useMutation({
     mutationFn: tagMemberDisplaced,

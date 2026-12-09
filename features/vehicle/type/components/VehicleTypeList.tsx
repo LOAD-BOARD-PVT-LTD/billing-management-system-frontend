@@ -12,6 +12,7 @@ import { VehicleTypeAssignmentDialog } from '@/features/vehicle/type/components/
 import { VehicleTypeDialog } from '@/features/vehicle/type/components/VehicleTypeDialog';
 import { VehicleTypeTable } from '@/features/vehicle/type/components/VehicleTypeTable';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
+import { resolveVehicleCategorySavePlan } from '@/features/vehicle/type/schemas/vehicle-type.schema';
 import type {
   VehicleTypeFormSubmission,
   VehicleTypeRecord,
@@ -134,32 +135,31 @@ export function VehicleTypeList() {
       throw new Error(loadError ?? 'सवारी श्रेणीको हालको mapping लोड हुँदैछ। फेरि प्रयास गर्नुहोस्।');
     }
 
-    if (!payload.selectedTypeIds.length) {
-      throw new Error('कम्तिमा एउटा TQMS प्रकार चयन गर्नुहोस्।');
-    }
-
-    const normalizedTypeIds = payload.selectedTypeIds.map(normalizeTypeId);
-    if (new Set(normalizedTypeIds).size !== normalizedTypeIds.length) {
-      throw new Error('एउटै TQMS प्रकारलाई एकभन्दा बढी पटक चयन गर्न मिल्दैन।');
-    }
-
-    const conflicts = payload.selectedTypeIds.flatMap((typeId) => {
-      const category = assignedTypeCategories[normalizeTypeId(typeId)];
-      return category ? [`${typeId} (${category})`] : [];
+    const plan = resolveVehicleCategorySavePlan({
+      records,
+      editingRecord,
+      category: payload.category,
+      selectedTypeIds: payload.selectedTypeIds,
     });
-    if (conflicts.length) {
-      throw new Error(`यी TQMS प्रकार अन्य सवारी श्रेणीमा म्याप छन्: ${conflicts.join(', ')}।`);
-    }
 
-    if (editingRecord) {
-      await update(editingRecord.id, {
-        categoryName: payload.category,
-        vehicleTypes: payload.selectedTypeIds,
+    if (plan.action === 'update') {
+      await update(plan.targetId, {
+        categoryName: plan.categoryName,
+        vehicleTypes: plan.vehicleTypes,
       });
-      toast({ title: 'सवारी श्रेणी अपडेट भयो', description: `${payload.category} सफलतापूर्वक अपडेट भयो।` });
+      toast({ title: 'सवारी श्रेणी अपडेट भयो', description: `${plan.categoryName} सफलतापूर्वक अपडेट भयो।` });
+    } else if (plan.action === 'shift-to-existing') {
+      await update(plan.target.id, {
+        categoryName: plan.categoryName,
+        vehicleTypes: plan.vehicleTypes,
+      });
+      toast({
+        title: 'अवस्थित श्रेणीमा सवारी प्रकार सारियो',
+        description: `"${plan.categoryName}" श्रेणी पहिले नै अवस्थित भएकाले ${plan.addedTypes.join(', ')} यसै श्रेणीमा सारियो।`,
+      });
     } else {
-      await create({ category: payload.category, selectedTypeIds: payload.selectedTypeIds });
-      toast({ title: 'सवारी श्रेणी थपियो', description: `${payload.category} सफलतापूर्वक थपियो।` });
+      await create({ category: plan.categoryName, selectedTypeIds: plan.vehicleTypes });
+      toast({ title: 'सवारी श्रेणी थपियो', description: `${plan.categoryName} सफलतापूर्वक थपियो।` });
     }
 
     setDialogOpen(false);
@@ -351,6 +351,7 @@ export function VehicleTypeList() {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         record={editingRecord}
+        existingCategories={records}
         assignedTypeCategories={assignedTypeCategories}
         isSaving={isSaving}
         onSubmit={handleSave}

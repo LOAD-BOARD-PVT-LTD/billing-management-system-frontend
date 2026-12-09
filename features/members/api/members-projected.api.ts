@@ -90,7 +90,7 @@ export function normalizeMembersCountsPayload(payload: unknown): MembersCountsRe
   };
 }
 
-function toMemberListRecord(row: JsonRecord): MemberListRecord {
+function toMemberListRecord(row: JsonRecord, params?: MembersProjectedListParams): MemberListRecord {
   const vehicleId = readText(row, ['vehicleId', 'vehicle_id']);
   const ownerName = readText(row, ['ownerName', 'sawariDhaniName', 'owner_name'], '—');
   const sanchalakName = readText(row, ['sanchalakName', 'operatorName'], ownerName);
@@ -103,7 +103,11 @@ function toMemberListRecord(row: JsonRecord): MemberListRecord {
         ? 'ACTIVE'
         : row.isNew === true || row.is_new === true
           ? 'NEW'
-          : status)
+          : status === 'BLACKLISTED' && params?.tab === 'active'
+            ? 'ACTIVE'
+            : status === 'BLACKLISTED' && params?.tab === 'inactive'
+              ? 'INACTIVE'
+              : status)
       : status;
   const expiryDate = readText(row, ['expiryDate', 'validUntil', 'periodEnd', 'valid_until']);
   const registrationDate = readText(row, ['registrationDate', 'registration_date', 'periodStart']);
@@ -111,11 +115,15 @@ function toMemberListRecord(row: JsonRecord): MemberListRecord {
   const fiscalYear = readText(row, ['fiscalYear', 'fiscal_year']);
   const billNumber = readText(row, ['billNumber', 'receiptNumber', 'receipt_number']);
   const metadataRec = asRecord(row.metadata);
-  const rawTagsSource = Array.isArray(row.tags)
-    ? row.tags
-    : Array.isArray(metadataRec?.tags)
-      ? metadataRec.tags
-      : [];
+  const rawTagsSource = Array.isArray(row.currentTags)
+    ? row.currentTags
+    : Array.isArray(row.current_tags)
+      ? row.current_tags
+      : Array.isArray(row.tags)
+        ? row.tags
+        : Array.isArray(metadataRec?.tags)
+          ? metadataRec.tags
+          : [];
   const rawTagStrings = rawTagsSource
     .filter((tag): tag is string => typeof tag === 'string')
     .map((tag) => tag.trim())
@@ -148,7 +156,7 @@ function toMemberListRecord(row: JsonRecord): MemberListRecord {
     billIssuer: readText(row, ['billIssuer', 'createdByName']),
     paidAt: readText(row, ['paidAt'], billingDate),
     totalAmount: readNumber(row, ['totalAmount', 'total'], 0),
-    isActive: status === 'ACTIVE' || Boolean(row.isActive),
+    isActive: status === 'ACTIVE' || billingStatus === 'ACTIVE' || Boolean(row.isActive ?? row.is_active),
     isNew: status === 'NEW' || Boolean(row.isNew),
     isDisplaced: status === 'DISPLACED' || Boolean(row.isDisplaced ?? row.displaced),
     isBlacklisted: status === 'BLACKLISTED' || Boolean(row.isBlacklisted ?? row.blacklisted),
@@ -180,7 +188,7 @@ export function normalizeMembersProjectedListPayload(
     rows: rawRows
       .map((entry) => asRecord(entry))
       .filter((entry): entry is JsonRecord => entry !== null)
-      .map(toMemberListRecord),
+      .map((entry) => toMemberListRecord(entry, params)),
     total: data.total,
     page: readNumber(data, ['page'], params?.page ?? 1),
     pageSize: readNumber(data, ['pageSize', 'page_size'], params?.pageSize ?? 50),

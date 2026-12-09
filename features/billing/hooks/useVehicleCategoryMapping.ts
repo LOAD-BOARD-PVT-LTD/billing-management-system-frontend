@@ -16,7 +16,6 @@ function normalize(value: string) {
 export function useVehicleCategoryMapping(vehicle: BillingVehicle) {
 	const vehicleTypeId = vehicle.tqmsVehicleTypeId.trim();
 	const directCategoryId = vehicle.vehicleCategoryId?.trim() ?? '';
-	const needsTqmsLookup = !vehicleTypeId && !directCategoryId;
 	const {
 		records: categories,
 		isLoading: isLoadingCategories,
@@ -25,6 +24,18 @@ export function useVehicleCategoryMapping(vehicle: BillingVehicle) {
 		reload: reloadCategories,
 		update,
 	} = useVehicleTypes();
+	const directlyMappedCategory = useMemo(
+		() => (
+			findMappedVehicleCategory(categories, vehicleTypeId)
+			?? (directCategoryId ? categories.find((category) => category.id === directCategoryId) ?? null : null)
+		),
+		[categories, directCategoryId, vehicleTypeId],
+	);
+	const nameMappedCategory = useMemo(
+		() => findMappedVehicleCategory(categories, '', [vehicle.vehicleType]),
+		[categories, vehicle.vehicleType],
+	);
+	const needsTqmsLookup = !vehicleTypeId || (!directlyMappedCategory && !nameMappedCategory);
 	const {
 		data: tqmsTypes,
 		isLoading: isLoadingTqmsTypes,
@@ -36,17 +47,25 @@ export function useVehicleCategoryMapping(vehicle: BillingVehicle) {
 	const tqmsType = useMemo(() => {
 		const vehicleTypeName = normalize(vehicle.vehicleType);
 		return tqmsTypes.find((type) =>
-			[ type.name, type.code ].some((value) => normalize(value) === vehicleTypeName),
+			[ type.id, type.name, type.code ].some((value) => (
+				normalize(value) === normalize(vehicleTypeId)
+				|| normalize(value) === vehicleTypeName
+			)),
 		) ?? null;
-	}, [tqmsTypes, vehicle.vehicleType]);
+	}, [tqmsTypes, vehicle.vehicleType, vehicleTypeId]);
 	const resolvedVehicleTypeId = vehicleTypeId || tqmsType?.id || '';
 
 	const mappedCategory = useMemo(
 		() => (
-			findMappedVehicleCategory(categories, resolvedVehicleTypeId)
-			?? (directCategoryId ? categories.find((category) => category.id === directCategoryId) ?? null : null)
+			directlyMappedCategory
+			?? nameMappedCategory
+			?? findMappedVehicleCategory(
+				categories,
+				resolvedVehicleTypeId,
+				[tqmsType?.code ?? '', tqmsType?.name ?? '', vehicle.vehicleType],
+			)
 		),
-		[categories, directCategoryId, resolvedVehicleTypeId],
+		[categories, directlyMappedCategory, nameMappedCategory, resolvedVehicleTypeId, tqmsType, vehicle.vehicleType],
 	);
 
 	const isChecking = isLoadingCategories || (needsTqmsLookup && isLoadingTqmsTypes);

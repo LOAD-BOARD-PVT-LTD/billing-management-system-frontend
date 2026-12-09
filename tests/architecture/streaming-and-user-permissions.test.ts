@@ -405,12 +405,20 @@ describe('Streaming API Optimization & User PermissionResource Configuration', (
       rawSettingRecords: [],
     };
 
-    // 1) Unified GET /api/v1/bills/by-vehicle returns deduplicated history in a single request
+    // 1) Unified GET /api/v1/bills/by-vehicle returns deduplicated history (including backend-linked rename chain) in a single request
+    const linkedRenameBill = {
+      ...sampleBill,
+      id: '56',
+      inner_content: {
+        ...sampleBill.inner_content,
+        vehicle: { id: 'v-old-99', vehicleNumber: 'NA-4-KHA-4444', ownerName: 'Sita KC' },
+      },
+    };
     const unifiedPaths: string[] = [];
     apiClient.get = async <T>(reqPath: string): Promise<T> => {
       unifiedPaths.push(reqPath);
       if (reqPath.startsWith('bills/by-vehicle')) {
-        return { items: [sampleBill], total: 1 } as T;
+        return { items: [sampleBill, linkedRenameBill], total: 2 } as T;
       }
       return [] as T;
     };
@@ -418,8 +426,8 @@ describe('Streaming API Optimization & User PermissionResource Configuration', (
       fiscalYearSettings: stubFiscalYearDoc,
       alternateVehicleNumbers: ['NA-5-KHA-OLD'],
     });
-    assert.equal(unifiedReceipts.length, 1);
-    assert.equal(unifiedReceipts[0]?.id, '55');
+    assert.equal(unifiedReceipts.length, 2);
+    assert.deepEqual(unifiedReceipts.map((r) => r.id), ['55', '56']);
     assert.equal(unifiedPaths.length, 1);
     assert.ok(unifiedPaths[0]?.startsWith('bills/by-vehicle?'));
 

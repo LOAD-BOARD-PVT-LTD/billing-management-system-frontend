@@ -123,7 +123,6 @@ export function ArrearsDetailDialog({
     queryKey: ['settings', 'vehicle-arrears', row?.vehicleNumber ?? ''],
     queryFn: ({ signal }) => fetchVehicleArrearsV1(row?.vehicleNumber ?? '', signal),
     enabled: Boolean(open && row?.vehicleNumber.trim()),
-    staleTime: 60 * 1000,
     retry: false,
   });
   const tqmsQuery = useTqmsVehicleDetails(open ? (row?.vehicleNumber ?? '') : '');
@@ -457,7 +456,6 @@ export function ArrearsSmsDialog({
     queryKey: smsKeys.templates(),
     queryFn: ({ signal }) => fetchSmsTemplatesV1(signal),
     enabled: open,
-    staleTime: 15 * 60 * 1000,
     retry: false,
   });
 

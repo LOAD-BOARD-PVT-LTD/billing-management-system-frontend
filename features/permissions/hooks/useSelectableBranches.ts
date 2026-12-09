@@ -9,8 +9,6 @@ import {
 import { isForbiddenError, isNotFoundError } from '@/lib/api/errors';
 import { accessKeys } from '@/lib/query/query-keys';
 
-const ACCESS_BRANCHES_GC_TIME = typeof window === 'undefined' ? Infinity : 30 * 60 * 1000;
-
 export function useSelectableBranches(enabled = true) {
   return useQuery<SelectableSthaniyaBranches | null>({
     queryKey: accessKeys.selectableBranches(),
@@ -25,8 +23,6 @@ export function useSelectableBranches(enabled = true) {
       }
     },
     enabled,
-    staleTime: 5 * 60 * 1000,
-    gcTime: ACCESS_BRANCHES_GC_TIME,
     retry: false,
   });
 }

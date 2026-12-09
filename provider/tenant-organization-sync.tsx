@@ -21,16 +21,12 @@ export function TenantOrganizationSync() {
     queryKey: administrationKeys.billingEntities(),
     queryFn: fetchBillingEntities,
     enabled: isAuthenticated && !bootstrapLoading,
-    staleTime: 30 * 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
   });
 
   const branchesQuery = useQuery({
     queryKey: administrationKeys.branches(),
     queryFn: fetchBranches,
     enabled: isAuthenticated && !bootstrapLoading,
-    staleTime: 30 * 60 * 1000,
-    gcTime: typeof window === 'undefined' ? Infinity : 30 * 60 * 1000,
   });
 
   const tenantId = user?.tenantId?.trim() || null;

@@ -38,11 +38,11 @@ export interface BillingCheckoutPanelProps {
   onFiscalYearChange: (fiscalYear: string) => void;
   onReloadBillingRules: () => void;
   onBillingDetailsChange: (details: BillDetails) => void;
-  onBillingMonthsChange: (months: number) => void;
   onUpdateItem: (id: string, changes: Partial<BillingLine>) => void;
   onSelectItemForReceipt: (id: string) => void;
   onDeselectItemFromReceipt: (id: string, isAutoLinked: boolean) => void;
   onAddManualItem: () => void;
+  onDeleteManualItem: (id: string) => void;
   onDiscountChange: (discount: number) => void;
   onSaveBill: (paymentMethod: string, note: string) => void;
   onReloadBills: () => void;
@@ -74,11 +74,11 @@ export function BillingCheckoutPanel({
   onFiscalYearChange,
   onReloadBillingRules,
   onBillingDetailsChange,
-  onBillingMonthsChange,
   onUpdateItem,
   onSelectItemForReceipt,
   onDeselectItemFromReceipt,
   onAddManualItem,
+  onDeleteManualItem,
   onDiscountChange,
   onSaveBill,
   onReloadBills,
@@ -104,8 +104,10 @@ export function BillingCheckoutPanel({
         selectedFiscalYear={fiscalYear}
         isLoadingBillingRules={isLoadingBillingRules}
         billingRulesError={billingRulesError}
-        billingMonths={billingMonths}
+        billingMonths={summary.periodBillingMonths}
+        hasRecurringRule={summary.hasRecurringBillingRule}
         periodEndStrategy={summary.periodEndStrategy}
+        lockPeriodEndToFiscalYearEnd={summary.shouldLockPeriodEndToFiscalYearEnd}
         onFiscalYearChange={onFiscalYearChange}
         onReloadBillingRules={onReloadBillingRules}
         onBillingDetailsChange={onBillingDetailsChange}
@@ -123,14 +125,15 @@ export function BillingCheckoutPanel({
             periodicRuleId={summary.periodicRuleId}
             monthlyPeriodicRuleIds={summary.availableMonthlyPeriodicRuleIds}
             billingMonths={billingMonths}
-            onBillingMonthsChange={onBillingMonthsChange}
             allowManualAmountOverride={allowManualAmountOverride}
             selectedItemIds={summary.selectedLinkedItemIds}
             autoLinkedItemIds={summary.autoLinkedItemIds}
+            paidFiscalYearFeeHeadIds={summary.paidFiscalYearFeeHeadIds}
             onChange={onUpdateItem}
             onSelectItemForReceipt={onSelectItemForReceipt}
             onDeselectItemFromReceipt={(id) => onDeselectItemFromReceipt(id, summary.autoLinkedItemIds.has(id))}
             onAddManualItem={onAddManualItem}
+            onDeleteManualItem={onDeleteManualItem}
             onReloadRules={onReloadBillingRules}
           />
           <PaymentSection

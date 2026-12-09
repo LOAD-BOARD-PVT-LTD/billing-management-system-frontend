@@ -34,7 +34,6 @@ const INITIAL_RESULTS: GlobalSearchResults = {
 };
 
 const MIN_QUERY_LENGTH = 2;
-const CLIENT_SEARCH_GC_TIME = typeof window === 'undefined' ? Infinity : 2 * 60 * 1000;
 
                                                                                          
                                                                                    
@@ -128,8 +127,6 @@ export function GlobalSearch() {
   const searchQuery = useQuery({
     queryKey: globalSearchKeys.search(activeDebouncedSearch),
     enabled: open && activeDebouncedSearch.length >= MIN_QUERY_LENGTH,
-    staleTime: 30 * 1000,
-    gcTime: CLIENT_SEARCH_GC_TIME,
     queryFn: ({ signal }) => executeGlobalSearch(activeDebouncedSearch, { queryClient, signal }),
   });
   const results = searchQuery.data ?? INITIAL_RESULTS;

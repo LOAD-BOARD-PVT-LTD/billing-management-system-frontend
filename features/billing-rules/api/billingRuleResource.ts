@@ -6,6 +6,7 @@ import { EMPTY_BILLING_RULE_CONFIG } from '@/features/billing-rules/model/defaul
 import type { BillingRule, BillingRuleConfig, FeeHead, FiscalYear, Validity } from '@/features/billing-rules/model/types';
 import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
 import { getPeriodForFrequency, getValidityForFrequency } from '@/features/billing-rules/utils/rule-period-policy';
+import { parseStoredFileReference, toStoredFileReference } from '@/shared/files';
 import { formatNepaliFiscalYearLabel } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
 export function canonicalizeFiscalYearLabel(value: unknown): string | null {
@@ -181,6 +182,10 @@ function normalizeRule(candidate: unknown, rootId?: unknown): BillingRule | null
   );
   if (!Number.isFinite(amount) || (scope === 'VEHICLE_TYPE' && !vehicleCategoryId)) return null;
 
+  const meetingDocument = parseStoredFileReference(
+    parseSerializedJson(record.meetingDocument ?? record.meeting_document),
+  ) ?? undefined;
+
   return {
     id,
     feeHeadId: feeHead.id,
@@ -195,6 +200,7 @@ function normalizeRule(candidate: unknown, rootId?: unknown): BillingRule | null
     status: record.status,
     effectiveDate: typeof record.effectiveDate === 'string' ? record.effectiveDate : undefined,
     meetingReference: typeof record.meetingReference === 'string' ? record.meetingReference : undefined,
+    ...(meetingDocument ? { meetingDocument } : {}),
     createdAt: typeof record.createdAt === 'string' ? record.createdAt : undefined,
     updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : undefined,
   };
@@ -441,6 +447,7 @@ function toResourceContent(config: BillingRuleConfig, rule: BillingRule): Resour
     status: rule.status,
     ...(rule.effectiveDate ? { effectiveDate: rule.effectiveDate } : {}),
     ...(rule.meetingReference ? { meetingReference: rule.meetingReference } : {}),
+    ...(rule.meetingDocument ? { meetingDocument: toStoredFileReference(rule.meetingDocument) } : {}),
   };
 }
 

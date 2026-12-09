@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { INVALID_PHONE_NUMBER_ERROR_EN, validatePhoneNumber } from '@/lib/validation/phone';
 import {
   DUPLICATE_BILLING_ENTITY_NAME_ERROR,
   findDuplicateBillingEntityByName,
@@ -42,6 +43,15 @@ export function BillingEntityForm({
   const [formError, setFormError] = useState<string | null>(null);
 
   const duplicateEntity = findDuplicateBillingEntityByName(form.entity, existingEntities, editingId);
+  const phoneInlineError = validatePhoneNumber(form.phoneNumber, {
+    required: false,
+    invalidMessage: INVALID_PHONE_NUMBER_ERROR_EN,
+  });
+  const hotlineInlineError = validatePhoneNumber(form.hotlineNumber, {
+    required: false,
+    allowHotline: true,
+    invalidMessage: INVALID_PHONE_NUMBER_ERROR_EN,
+  });
 
   const update = <K extends keyof BillingEntityFields>(key: K, value: BillingEntityFields[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -83,20 +93,30 @@ export function BillingEntityForm({
         <div className="grid gap-4 sm:grid-cols-2">
           {fields.map(({ key, label, required }) => {
             const hasDuplicateError = key === 'entity' && Boolean(duplicateEntity);
+            const inlineError = hasDuplicateError
+              ? DUPLICATE_BILLING_ENTITY_NAME_ERROR
+              : key === 'phoneNumber'
+                ? phoneInlineError
+                : key === 'hotlineNumber'
+                  ? hotlineInlineError
+                  : null;
+            const isPhoneField = key === 'phoneNumber' || key === 'hotlineNumber';
             return (
               <label key={key} className="space-y-1.5 text-sm font-medium text-foreground">
                 <span>{label}{required ? ' *' : ''}</span>
                 <Input
-                  type={key === 'email' ? 'email' : 'text'}
+                  type={key === 'email' ? 'email' : isPhoneField ? 'tel' : 'text'}
+                  inputMode={isPhoneField ? 'tel' : undefined}
+                  maxLength={isPhoneField ? 20 : undefined}
                   value={form[key]}
                   required={required}
-                  aria-invalid={hasDuplicateError}
+                  aria-invalid={Boolean(inlineError)}
                   onChange={(event) => update(key, event.target.value)}
                   placeholder={label}
                 />
-                {hasDuplicateError ? (
+                {inlineError ? (
                   <p role="alert" className="text-xs font-normal text-destructive">
-                    {DUPLICATE_BILLING_ENTITY_NAME_ERROR}
+                    {inlineError}
                   </p>
                 ) : null}
               </label>
@@ -144,7 +164,11 @@ export function BillingEntityForm({
       </div>
       <div className="flex shrink-0 justify-end gap-2 border-t border-border px-6 py-4">
         <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" loading={isSubmitting} disabled={isSubmitting || Boolean(duplicateEntity)}>
+        <Button
+          type="submit"
+          loading={isSubmitting}
+          disabled={isSubmitting || Boolean(duplicateEntity) || Boolean(phoneInlineError) || Boolean(hotlineInlineError)}
+        >
           {editingId ? 'Save changes' : 'Create entity'}
         </Button>
       </div>

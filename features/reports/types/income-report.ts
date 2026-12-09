@@ -32,6 +32,7 @@ export type IncomeReportRow = {
   vehicleNumber: string;
   finalDigits: string;
   vehicleType: string;
+  branchId?: string;
   branchName: string;
   userName: string;
   fiscalYear: string;

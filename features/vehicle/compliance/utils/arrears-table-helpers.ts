@@ -117,12 +117,8 @@ export function getDocumentDetailDisplay(
   const downloadUrl = resolveDocumentDownloadUrl(period?.downloadUrl);
   if (view === 'insurance') {
     const company = period?.company?.trim() || '—';
-    const secondary = [period?.policyType?.trim(), period?.policyNumber?.trim()]
-      .filter(Boolean)
-      .join(' • ');
     return {
       primary: company,
-      secondary: secondary || undefined,
       downloadUrl,
     };
   }

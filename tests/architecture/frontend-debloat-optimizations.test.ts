@@ -248,7 +248,7 @@ describe('Frontend Debloat & Optimization Regressions', () => {
 
     const tqmsSearchHook = readWorkspaceFile('features', 'billing', 'hooks', 'useTqmsVehicleSearch.ts');
     assert.ok(tqmsSearchHook.includes('const MIN_QUERY_LENGTH = 1;'));
-    assert.ok(tqmsSearchHook.includes('staleTime: 60 * 1000'));
+    assert.equal(tqmsSearchHook.includes('staleTime:'), false);
 
     const generalBilling = readWorkspaceFile('features', 'billing', 'components', 'create-bill', 'GeneralBillingWorkspace.tsx');
     assert.ok(generalBilling.includes('useBillsList'));

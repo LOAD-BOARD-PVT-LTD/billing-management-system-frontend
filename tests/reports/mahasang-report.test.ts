@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
-import { buildMahasangRows } from '@/features/reports/utils/summary-reports';
+import { normalizeServerMahasangRow } from '@/features/reports/components/MahasangReportPage';
+import { buildMahasangRows, sortMahasangReportRows } from '@/features/reports/utils/summary-reports';
 import {
   DEFAULT_MAHASANG_REPORT_COLUMNS,
   REQUIRED_MAHASANG_REPORT_COLUMNS,
@@ -165,4 +166,160 @@ test('Mahasang report shows the current and pre-reconciliation vehicle numbers',
 
   assert.equal(row.vehicleNumber, 'BA 1 CHA 2222');
   assert.equal(row.previousVehicleNumber, 'BA 1 CHA 1111');
+});
+
+test('Mahasang report sorts zigzag-ordered receipts in strict FIFO chronological order', () => {
+  const dayThreeLatest = makeReceipt({
+    id: '100',
+    receiptNumber: 'MAIN.100',
+    paymentDate: '2026-11-25',
+    billingDate: '2026-11-25',
+    bill: {
+      ...makeReceipt().bill,
+      id: '100',
+      createdAt: '2026-11-25T11:30:00.000Z',
+      content: { ...makeReceipt().bill.content, billingDate: '2026-11-25' },
+    },
+  });
+  const dayOneSecond = makeReceipt({
+    id: '10',
+    receiptNumber: 'MAIN.10',
+    paymentDate: '2026-11-23',
+    billingDate: '2026-11-23',
+    bill: {
+      ...makeReceipt().bill,
+      id: '10',
+      createdAt: '2026-11-23T06:00:00.000Z',
+      content: { ...makeReceipt().bill.content, billingDate: '2026-11-23' },
+    },
+  });
+  const dayTwoOnly = makeReceipt({
+    id: '50',
+    receiptNumber: 'MAIN.50',
+    paymentDate: '2026-11-24',
+    billingDate: '2026-11-24',
+    bill: {
+      ...makeReceipt().bill,
+      id: '50',
+      createdAt: '2026-11-24T04:15:00.000Z',
+      content: { ...makeReceipt().bill.content, billingDate: '2026-11-24' },
+    },
+  });
+  const dayOneFirst = makeReceipt({
+    id: '9',
+    receiptNumber: 'MAIN.9',
+    paymentDate: '2026-11-23',
+    billingDate: '2026-11-23',
+    bill: {
+      ...makeReceipt().bill,
+      id: '9',
+      createdAt: '2026-11-23T00:00:00.000Z',
+      content: { ...makeReceipt().bill.content, billingDate: '2026-11-23' },
+    },
+  });
+
+  const rows = buildMahasangRows([dayThreeLatest, dayOneSecond, dayTwoOnly, dayOneFirst]);
+  assert.deepEqual(
+    rows.map((row) => row.receiptNumber),
+    ['MAIN.9', 'MAIN.10', 'MAIN.50', 'MAIN.100'],
+  );
+});
+
+test('Mahasang report ignores synthetic T00:00:00 timestamps and handles same-day numeric & BS date sorting', () => {
+  const synthLate = makeReceipt({
+    id: '12',
+    receiptNumber: 'MAIN.12',
+    paymentDate: '२०८३/०७/१७',
+    billingDate: '२०८३/०७/१७',
+    bill: {
+      ...makeReceipt().bill,
+      id: '12',
+      createdAt: '2026-11-03T00:00:00',
+      content: { ...makeReceipt().bill.content, billingDate: '२०८३/०७/१७' },
+    },
+  });
+  const synthEarlyId = makeReceipt({
+    id: '9',
+    receiptNumber: 'MAIN.9',
+    paymentDate: '2083-7-17',
+    billingDate: '2083-7-17',
+    bill: {
+      ...makeReceipt().bill,
+      id: '9',
+      createdAt: '2026-11-03T00:00:00',
+      content: { ...makeReceipt().bill.content, billingDate: '2083-7-17' },
+    },
+  });
+  const earlierBsDay = makeReceipt({
+    id: '20',
+    receiptNumber: 'MAIN.20',
+    paymentDate: '2083-07-05',
+    billingDate: '2083-07-05',
+    bill: {
+      ...makeReceipt().bill,
+      id: '20',
+      createdAt: '2026-10-22T00:00:00',
+      content: { ...makeReceipt().bill.content, billingDate: '2083-07-05' },
+    },
+  });
+  const laterAdEquivalent = makeReceipt({
+    id: '21',
+    receiptNumber: 'MAIN.21',
+    paymentDate: '2026-11-04',
+    billingDate: '2026-11-04',
+    bill: {
+      ...makeReceipt().bill,
+      id: '21',
+      createdAt: '2026-11-04T02:00:00Z',
+      content: { ...makeReceipt().bill.content, billingDate: '2026-11-04' },
+    },
+  });
+
+  const rows = buildMahasangRows([synthLate, laterAdEquivalent, synthEarlyId, earlierBsDay]);
+  assert.deepEqual(
+    rows.map((row) => row.receiptNumber),
+    ['MAIN.20', 'MAIN.9', 'MAIN.12', 'MAIN.21'],
+  );
+});
+
+test('normalizeServerMahasangRow + sortMahasangReportRows order camelCase & snake_case payloads FIFO', () => {
+  const rawServerRows = [
+    {
+      receipt_id: '30',
+      receipt_number: 'MAIN.30',
+      vehicleNumber: 'BA-1-KHA-0030',
+      payment_date: '2026-11-24',
+      billing_date: '2026-11-24',
+      created_at: '2026-11-24T05:00:00Z',
+      membershipIncome: 1200,
+    },
+    {
+      id: '10',
+      receiptNumber: 'MAIN.10',
+      vehicleNumber: 'BA-1-KHA-0010',
+      paymentDate: '2026-11-23',
+      billingDate: '2026-11-23',
+      createdAt: '2026-11-23T09:00:00Z',
+      membershipIncome: 1200,
+    },
+    {
+      receipt_id: '2',
+      receipt_number: 'MAIN.2',
+      vehicleNumber: 'BA-1-KHA-0002',
+      payment_date: '2026-11-23',
+      billing_date: '2026-11-23',
+      created_at: '2026-11-23T03:00:00Z',
+      membershipIncome: 1200,
+    },
+  ];
+
+  const normalized = rawServerRows
+    .map((entry, idx) => normalizeServerMahasangRow(entry, idx))
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+  const sorted = sortMahasangReportRows(normalized, 'paymentDate');
+  assert.deepEqual(
+    sorted.map((row) => row.receiptNumber),
+    ['MAIN.2', 'MAIN.10', 'MAIN.30'],
+  );
 });

@@ -36,6 +36,10 @@ function normalizeComparableId(value: unknown): string {
   return String(value).trim();
 }
 
+function normalizeVehicleNumberKey(value: unknown): string {
+  return String(value ?? '').trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+}
+
 function normalizeDateKey(value: unknown): string {
   const raw = String(value ?? '').trim();
   if (!raw) return '';
@@ -55,19 +59,36 @@ function extractContent(record: ExistingBillLike): BillResourceContent | null {
   return null;
 }
 
-function shouldMatchExistingBill(newBill: Pick<BillResourceContent, 'vehicle' | 'branch' | 'fiscalYear' | 'periodStart' | 'periodEnd'>, existingBill: ExistingBillLike): boolean {
-  const existingContent = extractContent(existingBill);
-  if (!existingContent) return false;
-
-  const vehicleMatch = !normalizeComparableId(newBill.vehicle?.id)
-    || !normalizeComparableId(existingContent.vehicle?.id)
-    || normalizeComparableId(newBill.vehicle?.id) === normalizeComparableId(existingContent.vehicle?.id);
-  const branchMatch = !normalizeComparableId(newBill.branch?.id)
-    || !normalizeComparableId(existingContent.branch?.id)
-    || normalizeComparableId(newBill.branch?.id) === normalizeComparableId(existingContent.branch?.id);
+function shouldMatchVehicleAndFiscalYear(
+  newBill: Pick<BillResourceContent, 'vehicle' | 'fiscalYear'>,
+  existingContent: BillResourceContent,
+  existingBill: ExistingBillLike,
+): boolean {
+  const newVehicleId = normalizeComparableId(newBill.vehicle?.id);
+  const existingVehicleId = normalizeComparableId(existingContent.vehicle?.id);
+  const newVehicleNumber = normalizeVehicleNumberKey(newBill.vehicle?.vehicleNumber);
+  const existingVehicleNumber = normalizeVehicleNumberKey(
+    existingContent.vehicle?.vehicleNumber || existingBill.vehicleNumber,
+  );
+  const hasComparableId = Boolean(newVehicleId && existingVehicleId);
+  const hasComparableNumber = Boolean(newVehicleNumber && existingVehicleNumber);
+  const vehicleMatch = (!hasComparableId && !hasComparableNumber)
+    || (hasComparableId && newVehicleId === existingVehicleId)
+    || (hasComparableNumber && newVehicleNumber === existingVehicleNumber);
   const fiscalYearMatch = !normalizeComparableId(newBill.fiscalYear)
     || !normalizeComparableId(existingContent.fiscalYear)
     || normalizeComparableId(newBill.fiscalYear) === normalizeComparableId(existingContent.fiscalYear);
+
+  return vehicleMatch && fiscalYearMatch;
+}
+
+function shouldMatchBranchAndPeriod(
+  newBill: Pick<BillResourceContent, 'branch' | 'periodStart' | 'periodEnd'>,
+  existingContent: BillResourceContent,
+): boolean {
+  const branchMatch = !normalizeComparableId(newBill.branch?.id)
+    || !normalizeComparableId(existingContent.branch?.id)
+    || normalizeComparableId(newBill.branch?.id) === normalizeComparableId(existingContent.branch?.id);
   const periodMatch = !normalizeDateKey(newBill.periodStart)
     || !normalizeDateKey(existingContent.periodStart)
     || !normalizeDateKey(newBill.periodEnd)
@@ -75,7 +96,12 @@ function shouldMatchExistingBill(newBill: Pick<BillResourceContent, 'vehicle' | 
     || (normalizeDateKey(newBill.periodStart) === normalizeDateKey(existingContent.periodStart)
       && normalizeDateKey(newBill.periodEnd) === normalizeDateKey(existingContent.periodEnd));
 
-  return vehicleMatch && branchMatch && fiscalYearMatch && periodMatch;
+  return branchMatch && periodMatch;
+}
+
+function isFiscalYearOneTimeItem(item: Partial<BillResourceContent['items'][number]>): boolean {
+  return (item.frequency === 'ONE_TIME' && item.validity === 'END_OF_FISCAL_YEAR')
+    || item.period === 'FISCAL_YEAR';
 }
 
 export function findDuplicateBillItems(
@@ -88,9 +114,12 @@ export function findDuplicateBillItems(
   const matches: DuplicateBillMatch[] = [];
 
   for (const currentBill of existingBills) {
+    if (String(currentBill.status ?? '').trim().toUpperCase() === 'CANCELLED') continue;
     const existingContent = extractContent(currentBill);
     if (!existingContent) continue;
-    if (!shouldMatchExistingBill(newBill, currentBill)) continue;
+    if (!shouldMatchVehicleAndFiscalYear(newBill, existingContent, currentBill)) continue;
+
+    const exactPeriodMatch = shouldMatchBranchAndPeriod(newBill, existingContent);
 
     for (const newItem of newBill.items) {
       const newFeeHeadId = normalizeComparableId(newItem.feeHeadId);
@@ -100,6 +129,9 @@ export function findDuplicateBillItems(
       if (!newFeeHeadId || !newEntityId) continue;
 
       for (const existingItem of existingContent.items ?? []) {
+        const isFiscalYearScoped = isFiscalYearOneTimeItem(newItem) || isFiscalYearOneTimeItem(existingItem);
+        if (!isFiscalYearScoped && !exactPeriodMatch) continue;
+
         const existingFeeHeadId = normalizeComparableId(existingItem.feeHeadId);
         const existingEntityId = normalizeComparableId(existingItem.billingEntityId);
         const existingRuleId = normalizeComparableId(existingItem.ruleId ?? '');

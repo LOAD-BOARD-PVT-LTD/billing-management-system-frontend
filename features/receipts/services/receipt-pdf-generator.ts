@@ -18,6 +18,10 @@ const PAGE_HEIGHT = 595.28;
 const MARGIN = 32;
 const BODY_COLOR = rgb(0.08, 0.08, 0.08);
 const LINE_COLOR = rgb(0.12, 0.12, 0.12);
+export const HEADER_RULE_THICKNESS = 1.5;
+export const SUBHEADER_RULE_THICKNESS = 1.25;
+export const BOX_BORDER_THICKNESS = 1.15;
+export const SIGNATURE_LINE_THICKNESS = 0.7;
 const DEVANAGARI_CHAR = /[\u0900-\u097F\u200C\u200D]/u;
 
 function sanitizeLatinForWinAnsi(text: string): string {
@@ -81,6 +85,47 @@ function textWidth(text: string, size: number, fonts: ReceiptFonts, bold = false
   return segments(text, fonts, bold).reduce((width, segment) => width + segment.font.widthOfTextAtSize(segment.text, size), 0);
 }
 
+function splitTextClusters(text: string): string[] {
+  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+    const segmenter = new Intl.Segmenter('ne', { granularity: 'grapheme' });
+    return Array.from(segmenter.segment(text), (part) => part.segment);
+  }
+  return text.match(/\P{M}\p{M}*/gu) ?? Array.from(text);
+}
+
+function appendWrappedToken(
+  lines: string[],
+  currentLine: string,
+  token: string,
+  maxWidth: number,
+  size: number,
+  fonts: ReceiptFonts,
+  bold: boolean,
+): string {
+  const candidate = currentLine ? `${currentLine} ${token}` : token;
+  if (textWidth(candidate, size, fonts, bold) <= maxWidth) {
+    return candidate;
+  }
+  if (currentLine) {
+    lines.push(currentLine);
+  }
+  if (textWidth(token, size, fonts, bold) <= maxWidth) {
+    return token;
+  }
+
+  let chunk = '';
+  for (const cluster of splitTextClusters(token)) {
+    const nextChunk = `${chunk}${cluster}`;
+    if (chunk && textWidth(nextChunk, size, fonts, bold) > maxWidth) {
+      lines.push(chunk);
+      chunk = cluster;
+    } else {
+      chunk = nextChunk;
+    }
+  }
+  return chunk;
+}
+
 function wrapText(text: string, maxWidth: number, size: number, fonts: ReceiptFonts, bold = false): string[] {
   const words = text.trim().split(/\s+/u).filter(Boolean);
   if (!words.length) return [''];
@@ -88,13 +133,7 @@ function wrapText(text: string, maxWidth: number, size: number, fonts: ReceiptFo
   const lines: string[] = [];
   let line = '';
   for (const word of words) {
-    const candidate = line ? `${line} ${word}` : word;
-    if (!line || textWidth(candidate, size, fonts, bold) <= maxWidth) {
-      line = candidate;
-      continue;
-    }
-    lines.push(line);
-    line = word;
+    line = appendWrappedToken(lines, line, word, maxWidth, size, fonts, bold);
   }
   if (line) lines.push(line);
   return lines;
@@ -184,7 +223,7 @@ async function loadLogo(
   return isPngBytes(bytes) ? pdf.embedPng(bytes) : pdf.embedJpg(bytes);
 }
 
-function drawRule(page: PDFPage, yFromTop: number, color = LINE_COLOR, thickness = 0.8): void {
+function drawRule(page: PDFPage, yFromTop: number, color = LINE_COLOR, thickness = SUBHEADER_RULE_THICKNESS): void {
   page.drawLine({
     start: { x: MARGIN, y: page.getHeight() - yFromTop },
     end: { x: PAGE_WIDTH - MARGIN, y: page.getHeight() - yFromTop },
@@ -252,7 +291,7 @@ function drawTableRow(
         width,
         height,
         borderColor: LINE_COLOR,
-        borderWidth: 0.6,
+        borderWidth: BOX_BORDER_THICKNESS,
       });
     }
     const value = values[index];
@@ -264,7 +303,7 @@ function drawTableRow(
     page.drawLine({
       start: { x: borderX, y: bottomY },
       end: { x: borderX, y: bottomY + height },
-      thickness: 0.6,
+      thickness: BOX_BORDER_THICKNESS,
       color: LINE_COLOR,
     });
     widths.forEach((width) => {
@@ -272,12 +311,54 @@ function drawTableRow(
       page.drawLine({
         start: { x: borderX, y: bottomY },
         end: { x: borderX, y: bottomY + height },
-        thickness: 0.6,
+        thickness: BOX_BORDER_THICKNESS,
         color: LINE_COLOR,
       });
     });
   }
   return top + height;
+}
+
+type LabeledDetail = {
+  label: string;
+  value: string;
+};
+
+function splitLabeledDetail(entry: LabeledDetail, maxWidth: number, size: number, fonts: ReceiptFonts): {
+  labelOffset: number;
+  valueLines: string[];
+} {
+  const labelPrefix = entry.label ? `${entry.label} ` : '';
+  const labelOffset = labelPrefix ? textWidth(labelPrefix, size, fonts) : 0;
+  const valueMaxWidth = Math.max(40, maxWidth - labelOffset);
+  return {
+    labelOffset,
+    valueLines: wrapText(entry.value, valueMaxWidth, size, fonts),
+  };
+}
+
+function measureLabeledDetailHeight(entry: LabeledDetail, maxWidth: number, size: number, fonts: ReceiptFonts): number {
+  const { valueLines } = splitLabeledDetail(entry, maxWidth, size, fonts);
+  return Math.max(16, valueLines.length * 14);
+}
+
+function drawLabeledDetail(
+  page: PDFPage,
+  entry: LabeledDetail,
+  x: number,
+  top: number,
+  maxWidth: number,
+  size: number,
+  fonts: ReceiptFonts,
+): number {
+  const { labelOffset, valueLines } = splitLabeledDetail(entry, maxWidth, size, fonts);
+  if (entry.label) {
+    drawLineText(page, entry.label, x, top, size, fonts);
+  }
+  valueLines.forEach((line, index) => {
+    drawLineText(page, line, x + labelOffset, top + index * 14, size, fonts);
+  });
+  return Math.max(16, valueLines.length * 14);
 }
 
 function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
@@ -293,45 +374,51 @@ function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
     bill.content.vehicle.operatorName,
     customerPhone,
   );
-  const detailRows = [
+  const detailRows: ReadonlyArray<readonly [LabeledDetail, LabeledDetail | null, number, number]> = [
     ...(isGeneralBill
       ? [[
-          `ग्राहकको नाम: ${customerName}${customerPhone ? ` (${customerPhone})` : ''}`,
-          `ठेगाना: ${customerAddress}`,
+          { label: 'ग्राहकको नाम:', value: `${customerName}${customerPhone ? ` (${customerPhone})` : ''}` },
+          { label: 'ठेगाना:', value: customerAddress },
           leftDetailWidth,
           rightDetailWidth,
         ] as const]
       : ownerLines.map((line, index) => [
-          `${line.label ? `${line.label} ` : ''}${line.name}${line.suffix}`,
-          index === 0 ? `ठेगाना: ${customerAddress}` : '',
+          { label: line.label, value: `${line.name}${line.suffix}` },
+          index === 0 ? { label: 'ठेगाना:', value: customerAddress } : null,
           index === 0 ? leftDetailWidth : innerWidth,
           index === 0 ? rightDetailWidth : 0,
         ] as const)),
     ...(isGeneralBill
       ? bill.content.customer?.panNumber
-        ? [[`पान नं.: ${toNepaliDigits(bill.content.customer.panNumber)}`, '', innerWidth, 0] as const]
+        ? [[{ label: 'पान नं.:', value: toNepaliDigits(bill.content.customer.panNumber) }, null, innerWidth, 0] as const]
         : []
       : [[
-          `सवारी नं.: ${bill.content.vehicle.vehicleNumber || '—'}${bill.content.vehicle.vehicleType ? ` (${bill.content.vehicle.vehicleType})` : ''}`,
-          '',
+          {
+            label: 'सवारी नं.:',
+            value: `${bill.content.vehicle.vehicleNumber || '—'}${bill.content.vehicle.vehicleType ? ` (${bill.content.vehicle.vehicleType})` : ''}`,
+          },
+          null,
           innerWidth,
           0,
         ] as const]),
     [
-      `आर्थिक वर्ष: ${bill.content.fiscalYearName}${bill.content.periodStart || bill.content.periodEnd
-        ? ` को लागि मिति ${formatDocumentNepaliDate(bill.content.periodStart)} देखि ${formatDocumentNepaliDate(bill.content.periodEnd)} सम्म`
-        : ''}${isGeneralBill ? '' : ' संघको नियमानुसार रकम प्राप्त भयो'}`,
-      '',
+      {
+        label: 'आर्थिक वर्ष:',
+        value: `${bill.content.fiscalYearName}${bill.content.periodStart || bill.content.periodEnd
+          ? ` को लागि मिति ${formatDocumentNepaliDate(bill.content.periodStart)} देखि ${formatDocumentNepaliDate(bill.content.periodEnd)} सम्म`
+          : ''}${isGeneralBill ? '' : ' संघको नियमानुसार रकम प्राप्त भयो'}`,
+      },
+      null,
       innerWidth,
       0,
     ],
-  ] as const;
+  ];
 
   let top = 158;
-  for (const [leftText, rightText, leftWidth, rightWidth] of detailRows) {
-    const leftHeight = wrapText(leftText, leftWidth - 12, 10, fonts).length * 14;
-    const rightHeight = rightText ? wrapText(rightText, rightWidth - 12, 10, fonts).length * 14 : 0;
-    top += Math.max(16, leftHeight, rightHeight) + 3;
+  for (const [leftEntry, rightEntry, leftWidth, rightWidth] of detailRows) {
+    const leftHeight = measureLabeledDetailHeight(leftEntry, leftWidth - 20, 10, fonts);
+    const rightHeight = rightEntry ? measureLabeledDetailHeight(rightEntry, rightWidth - 10, 10, fonts) : 0;
+    top += Math.max(leftHeight, rightHeight) + 3;
   }
   const tableTop = top + 1;
   const widths = [42, innerWidth - 42 - 95 - 95 - 110, 95, 95, 110];
@@ -376,13 +463,13 @@ function drawReceiptFooter(
   page.drawLine({
     start: { x: MARGIN + 10, y: signatureLineY },
     end: { x: MARGIN + 10 + signatureWidth, y: signatureLineY },
-    thickness: 0.7,
+    thickness: SIGNATURE_LINE_THICKNESS,
     color: LINE_COLOR,
   });
   page.drawLine({
     start: { x: rightSignatureX, y: signatureLineY },
     end: { x: rightSignatureX + signatureWidth, y: signatureLineY },
-    thickness: 0.7,
+    thickness: SIGNATURE_LINE_THICKNESS,
     color: LINE_COLOR,
   });
   drawLineText(page, BILL_FOOTER_LABELS.payerSignature, MARGIN + 10, signatureTop, 10, fonts, true);
@@ -411,15 +498,20 @@ function drawReceipt(
   const centerX = PAGE_WIDTH / 2;
   const brand = { ...DEFAULT_COMPANY_BRANDING, ...brandingOverrides };
   const branch = resolveOrganizationBranch(content.branch.name, branches);
-  const branchName = branch?.name ?? '';
+  const branchName = branch?.name || content.branch.name.trim();
+  const branchPhones = branch?.phoneNumbers.length
+    ? branch.phoneNumbers
+    : content.branch.phone
+      ? content.branch.phone.split(/[,/]+/u).map((part) => part.trim()).filter(Boolean)
+      : [];
   if (brand.registrationNumber) drawLineText(page, `द.नं. ${brand.registrationNumber}`, MARGIN, 24, 9.5, fonts);
   drawLogo(page, logo, MARGIN + 40, 43, 62);
 
   const contactX = PAGE_WIDTH - MARGIN - 120;
   const contactWidth = 118;
-  if (branch) {
+  if (branchName && branchPhones.length > 0) {
     drawLineText(page, 'सम्पर्क नम्बर:', contactX, 31, 9, fonts, true);
-    drawWrappedText(page, `${branch.name}: ${branch.phoneNumbers.join(', ')}`, contactX, 45, contactWidth, 8.5, fonts);
+    drawWrappedText(page, `${branchName}: ${branchPhones.join(', ')}`, contactX, 45, contactWidth, 8.5, fonts);
   }
 
   drawCenteredText(page, brand.name, centerX, 22, 19, fonts, true);
@@ -427,7 +519,7 @@ function drawReceipt(
   drawCenteredText(page, branchName ? `शाखा कार्यालय: ${branchName}` : '', centerX, 62, 9.5, fonts);
   drawCenteredText(page, brand.organizationPurpose, centerX, 78, 11, fonts);
   drawCenteredText(page, 'नगदी रसिद', centerX, 96, 14, fonts, true);
-  drawRule(page, 120, LINE_COLOR, 1);
+  drawRule(page, 120, LINE_COLOR, HEADER_RULE_THICKNESS);
 
   const receiptRowTop = 126;
   const receiptLabel = `बिल नं. ${bill.receiptNumber} (${branchName || '—'})`;
@@ -437,15 +529,15 @@ function drawReceipt(
     drawCenteredText(page, `पान नं. ${toNepaliDigits(brand.panNumber)}`, centerX, receiptRowTop, 9.5, fonts, true);
   }
   drawRightText(page, receiptDate, PAGE_WIDTH - MARGIN - 8, receiptRowTop, 9.5, fonts);
-  drawRule(page, 147, LINE_COLOR, 0.8);
+  drawRule(page, 147, LINE_COLOR, SUBHEADER_RULE_THICKNESS);
 
   let detailTop = 157;
-  for (const [leftText, rightText, leftWidth, rightWidth] of layout.detailRows) {
-    drawWrappedText(page, leftText, MARGIN + 10, detailTop, leftWidth - 20, 10, fonts);
-    if (rightText) drawWrappedText(page, rightText, MARGIN + leftWidth + 4, detailTop, rightWidth - 10, 10, fonts);
-    const leftHeight = wrapText(leftText, leftWidth - 20, 10, fonts).length * 14;
-    const rightHeight = rightText ? wrapText(rightText, rightWidth - 10, 10, fonts).length * 14 : 0;
-    detailTop += Math.max(16, leftHeight, rightHeight) + 3;
+  for (const [leftEntry, rightEntry, leftWidth, rightWidth] of layout.detailRows) {
+    const leftHeight = drawLabeledDetail(page, leftEntry, MARGIN + 10, detailTop, leftWidth - 20, 10, fonts);
+    const rightHeight = rightEntry
+      ? drawLabeledDetail(page, rightEntry, MARGIN + leftWidth + 4, detailTop, rightWidth - 10, 10, fonts)
+      : 0;
+    detailTop += Math.max(leftHeight, rightHeight) + 3;
   }
 
   const labels = ['सि.नं.', 'रसिद विवरण', 'रकम दर', 'जम्मा रकम', 'कैफियत'];
@@ -495,7 +587,7 @@ function drawReceipt(
       width: innerWidth,
       height,
       borderColor: LINE_COLOR,
-      borderWidth: 0.6,
+      borderWidth: BOX_BORDER_THICKNESS,
     });
     drawCellText(page, text, MARGIN, top, innerWidth, height, 9.5, fonts);
     top += height;

@@ -57,8 +57,9 @@ function parseMetadata(value: unknown): VehicleStatusMetadata {
   if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== 'string')) {
     throw new Error('VehicleResource metadata.tags must be a list of strings.');
   }
+  const isStatusBlacklisted = asText(metadata.status).toUpperCase() === 'BLACKLISTED';
   return {
-    isBlacklisted: metadata.isBlacklisted === true,
+    isBlacklisted: metadata.isBlacklisted === true || isStatusBlacklisted,
     blacklistedReason: asText(metadata.blacklistedReason) || null,
     blacklistedAt: asText(metadata.blacklistedAt) || null,
     blacklistRemovalReason: asText(metadata.blacklistRemovalReason) || null,
@@ -88,6 +89,7 @@ function mapResourceToStatusRecord(value: unknown): VehicleBlacklistRecord {
     ...asRecord(externalContent.metadata),
     ...asRecord(root.metadata),
     ...asRecord(innerContent.metadata),
+    ...(root.status !== undefined ? { status: root.status } : {}),
   });
   const vehicleId = asText(innerContent.VehicleId);
   const resourceId = asText(root.id);
@@ -129,8 +131,8 @@ function unwrapResourceRows(payload: unknown): unknown[] {
 
 async function searchBlacklistedVehicles(signal?: AbortSignal): Promise<VehicleBlacklistRecord[]> {
   const payload = await searchResourceFast(endpoints.resources.vehicle, {
-    field: 'isBlacklisted',
-    value: 'true',
+    field: 'status',
+    value: 'BLACKLISTED',
     limit: 'all',
     signal,
   });
@@ -174,6 +176,11 @@ async function saveMetadata(
     tags,
   };
   innerContent.isBlacklisted = isBlacklisted;
+  if (isBlacklisted) {
+    innerContent.status = 'BLACKLISTED';
+  } else if (asText(innerContent.status).toUpperCase() === 'BLACKLISTED') {
+    delete innerContent.status;
+  }
   await updateVehicleResource(resource, innerContent, resource.externalContent);
 }
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState, type FormEvent } from 'react';
-import { Plus, Trash2, Upload, X } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -9,8 +9,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { TableActionIconButton } from '@/components/ui/table-action-icon-button';
 import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
+import { FileUploader, toStoredFileReference, type StoredFileReference, type UploadedFileReference } from '@/shared/files';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
 import { getDefaultBillingEntityId } from '@/features/administration/billing-entities/utils/billing-entity-default';
 import type { BillingRule, BillingRuleConfig, FeeHead, Frequency, Scope, Validity } from '@/features/billing-rules/model/types';
@@ -91,6 +91,12 @@ function findRuleConflictMessage(
   return null;
 }
 
+const MEETING_DOCUMENT_VALIDATION = {
+  allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif'] as const,
+  allowedExtensions: ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.gif'] as const,
+  maxFiles: 1,
+};
+
 function buildCommonCandidateRule(
   row: CommonRuleFormRow,
   fiscalYear: string,
@@ -98,6 +104,7 @@ function buildCommonCandidateRule(
   effectiveDate: string,
   meetingReference: string,
   fallbackBillingEntityId: string | null,
+  meetingDocument?: StoredFileReference,
 ): BillingRule {
   const validity = getValidityForFrequency(row.frequency, row.validity);
   const parsedAmount = Number(row.amount);
@@ -115,6 +122,7 @@ function buildCommonCandidateRule(
     status,
     effectiveDate,
     meetingReference,
+    ...(meetingDocument ? { meetingDocument } : {}),
   };
 }
 
@@ -175,8 +183,8 @@ export function BillingRuleForm({
   const [amount, setAmount] = useState(initialRule ? String(initialRule.amount) : '0');
   const [effectiveDate, setEffectiveDate] = useState(initialRule?.effectiveDate ?? '');
   const [meetingReference, setMeetingReference] = useState(initialRule?.meetingReference ?? '');
-  const [meetingDocument, setMeetingDocument] = useState<File | null>(null);
-  const meetingDocumentInputRef = useRef<HTMLInputElement>(null);
+  const [meetingDocument, setMeetingDocument] = useState<UploadedFileReference | null>(() => initialRule?.meetingDocument ?? null);
+  const [isUploadingMeetingDocument, setIsUploadingMeetingDocument] = useState(false);
   const [formError, setFormError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [commonRows, setCommonRows] = useState<CommonRuleFormRow[]>(() => [{
@@ -301,10 +309,11 @@ export function BillingRuleForm({
     if (rule.scope === 'COMMON' && !effectiveDate) errors.effectiveDate = t('billing.ruleForm.effectiveDateRequired');
     const reference = meetingReference.trim();
     if (rule.scope === 'COMMON' && !reference) errors.meetingReference = t('billing.ruleForm.meetingReferenceRequired');
-    if (meetingDocument) {
-      setFormError(t('billing.ruleForm.meetingDocumentUnavailable'));
+    if (isUploadingMeetingDocument) {
+      setFormError('मिटिङ कागजात अपलोड हुँदैछ। अपलोड पूरा भएपछि सेभ गर्नुहोस्।');
       return;
     }
+    const storedMeetingDocument = meetingDocument ? toStoredFileReference(meetingDocument) : undefined;
     if (rule.scope === 'COMMON' && !initialRule && onSubmitCommonRules) {
       const seenFormRules: BillingRule[] = [];
       let firstConflictMessage = '';
@@ -328,6 +337,7 @@ export function BillingRuleForm({
             effectiveDate,
             reference,
             defaultBillingEntityId || null,
+            storedMeetingDocument,
           );
           const conflict = findRuleConflictMessage(config.rules, seenFormRules, candidate, resolveFiscalYearIdentity);
           if (conflict) {
@@ -371,6 +381,7 @@ export function BillingRuleForm({
           status: rule.status,
           effectiveDate,
           meetingReference: reference,
+          ...(storedMeetingDocument ? { meetingDocument: storedMeetingDocument } : {}),
         };
 
         return {
@@ -406,6 +417,7 @@ export function BillingRuleForm({
       amount: Number.isFinite(parsedAmount) && parsedAmount >= 0 ? parsedAmount : 0,
       effectiveDate,
       meetingReference: reference,
+      meetingDocument: storedMeetingDocument,
       vehicleCategoryId: rule.scope === 'COMMON' ? null : rule.vehicleCategoryId,
       period: getPeriodForFrequency(rule.frequency, getValidityForFrequency(rule.frequency, rule.validity)),
       validity: getValidityForFrequency(rule.frequency, rule.validity),
@@ -532,44 +544,20 @@ export function BillingRuleForm({
               </div>
               <div className="space-y-2">
                 <Label htmlFor="common-rule-meeting-document">मिटिङ कागजात</Label>
-                <div className="flex items-center gap-2">
-                  <Input
-                    ref={meetingDocumentInputRef}
-                    id="common-rule-meeting-document"
-                    type="file"
-                    accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,application/pdf,image/jpeg,image/png,image/gif,image/webp"
-                    disabled={isSaving}
-                    onChange={(event) => {
-                      const file = event.target.files?.[0] ?? null;
-                      const supportedTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-                      if (file && !supportedTypes.includes(file.type)) {
-                        setMeetingDocument(null);
-                        event.target.value = '';
-                        setFormError('PDF, JPEG, PNG, GIF वा WebP फाइल मात्र चयन गर्नुहोस्।');
-                        return;
-                      }
-                      setMeetingDocument(file);
-                      setFormError('');
-                    }}
-                    className="file:mr-2 file:rounded-md file:border-0 file:bg-muted file:px-2 file:py-1 file:text-xs"
-                  />
-                  {meetingDocument ? (
-                    <TableActionIconButton
-                      aria-label="चयन गरिएको मिटिङ कागजात हटाउनुहोस्"
-                      onClick={() => {
-                        setMeetingDocument(null);
-                        if (meetingDocumentInputRef.current) meetingDocumentInputRef.current.value = '';
-                      }}
-                      disabled={isSaving}
-                    >
-                      <X className="h-4 w-4" aria-hidden="true" />
-                    </TableActionIconButton>
-                  ) : null}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  <Upload className="mr-1 inline h-3 w-3" aria-hidden="true" />
-                  हाललाई अपलोड API उपलब्ध छैन। मान्य: PDF, JPEG, PNG, GIF, WebP
-                </p>
+                <FileUploader
+                  variant="compact"
+                  multiple={false}
+                  value={meetingDocument ? [meetingDocument] : []}
+                  onChange={(files) => {
+                    setMeetingDocument(files[0] ?? null);
+                    setFormError('');
+                  }}
+                  onUploadingChange={setIsUploadingMeetingDocument}
+                  validation={MEETING_DOCUMENT_VALIDATION}
+                  label="कागजात अपलोड"
+                  helperText="JPG, JPEG, PNG वा PDF"
+                  disabled={isSaving}
+                />
               </div>
             </>
           ) : null}
@@ -942,7 +930,7 @@ export function BillingRuleForm({
         <Button type="button" variant="outline" disabled={isSaving} onClick={onCancel}>
           रद्द गर्नुहोस्
         </Button>
-        <Button type="submit" disabled={isSaving}>
+        <Button type="submit" disabled={isSaving || isUploadingMeetingDocument}>
           {isSaving ? 'सुरक्षित हुँदैछ...' : initialRule ? 'अपडेट गर्नुहोस्' : 'सुरक्षित गर्नुहोस्'}
         </Button>
       </div>

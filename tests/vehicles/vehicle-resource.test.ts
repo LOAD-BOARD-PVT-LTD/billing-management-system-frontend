@@ -219,7 +219,7 @@ describe('VehicleResource identity lookup', () => {
       external_content: { createdTime: '2026-11-03T11:33:15Z' },
     };
     apiClient.get = async <T>(path: string): Promise<T> => {
-      if (path === 'search/VehicleResource/isBlacklisted/true/all') {
+      if (path === 'search/VehicleResource/status/BLACKLISTED/all') {
         return JSON.parse(JSON.stringify([[oldSnapshot], 1]));
       }
       assert.equal(path, 'search/VehicleResource/VehicleId/36002/20');
@@ -256,7 +256,7 @@ describe('VehicleResource identity lookup', () => {
     };
     apiClient.get = async <T>(path: string): Promise<T> => {
       calledPaths.push(path);
-      assert.equal(path, 'search/VehicleResource/isBlacklisted/true/all');
+      assert.equal(path, 'search/VehicleResource/status/BLACKLISTED/all');
       return JSON.parse(JSON.stringify([[blacklistedResource], 1]));
     };
 
@@ -265,7 +265,27 @@ describe('VehicleResource identity lookup', () => {
     assert.equal(records.length, 1);
     assert.equal(records[0].id, '6305');
     assert.equal(records[0].isBlacklisted, true);
-    assert.deepEqual(calledPaths, ['search/VehicleResource/isBlacklisted/true/all']);
+    assert.deepEqual(calledPaths, ['search/VehicleResource/status/BLACKLISTED/all']);
+  });
+
+  test('loads blacklisted vehicles marked only with status: "BLACKLISTED"', async () => {
+    const statusOnlyResource = {
+      ...resource('6306', '36003', 'KO-1-KHA-2222'),
+      inner_content: {
+        ...resource('6306', '36003', 'KO-1-KHA-2222').inner_content,
+        status: 'BLACKLISTED',
+      },
+    };
+    apiClient.get = async <T>(path: string): Promise<T> => {
+      assert.equal(path, 'search/VehicleResource/status/BLACKLISTED/all');
+      return JSON.parse(JSON.stringify([[statusOnlyResource], 1]));
+    };
+
+    const records = await fetchVehicleBlacklist();
+
+    assert.equal(records.length, 1);
+    assert.equal(records[0].id, '6306');
+    assert.equal(records[0].isBlacklisted, true);
   });
 
   test('writes blacklist status where the blacklist search can find it', async () => {
@@ -288,6 +308,7 @@ describe('VehicleResource identity lookup', () => {
     });
 
     assert.equal(updatedInnerContent?.isBlacklisted, true);
+    assert.equal(updatedInnerContent?.status, 'BLACKLISTED');
     assert.equal(
       (updatedInnerContent?.metadata as Record<string, unknown>).isBlacklisted,
       undefined,
@@ -301,6 +322,7 @@ describe('VehicleResource identity lookup', () => {
         ...resource('resource-773', '773', 'BA-09-KHA-5555'),
         inner_content: {
           ...resource('resource-773', '773', 'BA-09-KHA-5555').inner_content,
+          status: 'BLACKLISTED',
           isBlacklisted: true,
           metadata: {
             tags: ['blacklisted'],
@@ -331,6 +353,7 @@ describe('VehicleResource identity lookup', () => {
 
     const metadata = updatedInnerContent?.metadata as Record<string, unknown>;
     assert.equal(updatedInnerContent?.isBlacklisted, false);
+    assert.equal(updatedInnerContent?.status, undefined);
     assert.equal(metadata.blacklistRemovalReason, 'Cleared outstanding dues');
     assert.equal(metadata.blacklistedReason, null);
     assert.deepEqual(metadata.tags, []);

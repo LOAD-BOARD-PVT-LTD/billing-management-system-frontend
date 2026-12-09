@@ -8,7 +8,7 @@ import {
   type IncomeReportColumnId,
 } from '@/features/reports/utils/income-report-columns';
 
-const PREFERENCE_KEY = 'billing.income-report.visible-columns.v2';
+const PREFERENCE_KEY = 'billing.income-report.visible-columns.v3';
 const VALID_INCOME_COLUMN_IDS = INCOME_REPORT_COLUMN_OPTIONS.map((column) => column.id);
 
 export function useIncomeReportColumns() {

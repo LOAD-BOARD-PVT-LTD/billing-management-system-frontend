@@ -90,6 +90,8 @@ function summaryRowToReceiptRecord(row: JsonRecord): ReceiptRecord | null {
 
   const billingTypeRaw = readText(row, ['billingType', 'billing_type'], 'MEMBERSHIP').toUpperCase();
   const billingType = billingTypeRaw === 'GENERAL' ? 'GENERAL' : 'MEMBERSHIP';
+  const vehicleId = readText(row, ['vehicleId', 'vehicle_id']);
+  const memberNumber = readText(row, ['memberNumber', 'member_number'], billingType === 'GENERAL' ? '' : vehicleId);
   const vehicleNumber = readText(row, ['vehicleNumber', 'vehicle_number']);
   const customerName = readText(row, ['customerName', 'ownerName', 'customer_name'], '—');
   const operatorName = readText(row, ['operatorName', 'operator_name']);
@@ -116,6 +118,7 @@ function summaryRowToReceiptRecord(row: JsonRecord): ReceiptRecord | null {
     customerPhone: phone,
     customerPanNumber: readText(row, ['customerPanNumber', 'panNumber']),
     receiptNumber,
+    memberNumber,
     fiscalYear,
     vehicleNumber,
     finalDigits,
@@ -137,7 +140,7 @@ function summaryRowToReceiptRecord(row: JsonRecord): ReceiptRecord | null {
       content: {
         billingType,
         vehicle: {
-          id: readText(row, ['vehicleId', 'vehicle_id']),
+          id: vehicleId,
           vehicleNumber,
           ownerName: customerName,
           operatorName: operatorName || undefined,

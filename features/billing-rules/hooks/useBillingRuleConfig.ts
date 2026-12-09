@@ -8,7 +8,6 @@ import type {
   BillingRuleConfig,
   FeeHead,
 } from '@/features/billing-rules/model/types';
-import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
 
 export function useBillingRuleConfig() {
@@ -22,20 +21,24 @@ export function useBillingRuleConfig() {
 
   const getFeeHeads = useCallback(() => config.feeHeads, [config.feeHeads]);
   const addFeeHead = useCallback(async (feeHead: FeeHead) => {
-    const orderedFeeHeads = sortFeeHeadsByDisplayOrder(config.feeHeads);
-    const feeHeadIndex = orderedFeeHeads.findIndex((item) => item.id === feeHead.id);
-    const nextFeeHeads = orderedFeeHeads.map((item, index) => ({
-      ...(item.id === feeHead.id ? feeHead : item),
-      displayOrder: index,
-    }));
-    if (feeHeadIndex === -1) {
-      nextFeeHeads.push({ ...feeHead, displayOrder: nextFeeHeads.length });
+    const existingIndex = config.feeHeads.findIndex((item) => item.id === feeHead.id);
+    if (existingIndex === -1) {
+      const maxDisplayOrder = config.feeHeads.reduce(
+        (max, item, index) => Math.max(max, item.displayOrder ?? index),
+        -1,
+      );
+      return persist({
+        ...config,
+        feeHeads: [
+          ...config.feeHeads,
+          { ...feeHead, displayOrder: feeHead.displayOrder ?? maxDisplayOrder + 1 },
+        ],
+      });
     }
-    const next = {
+    return persist({
       ...config,
-      feeHeads: nextFeeHeads,
-    };
-    return persist(next);
+      feeHeads: config.feeHeads.map((item) => (item.id === feeHead.id ? { ...item, ...feeHead } : item)),
+    });
   }, [config, persist]);
   const updateFeeHead = addFeeHead;
   const removeFeeHead = useCallback(async (id: string) => {

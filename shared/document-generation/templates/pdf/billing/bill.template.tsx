@@ -42,27 +42,39 @@ export function BillTemplate({ bill }: BillTemplateProps) {
         <section className="document-parties">
           {ownerLines.map((line) => (
             <div key={`${line.label}-${line.name}`} className="document-party-line">
-              {line.label ? `${line.label} ` : null}
-              <strong>{line.name}</strong>{line.suffix}
+              {line.label ? <span className="document-party-label">{line.label}</span> : null}
+              <span className="document-party-value">
+                <strong>{line.name}</strong>{line.suffix}
+              </span>
             </div>
           ))}
           <div className="document-party-line">
-            ठेगाना: <strong>{content.vehicle.address || '—'}</strong>
+            <span className="document-party-label">ठेगाना:</span>
+            <span className="document-party-value"><strong>{content.vehicle.address || '—'}</strong></span>
           </div>
           <div className="document-party-line">
-            सवारी नं.: <strong>{content.vehicle.vehicleNumber || '—'}</strong>
-            {content.vehicle.vehicleType ? ` (${content.vehicle.vehicleType})` : ''}
+            <span className="document-party-label">सवारी नं.:</span>
+            <span className="document-party-value">
+              <strong>{content.vehicle.vehicleNumber || '—'}</strong>
+              {content.vehicle.vehicleType ? ` (${content.vehicle.vehicleType})` : ''}
+            </span>
           </div>
           <div className="document-party-line">
-            शाखा: <strong>{content.branch.name || '—'}</strong>
-            {content.branch.BranchCode ? ` (${content.branch.BranchCode})` : ''}
+            <span className="document-party-label">शाखा:</span>
+            <span className="document-party-value">
+              <strong>{content.branch.name || '—'}</strong>
+              {content.branch.BranchCode ? ` (${content.branch.BranchCode})` : ''}
+            </span>
           </div>
           <div className="document-party-line document-period">
-            आर्थिक वर्ष: <strong>{content.fiscalYearName}</strong>
-            {content.periodStart || content.periodEnd
-              ? <> को लागि मिति {formatDocumentNepaliDate(content.periodStart)} देखि {formatDocumentNepaliDate(content.periodEnd)} सम्म</>
-              : null}
-            {content.billingType !== 'GENERAL' ? ' संघको नियमानुसार रकम प्राप्त भयो' : null}
+            <span className="document-party-label">आर्थिक वर्ष:</span>
+            <span className="document-party-value">
+              <strong>{content.fiscalYearName}</strong>
+              {content.periodStart || content.periodEnd
+                ? <> को लागि मिति {formatDocumentNepaliDate(content.periodStart)} देखि {formatDocumentNepaliDate(content.periodEnd)} सम्म</>
+                : null}
+              {content.billingType !== 'GENERAL' ? ' संघको नियमानुसार रकम प्राप्त भयो' : null}
+            </span>
           </div>
         </section>
 

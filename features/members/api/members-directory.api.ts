@@ -5,6 +5,7 @@ import { asRecord, parseJsonIfString } from '@/lib/api/resource-utils';
 import type { MemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
 import type { MemberListRecord, MemberStatus } from '@/features/members/model/member';
 import type { MemberCounts } from '@/features/members/utils/member-calculations';
+import { isActiveMemberRecord } from '@/features/members/utils/member-calculations';
 import type { MemberTab } from '@/features/members/components/MembersTabs';
 import { getReceiptVehicleOwners } from '@/features/receipts/utils/receipt-owners';
 import { normalizeVehicleNumber } from '@/features/vehicle/blacklist/utils/dedupe-vehicle-blacklist';
@@ -133,9 +134,11 @@ function normalizeMemberStatus(rawStatus: string, flags: {
   const upper = rawStatus.trim().toUpperCase();
   if (upper === 'BLACKLISTED' || flags.isBlacklisted) return 'BLACKLISTED';
   if (upper === 'DISPLACED' || flags.isDisplaced) return 'DISPLACED';
-  if (upper === 'ACTIVE' || flags.isActive) return 'ACTIVE';
-  if (upper === 'NEW' || flags.isNew) return 'NEW';
+  if (upper === 'ACTIVE') return 'ACTIVE';
+  if (upper === 'NEW') return 'NEW';
   if (upper === 'INACTIVE') return 'INACTIVE';
+  if (flags.isActive) return 'ACTIVE';
+  if (flags.isNew) return 'NEW';
   return fallbackStatus;
 }
 
@@ -434,7 +437,7 @@ function buildLookupMaps(
 
 function filterCalculatedByTab(records: readonly MemberListRecord[], tab: MemberTab): MemberListRecord[] {
   return records.filter((record) => {
-    if (tab === 'active') return record.isActive;
+    if (tab === 'active') return isActiveMemberRecord(record);
     if (tab === 'new') return record.isNew;
     if (tab === 'displaced') return record.isDisplaced;
     if (tab === 'blacklisted') return record.isBlacklisted;
@@ -547,9 +550,10 @@ export function resolveMembersWithDirectory({
   const activeRows = category?.records ?? (tab === 'all' ? summary?.records ?? null : null);
   if (activeRows !== null) {
     const lookups = buildLookupMaps(calculatedRecords, vehicleDetailsById);
+    const records = activeRows.map((row, index) => enrichBackendRecord(row, index, lookups));
     return {
       counts,
-      records: activeRows.map((row, index) => enrichBackendRecord(row, index, lookups)),
+      records: tab === 'active' ? filterCalculatedByTab(records, 'active') : records,
     };
   }
 
@@ -557,14 +561,12 @@ export function resolveMembersWithDirectory({
   if (activeIdentifiers !== null) {
     const allowedIds = new Set(activeIdentifiers.map((id) => id.trim().toLocaleLowerCase()).filter(Boolean));
     const allowedNumbers = new Set(activeIdentifiers.map((id) => normalizeVehicleNumber(id)).filter(Boolean));
-    return {
-      counts,
-      records: calculatedRecords.filter((record) => (
+    const records = calculatedRecords.filter((record) => (
         allowedIds.has(record.vehicleId.trim().toLocaleLowerCase())
         || allowedIds.has(record.memberNumber.trim().toLocaleLowerCase())
         || allowedNumbers.has(normalizeVehicleNumber(record.vehicleNumber))
-      )),
-    };
+      ));
+    return { counts, records: tab === 'active' ? filterCalculatedByTab(records, 'active') : records };
   }
 
   return {

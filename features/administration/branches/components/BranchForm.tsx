@@ -6,16 +6,29 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
-import type { BranchFields } from '../types/branch.types';
+import { validatePhoneNumber } from '@/lib/validation/phone';
+import {
+  DUPLICATE_BRANCH_CODE_ERROR,
+  DUPLICATE_BRANCH_NAME_ERROR,
+  findDuplicateBranchByCode,
+  findDuplicateBranchByName,
+  parseBranchMutationError,
+  validateBranch,
+} from '../schemas/branch.schema';
+import type { BranchFields, BranchRecord } from '../types/branch.types';
 
 export function BranchForm({
   initialValue,
+  existingBranches = [],
+  editingId,
   entities,
   isSaving,
   onSubmit,
   onCancel,
 }: {
   initialValue: BranchFields;
+  existingBranches?: readonly Pick<BranchRecord, 'id' | 'name' | 'code'>[];
+  editingId?: string;
   entities: BillingEntityRecord[];
   isSaving: boolean;
   onSubmit: (fields: BranchFields) => Promise<void>;
@@ -23,21 +36,55 @@ export function BranchForm({
 }) {
   const [form, setForm] = useState(initialValue);
   const [formError, setFormError] = useState<string | null>(null);
+  const [serverFieldError, setServerFieldError] = useState<{ field?: 'name' | 'code' | 'phone'; message: string } | null>(null);
+
+  const duplicateCode = findDuplicateBranchByCode(form.code, existingBranches, editingId);
+  const duplicateName = findDuplicateBranchByName(form.name, existingBranches, editingId);
+
+  const nameInlineError = duplicateName
+    ? DUPLICATE_BRANCH_NAME_ERROR
+    : serverFieldError?.field === 'name'
+      ? serverFieldError.message
+      : null;
+  const codeInlineError = duplicateCode
+    ? DUPLICATE_BRANCH_CODE_ERROR
+    : serverFieldError?.field === 'code'
+      ? serverFieldError.message
+      : null;
+  const phoneInlineError =
+    validatePhoneNumber(form.phone, { required: false })
+    ?? (serverFieldError?.field === 'phone' ? serverFieldError.message : null);
+
   const update = <K extends keyof BranchFields>(key: K, value: BranchFields[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
     setFormError(null);
+    setServerFieldError(null);
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!form.name.trim() || !form.code.trim()) {
-      setFormError('शाखाको नाम र कोड आवश्यक छ।');
+    const issue = validateBranch(form, {
+      existingBranches,
+      excludeId: editingId,
+    });
+    if (issue) {
+      setServerFieldError(issue.field ? { field: issue.field, message: issue.message } : null);
+      setFormError(issue.message);
       return;
     }
     try {
-      await onSubmit(form);
+      await onSubmit({
+        ...form,
+        name: form.name.trim(),
+        code: form.code.trim(),
+        address: form.address.trim(),
+        phone: form.phone.trim(),
+        contactPerson: form.contactPerson.trim(),
+      });
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Could not save branch.');
+      const parsed = parseBranchMutationError(error);
+      setServerFieldError(parsed.field ? { field: parsed.field, message: parsed.message } : null);
+      setFormError(parsed.message);
     }
   };
 
@@ -46,13 +93,48 @@ export function BranchForm({
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="space-y-1.5 text-sm font-medium">शाखाको नाम *
-            <Input value={form.name} required onChange={(event) => update('name', event.target.value)} placeholder="मुख्य शाखा" />
+            <Input
+              value={form.name}
+              required
+              aria-invalid={Boolean(nameInlineError)}
+              onChange={(event) => update('name', event.target.value)}
+              placeholder="मुख्य शाखा"
+            />
+            {nameInlineError ? (
+              <p role="alert" className="text-xs font-normal text-destructive">
+                {nameInlineError}
+              </p>
+            ) : null}
           </label>
           <label className="space-y-1.5 text-sm font-medium">शाखा कोड *
-            <Input value={form.code} required onChange={(event) => update('code', event.target.value)} placeholder="KTM01" />
+            <Input
+              value={form.code}
+              required
+              aria-invalid={Boolean(codeInlineError)}
+              onChange={(event) => update('code', event.target.value)}
+              placeholder="KTM01"
+            />
+            {codeInlineError ? (
+              <p role="alert" className="text-xs font-normal text-destructive">
+                {codeInlineError}
+              </p>
+            ) : null}
           </label>
           <label className="space-y-1.5 text-sm font-medium">फोन नम्बर
-            <Input value={form.phone} onChange={(event) => update('phone', event.target.value)} placeholder="9841234567" />
+            <Input
+              type="tel"
+              inputMode="tel"
+              maxLength={20}
+              value={form.phone}
+              aria-invalid={Boolean(phoneInlineError)}
+              onChange={(event) => update('phone', event.target.value)}
+              placeholder="9841234567"
+            />
+            {phoneInlineError ? (
+              <p role="alert" className="text-xs font-normal text-destructive">
+                {phoneInlineError}
+              </p>
+            ) : null}
           </label>
           <label className="space-y-1.5 text-sm font-medium">सम्पर्क व्यक्ति / व्यवस्थापक
             <Input value={form.contactPerson} onChange={(event) => update('contactPerson', event.target.value)} placeholder="राम बहादुर" />
@@ -107,7 +189,13 @@ export function BranchForm({
       </div>
       <div className="flex shrink-0 justify-end gap-2 border-t border-border px-6 py-4">
         <Button type="button" variant="outline" onClick={onCancel}>रद्द गर्नुहोस्</Button>
-        <Button type="submit" loading={isSaving}>{initialValue.name ? 'परिवर्तन सुरक्षित गर्नुहोस्' : 'शाखा सिर्जना गर्नुहोस्'}</Button>
+        <Button
+          type="submit"
+          loading={isSaving}
+          disabled={isSaving || Boolean(duplicateCode) || Boolean(duplicateName) || Boolean(phoneInlineError)}
+        >
+          {editingId ? 'परिवर्तन सुरक्षित गर्नुहोस्' : 'शाखा सिर्जना गर्नुहोस्'}
+        </Button>
       </div>
     </form>
   );

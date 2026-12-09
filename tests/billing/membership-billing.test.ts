@@ -23,7 +23,8 @@ import {
 } from '@/features/billing/utils/resolve-tqms-vehicle-owners';
 import { BillingHeader } from '@/features/billing/components/create-bill/BillingHeader';
 import { BillingItems } from '@/features/billing/components/create-bill/BillingItems';
-import { VehicleBilling } from '@/features/billing/components/create-bill/VehicleBilling';
+import { VehicleBilling, resolveFiscalYearStartDate } from '@/features/billing/components/create-bill/VehicleBilling';
+import { formatBikramSambatDate } from '@/utils/nepali-calender-dates/nepali-date';
 import { VehicleOwnerSelectDialog } from '@/features/billing/components/create-bill/VehicleOwnerSelectDialog';
 import type { BillingRule, FeeHead, FiscalYear } from '@/features/billing-rules/model/types';
 import { apiClient } from '@/lib/api/client';
@@ -423,6 +424,30 @@ describe('2. Membership Billing Flow & Rules', () => {
       assert.ok(typeof VehicleOwnerSelectDialog === 'function');
     });
 
+    test('keeps VehicleOwnerSelectDialog header/footer pinned with scrollable owner radiogroup for 3+ owners', () => {
+      const fiveOwners = [
+        { Name: 'First Main Owner', Phone: '9800000001', Address: 'Birgunj' },
+        { Name: 'Second Dhani', Phone: '9800000002', Address: 'Hetauda' },
+        { Name: 'Third Co-Owner', Phone: '9800000003', Address: 'Chitwan' },
+        { Name: 'Fourth Co-Owner', Phone: '9800000004', Address: 'Pokhara' },
+        { Name: 'Fifth Co-Owner', Phone: '9800000005', Address: 'Itahari' },
+      ];
+      const extracted = extractVehicleOwnersList(fiveOwners);
+      assert.equal(extracted.length, 5);
+      assert.equal(requiresDhaniOwnerSelection(fiveOwners), true);
+
+      const dialogSource = readWorkspaceFile(
+        'features',
+        'billing',
+        'components',
+        'create-bill',
+        'VehicleOwnerSelectDialog.tsx',
+      );
+      assert.ok(dialogSource.includes('flex flex-col overflow-hidden sm:max-w-lg'));
+      assert.ok(dialogSource.includes('min-h-0 flex-1 space-y-2 overflow-y-auto'));
+      assert.ok(dialogSource.includes('shrink-0'));
+    });
+
     test('throws when search results payload is malformed/unsupported format', () => {
       const corruptPayload = {
         data: {
@@ -432,6 +457,123 @@ describe('2. Membership Billing Flow & Rules', () => {
 
       assert.throws(
         () => parseTqmsVehicleSearchResponse(corruptPayload, '1234'),
+        /TQMS vehicle search returned results in an unsupported format/,
+      );
+    });
+
+    test('accepts fuzzy multisangh backend matches like Ko Pra-90-99-PHA-78 -> Ko Pra-98-99-PHA-78 without false unsupported-format errors', () => {
+      const multisanghPayload = {
+        Code: 200,
+        Message: 'Success',
+        Data: {
+          Paging: { Page: 1, PageSize: 20, TotalItems: 1, TotalPages: 1 },
+          cache_results: [
+            {
+              Owners: [
+                {
+                  Name: 'मान राज मोक्तान',
+                  Type: null,
+                  Phone: '9600228877',
+                  Address: 'Gandaki Province (P4), Tanahun, kt, kt',
+                  OwnerId: 14500,
+                  SanghBranch: 'Loadboard sthaniya',
+                },
+                {
+                  Name: 'Yuijan',
+                  Type: 'INDIVIDUAL',
+                  Phone: '',
+                  Address: 'ktm',
+                  OwnerId: 0,
+                  SanghBranch: 'Loadboard sthaniya',
+                },
+              ],
+              VehicleId: 36071,
+              VehicleType: 'LODDDTest TqqmSSTqqmSSTqqmSS',
+              sanghBranch: 'Loadboard sthaniya',
+              Registration: { Status: 'ACTIVE' },
+              VehicleNumber: 'Ko Pra-98-99-PHA-78',
+              NormalizedVehicleNumber: 'KOPRA9899PHA78',
+              metadata: {},
+              source: 'cache',
+              is_in_billing: true,
+              is_in_tqms: true,
+              cache_id: 7542,
+              has_valid_bill: true,
+              valid_bill_resource_id: '298',
+              valid_bill_count: 2,
+            },
+          ],
+          tqms_results: [
+            {
+              VehicleId: 36071,
+              VehicleNumber: 'Ko Pra-98-99-PHA-78',
+              NormalizedVehicleNumber: 'KOPRA9899PHA78',
+              VehicleType: 'LODDDTest TqqmSSTqqmSSTqqmSS',
+              Registration: { Status: 'ACTIVE' },
+              Owners: [
+                {
+                  Name: 'मान राज मोक्तान',
+                  Phone: '9600228877',
+                  Address: 'Gandaki Province (P4), Tanahun, kt, kt',
+                  SanghBranch: 'Loadboard sthaniya',
+                  OwnerId: 14500,
+                  Type: null,
+                },
+                {
+                  Name: 'Yuijan',
+                  Phone: '',
+                  Address: 'ktm',
+                  SanghBranch: 'Loadboard sthaniya',
+                  OwnerId: 0,
+                  Type: 'INDIVIDUAL',
+                },
+              ],
+              source: 'tqms',
+              is_in_billing: true,
+              is_in_tqms: true,
+            },
+          ],
+        },
+      };
+
+      const matches = parseTqmsVehicleSearchMatches(multisanghPayload, 'Ko Pra-90-99-PHA-78');
+      assert.equal(matches.length, 1);
+      assert.equal(matches[0]?.tqmsVehicle.vehicleNumber, 'Ko Pra-98-99-PHA-78');
+      assert.equal(matches[0]?.cacheId, '7542');
+      assert.equal(matches[0]?.tqmsVehicle.branch, 'Loadboard sthaniya');
+      assert.equal(matches[0]?.tqmsVehicle.operatorName, 'मान राज मोक्तान');
+      assert.equal(matches[0]?.tqmsVehicle.ownerName, 'Yuijan');
+      assert.equal(matches[0]?.tqmsVehicle.phone, '9600228877');
+
+      const mixedDirectAndFuzzy = parseTqmsVehicleSearchMatches({
+        Data: {
+          cache_results: [],
+          tqms_results: [
+            {
+              VehicleId: 1,
+              VehicleNumber: 'Ko Pra-98-99-PHA-78',
+              VehicleType: 'Truck',
+              Owners: [{ Name: 'Fuzzy Owner', SanghBranch: 'Loadboard sthaniya' }],
+            },
+            {
+              VehicleId: 2,
+              VehicleNumber: 'Ko Pra-90-99-PHA-78',
+              VehicleType: 'Truck',
+              Owners: [{ Name: 'Exact Owner', SanghBranch: 'Loadboard sthaniya' }],
+            },
+          ],
+        },
+      }, 'Ko Pra-90-99-PHA-78');
+      assert.equal(mixedDirectAndFuzzy.length, 1);
+      assert.equal(mixedDirectAndFuzzy[0]?.tqmsVehicle.vehicleNumber, 'Ko Pra-90-99-PHA-78');
+
+      assert.throws(
+        () => parseTqmsVehicleSearchMatches({
+          Data: {
+            cache_results: [],
+            tqms_results: [{ unexpectedKey: true }],
+          },
+        }, 'Ko Pra-90-99-PHA-78'),
         /TQMS vehicle search returned results in an unsupported format/,
       );
     });
@@ -1232,6 +1374,7 @@ describe('2. Membership Billing Flow & Rules', () => {
             isLoadingBillingRules: false,
             billingRulesError: null,
             billingMonths: 1,
+            hasRecurringRule: false,
             periodEndStrategy: null,
             onFiscalYearChange: () => {},
             onReloadBillingRules: () => {},
@@ -1242,6 +1385,48 @@ describe('2. Membership Billing Flow & Rules', () => {
 
       assertContainsText(html, '२०८३/८४');
       assertExcludesText(html, '2083/84');
+    });
+
+    test('resolveFiscalYearStartDate returns first day of selected fiscal year and VehicleBilling syncs देखि and सम्म on fiscal year change', () => {
+      const fy2082 = resolveFiscalYearStartDate({
+        id: '2082/83',
+        code: '2082/83',
+        name: '2082/83',
+        startDate: '2025-07-17',
+        endDate: '2026-07-16',
+        status: 'ACTIVE',
+      });
+      assert.ok(fy2082);
+      assert.equal(formatBikramSambatDate(fy2082), '2082-04-01');
+
+      const fy2083FromLabelFallback = resolveFiscalYearStartDate({
+        id: '2083/84',
+        code: '2083/84',
+        name: '2083/84',
+        startDate: '',
+        endDate: '',
+        status: 'ACTIVE',
+      });
+      assert.ok(fy2083FromLabelFallback);
+      assert.equal(formatBikramSambatDate(fy2083FromLabelFallback), '2083-04-01');
+
+      assert.equal(resolveFiscalYearStartDate(undefined), undefined);
+      assert.equal(
+        resolveFiscalYearStartDate({
+          id: 'bad',
+          code: 'invalid',
+          name: 'invalid',
+          startDate: 'not-a-date',
+          endDate: '',
+          status: 'ACTIVE',
+        }),
+        undefined,
+      );
+
+      const source = readWorkspaceFile('features', 'billing', 'components', 'create-bill', 'VehicleBilling.tsx');
+      assert.ok(source.includes('const fiscalYearStart = resolveFiscalYearStartDate(activeFiscalYear);'));
+      assert.ok(source.includes('setPeriodStart(fiscalYearStart);'));
+      assert.ok(source.includes('setPeriodEnd(fiscalYearStart);'));
     });
 
     test('renders fee head selection checkboxes and periodic monthly selector even when allowManualAmountOverride is false', () => {
@@ -1256,6 +1441,7 @@ describe('2. Membership Billing Flow & Rules', () => {
               entityId: 'ent-1',
               feeHeadId: 'fh-monthly',
               ruleId: 'rule-monthly',
+              billingMonths: 2,
             },
             {
               id: 'rule-annual',
@@ -1292,7 +1478,6 @@ describe('2. Membership Billing Flow & Rules', () => {
           periodicRuleId: null,
           monthlyPeriodicRuleIds: new Set(['rule-monthly']),
           billingMonths: 3,
-          onBillingMonthsChange: () => {},
           allowManualAmountOverride: false,
           selectedItemIds: new Set<string>(),
           autoLinkedItemIds: new Set<string>(),
@@ -1300,6 +1485,7 @@ describe('2. Membership Billing Flow & Rules', () => {
           onSelectItemForReceipt: () => {},
           onDeselectItemFromReceipt: () => {},
           onAddManualItem: () => {},
+          onDeleteManualItem: () => {},
           onReloadRules: () => {},
         }),
       );
@@ -1307,7 +1493,59 @@ describe('2. Membership Billing Flow & Rules', () => {
       assertContainsText(html, 'मासिक शुल्क छान्नुहोस्');
       assertContainsText(html, 'वार्षिक शुल्क छान्नुहोस्');
       assertContainsText(html, 'मासिक शुल्क को बिलिङ महिना संख्या');
+      assertContainsText(html, 'value="2"');
+      assertContainsText(html, 'नारायणी संघ');
+      assertExcludesText(html, 'role="combobox"');
       assertContainsText(html, 'महिना');
+    });
+
+    test('renders manual fee deletion and editable billing entity controls', () => {
+      const html = renderComponentHtml(
+        createElement(BillingItems, {
+          items: [{
+            id: 'manual-1',
+            title: 'म्यानुअल शुल्क',
+            amount: 250,
+            entity: 'नारायणी संघ',
+            entityId: 'ent-1',
+            feeHeadId: 'fh-manual',
+            isManual: true,
+          }],
+          feeHeads: [
+            { id: 'fh-manual', name: 'म्यानुअल शुल्क', status: 'ACTIVE', fiscalYear: '2083/84' },
+          ],
+          entities: [{
+            id: 'ent-1',
+            entity: 'नारायणी संघ',
+            registrationNumber: '1',
+            panNumber: '1',
+            contactPerson: 'Admin',
+            email: 'admin@example.org',
+            phoneNumber: '9800000000',
+            hotlineNumber: '',
+            website: '',
+            address: 'Hetauda',
+            status: 'ACTIVE',
+            isDefault: true,
+          }],
+          isLoadingRules: false,
+          rulesError: null,
+          periodicRuleId: null,
+          billingMonths: 1,
+          allowManualAmountOverride: true,
+          selectedItemIds: new Set(['manual-1']),
+          autoLinkedItemIds: new Set<string>(),
+          onChange: () => {},
+          onSelectItemForReceipt: () => {},
+          onDeselectItemFromReceipt: () => {},
+          onAddManualItem: () => {},
+          onDeleteManualItem: () => {},
+          onReloadRules: () => {},
+        }),
+      );
+
+      assertContainsText(html, 'म्यानुअल शुल्क हटाउनुहोस्');
+      assertContainsText(html, 'role="combobox"');
     });
   });
 });

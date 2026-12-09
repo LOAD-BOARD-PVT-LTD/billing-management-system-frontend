@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useRef, useState, type FormEvent } from 'react';
-import { Plus, Trash2, Upload, X } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,6 +24,13 @@ import {
 } from '@/features/billing-rules/utils/fee-head-name-validation';
 import { getPeriodForFrequency, getValidityForFrequency, validityOptionsByFrequency } from '@/features/billing-rules/utils/rule-period-policy';
 import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
+import { FileUploader, toStoredFileReference, type StoredFileReference, type UploadedFileReference } from '@/shared/files';
+
+const MEETING_DOCUMENT_VALIDATION = {
+  allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif'] as const,
+  allowedExtensions: ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.gif'] as const,
+  maxFiles: 1,
+};
 
 export interface VehicleRuleEntry {
   rule: BillingRule;
@@ -34,6 +41,7 @@ export interface VehicleRuleSubmission {
   fiscalYear: string;
   effectiveDate: string;
   meetingReference: string;
+  meetingDocument?: StoredFileReference;
   editingVehicleCategoryId?: string;
   entries: VehicleRuleEntry[];
 }
@@ -176,8 +184,20 @@ export function VehicleTypeRuleMatrix({
   const [fiscalYear, setFiscalYear] = useState(initialYear);
   const [effectiveDate, setEffectiveDate] = useState(initialRule?.effectiveDate ?? '');
   const [meetingReference, setMeetingReference] = useState(initialRule?.meetingReference ?? '');
-  const [meetingDocument, setMeetingDocument] = useState<File | null>(null);
-  const meetingDocumentInputRef = useRef<HTMLInputElement>(null);
+  const [meetingDocument, setMeetingDocument] = useState<UploadedFileReference | null>(() => {
+    if (initialRule?.meetingDocument) return initialRule.meetingDocument;
+    if (initialRule?.vehicleCategoryId) {
+      const normalizedFy = normalizeFiscalYear(initialYear, resolveFiscalYearIdentity);
+      return initialRules.find((rule) => (
+        rule.scope === 'VEHICLE_TYPE'
+        && rule.vehicleCategoryId === initialRule.vehicleCategoryId
+        && normalizeFiscalYear(rule.fiscalYear, resolveFiscalYearIdentity) === normalizedFy
+        && rule.meetingDocument
+      ))?.meetingDocument ?? null;
+    }
+    return null;
+  });
+  const [isUploadingMeetingDocument, setIsUploadingMeetingDocument] = useState(false);
   const isSubmittingRef = useRef(false);
   const [columns, setColumns] = useState(() => makeInitialColumns(
     config,
@@ -228,7 +248,6 @@ export function VehicleTypeRuleMatrix({
       initialRule?.vehicleCategoryId ?? undefined,
       resolveFiscalYearIdentity,
     ));
-    setMeetingDocument(null);
     setFormError('');
   };
 
@@ -294,10 +313,11 @@ export function VehicleTypeRuleMatrix({
       setFormError('कुन मिटिङबाट पास भएको हो लेख्नुहोस्।');
       return;
     }
-    if (meetingDocument) {
-      setFormError('मिटिङ कागजात अपलोड सुविधा उपलब्ध नभएकाले फाइल सुरक्षित गर्न सकिँदैन। फाइल हटाएर फेरि प्रयास गर्नुहोस्।');
+    if (isUploadingMeetingDocument) {
+      setFormError('मिटिङ कागजात अपलोड हुँदैछ। अपलोड पूरा भएपछि सेभ गर्नुहोस्।');
       return;
     }
+    const storedMeetingDocument = meetingDocument ? toStoredFileReference(meetingDocument) : undefined;
     const selectedFeeHeadIds = columns.map((column) => column.feeHeadId);
     if (selectedFeeHeadIds.some((id) => !id)) {
       setFormError('प्रत्येक शुल्क स्तम्भका लागि शुल्क शीर्षक चयन गर्नुहोस् वा खाली स्तम्भ हटाउनुहोस्।');
@@ -363,6 +383,7 @@ export function VehicleTypeRuleMatrix({
           status: 'ACTIVE',
           effectiveDate,
           meetingReference: reference,
+          meetingDocument: storedMeetingDocument,
         };
 
         if (findCrossScopeFeeHeadRule(config.rules, candidateRule, resolveFiscalYearIdentity)) {
@@ -396,6 +417,7 @@ export function VehicleTypeRuleMatrix({
         fiscalYear,
         effectiveDate,
         meetingReference: reference,
+        ...(storedMeetingDocument ? { meetingDocument: storedMeetingDocument } : {}),
         ...(initialRule?.vehicleCategoryId ? { editingVehicleCategoryId: initialRule.vehicleCategoryId } : {}),
         entries,
       });
@@ -447,44 +469,20 @@ export function VehicleTypeRuleMatrix({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="vehicle-rule-meeting-document">मिटिङ कागजात</Label>
-            <div className="flex items-center gap-2">
-              <Input
-                ref={meetingDocumentInputRef}
-                id="vehicle-rule-meeting-document"
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,application/pdf,image/jpeg,image/png,image/gif,image/webp"
-                disabled={isSaving}
-                onChange={(event) => {
-                  const file = event.target.files?.[0] ?? null;
-                  const supportedTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-                  if (file && !supportedTypes.includes(file.type)) {
-                    setMeetingDocument(null);
-                    event.target.value = '';
-                    setFormError('PDF, JPEG, PNG, GIF वा WebP फाइल मात्र चयन गर्नुहोस्।');
-                    return;
-                  }
-                  setMeetingDocument(file);
-                  setFormError('');
-                }}
-                className="file:mr-2 file:rounded-md file:border-0 file:bg-muted file:px-2 file:py-1 file:text-xs"
-              />
-              {meetingDocument ? (
-                <TableActionIconButton
-                  aria-label="चयन गरिएको मिटिङ कागजात हटाउनुहोस्"
-                  onClick={() => {
-                    setMeetingDocument(null);
-                    if (meetingDocumentInputRef.current) meetingDocumentInputRef.current.value = '';
-                  }}
-                  disabled={isSaving}
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </TableActionIconButton>
-              ) : null}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              <Upload className="mr-1 inline h-3 w-3" aria-hidden="true" />
-              हाललाई अपलोड API उपलब्ध छैन। मान्य: PDF, JPEG, PNG, GIF, WebP
-            </p>
+            <FileUploader
+              variant="compact"
+              multiple={false}
+              value={meetingDocument ? [meetingDocument] : []}
+              onChange={(files) => {
+                setMeetingDocument(files[0] ?? null);
+                setFormError('');
+              }}
+              onUploadingChange={setIsUploadingMeetingDocument}
+              validation={MEETING_DOCUMENT_VALIDATION}
+              label="कागजात अपलोड"
+              helperText="JPG, JPEG, PNG वा PDF"
+              disabled={isSaving}
+            />
           </div>
         </div>
 
@@ -697,7 +695,7 @@ export function VehicleTypeRuleMatrix({
         <Button type="button" variant="outline" disabled={isSaving} onClick={onCancel}>
           रद्द गर्नुहोस्
         </Button>
-        <Button type="submit" disabled={isSaving || isLoadingBillingEntities}>
+        <Button type="submit" disabled={isSaving || isLoadingBillingEntities || isUploadingMeetingDocument}>
           {isSaving ? 'सुरक्षित हुँदैछ...' : initialRule ? 'अपडेट गर्नुहोस्' : 'सेभ गर्नुहोस्'}
         </Button>
       </div>

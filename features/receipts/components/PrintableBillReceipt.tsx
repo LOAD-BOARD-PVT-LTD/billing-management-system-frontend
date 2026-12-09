@@ -1,13 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Download, ExternalLink, Eye, LoaderCircle, Plus, Printer, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
-import { organizationConfig } from '@/constants/organization';
+import type { OrganizationBranch } from '@/constants/organization';
+import { useOrganization } from '@/contexts/organization-context';
+import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import type { SavedBill } from '@/features/billing/model/bill.types';
 import type { CompanyBrandingOptions } from '@/shared/document-generation/types/document.types';
+import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 import { createReceiptPdfBlob } from '@/features/receipts/services/receipt-document.service';
 import { recordReceiptPrint } from '@/features/receipts/api/bill-resource.api';
 import { receiptsKeys } from '@/lib/query/query-keys';
@@ -27,6 +30,7 @@ export function PrintableBillReceipt({
   copies = 1,
   voided = false,
   branding,
+  branches,
   resourceContent,
   externalContent = null,
 }: {
@@ -37,6 +41,7 @@ export function PrintableBillReceipt({
   copies?: number;
   voided?: boolean;
   branding?: Partial<CompanyBrandingOptions>;
+  branches?: readonly OrganizationBranch[];
   resourceContent?: Record<string, unknown>;
   externalContent?: unknown;
 }) {
@@ -46,15 +51,22 @@ export function PrintableBillReceipt({
   const [printResourceContent, setPrintResourceContent] = useState<unknown>(resourceContent ?? bill.content);
   const printFrame = useRef<HTMLIFrameElement>(null);
   const queryClient = useQueryClient();
+  const { organization } = useOrganization();
+  const { records: billingEntities } = useBillingEntities();
   const { toast } = useToast();
   const copyCount = Math.max(1, Math.min(5, Math.floor(copies)));
+  const resolvedBranding = useMemo(
+    () => branding ?? resolveBillBranding(bill, billingEntities, organization),
+    [bill, billingEntities, branding, organization],
+  );
+  const resolvedBranches = branches ?? organization.branches;
 
   const generatePdf = useCallback(async () => {
     try {
       const blob = await createReceiptPdfBlob(bill, copyCount, {
         voided,
-        branding,
-        branches: organizationConfig.branches,
+        branding: resolvedBranding,
+        branches: resolvedBranches,
       });
       if (blob.type !== 'application/pdf' || blob.size === 0) throw new Error('रसिद PDF तयार भएन।');
       const url = URL.createObjectURL(blob);
@@ -65,7 +77,7 @@ export function PrintableBillReceipt({
         message: error instanceof Error ? error.message : 'रसिदको PDF बनाउन सकिएन।',
       });
     }
-  }, [bill, copyCount, voided, branding]);
+  }, [bill, copyCount, voided, resolvedBranding, resolvedBranches]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => void generatePdf(), 0);
@@ -86,7 +98,7 @@ export function PrintableBillReceipt({
         const publicUrl = resolvePublicFileUrl(bill.content.receiptPdf);
         if (publicUrl) {
           try {
-            const response = await fetch(publicUrl);
+            const response = await fetch(publicUrl, { cache: 'no-store' });
             if (response.ok) {
               const storedBlob = await response.blob();
               if (storedBlob.size > 0 && (!storedBlob.type || storedBlob.type === 'application/pdf')) {
@@ -104,8 +116,8 @@ export function PrintableBillReceipt({
 
       const blob = await createReceiptPdfBlob(bill, 1, {
         voided,
-        branding,
-        branches: organizationConfig.branches,
+        branding: resolvedBranding,
+        branches: resolvedBranches,
         showCopyLabel: false,
       });
       if (blob.type !== 'application/pdf' || blob.size === 0) throw new Error('रसिद PDF तयार भएन।');

@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
 import { AlertCircle, LoaderCircle, Paperclip, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FilePreviewList } from '@/shared/files/components/FilePreviewList';
@@ -27,6 +27,7 @@ export interface FileUploaderProps {
   disabled?: boolean;
   readOnly?: boolean;
   publicBaseUrl?: string;
+  onUploadingChange?: (isUploading: boolean) => void;
   className?: string;
 }
 
@@ -43,6 +44,7 @@ export function FileUploader({
   disabled = false,
   readOnly = false,
   publicBaseUrl,
+  onUploadingChange,
   className,
 }: FileUploaderProps) {
   const inputId = useId();
@@ -73,6 +75,10 @@ export function FileUploader({
     (item) => item.status === 'queued' || item.status === 'uploading',
   );
   const canEdit = !disabled && !readOnly;
+
+  useEffect(() => {
+    onUploadingChange?.(isUploading);
+  }, [isUploading, onUploadingChange]);
 
   const handleFilesSelected = (incoming: FileList | null) => {
     if (!incoming || incoming.length === 0 || !canEdit) return;
@@ -133,7 +139,7 @@ export function FileUploader({
                 ) : (
                   <Upload aria-hidden="true" className="mr-1.5 size-3.5" />
                 )}
-                फाइल थप्नुहोस्
+                {!multiple && files.length > 0 ? 'फाइल बदल्नुहोस्' : 'फाइल छान्नुहोस्'}
               </Button>
             </div>
           </div>

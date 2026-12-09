@@ -98,8 +98,16 @@ export function buildReportBranchOptions(params: {
   authUser?: Pick<User, 'id' | 'email' | 'name' | 'role'> | null;
   systemUsers?: readonly Pick<UserRecord, 'id' | 'email' | 'name' | 'branchId' | 'branchName'>[];
   allowedBranchIds?: readonly string[];
+  includeAllBranches?: boolean;
 }): string[] {
-  const { receipts = [], systemBranches = [], authUser, systemUsers = [], allowedBranchIds } = params;
+  const {
+    receipts = [],
+    systemBranches = [],
+    authUser,
+    systemUsers = [],
+    allowedBranchIds,
+    includeAllBranches = false,
+  } = params;
 
   if (allowedBranchIds && allowedBranchIds.length > 0 && !allowedBranchIds.includes('*')) {
     const allowedSet = new Set(allowedBranchIds.map((item) => normalizeKey(item)));
@@ -111,7 +119,8 @@ export function buildReportBranchOptions(params: {
     }
   }
 
-  const isNonAdmin = Boolean(authUser?.role && normalizeKey(authUser.role) !== 'admin');
+  const isNonAdmin = !includeAllBranches
+    && Boolean(authUser?.role && normalizeKey(authUser.role) !== 'admin');
 
   if (isNonAdmin && authUser) {
     const matchedUser = systemUsers.find((user) => (

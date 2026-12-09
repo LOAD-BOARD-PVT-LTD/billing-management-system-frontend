@@ -17,7 +17,8 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import type { LinkedFeeRulesSettings } from '@/features/settings/api/linked-fee-rules.api';
 import type { VatSettings } from '@/features/settings/api/vat-settings.api';
 import {
-  resolveReceiptPeriodEndStrategy,
+  resolveEffectiveReceiptPeriodEndStrategy,
+  shouldEnforceFiscalYearEndPeriodToBs,
   type ReceiptPeriodEndStrategy,
 } from '@/lib/receipts/period';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
@@ -57,10 +58,14 @@ export interface WorkspaceBillingSummary {
   selectedLinkedItemIds: Set<string>;
   autoLinkedItemIds: Set<string>;
   hasPeriodicBillingRule: boolean;
+  hasRecurringBillingRule: boolean;
+  periodBillingMonths: number;
   periodicRuleId: string | null;
   monthlyPeriodicRuleIds: Set<string>;
   availableMonthlyPeriodicRuleIds: Set<string>;
   periodEndStrategy: ReceiptPeriodEndStrategy | null;
+  shouldLockPeriodEndToFiscalYearEnd: boolean;
+  paidFiscalYearFeeHeadIds: Set<string>;
   ruleAmounts: Record<string, number>;
   subtotal: number;
   vat: ReturnType<typeof calculateConfiguredVat>;
@@ -164,22 +169,46 @@ export function computeWorkspaceBillingSummary(
   const periodicRules = selectedRules.filter((rule) => rule.frequency === 'PERIODIC');
   const monthlyPeriodicRules = periodicRules.filter((rule) => rule.period === 'MONTH');
   const hasPeriodicBillingRule = monthlyPeriodicRules.length > 0;
+  const hasRecurringBillingRule = periodicRules.length > 0;
   const periodicRuleId = monthlyPeriodicRules[0]?.id ?? null;
   const monthlyPeriodicRuleIds = new Set(monthlyPeriodicRules.map((rule) => rule.id));
+  const periodBillingMonths = monthlyPeriodicRules.length > 0
+    ? Math.max(1, ...includedItems
+      .filter((item) => item.ruleId && monthlyPeriodicRuleIds.has(item.ruleId))
+      .map((item) => item.billingMonths ?? billingMonths))
+    : 1;
 
-  const periodEndStrategy: ReceiptPeriodEndStrategy | null = periodicRules.length > 0
-    ? resolveReceiptPeriodEndStrategy(periodicRules.map((rule) => (
-      rule.validity === 'END_OF_MONTH'
-        ? 'END_OF_MONTH'
-        : rule.validity === 'END_OF_FISCAL_YEAR'
-          ? 'FISCAL_YEAR_END'
-          : 'MATCH_START_DAY'
-    )))
+  const periodEndStrategy: ReceiptPeriodEndStrategy | null = selectedRules.length > 0
+    ? resolveEffectiveReceiptPeriodEndStrategy({
+      hasFiscalYearEndStrategy: selectedRules.some((rule) => rule.validity === 'END_OF_FISCAL_YEAR'),
+      recurringStrategies: periodicRules.map((rule) => (
+        rule.validity === 'END_OF_MONTH'
+          ? 'END_OF_MONTH'
+          : rule.validity === 'END_OF_FISCAL_YEAR'
+            ? 'FISCAL_YEAR_END'
+            : 'MATCH_START_DAY'
+      )),
+    })
     : null;
+
+  const shouldLockPeriodEndToFiscalYearEnd = selectedRules.length > 0
+    && shouldEnforceFiscalYearEndPeriodToBs(
+      selectedRules.map((rule) => ({
+        pricingMode: rule.frequency === 'PERIODIC' ? 'MONTHLY_RECURRING' : 'ONE_TIME',
+        periodEndStrategy: rule.validity === 'END_OF_FISCAL_YEAR'
+          ? 'FISCAL_YEAR_END'
+          : rule.validity === 'END_OF_MONTH'
+            ? 'END_OF_MONTH'
+            : 'MATCH_START_DAY',
+      })),
+    );
 
   const ruleAmounts = Object.fromEntries(rules.map((rule) => [
     rule.id,
-    calculateBillingRuleAmount(rule, billingMonths),
+    calculateBillingRuleAmount(
+      rule,
+      itemOverrides[rule.id]?.billingMonths ?? billingMonths,
+    ),
   ]));
 
   const subtotal = includedItems.reduce((sum, item) => sum + Math.max(0, item.amount), 0);
@@ -223,10 +252,14 @@ export function computeWorkspaceBillingSummary(
     selectedLinkedItemIds,
     autoLinkedItemIds,
     hasPeriodicBillingRule,
+    hasRecurringBillingRule,
+    periodBillingMonths,
     periodicRuleId,
     monthlyPeriodicRuleIds,
     availableMonthlyPeriodicRuleIds,
     periodEndStrategy,
+    shouldLockPeriodEndToFiscalYearEnd,
+    paidFiscalYearFeeHeadIds: coveredFeeHeadIds,
     ruleAmounts,
     subtotal,
     vat,
