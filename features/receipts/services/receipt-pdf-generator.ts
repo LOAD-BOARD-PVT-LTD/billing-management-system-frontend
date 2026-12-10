@@ -324,12 +324,21 @@ type LabeledDetail = {
   value: string;
 };
 
-function splitLabeledDetail(entry: LabeledDetail, maxWidth: number, size: number, fonts: ReceiptFonts): {
+function splitLabeledDetail(
+  entry: LabeledDetail,
+  maxWidth: number,
+  size: number,
+  fonts: ReceiptFonts,
+  fixedLabelOffset?: number,
+): {
   labelOffset: number;
   valueLines: string[];
 } {
   const labelPrefix = entry.label ? `${entry.label} ` : '';
-  const labelOffset = labelPrefix ? textWidth(labelPrefix, size, fonts) : 0;
+  const naturalOffset = labelPrefix ? textWidth(labelPrefix, size, fonts) : 0;
+  const labelOffset = entry.label
+    ? Math.max(naturalOffset, fixedLabelOffset ?? 0)
+    : 0;
   const valueMaxWidth = Math.max(40, maxWidth - labelOffset);
   return {
     labelOffset,
@@ -337,8 +346,14 @@ function splitLabeledDetail(entry: LabeledDetail, maxWidth: number, size: number
   };
 }
 
-function measureLabeledDetailHeight(entry: LabeledDetail, maxWidth: number, size: number, fonts: ReceiptFonts): number {
-  const { valueLines } = splitLabeledDetail(entry, maxWidth, size, fonts);
+function measureLabeledDetailHeight(
+  entry: LabeledDetail,
+  maxWidth: number,
+  size: number,
+  fonts: ReceiptFonts,
+  fixedLabelOffset?: number,
+): number {
+  const { valueLines } = splitLabeledDetail(entry, maxWidth, size, fonts, fixedLabelOffset);
   return Math.max(16, valueLines.length * 14);
 }
 
@@ -350,8 +365,9 @@ function drawLabeledDetail(
   maxWidth: number,
   size: number,
   fonts: ReceiptFonts,
+  fixedLabelOffset?: number,
 ): number {
-  const { labelOffset, valueLines } = splitLabeledDetail(entry, maxWidth, size, fonts);
+  const { labelOffset, valueLines } = splitLabeledDetail(entry, maxWidth, size, fonts, fixedLabelOffset);
   if (entry.label) {
     drawLineText(page, entry.label, x, top, size, fonts);
   }
@@ -359,6 +375,17 @@ function drawLabeledDetail(
     drawLineText(page, line, x + labelOffset, top + index * 14, size, fonts);
   });
   return Math.max(16, valueLines.length * 14);
+}
+
+export function formatReceiptFiscalYear(fiscalYearName?: string, fiscalYear?: string): string {
+  const raw = (fiscalYearName || fiscalYear || '').trim();
+  return raw ? toNepaliDigits(raw) : '';
+}
+
+export function getReceiptConstantContacts(): readonly OrganizationBranch[] {
+  return organizationConfig.branches.filter(
+    (entry) => entry.name.trim().length > 0 && entry.phoneNumbers.length > 0,
+  );
 }
 
 function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
@@ -404,7 +431,7 @@ function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
     [
       {
         label: 'आर्थिक वर्ष:',
-        value: `${bill.content.fiscalYearName}${bill.content.periodStart || bill.content.periodEnd
+        value: `${formatReceiptFiscalYear(bill.content.fiscalYearName, bill.content.fiscalYear)}${bill.content.periodStart || bill.content.periodEnd
           ? ` को लागि मिति ${formatDocumentNepaliDate(bill.content.periodStart)} देखि ${formatDocumentNepaliDate(bill.content.periodEnd)} सम्म`
           : ''}${isGeneralBill ? '' : ' संघको नियमानुसार रकम प्राप्त भयो'}`,
       },
@@ -414,9 +441,16 @@ function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
     ],
   ];
 
+  const leftLabelOffset = Math.max(
+    0,
+    ...detailRows.map(([leftEntry]) => (
+      leftEntry.label ? textWidth(`${leftEntry.label} `, 10, fonts) : 0
+    )),
+  );
+
   let top = 158;
   for (const [leftEntry, rightEntry, leftWidth, rightWidth] of detailRows) {
-    const leftHeight = measureLabeledDetailHeight(leftEntry, leftWidth - 20, 10, fonts);
+    const leftHeight = measureLabeledDetailHeight(leftEntry, leftWidth - 20, 10, fonts, leftLabelOffset);
     const rightHeight = rightEntry ? measureLabeledDetailHeight(rightEntry, rightWidth - 10, 10, fonts) : 0;
     top += Math.max(leftHeight, rightHeight) + 3;
   }
@@ -443,7 +477,7 @@ function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
   ].map((text) => Math.max(18, wrapText(text, innerWidth - 12, 9.5, fonts).length * 13 + 4));
   const remarksEnd = tableEnd + remarkRows.reduce((sum, height) => sum + height, 0);
   const signatureTop = Math.max(remarksEnd + 70, PAGE_HEIGHT - 145);
-  return { widths, detailRows, tableTop, itemRows, totalRowHeight, remarkRows, signatureTop, pageHeight: Math.max(PAGE_HEIGHT, signatureTop + 74) };
+  return { widths, detailRows, leftLabelOffset, tableTop, itemRows, totalRowHeight, remarkRows, signatureTop, pageHeight: Math.max(PAGE_HEIGHT, signatureTop + 74) };
 }
 
 function drawReceiptFooter(
@@ -499,19 +533,20 @@ function drawReceipt(
   const brand = { ...DEFAULT_COMPANY_BRANDING, ...brandingOverrides };
   const branch = resolveOrganizationBranch(content.branch.name, branches);
   const branchName = branch?.name || content.branch.name.trim();
-  const branchPhones = branch?.phoneNumbers.length
-    ? branch.phoneNumbers
-    : content.branch.phone
-      ? content.branch.phone.split(/[,/]+/u).map((part) => part.trim()).filter(Boolean)
-      : [];
   if (brand.registrationNumber) drawLineText(page, `द.नं. ${brand.registrationNumber}`, MARGIN, 24, 9.5, fonts);
   drawLogo(page, logo, MARGIN + 40, 43, 62);
 
-  const contactX = PAGE_WIDTH - MARGIN - 120;
-  const contactWidth = 118;
-  if (branchName && branchPhones.length > 0) {
-    drawLineText(page, 'सम्पर्क नम्बर:', contactX, 31, 9, fonts, true);
-    drawWrappedText(page, `${branchName}: ${branchPhones.join(', ')}`, contactX, 45, contactWidth, 8.5, fonts);
+  const contactBranches = getReceiptConstantContacts();
+  const contactX = PAGE_WIDTH - MARGIN - 138;
+  const contactWidth = 136;
+  if (contactBranches.length > 0) {
+    drawLineText(page, 'सम्पर्क नम्बरहरू:', contactX, 28, 9, fonts, true);
+    let contactTop = 42;
+    for (const { name, phoneNumbers } of contactBranches) {
+      const lineText = `${name}: ${phoneNumbers.map((phone) => toNepaliDigits(phone)).join(', ')}`;
+      const consumedHeight = drawWrappedText(page, lineText, contactX, contactTop, contactWidth, 8.5, fonts);
+      contactTop += Math.max(12, consumedHeight);
+    }
   }
 
   drawCenteredText(page, brand.name, centerX, 22, 19, fonts, true);
@@ -533,7 +568,7 @@ function drawReceipt(
 
   let detailTop = 157;
   for (const [leftEntry, rightEntry, leftWidth, rightWidth] of layout.detailRows) {
-    const leftHeight = drawLabeledDetail(page, leftEntry, MARGIN + 10, detailTop, leftWidth - 20, 10, fonts);
+    const leftHeight = drawLabeledDetail(page, leftEntry, MARGIN + 10, detailTop, leftWidth - 20, 10, fonts, layout.leftLabelOffset);
     const rightHeight = rightEntry
       ? drawLabeledDetail(page, rightEntry, MARGIN + leftWidth + 4, detailTop, rightWidth - 10, 10, fonts)
       : 0;

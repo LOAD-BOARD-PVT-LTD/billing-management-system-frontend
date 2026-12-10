@@ -9,6 +9,7 @@ import { formatDocumentNepaliDate, formatDocumentTime } from '../../../utils/for
 import { billTemplateStyles } from './bill.styles';
 import { getBillOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 import { organizationConfig } from '@/constants/organization';
+import { toNepaliDigits } from '@/utils/numbers';
 
 export function BillTemplate({ bill }: BillTemplateProps) {
   const { content } = bill;
@@ -69,7 +70,7 @@ export function BillTemplate({ bill }: BillTemplateProps) {
           <div className="document-party-line document-period">
             <span className="document-party-label">आर्थिक वर्ष:</span>
             <span className="document-party-value">
-              <strong>{content.fiscalYearName}</strong>
+              <strong>{toNepaliDigits(content.fiscalYearName || content.fiscalYear || '')}</strong>
               {content.periodStart || content.periodEnd
                 ? <> को लागि मिति {formatDocumentNepaliDate(content.periodStart)} देखि {formatDocumentNepaliDate(content.periodEnd)} सम्म</>
                 : null}

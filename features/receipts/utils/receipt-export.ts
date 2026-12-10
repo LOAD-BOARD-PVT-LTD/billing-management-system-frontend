@@ -4,7 +4,7 @@ import type { ReceiptColumnId } from '@/features/receipts/utils/receipt-table-co
 import { getReceiptVehicleOwners } from '@/features/receipts/utils/receipt-owners';
 import { formatReceiptDate } from '@/features/receipts/utils/receipt-date';
 import type { ReportExportTemplate } from '@/shared/report-export';
-import { toNepaliDigits } from '@/utils/numbers';
+import { toEnglishDigits, toNepaliDigits } from '@/utils/numbers';
 
 export const RECEIPT_EXPORT_HEADERS: Record<ReceiptColumnId, string> = {
   receiptNumber: 'रसिद नं.',
@@ -40,7 +40,7 @@ export function receiptExportValue(receipt: ReceiptRecord, column: ReceiptColumn
     case 'vehicleNumber':
       return receipt.billingType === 'GENERAL' ? 'सामान्य बिल' : receipt.vehicleNumber;
     case 'finalDigits':
-      return toNepaliDigits(receipt.finalDigits);
+      return toEnglishDigits(receipt.finalDigits);
     case 'customer':
       return exportOwnerName(receipt);
     case 'billingType':

@@ -2,6 +2,7 @@ import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
 	buildReconciliationVehicleHistoryPayload,
+	cleanVehicleInnerContent,
 	clearReconciledVehicleSnapshots,
 	compareVehiclesForReconciliation,
 	executeReconciliationDecision,
@@ -13,6 +14,7 @@ import {
 	prepareOwnerChangePayload,
 	prepareTqmsUpdatePayload,
 	reconcileVehicleLookup,
+	recordReconciledVehicleSnapshot,
 	resolveVehicleOwners,
 	vehicleResourceToBillingVehicle,
 	type ReconciliationAttemptCheckpoint,
@@ -723,6 +725,147 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 			);
 		});
 
+		test('loads fallback receipts for renamed vehicles resolved via findVehicleResource and triggers RECONCILIATION_REQUIRED instead of silent sync', async () => {
+			let putCalls = 0;
+			let fallbackRequestedFor = '';
+			apiClient.get = async <T>(path: string): Promise<T> => {
+				if (path.includes('search/VehicleResource/VehicleId/101/')) {
+					return [{
+						id: 'cache-101',
+						resource_name: 'VehicleResource',
+						inner_content: {
+							VehicleId: '101',
+							VehicleNumber: 'Ga Pra-12-12-GHA-1221',
+							VehicleType: 'Bus',
+							Owners: [{ Name: 'Old Owner', Phone: '9841234567' }],
+						},
+					}] as T;
+				}
+				return [] as T;
+			};
+			apiClient.post = async <T>(): Promise<T> => ({
+				Data: {
+					cache_results: [],
+					tqms_results: [{
+						VehicleId: '101',
+						VehicleNumber: 'Ga Pra-12-12-GHA-1223',
+						VehicleType: 'Bus',
+						Owners: [{ Name: 'New Owner', Phone: '9855555555' }],
+					}],
+				},
+			} as T);
+			apiClient.put = async <T>(): Promise<T> => {
+				putCalls += 1;
+				return undefined as T;
+			};
+
+			const result = await reconcileVehicleLookup('Ga Pra-12-12-GHA-1223', {
+				receipts: [],
+				loadFallbackReceipts: async (_tqms, billing) => {
+					fallbackRequestedFor = billing.vehicleNumber;
+					return [createMockReceipt('old-id', 'Ga Pra-12-12-GHA-1221')];
+				},
+			});
+
+			assert.equal(fallbackRequestedFor, 'Ga Pra-12-12-GHA-1221');
+			assert.equal(putCalls, 0);
+			assert.equal(result.type, 'RECONCILIATION_REQUIRED');
+			if (result.type === 'RECONCILIATION_REQUIRED') {
+				assert.equal(result.receipts?.length, 1);
+				assert.equal(result.billingVehicle.vehicleNumber, 'Ga Pra-12-12-GHA-1221');
+				assert.equal(result.tqmsVehicle.vehicleNumber, 'Ga Pra-12-12-GHA-1223');
+			}
+		});
+
+		test('detects OwnerId mismatch, Email change, lowercase owners fallback, and Registration.Status change while excluding SanghBranch', () => {
+			const ownerIdDiffs = compareVehiclesForReconciliation(
+				createMockBillingVehicle({
+					resourceContent: {
+						owners: [{ Name: 'Same Name', Phone: '9841000000', Address: 'Ktm', OwnerId: 10, Email: 'old@example.com', SanghBranch: 'Branch A' }],
+					},
+				}),
+				createMockBillingVehicle({
+					resourceContent: {
+						Owners: [{ Name: 'Same Name', Phone: '9841000000', Address: 'Ktm', OwnerId: 25, Email: 'old@example.com', SanghBranch: 'Branch B' }],
+					},
+				}),
+			);
+			assert.equal(ownerIdDiffs.find((diff) => diff.key === 'owners')?.isChanged, true);
+			assert.equal(ownerIdDiffs.find((diff) => diff.key === 'branch'), undefined);
+
+			const emailDiffs = compareVehiclesForReconciliation(
+				createMockBillingVehicle({
+					resourceContent: {
+						Owners: [{ Name: 'Same Name', Phone: '9841000000', Address: 'Ktm', Email: 'old@example.com' }],
+					},
+				}),
+				createMockBillingVehicle({
+					resourceContent: {
+						Owners: [{ Name: 'Same Name', Phone: '9841000000', Address: 'Ktm', Email: 'new@example.com' }],
+					},
+				}),
+			);
+			assert.equal(emailDiffs.find((diff) => diff.key === 'owners')?.isChanged, true);
+
+			const regDiffs = compareVehiclesForReconciliation(
+				createMockBillingVehicle({
+					resourceContent: {
+						Owners: [{ Name: 'Same Name', Phone: '9841000000' }],
+						Registration: { Status: 'ACTIVE' },
+					},
+				}),
+				createMockBillingVehicle({
+					resourceContent: {
+						Owners: [{ Name: 'Same Name', Phone: '9841000000' }],
+						Registration: { Status: 'INACTIVE' },
+					},
+				}),
+			);
+			const regDiff = regDiffs.find((diff) => diff.key === 'registrationStatus');
+			assert.ok(regDiff);
+			assert.equal(regDiff?.isChanged, true);
+			assert.equal(regDiff?.billingValue, 'ACTIVE');
+			assert.equal(regDiff?.tqmsValue, 'INACTIVE');
+		});
+
+		test('evicts stale sessionStorage snapshot when backend VehicleResource moved on, while suppressing immediate post-confirm lag', () => {
+			const previousInnerContent = {
+				VehicleId: '101',
+				VehicleNumber: 'BA 01 KHA 1234',
+				VehicleType: 'Old Bus',
+				Owners: [{ Name: 'Old Owner', Phone: '9800000000' }],
+			};
+			const reconciledInnerContent = {
+				VehicleId: '101',
+				VehicleNumber: 'BA 01 KHA 1234',
+				VehicleType: 'New Bus',
+				Owners: [{ Name: 'New Owner', Phone: '9800000000' }],
+			};
+			recordReconciledVehicleSnapshot({
+				cacheId: 'cache-lag',
+				tqmsVehicleId: '101',
+				innerContent: reconciledInnerContent,
+				externalContent: {},
+				previousInnerContent,
+			});
+
+			// Backend cache still lags at previousInnerContent -> snapshot applies
+			const lagMatch = getReconciledVehicleSnapshot('cache-lag', '101', previousInnerContent);
+			assert.ok(lagMatch);
+			assert.equal(lagMatch?.innerContent.VehicleType, 'New Bus');
+
+			// Backend VehicleResource changed to a newer state -> stale snapshot is ignored and evicted
+			const newerBackendInnerContent = {
+				VehicleId: '101',
+				VehicleNumber: 'BA 01 KHA 1234',
+				VehicleType: 'New Bus',
+				Owners: [{ Name: 'Third Owner', Phone: '9855555555' }],
+			};
+			const staleCheck = getReconciledVehicleSnapshot('cache-lag', '101', newerBackendInnerContent);
+			assert.equal(staleCheck, null);
+			assert.equal(getReconciledVehicleSnapshot('cache-lag', '101', previousInnerContent), null);
+		});
+
 		test('prepareFirstBillCacheSyncPayload updates cache fields from TQMS while preserving metadata and externalContent', () => {
 			const resource = createMockResource(
 				'cache-1001',
@@ -1312,6 +1455,458 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 			await executeReconciliationDecision(attemptInput, checkpoints);
 			assert.equal(putCalls, 2);
 			assert.equal(historyCalls, 2);
+		});
+	});
+
+	describe('Stale cache verification, tqms_sync owner rollback healing, and clean PUT payloads', () => {
+		const originalGet = apiClient.get;
+		const originalPost = apiClient.post;
+		const originalPut = apiClient.put;
+
+		afterEach(() => {
+			apiClient.get = originalGet;
+			apiClient.post = originalPost;
+			apiClient.put = originalPut;
+			clearReconciledVehicleSnapshots();
+		});
+
+		test('cleanVehicleInnerContent strips tqms/search computed keys alongside existing cache keys', () => {
+			const cleaned = cleanVehicleInnerContent({
+				VehicleId: '36088',
+				VehicleNumber: 'KO-2-KHA-1126',
+				cache_id: 8625,
+				source: 'cache',
+				is_in_billing: true,
+				is_in_tqms: true,
+				has_valid_bill: true,
+				valid_bill_resource_id: '555',
+				valid_bill_count: 2,
+				vehicleCategoryId: '12',
+				vehicleCategoryName: 'Truck',
+				external_content: { createdTime: '2026-12-01T06:43:42Z' },
+				externalContent: { createdTime: '2026-12-01T06:43:42Z' },
+				Owners: [{ Name: 'arjun kumai', OwnerId: 23837 }],
+			});
+
+			assert.equal(cleaned.VehicleId, '36088');
+			assert.equal(cleaned.VehicleNumber, 'KO-2-KHA-1126');
+			assert.deepEqual(cleaned.Owners, [{ Name: 'arjun kumai', OwnerId: 23837 }]);
+			for (const strippedKey of [
+				'cache_id',
+				'source',
+				'is_in_billing',
+				'is_in_tqms',
+				'has_valid_bill',
+				'valid_bill_resource_id',
+				'valid_bill_count',
+				'vehicleCategoryId',
+				'vehicleCategoryName',
+				'external_content',
+				'externalContent',
+			]) {
+				assert.equal(Object.prototype.hasOwnProperty.call(cleaned, strippedKey), false);
+			}
+		});
+
+		test('reconcileVehicleLookup returns MATCHED without prompt when tqms/search cache_results is stale but live VehicleResource already matches TQMS', async () => {
+			const staleOwners = [
+				{ Name: 'arjun kumai', OwnerId: 23837, Phone: '9800000001' },
+				{ Name: 'Aman Bahadur Gurung', OwnerId: 197, Phone: '9800000002' },
+				{ Name: 'Aaaaa Aaaa', OwnerId: 4403, Phone: '9800000003' },
+			];
+			const confirmedOwners = [
+				{ Name: 'arjun kumai', OwnerId: 23837, Phone: '9800000001' },
+				{ Name: 'Aaaaa Aaaa', OwnerId: 4403, Phone: '9800000003' },
+			];
+
+			apiClient.post = async <T>(): Promise<T> => ({
+				Data: {
+					cache_results: [{
+						cache_id: 8625,
+						VehicleId: 36088,
+						VehicleNumber: 'KO-2-KHA-1126',
+						VehicleType: 'Truck',
+						Owners: staleOwners,
+					}],
+					tqms_results: [{
+						VehicleId: '36088',
+						VehicleNumber: 'KO-2-KHA-1126',
+						VehicleType: 'Truck',
+						Owners: confirmedOwners,
+					}],
+				},
+			} as T);
+
+			apiClient.get = async <T>(path: string): Promise<T> => {
+				assert.equal(path, 'read/VehicleResource/8625');
+				return {
+					id: 8625,
+					resource_name: 'VehicleResource',
+					inner_content: {
+						VehicleId: '36088',
+						VehicleNumber: 'KO-2-KHA-1126',
+						VehicleType: 'Truck',
+						Owners: confirmedOwners,
+					},
+					external_content: { createdTime: '2026-12-01T06:43:42Z' },
+				} as T;
+			};
+
+			const result = await reconcileVehicleLookup('KO-2-KHA-1126', {
+				receipts: [createMockReceipt('36088', 'KO-2-KHA-1126')],
+			});
+
+			assert.equal(result.type, 'MATCHED');
+			if (result.type === 'MATCHED') {
+				assert.equal(result.billingVehicle.id, '8625');
+				assert.equal(result.billingVehicle.ownerName, 'Aaaaa Aaaa');
+			}
+		});
+
+		test('reconcileVehicleLookup returns RECONCILIATION_REQUIRED carrying live externalContent when DB still differs from TQMS', async () => {
+			const oldOwners = [{ Name: 'Old Owner', OwnerId: 101, Phone: '9800000001' }];
+			const newOwners = [{ Name: 'New Owner', OwnerId: 102, Phone: '9800000002' }];
+			const existingAudit = [{
+				action: 'UPDATE_TQMS',
+				timestamp: '2026-12-02T00:00:00Z',
+				performedBy: 'admin',
+				reason: 'Earlier update',
+				changedFields: [],
+			}];
+			const existingOwnershipHistory = [{
+				previousOwners: [{ Name: 'Initial Owner' }],
+				transferredAt: '2026-12-01T10:00:00Z',
+				performedBy: 'admin',
+				reason: 'Transfer',
+				transferType: 'TQMS_OWNERSHIP_TRANSFER',
+			}];
+
+			apiClient.post = async <T>(): Promise<T> => ({
+				Data: {
+					cache_results: [{
+						cache_id: 8625,
+						VehicleId: 36088,
+						VehicleNumber: 'KO-2-KHA-1126',
+						VehicleType: 'Truck',
+						Owners: oldOwners,
+					}],
+					tqms_results: [{
+						VehicleId: '36088',
+						VehicleNumber: 'KO-2-KHA-1126',
+						VehicleType: 'Truck',
+						Owners: newOwners,
+					}],
+				},
+			} as T);
+
+			apiClient.get = async <T>(): Promise<T> => ({
+				id: 8625,
+				resource_name: 'VehicleResource',
+				inner_content: {
+					VehicleId: '36088',
+					VehicleNumber: 'KO-2-KHA-1126',
+					VehicleType: 'Truck',
+					Owners: oldOwners,
+				},
+				external_content: {
+					createdTime: '2026-12-01T06:43:42Z',
+					reconciliationAudit: existingAudit,
+					ownershipHistory: existingOwnershipHistory,
+				},
+			} as T);
+
+			const result = await reconcileVehicleLookup('KO-2-KHA-1126', {
+				receipts: [createMockReceipt('36088', 'KO-2-KHA-1126')],
+			});
+
+			assert.equal(result.type, 'RECONCILIATION_REQUIRED');
+			if (result.type === 'RECONCILIATION_REQUIRED') {
+				assert.equal(result.billingResource.externalContent.createdTime, '2026-12-01T06:43:42Z');
+				assert.deepEqual(result.billingResource.externalContent.reconciliationAudit, existingAudit);
+				assert.deepEqual(result.billingResource.externalContent.ownershipHistory, existingOwnershipHistory);
+			}
+		});
+
+		test('detects and silently heals tqms_sync owner rollback after plate rename (KO-2-KHA-1125 -> KO-2-KHA-1126) without re-prompting', async () => {
+			const oldThreeOwners = [
+				{ Name: 'arjun kumai', OwnerId: 23837, Phone: '9800000001' },
+				{ Name: 'Aman Bahadur Gurung', OwnerId: 197, Phone: '9800000002' },
+				{ Name: 'Aaaaa Aaaa', OwnerId: 4403, Phone: '9800000003' },
+			];
+			const confirmedTwoOwners = [
+				{ Name: 'arjun kumai', OwnerId: 23837, Phone: '9800000001' },
+				{ Name: 'Aaaaa Aaaa', OwnerId: 4403, Phone: '9800000003' },
+			];
+			const priorAudit = [{
+				action: 'UPDATE_TQMS',
+				timestamp: '2026-12-09T12:19:42.000Z',
+				performedBy: 'admin',
+				reason: 'TQMS अनुसार धनी परिवर्तन पुष्टि',
+				changedFields: [{ field: 'owners', label: 'धनी', oldValue: '3', newValue: '2' }],
+			}];
+			const priorOwnershipHistory = [{
+				previousOwners: oldThreeOwners,
+				transferredAt: '2026-12-09T12:19:42.000Z',
+				performedBy: 'admin',
+				reason: 'TQMS अनुसार धनी परिवर्तन पुष्टि',
+				transferType: 'TQMS_OWNERSHIP_TRANSFER',
+			}];
+
+			// Simulate user just confirmed owner change on KO-2-KHA-1125
+			recordReconciledVehicleSnapshot({
+				cacheId: '8625',
+				tqmsVehicleId: '36088',
+				previousInnerContent: {
+					VehicleId: '36088',
+					VehicleNumber: 'KO-2-KHA-1125',
+					VehicleType: 'Truck',
+					Owners: oldThreeOwners,
+				},
+				innerContent: {
+					VehicleId: '36088',
+					VehicleNumber: 'KO-2-KHA-1125',
+					VehicleType: 'Truck',
+					Owners: confirmedTwoOwners,
+				},
+				externalContent: {
+					createdTime: '2026-12-01T06:43:42Z',
+					reconciliationAudit: priorAudit,
+					ownershipHistory: priorOwnershipHistory,
+				},
+			});
+
+			// Backend tqms_sync later renamed KO-2-KHA-1125 -> KO-2-KHA-1126 while rolling back Owners & wiping external_content
+			let putPath = '';
+			let putBody: Record<string, unknown> | undefined;
+			apiClient.post = async <T>(): Promise<T> => ({
+				Data: {
+					cache_results: [{
+						cache_id: 8625,
+						VehicleId: 36088,
+						VehicleNumber: 'KO-2-KHA-1126',
+						VehicleType: 'Truck',
+						has_valid_bill: true,
+						Owners: oldThreeOwners,
+					}],
+					tqms_results: [{
+						VehicleId: '36088',
+						VehicleNumber: 'KO-2-KHA-1126',
+						VehicleType: 'Truck',
+						Owners: confirmedTwoOwners,
+					}],
+				},
+			} as T);
+			apiClient.get = async <T>(): Promise<T> => ({
+				id: 8625,
+				resource_name: 'VehicleResource',
+				inner_content: {
+					VehicleId: '36088',
+					VehicleNumber: 'KO-2-KHA-1126',
+					NormalizedVehicleNumber: 'KO2KHA1126',
+					VehicleType: 'Truck',
+					Owners: oldThreeOwners,
+				},
+				external_content: {
+					createdTime: '2026-12-01T06:43:42Z',
+				},
+			} as T);
+			apiClient.put = async <T>(path: string, body?: unknown): Promise<T> => {
+				putPath = path;
+				putBody = body as Record<string, unknown>;
+				return undefined as T;
+			};
+
+			const result = await reconcileVehicleLookup('KO-2-KHA-1126', {
+				receipts: [createMockReceipt('36088', 'KO-2-KHA-1126')],
+			});
+
+			assert.equal(putPath, 'update/VehicleResource/8625');
+			const healedInner = putBody?.inner_content as Record<string, unknown>;
+			const healedExternal = putBody?.external_content as Record<string, unknown>;
+			assert.equal(healedInner.VehicleNumber, 'KO-2-KHA-1126');
+			assert.deepEqual(healedInner.Owners, confirmedTwoOwners);
+			assert.equal(healedExternal.createdTime, '2026-12-01T06:43:42Z');
+			assert.deepEqual(healedExternal.reconciliationAudit, priorAudit);
+			assert.deepEqual(healedExternal.ownershipHistory, priorOwnershipHistory);
+
+			assert.equal(result.type, 'MATCHED');
+			if (result.type === 'MATCHED') {
+				assert.equal(result.cacheUpdated, true);
+				assert.equal(result.billingVehicle.vehicleNumber, 'KO-2-KHA-1126');
+				assert.equal(result.billingVehicle.ownerName, 'Aaaaa Aaaa');
+			}
+		});
+
+		test('does not suppress reconciliation if TQMS later changes to a different third owner after confirmation', async () => {
+			const oldOwners = [{ Name: 'Owner One', OwnerId: 1, Phone: '9800000001' }];
+			const confirmedOwners = [{ Name: 'Owner Two', OwnerId: 2, Phone: '9800000002' }];
+			const thirdOwners = [{ Name: 'Owner Three', OwnerId: 3, Phone: '9800000003' }];
+
+			recordReconciledVehicleSnapshot({
+				cacheId: '8625',
+				tqmsVehicleId: '36088',
+				previousInnerContent: {
+					VehicleId: '36088',
+					VehicleNumber: 'KO-2-KHA-1125',
+					VehicleType: 'Truck',
+					Owners: oldOwners,
+				},
+				innerContent: {
+					VehicleId: '36088',
+					VehicleNumber: 'KO-2-KHA-1125',
+					VehicleType: 'Truck',
+					Owners: confirmedOwners,
+				},
+				externalContent: {},
+			});
+
+			let putCalls = 0;
+			apiClient.put = async <T>(): Promise<T> => {
+				putCalls += 1;
+				return undefined as T;
+			};
+			apiClient.post = async <T>(): Promise<T> => ({
+				Data: {
+					cache_results: [{
+						cache_id: 8625,
+						VehicleId: 36088,
+						VehicleNumber: 'KO-2-KHA-1126',
+						VehicleType: 'Truck',
+						Owners: confirmedOwners,
+					}],
+					tqms_results: [{
+						VehicleId: '36088',
+						VehicleNumber: 'KO-2-KHA-1126',
+						VehicleType: 'Truck',
+						Owners: thirdOwners,
+					}],
+				},
+			} as T);
+			apiClient.get = async <T>(): Promise<T> => ({
+				id: 8625,
+				resource_name: 'VehicleResource',
+				inner_content: {
+					VehicleId: '36088',
+					VehicleNumber: 'KO-2-KHA-1126',
+					VehicleType: 'Truck',
+					Owners: confirmedOwners,
+				},
+				external_content: { createdTime: '2026-12-01T06:43:42Z' },
+			} as T);
+
+			const result = await reconcileVehicleLookup('KO-2-KHA-1126', {
+				receipts: [createMockReceipt('36088', 'KO-2-KHA-1126')],
+			});
+
+			assert.equal(putCalls, 0);
+			assert.equal(result.type, 'RECONCILIATION_REQUIRED');
+		});
+
+		test('executeReconciliationDecision merges live external_content and strips computed tqms/search fields before PUT', async () => {
+			let putBody: Record<string, unknown> | undefined;
+			const oldOwners = [{ Name: 'Old Owner', OwnerId: 101, Phone: '9800000001' }];
+			const newOwners = [{ Name: 'New Owner', OwnerId: 102, Phone: '9800000002' }];
+			const existingAudit = [{
+				action: 'UPDATE_TQMS',
+				timestamp: '2026-11-01T00:00:00.000Z',
+				performedBy: 'prev_admin',
+				reason: 'Old audit',
+				changedFields: [],
+			}];
+			const existingOwnershipHistory = [{
+				previousOwners: [{ Name: 'Original Owner', OwnerId: 99 }],
+				transferredAt: '2026-11-01T00:00:00.000Z',
+				performedBy: 'prev_admin',
+				reason: 'Old transfer',
+				transferType: 'TQMS_OWNERSHIP_TRANSFER',
+			}];
+
+			apiClient.get = async <T>(path: string): Promise<T> => {
+				assert.equal(path, 'read/VehicleResource/8625');
+				return {
+					id: 8625,
+					resource_name: 'VehicleResource',
+					inner_content: {
+						VehicleId: '36088',
+						VehicleNumber: 'KO-2-KHA-1126',
+						VehicleType: 'Truck',
+						Owners: oldOwners,
+						metadata: { smsPhone: '9811111111', tags: ['swoyam'] },
+					},
+					external_content: {
+						createdTime: '2026-12-01T06:43:42Z',
+						reconciliationAudit: existingAudit,
+						ownershipHistory: existingOwnershipHistory,
+					},
+				} as T;
+			};
+			apiClient.put = async <T>(_path: string, body?: unknown): Promise<T> => {
+				putBody = body as Record<string, unknown>;
+				return undefined as T;
+			};
+			apiClient.post = async <T>(): Promise<T> => ({ ok: true } as T);
+
+			// Input resource built from tqms/search cache_results lacks external_content and carries computed keys
+			const searchCacheResource: VehicleResourceDocument = {
+				id: '8625',
+				resource: { id: 8625, resource_name: 'VehicleResource' },
+				innerContent: {
+					VehicleId: '36088',
+					VehicleNumber: 'KO-2-KHA-1126',
+					VehicleType: 'Truck',
+					Owners: oldOwners,
+					has_valid_bill: true,
+					valid_bill_resource_id: '42',
+					valid_bill_count: 1,
+					vehicleCategoryId: '9',
+					vehicleCategoryName: 'Heavy',
+				},
+				externalContent: {},
+			};
+			const billing = vehicleResourceToBillingVehicle(searchCacheResource);
+			const tqms = createMockBillingVehicle({
+				id: '8625',
+				tqmsVehicleId: '36088',
+				vehicleNumber: 'KO-2-KHA-1126',
+				vehicleType: 'Truck',
+				ownerName: 'New Owner',
+				operatorName: 'New Owner',
+				phone: '9800000002',
+				resourceContent: {
+					VehicleId: '36088',
+					VehicleNumber: 'KO-2-KHA-1126',
+					VehicleType: 'Truck',
+					Owners: newOwners,
+				},
+			});
+
+			await executeReconciliationDecision({
+				option: null,
+				ownerChangeType: 'OWNERSHIP_TRANSFER',
+				reason: 'TQMS अनुसार धनी परिवर्तन पुष्टि',
+				performedBy: 'admin@narayanisangh.com',
+				billingVehicle: billing,
+				tqmsVehicle: tqms,
+				billingResource: searchCacheResource,
+				diffs: compareVehiclesForReconciliation(billing, tqms),
+			}, new Map());
+
+			const sentInner = putBody?.inner_content as Record<string, unknown>;
+			const sentExternal = putBody?.external_content as Record<string, unknown>;
+			assert.deepEqual(sentInner.Owners, newOwners);
+			assert.deepEqual(sentInner.metadata, { smsPhone: '9811111111', tags: ['swoyam'] });
+			for (const computedKey of [
+				'has_valid_bill',
+				'valid_bill_resource_id',
+				'valid_bill_count',
+				'vehicleCategoryId',
+				'vehicleCategoryName',
+			]) {
+				assert.equal(Object.prototype.hasOwnProperty.call(sentInner, computedKey), false);
+			}
+			assert.equal(sentExternal.createdTime, '2026-12-01T06:43:42Z');
+			assert.equal((sentExternal.reconciliationAudit as Array<unknown>).length, 2);
+			assert.equal((sentExternal.ownershipHistory as Array<unknown>).length, 2);
 		});
 	});
 });

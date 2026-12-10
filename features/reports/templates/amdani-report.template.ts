@@ -8,7 +8,7 @@ import {
 } from '@/features/reports/utils/report-format';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 import type { ReportExportTemplate } from '@/shared/report-export';
-import { toNepaliDigits } from '@/utils/numbers';
+import { toEnglishDigits, toNepaliDigits } from '@/utils/numbers';
 
 export interface AmdaniExportRow {
   id: string;
@@ -192,8 +192,8 @@ export function createAmdaniReportTemplate(options: {
         width: 44,
         align: 'center',
         pdfHidden: true,
-        pdfValue: (row) => toNepaliDigits(row.finalDigits || '-'),
-        excelValue: (row) => row.finalDigits || '-',
+        pdfValue: (row) => toEnglishDigits(row.finalDigits || '') || '-',
+        excelValue: (row) => toEnglishDigits(row.finalDigits || '') || '-',
       },
       {
         id: 'ownerName',

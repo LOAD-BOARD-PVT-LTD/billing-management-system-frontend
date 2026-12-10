@@ -68,6 +68,7 @@ export function useReceipts(options?: UseReceiptsOptions) {
   return {
     records,
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
     error: query.error instanceof Error ? query.error.message : null,
     reload: () => query.refetch(),
     ensureRecords,

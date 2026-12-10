@@ -20,6 +20,12 @@ import type {
   BillingEntityFields,
   BillingEntityStatus,
 } from '@/features/administration/billing-entities/types/billing-entity.types';
+import {
+  INVALID_PHONE_NUMBER_ERROR_EN,
+  PHONE_NUMBER_MAX_LENGTH,
+  sanitizePhoneNumberInput,
+  validatePhoneNumber,
+} from '@/lib/validation/phone';
 
 const EMPTY_FIELDS: BillingEntityFields = {
   entity: '',
@@ -60,6 +66,15 @@ function OrganizationFormContent({
   const [fields, setFields] = useState<BillingEntityFields>(initialValues ?? EMPTY_FIELDS);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const phoneInlineError = validatePhoneNumber(fields.phoneNumber, {
+    required: false,
+    invalidMessage: INVALID_PHONE_NUMBER_ERROR_EN,
+  });
+  const hotlineInlineError = validatePhoneNumber(fields.hotlineNumber, {
+    required: false,
+    invalidMessage: INVALID_PHONE_NUMBER_ERROR_EN,
+  });
+
   const updateField = <K extends keyof BillingEntityFields>(key: K, value: BillingEntityFields[K]) => {
     setFields((current) => ({ ...current, [key]: value }));
     if (formError) setFormError(null);
@@ -70,6 +85,11 @@ function OrganizationFormContent({
     const trimmedName = fields.entity.trim();
     if (!trimmedName) {
       setFormError('Organization / entity name is required.');
+      return;
+    }
+    const phoneValidationError = phoneInlineError ?? hotlineInlineError;
+    if (phoneValidationError) {
+      setFormError(phoneValidationError);
       return;
     }
 
@@ -175,20 +195,36 @@ function OrganizationFormContent({
           <Label htmlFor="platform-org-phone">Phone Number</Label>
           <Input
             id="platform-org-phone"
+            type="tel"
+            inputMode="numeric"
+            maxLength={PHONE_NUMBER_MAX_LENGTH}
+            pattern="[0-9]{10}"
             value={fields.phoneNumber}
-            onChange={(event) => updateField('phoneNumber', event.target.value)}
-            placeholder="057-520000"
+            aria-invalid={Boolean(phoneInlineError)}
+            onChange={(event) => updateField('phoneNumber', sanitizePhoneNumberInput(event.target.value))}
+            placeholder="9841234567"
           />
+          {phoneInlineError ? (
+            <p role="alert" className="text-xs text-destructive">{phoneInlineError}</p>
+          ) : null}
         </div>
 
         <div className="space-y-1.5">
           <Label htmlFor="platform-org-hotline">Hotline / Secondary</Label>
           <Input
             id="platform-org-hotline"
+            type="tel"
+            inputMode="numeric"
+            maxLength={PHONE_NUMBER_MAX_LENGTH}
+            pattern="[0-9]{10}"
             value={fields.hotlineNumber}
-            onChange={(event) => updateField('hotlineNumber', event.target.value)}
-            placeholder="9800000000"
+            aria-invalid={Boolean(hotlineInlineError)}
+            onChange={(event) => updateField('hotlineNumber', sanitizePhoneNumberInput(event.target.value))}
+            placeholder="9841234567"
           />
+          {hotlineInlineError ? (
+            <p role="alert" className="text-xs text-destructive">{hotlineInlineError}</p>
+          ) : null}
         </div>
 
         <div className="space-y-1.5">
@@ -242,7 +278,11 @@ function OrganizationFormContent({
         <Button type="button" variant="outline" onClick={onCancel} disabled={isSaving}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!fields.entity.trim() || isSaving} loading={isSaving}>
+        <Button
+          type="submit"
+          disabled={!fields.entity.trim() || Boolean(phoneInlineError) || Boolean(hotlineInlineError) || isSaving}
+          loading={isSaving}
+        >
           {mode === 'edit' ? 'Save Changes' : 'Create Organization'}
         </Button>
       </DialogFooter>

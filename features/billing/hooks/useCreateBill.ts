@@ -10,10 +10,12 @@ import { isBillingBranchAllowed } from '@/features/billing/utils/billing-branch-
 import type { CreateBillInput } from '@/features/billing/model/bill.types';
 import { archiveGeneratedBillPdf } from '@/features/receipts/services/receipt-pdf-archive';
 import {
+  billingKeys,
   billsV1Keys,
   dashboardKeys,
   receiptsKeys,
   reportsKeys,
+  vehicleResourceKeys,
 } from '@/lib/query/query-keys';
 import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 
@@ -46,6 +48,8 @@ export function useCreateBill() {
     },
     onSuccess: () => Promise.all([
       queryClient.invalidateQueries({ queryKey: receiptsKeys.all }),
+      queryClient.invalidateQueries({ queryKey: billingKeys.all }),
+      queryClient.invalidateQueries({ queryKey: vehicleResourceKeys.all }),
       queryClient.invalidateQueries({ queryKey: ['bills'] }),
       queryClient.invalidateQueries({ queryKey: ['members'] }),
       queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),

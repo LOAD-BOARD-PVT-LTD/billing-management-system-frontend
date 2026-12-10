@@ -1,6 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import {
   createMemberVehicleBlacklist,
   createVehicleBlacklist,
@@ -11,27 +12,39 @@ import {
 import { useTenantContext } from '@/contexts/tenant-context';
 import { memberKeys } from '@/lib/query/member-keys';
 import { dashboardKeys, vehicleBlacklistKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
+import { getNepaliFiscalYear } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
-export function useVehicleBlacklist(options?: { enabled?: boolean }) {
+export function useVehicleBlacklist(options?: { enabled?: boolean; fiscalYear?: string }) {
   const queryClient = useQueryClient();
   const { sanghBranch } = useTenantContext();
+  const { bootstrap, isLoading: bootstrapLoading } = useBootstrapContext();
   const branchName = sanghBranch?.trim() ?? '';
+  const fiscalYear = options?.fiscalYear?.trim()
+    || bootstrap?.fiscalYears?.currentFiscalYear?.trim()
+    || getNepaliFiscalYear(new Date());
+  const requestedEnabled = options?.enabled ?? true;
+  const queryEnabled = requestedEnabled && !bootstrapLoading;
+  const invalidateBlacklistQueries = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.all }),
+    queryClient.invalidateQueries({ queryKey: memberKeys.all }),
+  ]);
+
   const query = useQuery({
-    queryKey: vehicleBlacklistKeys.list(branchName),
-    queryFn: ({ signal }) => fetchVehicleBlacklist(signal, branchName),
-    enabled: options?.enabled ?? true,
+    queryKey: vehicleBlacklistKeys.list(branchName, fiscalYear),
+    queryFn: ({ signal }) => fetchVehicleBlacklist(signal, branchName, fiscalYear),
+    enabled: queryEnabled,
   });
   const createMutation = useMutation({
     mutationFn: createVehicleBlacklist,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.list(branchName) }),
+    onSuccess: invalidateBlacklistQueries,
   });
   const createMemberMutation = useMutation({
     mutationFn: createMemberVehicleBlacklist,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.list(branchName) }),
+    onSuccess: invalidateBlacklistQueries,
   });
   const updateMutation = useMutation({
     mutationFn: updateVehicleBlacklist,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.list(branchName) }),
+    onSuccess: invalidateBlacklistQueries,
   });
   const removeMemberMutation = useMutation({
     mutationFn: removeMemberVehicleBlacklist,
@@ -47,13 +60,13 @@ export function useVehicleBlacklist(options?: { enabled?: boolean }) {
 
   return {
     records: query.data ?? [],
-    isLoading: query.isLoading,
+    isLoading: query.isLoading || (requestedEnabled && bootstrapLoading),
     isRefreshing: query.isFetching && !query.isLoading,
     error: query.error instanceof Error ? query.error.message : null,
     reload: query.refetch,
     ensureRecords: () => queryClient.fetchQuery({
-      queryKey: vehicleBlacklistKeys.list(branchName),
-      queryFn: ({ signal }) => fetchVehicleBlacklist(signal, branchName),
+      queryKey: vehicleBlacklistKeys.list(branchName, fiscalYear),
+      queryFn: ({ signal }) => fetchVehicleBlacklist(signal, branchName, fiscalYear),
       staleTime: 0,
     }),
     createRecord: createMutation.mutateAsync,

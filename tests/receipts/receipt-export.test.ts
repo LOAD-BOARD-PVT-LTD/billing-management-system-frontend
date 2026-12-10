@@ -80,7 +80,7 @@ test('receipt export uses spreadsheet headers, Nepali calendar dates, raw status
   assert.match(expectedDate, /^\d{4}-\d{2}-\d{2}$/u);
   assert.equal(receiptExportValue(receipt, 'status'), 'CANCELLED');
   assert.equal(receiptExportValue(receipt, 'receiptNumber'), 'MAIN.२३');
-  assert.equal(receiptExportValue(receipt, 'finalDigits'), '२२११');
+  assert.equal(receiptExportValue(receipt, 'finalDigits'), '2211');
   assert.equal(receiptExportValue(receipt, 'totalAmount'), '०.००');
 });
 
@@ -177,4 +177,26 @@ test('receipts table and export include सदस्य नं., सदस्य
   assertContainsText(html, 'सदस्यता बिल');
   assertContainsText(html, 'सामान्य बिल');
   assertContainsText(html, '२०८३/८४');
+});
+
+test('receipts data table shows the shared application loading spinner', () => {
+  const html = renderComponentHtml(createElement(ReceiptTable, {
+    rows: [],
+    visibleColumns: DEFAULT_RECEIPT_COLUMNS,
+    sortColumn: 'receiptNumber',
+    sortDirection: 'desc',
+    onSort: () => {},
+    onPrint: async () => {},
+    printingReceiptId: null,
+    onDownload: async () => {},
+    onSendSms: async () => {},
+    onCancel: async () => {},
+    onCorrect: async () => {},
+    canCancel: () => false,
+    cancelUnavailableReason: () => undefined,
+    isLoading: true,
+  }));
+
+  assertContainsText(html, 'रसिदहरू लोड हुँदैछन्...');
+  assertContainsText(html, 'aria-busy="true"');
 });

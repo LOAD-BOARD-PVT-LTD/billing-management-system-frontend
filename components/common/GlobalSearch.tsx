@@ -15,15 +15,28 @@ import { formatReceiptNumberWithFiscalYear } from '@/lib/receipts/receipt-number
 import {
   executeGlobalSearch,
   type BillingRuleSearchResult,
+  type BranchSearchResult,
   type GlobalSearchResults,
   type MemberSearchResult,
+  type OwnerSearchResult,
+  type PageSearchResult,
   type ReceiptSearchResult,
+  type VehicleTypeSearchResult,
 } from '@/lib/search/global-search.service';
 import { useOrganization } from '@/contexts/organization-context';
 import { useTranslations } from '@/utils/translations';
 import { globalSearchKeys } from '@/lib/query/query-keys';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, Receipt as ReceiptIcon, Search, User } from 'lucide-react';
+import {
+  Building2,
+  Car,
+  Compass,
+  FileText,
+  Receipt as ReceiptIcon,
+  Search,
+  User,
+  Users,
+} from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -31,13 +44,13 @@ const INITIAL_RESULTS: GlobalSearchResults = {
   members: [],
   billingRules: [],
   receipts: [],
+  owners: [],
+  branches: [],
+  vehicleTypes: [],
+  pages: [],
 };
 
-const MIN_QUERY_LENGTH = 2;
-
-                                                                                         
-                                                                                   
-                                                                              
+const MIN_QUERY_LENGTH = 1;
 
 function useKeyboardShortcut(): { shortcutText: string; shortcutLabel: string } {
   const { t } = useTranslations();
@@ -115,6 +128,7 @@ export function GlobalSearch() {
 
   useEffect(() => {
     if (trimmedSearch.length < MIN_QUERY_LENGTH) {
+      setDebouncedSearch('');
       return;
     }
     const timer = window.setTimeout(() => {
@@ -165,6 +179,29 @@ export function GlobalSearch() {
     router.push(`/dashboard/receipts?search=${encodeURIComponent(target)}`);
   };
 
+  const handleOwnerSelect = (owner: OwnerSearchResult) => {
+    setOpen(false);
+    const targetSearch = owner.phone || owner.name || owner.vehicles[0] || trimmedSearch;
+    router.push(`/dashboard/tqms-owner-directory?search=${encodeURIComponent(targetSearch)}`);
+  };
+
+  const handleBranchSelect = (branch: BranchSearchResult) => {
+    setOpen(false);
+    void branch;
+    router.push('/dashboard/branches');
+  };
+
+  const handleVehicleTypeSelect = (vehicleType: VehicleTypeSearchResult) => {
+    setOpen(false);
+    void vehicleType;
+    router.push('/dashboard/vehicle-types');
+  };
+
+  const handlePageSelect = (page: PageSearchResult) => {
+    setOpen(false);
+    router.push(page.href);
+  };
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.key === 'k' || event.key === 'K') && (event.metaKey || event.ctrlKey)) {
@@ -195,9 +232,13 @@ export function GlobalSearch() {
 
       <CommandDialog
         open={open}
+        shouldFilter={false}
         onOpenChange={(nextOpen) => {
           setOpen(nextOpen);
-          if (!nextOpen) setSearchTerm('');
+          if (!nextOpen) {
+            setSearchTerm('');
+            setDebouncedSearch('');
+          }
         }}
         title={t('globalSearch.dialogTitle')}
         description={t('globalSearch.typeToSearch')}
@@ -212,29 +253,102 @@ export function GlobalSearch() {
 
           {results.members.length ? (
             <CommandGroup heading={t('globalSearch.membersGroup')}>
-              {results.members.map((member) => (
-                <CommandItem
-                  key={`member-${member.id}`}
-                  value={`${member.name} ${member.membershipNumber} ${member.vehicleNumber}`}
-                  onSelect={() => handleMemberSelect(member)}
-                >
-                  <User className="h-4 w-4 text-muted-foreground" />
-                  <div className="flex flex-1 flex-col overflow-hidden">
-                    <span className="truncate text-sm font-medium text-foreground">{member.name}</span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      {member.vehicleNumber
-                        ? `${member.membershipNumber} | ${member.vehicleNumber}`
-                        : member.membershipNumber}
-                    </span>
-                    {member.registrationDateBs ? (
-                      <span className="truncate text-[10px] text-muted-foreground">
-                        {buildDateMeta(member.registrationDateBs, member.registrationFiscalYear)}
+              {results.members.map((member) => {
+                const detailLine = [
+                  member.membershipNumber ? `सदस्य नं. ${member.membershipNumber}` : '',
+                  member.vehicleNumber,
+                  member.phone ?? '',
+                ]
+                  .filter(Boolean)
+                  .join(' | ');
+                const metaLine = buildDateMeta(
+                  member.registrationDateBs,
+                  member.registrationFiscalYear || member.branch,
+                );
+
+                return (
+                  <CommandItem
+                    key={`member-${member.id}-${member.vehicleNumber}`}
+                    value={`${member.name} ${member.membershipNumber} ${member.vehicleNumber} ${member.phone ?? ''}`}
+                    onSelect={() => handleMemberSelect(member)}
+                  >
+                    <User className="h-4 w-4 text-muted-foreground" />
+                    <div className="flex flex-1 flex-col overflow-hidden">
+                      <span className="truncate text-sm font-medium text-foreground">{member.name}</span>
+                      <span className="truncate text-xs text-muted-foreground">{detailLine}</span>
+                      {metaLine ? (
+                        <span className="truncate text-[10px] text-muted-foreground">{metaLine}</span>
+                      ) : null}
+                    </div>
+                    <CommandShortcut className="text-xs uppercase tracking-wide text-muted-foreground">
+                      {formatStatus(member.status, t)}
+                    </CommandShortcut>
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+          ) : null}
+
+          {results.receipts.length ? (
+            <CommandGroup heading={t('globalSearch.receiptsGroup')}>
+              {results.receipts.map((receipt) => {
+                const secondaryLine = [
+                  receipt.memberName || receipt.membershipNumber,
+                  receipt.membershipNumber && receipt.memberName ? `सदस्य नं. ${receipt.membershipNumber}` : '',
+                  receipt.vehicleNumber,
+                ]
+                  .filter(Boolean)
+                  .join(' • ');
+
+                const metaLine = [
+                  formatAmount(receipt.totalAmount, currencySymbol),
+                  buildDateMeta(receipt.dueDateBs, receipt.dueDateFiscalYear, receipt.dueDate),
+                ]
+                  .filter(Boolean)
+                  .join(' • ');
+
+                return (
+                  <CommandItem
+                    key={`receipt-${receipt.id}`}
+                    value={`${receipt.receiptNumber ?? ''} ${receipt.membershipNumber ?? ''} ${receipt.vehicleNumber} ${receipt.memberName ?? ''}`}
+                    onSelect={() => handleReceiptSelect(receipt)}
+                  >
+                    <ReceiptIcon className="h-4 w-4 text-muted-foreground" />
+                    <div className="flex flex-1 flex-col overflow-hidden">
+                      <span className="truncate text-sm font-medium text-foreground">
+                        {formatReceiptNumberWithFiscalYear(receipt.receiptNumber, receipt.fiscalYear) || t('globalSearch.receiptFallback')}
                       </span>
-                    ) : null}
+                      <span className="truncate text-xs text-muted-foreground">
+                        {secondaryLine || t('globalSearch.receiptNoDetails')}
+                      </span>
+                      {metaLine ? (
+                        <span className="truncate text-[10px] text-muted-foreground">{metaLine}</span>
+                      ) : null}
+                    </div>
+                    <CommandShortcut className="text-xs uppercase tracking-wide text-muted-foreground">
+                      {formatStatus(receipt.status, t)}
+                    </CommandShortcut>
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+          ) : null}
+
+          {results.owners.length ? (
+            <CommandGroup heading={t('globalSearch.ownersGroup')}>
+              {results.owners.map((owner) => (
+                <CommandItem
+                  key={`owner-${owner.key}`}
+                  value={`${owner.name} ${owner.phone} ${owner.identityNumber} ${owner.vehicles.join(' ')}`}
+                  onSelect={() => handleOwnerSelect(owner)}
+                >
+                  <Users className="h-4 w-4 text-muted-foreground" />
+                  <div className="flex flex-1 flex-col overflow-hidden">
+                    <span className="truncate text-sm font-medium text-foreground">{owner.name}</span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {[owner.phone, owner.address, owner.vehicles.slice(0, 3).join(', ')].filter(Boolean).join(' • ')}
+                    </span>
                   </div>
-                  <CommandShortcut className="text-xs uppercase tracking-wide text-muted-foreground">
-                    {formatStatus(member.status, t)}
-                  </CommandShortcut>
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -266,47 +380,66 @@ export function GlobalSearch() {
             </CommandGroup>
           ) : null}
 
-          {results.receipts.length ? (
-            <CommandGroup heading={t('globalSearch.receiptsGroup')}>
-              {results.receipts.map((receipt) => {
-                const secondaryLine = [
-                  receipt.memberName || receipt.membershipNumber,
-                  receipt.vehicleNumber,
-                ]
-                  .filter(Boolean)
-                  .join(' • ');
+          {results.branches.length ? (
+            <CommandGroup heading={t('globalSearch.branchesGroup')}>
+              {results.branches.map((branch) => (
+                <CommandItem
+                  key={`branch-${branch.id}`}
+                  value={`${branch.name} ${branch.code} ${branch.phone} ${branch.address}`}
+                  onSelect={() => handleBranchSelect(branch)}
+                >
+                  <Building2 className="h-4 w-4 text-muted-foreground" />
+                  <div className="flex flex-1 flex-col overflow-hidden">
+                    <span className="truncate text-sm font-medium text-foreground">
+                      {branch.name} {branch.code ? `(${branch.code})` : ''}
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {[branch.phone, branch.address].filter(Boolean).join(' • ')}
+                    </span>
+                  </div>
+                  <CommandShortcut className="text-xs uppercase tracking-wide text-muted-foreground">
+                    {formatStatus(branch.status, t)}
+                  </CommandShortcut>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          ) : null}
 
-                const metaLine = [
-                  formatAmount(receipt.totalAmount, currencySymbol),
-                  buildDateMeta(receipt.dueDateBs, receipt.dueDateFiscalYear, receipt.dueDate),
-                ]
-                  .filter(Boolean)
-                  .join(' • ');
+          {results.vehicleTypes.length ? (
+            <CommandGroup heading={t('globalSearch.vehicleTypesGroup')}>
+              {results.vehicleTypes.map((vehicleType) => (
+                <CommandItem
+                  key={`vehicle-type-${vehicleType.id}`}
+                  value={`${vehicleType.category} ${vehicleType.vehicleTypes.join(' ')}`}
+                  onSelect={() => handleVehicleTypeSelect(vehicleType)}
+                >
+                  <Car className="h-4 w-4 text-muted-foreground" />
+                  <div className="flex flex-1 flex-col overflow-hidden">
+                    <span className="truncate text-sm font-medium text-foreground">{vehicleType.category}</span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {vehicleType.vehicleTypes.slice(0, 4).join(', ')}
+                    </span>
+                  </div>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          ) : null}
 
-                return (
-                  <CommandItem
-                    key={`receipt-${receipt.id}`}
-                    value={`${receipt.receiptNumber ?? ''} ${receipt.vehicleNumber} ${receipt.memberName ?? ''}`}
-                    onSelect={() => handleReceiptSelect(receipt)}
-                  >
-                    <ReceiptIcon className="h-4 w-4 text-muted-foreground" />
-                    <div className="flex flex-1 flex-col overflow-hidden">
-                      <span className="truncate text-sm font-medium text-foreground">
-                        {formatReceiptNumberWithFiscalYear(receipt.receiptNumber, receipt.fiscalYear) || t('globalSearch.receiptFallback')}
-                      </span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        {secondaryLine || t('globalSearch.receiptNoDetails')}
-                      </span>
-                      {metaLine ? (
-                        <span className="truncate text-[10px] text-muted-foreground">{metaLine}</span>
-                      ) : null}
-                    </div>
-                    <CommandShortcut className="text-xs uppercase tracking-wide text-muted-foreground">
-                      {formatStatus(receipt.status, t)}
-                    </CommandShortcut>
-                  </CommandItem>
-                );
-              })}
+          {results.pages.length ? (
+            <CommandGroup heading={t('globalSearch.pagesGroup')}>
+              {results.pages.map((page) => (
+                <CommandItem
+                  key={`page-${page.id}`}
+                  value={`${page.title} ${page.subtitle} ${page.href}`}
+                  onSelect={() => handlePageSelect(page)}
+                >
+                  <Compass className="h-4 w-4 text-muted-foreground" />
+                  <div className="flex flex-1 flex-col overflow-hidden">
+                    <span className="truncate text-sm font-medium text-foreground">{page.title}</span>
+                    <span className="truncate text-xs text-muted-foreground">{page.subtitle}</span>
+                  </div>
+                </CommandItem>
+              ))}
             </CommandGroup>
           ) : null}
         </CommandList>

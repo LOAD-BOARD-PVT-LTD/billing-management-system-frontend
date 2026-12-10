@@ -28,7 +28,7 @@ import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
 import { BillingTotalsSummary } from '@/features/billing/components/create-bill/BillingTotalsSummary';
 import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
-import { validatePhoneNumber } from '@/lib/validation/phone';
+import { PHONE_NUMBER_MAX_LENGTH, sanitizePhoneNumberInput, validatePhoneNumber } from '@/lib/validation/phone';
 
 type ChargeDraft = {
   id: string;
@@ -337,12 +337,13 @@ export function GeneralBillingWorkspace() {
               सम्पर्क नम्बर
               <Input
                 type="tel"
-                inputMode="tel"
+                inputMode="numeric"
                 value={customer.phone}
                 aria-invalid={Boolean(customerPhoneError)}
-                onChange={(event) => updateCustomer('phone', event.target.value)}
-                placeholder="सम्पर्क नम्बर"
-                maxLength={20}
+                onChange={(event) => updateCustomer('phone', sanitizePhoneNumberInput(event.target.value))}
+                placeholder="9841234567"
+                maxLength={PHONE_NUMBER_MAX_LENGTH}
+                pattern="[0-9]{10}"
               />
               {customerPhoneError ? (
                 <p role="alert" className="text-xs font-normal text-destructive">

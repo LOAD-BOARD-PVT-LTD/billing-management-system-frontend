@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
+import { fetchServerMahasangReport } from '@/features/reports/api/reports-v1.api';
 import { normalizeServerMahasangRow } from '@/features/reports/components/MahasangReportPage';
 import { buildMahasangRows, sortMahasangReportRows } from '@/features/reports/utils/summary-reports';
 import {
@@ -10,6 +11,8 @@ import {
 } from '@/features/reports/utils/mahasang-report-columns';
 import { buildMahasangFilterOptions, filterMahasangReceipts } from '@/features/reports/utils/mahasang-report-filters';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
+import { apiClient } from '@/lib/api/client';
+import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 
 function makeReceipt(overrides: Partial<ReceiptRecord> = {}): ReceiptRecord {
   return {
@@ -322,4 +325,53 @@ test('normalizeServerMahasangRow + sortMahasangReportRows order camelCase & snak
     sorted.map((row) => row.receiptNumber),
     ['MAIN.2', 'MAIN.10', 'MAIN.30'],
   );
+});
+
+test('fetchServerMahasangReport sends vehicleTypes as string[] array and MahasangReportPage never joins it with commas', async () => {
+  const originalPost = apiClient.post;
+  const sentBodies: unknown[] = [];
+  apiClient.post = async <T>(_path: string, body?: unknown): Promise<T> => {
+    sentBodies.push(body);
+    return {
+      rows: [],
+      pagination: { page: 1, pageSize: 200, total: 0, totalPages: 1 },
+    } as T;
+  };
+
+  try {
+    await fetchServerMahasangReport({
+      page: 1,
+      pageSize: 500,
+      fiscalYear: '2083/84',
+      dateFrom: '2026-10-18',
+      dateTo: '2026-12-10',
+      dateBasis: 'paymentDate',
+      vehicleTypes: ['Container 10 Wheeler 17 Ton', '22 dimensional'],
+    });
+    await fetchServerMahasangReport({
+      page: 1,
+      pageSize: 500,
+      vehicleTypes: [],
+    });
+  } finally {
+    apiClient.post = originalPost;
+  }
+
+  assert.deepEqual(sentBodies[0], {
+    page: 1,
+    pageSize: 500,
+    fiscalYear: '2083/84',
+    dateFrom: '2026-10-18',
+    dateTo: '2026-12-10',
+    dateBasis: 'paymentDate',
+    vehicleTypes: ['Container 10 Wheeler 17 Ton', '22 dimensional'],
+  });
+  assert.deepEqual(sentBodies[1], {
+    page: 1,
+    pageSize: 500,
+  });
+
+  const pageSource = readWorkspaceFile('features', 'reports', 'components', 'MahasangReportPage.tsx');
+  assert.equal(pageSource.includes("selectedVehicleTypes.join(',')"), false);
+  assert.ok(pageSource.includes('vehicleTypes: selectedVehicleTypes.length > 0 ? selectedVehicleTypes : undefined'));
 });

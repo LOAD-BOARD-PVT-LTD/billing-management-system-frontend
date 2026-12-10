@@ -34,6 +34,9 @@ import {
   type MemberTransactionSummaryTotals,
 } from '@/features/reports/utils/member-transaction-report';
 import { formatReportAmount, formatReportDate, normalizeReportKey } from '@/features/reports/utils/report-format';
+import { ReportSearchBar } from '@/features/reports/components/ReportSearchBar';
+import { ReportHighlightText } from '@/features/reports/components/ReportSearchHighlight';
+import { matchReportRow } from '@/features/reports/utils/report-search';
 import { createMemberTransactionReportTemplate } from '@/features/reports/templates/report-templates';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
@@ -98,6 +101,7 @@ export function MemberTransactionReportPage() {
   );
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [tableSearch, setTableSearch] = useState('');
   const header = useReportHeaderDetails('सदस्यता तथा कारोबार रिपोर्ट');
 
   const { memberResources, error: memberResourcesError } = useMembers({
@@ -323,28 +327,92 @@ export function MemberTransactionReportPage() {
     : null;
   const selectedProfileEntries = profileInput ? buildMemberTransactionProfileEntries(profileInput) : [];
   const selectedProfile = profileInput ? buildMemberTransactionProfile(profileInput) : [];
-  const pageCount = Math.max(1, Math.ceil(selectedRows.length / pageSize));
+  const { filteredTransactionRows, exactMatchRowIds } = useMemo(() => {
+    if (!tableSearch.trim()) {
+      return { filteredTransactionRows: selectedRows, exactMatchRowIds: new Set<string>() };
+    }
+    const nextRows: MemberTransactionRow[] = [];
+    const nextExactIds = new Set<string>();
+    for (const row of selectedRows) {
+      const extraAmount = getExtraAmount(row);
+      const result = matchReportRow([
+        row.receipt.paymentDate,
+        formatReportDate(row.receipt.paymentDate),
+        row.receipt.validUntil,
+        formatReportDate(row.receipt.validUntil),
+        row.receipt.receiptNumber,
+        getBranchRemark(row),
+        row.feeTitles,
+        row.receipt.totalAmount,
+        formatReportAmount(row.receipt.totalAmount),
+        extraAmount,
+        formatReportAmount(extraAmount),
+      ], tableSearch);
+      if (!result.matched) continue;
+      nextRows.push(row);
+      if (result.isExactMatch) {
+        nextExactIds.add(row.id);
+      }
+    }
+    return { filteredTransactionRows: nextRows, exactMatchRowIds: nextExactIds };
+  }, [selectedRows, tableSearch]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredTransactionRows.length / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const pageRows = selectedRows
+  const pageRows = filteredTransactionRows
     .slice((currentPage - 1) * pageSize, currentPage * pageSize)
     .map((row, index) => ({ ...row, displayNumber: (currentPage - 1) * pageSize + index + 1 }));
   const pageTotals = summarizeMemberTransactionRows(pageRows);
-  const allTotals = summarizeMemberTransactionRows(selectedRows);
+  const allTotals = summarizeMemberTransactionRows(filteredTransactionRows);
 
   const columns = useMemo<DataTableColumn<MemberTransactionRow>[]>(() => {
     const allColumns: Record<ReportColumnId, DataTableColumnType<MemberTransactionRow>> = {
-      date: { id: 'date', header: 'मिति', cell: (row) => formatReportDate(row.receipt.paymentDate) },
-      periodEnd: { id: 'periodEnd', header: 'मिति सम्म', cell: (row) => formatReportDate(row.receipt.validUntil) },
-      receiptNumber: { id: 'receiptNumber', header: 'रसिद नं.', cell: (row) => toNepaliDigits(row.receipt.receiptNumber) },
-      details: { id: 'details', header: 'कैफियत', cell: (row) => getBranchRemark(row) },
-      amount: { id: 'amount', header: <div className="text-right">रकम रु.</div>, cell: (row) => <div className="text-right tabular-nums">{formatReportAmount(row.receipt.totalAmount)}</div>, cellClassName: 'text-right' },
-      extra: { id: 'extra', header: <div className="text-right">जम्मा मध्ये अतिरिक्त</div>, cell: (row) => <div className="text-right tabular-nums">{formatReportAmount(getExtraAmount(row))}</div>, cellClassName: 'text-right' },
+      date: {
+        id: 'date',
+        header: 'मिति',
+        cell: (row) => <ReportHighlightText text={formatReportDate(row.receipt.paymentDate)} query={tableSearch} />,
+      },
+      periodEnd: {
+        id: 'periodEnd',
+        header: 'मिति सम्म',
+        cell: (row) => <ReportHighlightText text={formatReportDate(row.receipt.validUntil)} query={tableSearch} />,
+      },
+      receiptNumber: {
+        id: 'receiptNumber',
+        header: 'रसिद नं.',
+        cell: (row) => <ReportHighlightText text={toNepaliDigits(row.receipt.receiptNumber)} query={tableSearch} />,
+      },
+      details: {
+        id: 'details',
+        header: 'कैफियत',
+        cell: (row) => <ReportHighlightText text={getBranchRemark(row)} query={tableSearch} />,
+      },
+      amount: {
+        id: 'amount',
+        header: <div className="text-right">रकम रु.</div>,
+        cell: (row) => (
+          <div className="text-right tabular-nums">
+            <ReportHighlightText text={formatReportAmount(row.receipt.totalAmount)} query={tableSearch} />
+          </div>
+        ),
+        cellClassName: 'text-right',
+      },
+      extra: {
+        id: 'extra',
+        header: <div className="text-right">जम्मा मध्ये अतिरिक्त</div>,
+        cell: (row) => (
+          <div className="text-right tabular-nums">
+            <ReportHighlightText text={formatReportAmount(getExtraAmount(row))} query={tableSearch} />
+          </div>
+        ),
+        cellClassName: 'text-right',
+      },
     };
     return [
       { id: 'serial', header: 'सि.नं.', cell: (row) => toNepaliDigits(row.displayNumber ?? 0), headerClassName: 'w-16' },
       ...visibleColumns.map((column) => allColumns[column]),
     ];
-  }, [visibleColumns]);
+  }, [tableSearch, visibleColumns]);
 
   const firstSummaryIndex = columns.findIndex((column) => column.id === 'amount' || column.id === 'extra');
   const renderSummaryRow = (
@@ -397,6 +465,7 @@ export function MemberTransactionReportPage() {
     setSearch(candidate.vehicleNumber);
     setDebouncedSearch(candidate.vehicleNumber);
     setDropdownOpen(false);
+    setTableSearch('');
     setPage(1);
   };
 
@@ -664,10 +733,24 @@ export function MemberTransactionReportPage() {
                 </Popover>
               </div>
             </div>
+            <ReportSearchBar
+              id="member-transaction-table-search"
+              value={tableSearch}
+              onChange={(value) => {
+                setTableSearch(value);
+                setPage(1);
+              }}
+              placeholder="रसिद नं., मिति, कैफियत वा रकम खोज्नुहोस्..."
+              totalCount={filteredTransactionRows.length}
+              exactMatchCount={exactMatchRowIds.size}
+              isLoading={isLoading}
+              countLabel="कारोबार"
+            />
             <DataTable
               columns={columns}
               data={pageRows}
               getRowId={(row) => row.id}
+              getRowClassName={(row) => (exactMatchRowIds.has(row.id) ? 'report-exact-row-blink' : undefined)}
               isLoading={isLoading}
               loadingLabel="सदस्य कारोबार इतिहास लोड हुँदैछ..."
               emptyState={{ title: 'कारोबार इतिहास भेटिएन', description: 'यस सदस्यका लागि BillResource कारोबार उपलब्ध छैन।' }}
@@ -678,7 +761,7 @@ export function MemberTransactionReportPage() {
             <DataTablePagination
               page={currentPage}
               pageSize={pageSize}
-              total={selectedRows.length}
+              total={filteredTransactionRows.length}
               onPageChange={setPage}
               onPageSizeChange={(size) => {
                 setPageSize(size);

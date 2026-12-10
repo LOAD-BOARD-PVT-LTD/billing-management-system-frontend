@@ -86,9 +86,9 @@ export function BillingRulesFilterBar({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">सबै Billing Entity</SelectItem>
-              {billingEntities.map((entity) => (
+              {billingEntities.filter((entity) => entity.status === 'ACTIVE').map((entity) => (
                 <SelectItem key={entity.id} value={entity.id}>
-                  {entity.entity}{entity.status === 'INACTIVE' ? ' · निष्क्रिय' : ''}
+                  {entity.entity}
                 </SelectItem>
               ))}
             </SelectContent>

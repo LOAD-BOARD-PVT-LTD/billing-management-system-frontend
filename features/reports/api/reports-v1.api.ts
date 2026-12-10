@@ -16,13 +16,14 @@ export interface ServerReportQueryParams {
   fiscalYear?: string;
   branch?: string;
   vehicleType?: string;
+  vehicleTypes?: string[];
   paymentMethod?: string;
   dateFrom?: string;
   dateTo?: string;
   search?: string;
   page?: number;
   pageSize?: number;
-  [key: string]: string | number | boolean | undefined | null;
+  [key: string]: string | number | boolean | readonly string[] | undefined | null;
 }
 
 export interface ServerReportFilterOptions {
@@ -230,11 +231,48 @@ export async function fetchServerVehicleCategoryReport(
   return normalizeServerReportPage(payload, params);
 }
 
+export function extractServerReportRowId(row: unknown): string | null {
+  const record = asRecord(row);
+  if (!record) return null;
+  for (const key of ['id', 'receiptId', 'receipt_id', 'billId', 'bill_id']) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return null;
+}
+
+function normalizeMahasangPostBody(params?: ServerReportQueryParams): Record<string, unknown> {
+  if (!params) return {};
+  const body: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (key === 'vehicleTypes') {
+      const normalized = Array.isArray(value)
+        ? value.map((entry) => String(entry).trim()).filter(Boolean)
+        : typeof value === 'string'
+          ? value.split(',').map((entry) => entry.trim()).filter(Boolean)
+          : [];
+      if (normalized.length > 0) {
+        body.vehicleTypes = normalized;
+      }
+      continue;
+    }
+    if (value !== undefined && value !== null && value !== '') {
+      body[key] = value;
+    }
+  }
+  return body;
+}
+
 export async function fetchServerMahasangReport(
   params?: ServerReportQueryParams,
   signal?: AbortSignal,
 ): Promise<ServerReportPage> {
-  const payload = await apiClient.post<unknown>(endpoints.reports.mahasang(), params ?? {}, { signal });
+  const payload = await apiClient.post<unknown>(
+    endpoints.reports.mahasang(),
+    normalizeMahasangPostBody(params),
+    { signal },
+  );
   return normalizeServerReportPage(payload, params);
 }
 
@@ -252,17 +290,33 @@ export async function fetchAllServerReportRows(
   signal?: AbortSignal,
 ): Promise<unknown[]> {
   const pageSize = 500;
+  const maxPages = 100;
   const rows: unknown[] = [];
+  const seenRowIds = new Set<string>();
   let page = 1;
 
-  while (true) {
+  while (page <= maxPages) {
     const result = await fetchPage({ ...params, page, pageSize }, signal);
-    rows.push(...result.rows);
-    if (result.rows.length === 0 || rows.length >= result.total) {
-      return rows;
+    if (result.rows.length === 0) break;
+    if (page > 1 && result.page < page) break;
+
+    let addedCount = 0;
+    for (const row of result.rows) {
+      const rowId = extractServerReportRowId(row);
+      if (rowId !== null) {
+        if (seenRowIds.has(rowId)) continue;
+        seenRowIds.add(rowId);
+      }
+      rows.push(row);
+      addedCount += 1;
     }
+
+    if (page > 1 && addedCount === 0) break;
+    if (rows.length >= result.total) break;
     page += 1;
   }
+
+  return rows;
 }
 
 export async function searchMemberTransactionVehicles(

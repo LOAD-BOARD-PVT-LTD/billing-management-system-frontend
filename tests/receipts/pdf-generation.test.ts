@@ -21,6 +21,8 @@ import {
   BOX_BORDER_THICKNESS,
   SIGNATURE_LINE_THICKNESS,
   createReceiptPdfBytes,
+  formatReceiptFiscalYear,
+  getReceiptConstantContacts,
 } from '@/features/receipts/services/receipt-pdf-generator';
 import { resolveOrganizationBranch } from '@/features/receipts/utils/resolve-organization-branch';
 import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
@@ -458,7 +460,58 @@ describe('5. PDF and Document Output', () => {
 
       const generatorSource = readWorkspaceFile('features', 'receipts', 'services', 'receipt-pdf-generator.ts');
       assert.ok(generatorSource.includes('const branchName = branch?.name || content.branch.name.trim();'));
-      assert.ok(generatorSource.includes('if (branchName && branchPhones.length > 0)'));
+      assert.ok(generatorSource.includes('getReceiptConstantContacts()'));
+      assert.ok(generatorSource.includes('organizationConfig.branches'));
+      assert.ok(generatorSource.includes('सम्पर्क नम्बरहरू:'));
+    });
+
+    test('aligns left-column labels vertically, formats fiscal year in Nepali digits, and includes constant organization contacts', async () => {
+      assert.equal(formatReceiptFiscalYear('2083/84'), '२०८३/८४');
+      assert.equal(formatReceiptFiscalYear('', '2082/83'), '२०८२/८३');
+      assert.equal(formatReceiptFiscalYear('२०८३/८४'), '२०८३/८४');
+
+      const constantContacts = getReceiptConstantContacts();
+      assert.deepEqual(
+        constantContacts.map((branch) => branch.name),
+        ['हेटौंडा', 'चितवन', 'बीरगंज', 'काठमाडौं', 'पथलैया'],
+      );
+
+      const generatorSource = readWorkspaceFile('features', 'receipts', 'services', 'receipt-pdf-generator.ts');
+      assert.ok(generatorSource.includes('const leftLabelOffset = Math.max('));
+      assert.ok(generatorSource.includes('measureLabeledDetailHeight(leftEntry, leftWidth - 20, 10, fonts, leftLabelOffset)'));
+      assert.ok(generatorSource.includes('drawLabeledDetail(page, leftEntry, MARGIN + 10, detailTop, leftWidth - 20, 10, fonts, layout.leftLabelOffset)'));
+
+      const billTemplateSource = readWorkspaceFile('shared', 'document-generation', 'templates', 'pdf', 'billing', 'bill.template.tsx');
+      assert.ok(billTemplateSource.includes('toNepaliDigits(content.fiscalYearName || content.fiscalYear'));
+      const billStylesSource = readWorkspaceFile('shared', 'document-generation', 'templates', 'pdf', 'billing', 'bill.styles.ts');
+      assert.ok(billStylesSource.includes('.document-parties .document-party-label { min-width:86px; }'));
+
+      const fontBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/fonts/Fontasy_Himali_TT.ttf'));
+      const logoBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/narayani-logo.jpeg'));
+      const loadAsset = async (assetPath: string) => (
+        assetPath.includes('Fontasy') ? new Uint8Array(fontBuffer) : new Uint8Array(logoBuffer)
+      );
+
+      const noPhoneBranchBill: SavedBill = {
+        ...validBill,
+        receiptNumber: 'LB-01.472',
+        content: {
+          ...validContent,
+          fiscalYear: '2083/84',
+          fiscalYearName: '2083/84',
+          branch: {
+            ...validContent.branch,
+            name: 'sakha karyalaye',
+            phone: '',
+          },
+        },
+      };
+
+      const bytes = await createReceiptPdfBytes(noPhoneBranchBill, 1, {
+        branches: [{ name: 'sakha karyalaye', phoneNumbers: [] }],
+        loadAsset,
+      });
+      assert.equal(new TextDecoder().decode(bytes.slice(0, 5)), '%PDF-');
     });
   });
 });

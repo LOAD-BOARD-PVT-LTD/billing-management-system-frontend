@@ -24,6 +24,7 @@ export interface DataTableProps<TData> {
 	columns: DataTableColumn<TData>[];
 	data: TData[];
 	getRowId?: (row: TData, index: number) => string | number;
+	getRowClassName?: (row: TData, index: number) => string | undefined;
 	onRowMouseEnter?: (row: TData) => void;
 	isLoading?: boolean;
 	loadingLabel?: string;
@@ -39,12 +40,16 @@ export interface DataTableProps<TData> {
 interface DataTableRowProps<TData> {
 	row: TData;
 	columns: DataTableColumn<TData>[];
+	rowClassName?: string;
 	onRowMouseEnter?: (row: TData) => void;
 }
 
-function DataTableRowInner<TData>({ row, columns, onRowMouseEnter }: DataTableRowProps<TData>) {
+function DataTableRowInner<TData>({ row, columns, rowClassName, onRowMouseEnter }: DataTableRowProps<TData>) {
 	return (
-		<TableRow onMouseEnter={onRowMouseEnter ? () => onRowMouseEnter(row) : undefined}>
+		<TableRow
+			className={rowClassName}
+			onMouseEnter={onRowMouseEnter ? () => onRowMouseEnter(row) : undefined}
+		>
 			{columns.map((column) => (
 				<TableCell key={column.id} className={column.cellClassName}>
 					{column.cell(row)}
@@ -60,6 +65,7 @@ export function DataTable<TData>({
 	columns,
 	data,
 	getRowId,
+	getRowClassName,
 	onRowMouseEnter,
 	isLoading = false,
 	loadingLabel = 'Loading data...',
@@ -116,6 +122,7 @@ export function DataTable<TData>({
 								key={getRowId?.(row, index) ?? index}
 								row={row}
 								columns={columns}
+								rowClassName={getRowClassName?.(row, index)}
 								onRowMouseEnter={onRowMouseEnter}
 							/>
 						))

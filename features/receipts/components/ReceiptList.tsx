@@ -190,7 +190,7 @@ export function ReceiptList() {
 	const useProjectedList = Boolean(isProjectedApiEnabled && projectedBillsPage);
 	const shouldRunLegacyReceipts = canReadReceipts && (!isProjectedApiEnabled || (!billsListQuery.isLoading && !billsListQuery.data));
 
-	const { records: streamRecords, isLoading: legacyLoading, error: legacyError, reload: legacyReload } = useReceipts({
+	const { records: streamRecords, isLoading: legacyLoading, isFetching: legacyFetching, error: legacyError, reload: legacyReload } = useReceipts({
 		fiscalYear: fiscalYear !== 'all' ? fiscalYear : undefined,
 		enabled: shouldRunLegacyReceipts,
 	});
@@ -254,9 +254,7 @@ export function ReceiptList() {
 		? (billsListQuery.error instanceof Error ? billsListQuery.error.message : null)
 		: legacyError;
 	const reload = useProjectedList ? () => billsListQuery.refetch() : legacyReload;
-	const tableLoading = useProjectedList
-		? (billsListQuery.isLoading && !billsListQuery.data)
-		: (legacyLoading && records.length === 0);
+	const tableLoading = billsListQuery.isFetching || legacyFetching || quickSearchQuery.isFetching;
 
 	const deferredFilteredRecords = useDeferredValue(activeFilteredRecords);
 	const sortedRecords = useMemo(() => {

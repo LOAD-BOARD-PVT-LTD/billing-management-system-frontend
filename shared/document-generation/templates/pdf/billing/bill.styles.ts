@@ -32,6 +32,7 @@ export const billTemplateStyles = `
   .document-parties { display:grid; grid-template-columns:1.05fr .95fr; gap:2px 14px; padding:7px 12px 5px; }
   .document-party-line { min-width:0; display:flex; align-items:baseline; gap:4px; }
   .document-party-label { flex-shrink:0; white-space:nowrap; }
+  .document-parties .document-party-label { min-width:86px; }
   .document-party-value { min-width:0; flex:1; overflow-wrap:anywhere; word-break:break-word; }
   .document-party-line strong { font-weight:600; }
   .document-period { grid-column:1 / -1; }

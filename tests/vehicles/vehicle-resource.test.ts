@@ -195,93 +195,139 @@ describe('VehicleResource identity lookup', () => {
     assert.equal(result.id, '6341');
   });
 
-  test('keeps historical blacklisted vehicles in the list while updates target the current snapshot', async () => {
-    const oldBlacklistedResource = resource('6305', '36002', 'Ga Pra-15-23-KHA-5555');
-    const oldSnapshot = {
-      ...oldBlacklistedResource,
-      inner_content: {
-        ...oldBlacklistedResource.inner_content,
-        isBlacklisted: true,
-        metadata: {
-          isBlacklisted: true,
-          blacklistedAt: '2026-11-02T15:52:22.356Z',
-          tags: ['blacklisted'],
-        },
-      },
-    };
-    const currentResourceBase = resource('6341', '36002', 'Ga Pra-15-23-KHA-5555');
-    const currentSnapshot = {
-      ...currentResourceBase,
-      inner_content: {
-        ...currentResourceBase.inner_content,
-        VehicleType: 'Container 6 Wheeler 20 ft',
-      },
-      external_content: { createdTime: '2026-11-03T11:33:15Z' },
-    };
-    apiClient.get = async <T>(path: string): Promise<T> => {
-      if (path === 'search/VehicleResource/status/BLACKLISTED/all') {
-        return JSON.parse(JSON.stringify([[oldSnapshot], 1]));
-      }
-      assert.equal(path, 'search/VehicleResource/VehicleId/36002/20');
-      return JSON.parse(JSON.stringify([[currentSnapshot], 1]));
-    };
-
-    const records = await fetchVehicleBlacklist();
-
-    assert.equal(records.length, 1);
-    assert.equal(records[0].id, '6305');
-    assert.equal(records[0].isBlacklisted, true);
-
-    apiClient.get = async <T>(): Promise<T> => JSON.parse(JSON.stringify([
-      oldSnapshot,
-      currentSnapshot,
-    ]));
-    const updatedResource = await readVehicleResource('36002', 'Ga Pra-15-23-KHA-5555');
-    assert.equal(updatedResource.id, '6341');
-  });
-
-  test('reads blacklisted vehicles directly without triggering N+1 VehicleId refetches', async () => {
+  test('reads blacklisted vehicles from members/list?fiscalYear=...&tab=blacklisted without N+1 VehicleId refetches', async () => {
     const calledPaths: string[] = [];
-    const blacklistedResource = {
-      ...resource('6305', '36002', 'Ga Pra-15-23-KHA-5555'),
-      inner_content: {
-        ...resource('6305', '36002', 'Ga Pra-15-23-KHA-5555').inner_content,
-        isBlacklisted: true,
-        metadata: {
-          isBlacklisted: true,
-          blacklistedAt: '2026-11-02T15:52:22.356Z',
-          tags: ['blacklisted'],
-        },
-      },
-    };
     apiClient.get = async <T>(path: string): Promise<T> => {
       calledPaths.push(path);
-      assert.equal(path, 'search/VehicleResource/status/BLACKLISTED/all');
-      return JSON.parse(JSON.stringify([[blacklistedResource], 1]));
+      assert.equal(path, 'members/list?fiscalYear=2083%2F84&tab=blacklisted&page=1&pageSize=100');
+      return JSON.parse(JSON.stringify({
+        fiscalYear: '2083/84',
+        tab: 'blacklisted',
+        total: 1,
+        page: 1,
+        pageSize: 100,
+        totalPages: 1,
+        rows: [
+          {
+            id: 11675,
+            memberNumber: '',
+            vehicleId: '36062',
+            vehicleNumber: 'State-4-E-AA-5699',
+            vehicleType: 'Bussy',
+            tqmsVehicleType: 'Container 10 Wheeler 17 Ton',
+            ownerName: 'Ram Bahadur',
+            sanchalakName: '',
+            status: 'BLACKLISTED',
+            validUntil: '2026-12-15',
+            phone: '9800000001',
+            email: '',
+            address: '',
+            registrationDate: '',
+            isDisplaced: false,
+            isBlacklisted: true,
+            currentTags: ['blacklisted', 'swoyam'],
+          },
+        ],
+      }));
     };
 
-    const records = await fetchVehicleBlacklist();
+    const records = await fetchVehicleBlacklist(undefined, 'Loadboard sthaniya', '2083/84');
 
     assert.equal(records.length, 1);
-    assert.equal(records[0].id, '6305');
+    assert.equal(records[0].id, '11675');
+    assert.equal(records[0].vehicleId, '36062');
+    assert.equal(records[0].vehicleNumber, 'State-4-E-AA-5699');
+    assert.equal(records[0].ownerName, 'Ram Bahadur');
+    assert.equal(records[0].phone, '9800000001');
     assert.equal(records[0].isBlacklisted, true);
-    assert.deepEqual(calledPaths, ['search/VehicleResource/status/BLACKLISTED/all']);
+    assert.deepEqual(records[0].tags, ['blacklisted', 'swoyam']);
+    assert.deepEqual(calledPaths, ['members/list?fiscalYear=2083%2F84&tab=blacklisted&page=1&pageSize=100']);
   });
 
-  test('loads blacklisted vehicles marked only with status: "BLACKLISTED"', async () => {
-    const statusOnlyResource = {
-      ...resource('6306', '36003', 'KO-1-KHA-2222'),
-      inner_content: {
-        ...resource('6306', '36003', 'KO-1-KHA-2222').inner_content,
-        status: 'BLACKLISTED',
-      },
-    };
+  test('paginates through members/list blacklisted pages and deduplicates matching vehicles', async () => {
+    const calledPaths: string[] = [];
     apiClient.get = async <T>(path: string): Promise<T> => {
-      assert.equal(path, 'search/VehicleResource/status/BLACKLISTED/all');
-      return JSON.parse(JSON.stringify([[statusOnlyResource], 1]));
+      calledPaths.push(path);
+      if (path.includes('page=1')) {
+        return JSON.parse(JSON.stringify({
+          fiscalYear: '2083/84',
+          tab: 'blacklisted',
+          total: 2,
+          page: 1,
+          pageSize: 100,
+          totalPages: 2,
+          rows: [
+            {
+              id: 1001,
+              vehicleId: '36002',
+              vehicleNumber: 'Ga Pra-15-23-KHA-5555',
+              vehicleType: 'Truck',
+              ownerName: 'Owner One',
+              phone: '9800000002',
+              status: 'BLACKLISTED',
+              isBlacklisted: true,
+              blacklistedAt: '2026-11-01T10:00:00.000Z',
+              currentTags: ['blacklisted'],
+            },
+          ],
+        }));
+      }
+      assert.equal(path, 'members/list?fiscalYear=2083%2F84&tab=blacklisted&page=2&pageSize=100');
+      return JSON.parse(JSON.stringify({
+        fiscalYear: '2083/84',
+        tab: 'blacklisted',
+        total: 2,
+        page: 2,
+        pageSize: 100,
+        totalPages: 2,
+        rows: [
+          {
+            id: 1002,
+            vehicleId: '36002',
+            vehicleNumber: 'Ga Pra-15-23-KHA-5555',
+            vehicleType: 'Truck',
+            ownerName: 'Owner One',
+            phone: '9800000002',
+            status: 'BLACKLISTED',
+            isBlacklisted: true,
+            blacklistedAt: '2026-11-03T10:00:00.000Z',
+            currentTags: ['blacklisted'],
+          },
+        ],
+      }));
     };
 
-    const records = await fetchVehicleBlacklist();
+    const records = await fetchVehicleBlacklist(undefined, 'Loadboard sthaniya', '2083/84');
+
+    assert.equal(calledPaths.length, 2);
+    assert.equal(records.length, 1);
+    assert.equal(records[0].id, '1002');
+  });
+
+  test('loads blacklisted vehicles marked only with status: "BLACKLISTED" in members/list', async () => {
+    apiClient.get = async <T>(path: string): Promise<T> => {
+      assert.equal(path, 'members/list?fiscalYear=2083%2F84&tab=blacklisted&page=1&pageSize=100');
+      return JSON.parse(JSON.stringify({
+        fiscalYear: '2083/84',
+        tab: 'blacklisted',
+        total: 1,
+        page: 1,
+        pageSize: 100,
+        totalPages: 1,
+        rows: [
+          {
+            id: 6306,
+            vehicleId: '36003',
+            vehicleNumber: 'KO-1-KHA-2222',
+            vehicleType: 'Bus',
+            ownerName: '',
+            status: 'BLACKLISTED',
+          },
+        ],
+      }));
+    };
+
+    const records = await fetchVehicleBlacklist(undefined, '', '2083/84');
 
     assert.equal(records.length, 1);
     assert.equal(records[0].id, '6306');

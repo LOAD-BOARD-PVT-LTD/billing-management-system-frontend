@@ -10,7 +10,6 @@ import type { BillingVehicle } from '@/features/billing/model/types';
 import { parseTqmsVehicleSearchMatches } from '@/features/billing/schemas/tqms-vehicle-search.schema';
 import { normalizeBootstrapPayload } from '@/features/bootstrap/api/bootstrap.api';
 import { normalizeDashboardOverviewPayload } from '@/features/dashboard/api/dashboard-overview.api';
-import { reconcileVehicleLookup } from '@/features/reconciliation/utils/reconciliation-helpers';
 import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
 import { normalizeVehicleCompliancePayload } from '@/features/vehicle/api/vehicles-projected.api';
 import { hasSufficientDocumentCompliance } from '@/features/vehicle/compliance/utils/arrears-table-helpers';
@@ -132,8 +131,8 @@ describe('Frontend Debloat & Optimization Regressions', () => {
     assert.ok(notificationHook.includes('requireFullDocument: true'));
   });
 
-  test('parseTqmsVehicleSearchMatches surfaces cache-only vehicles with valid bills and hides unbilled cache-only entries', async () => {
-    const mixedResult = parseTqmsVehicleSearchMatches({
+  test('parseTqmsVehicleSearchMatches returns strictly tqms_results and never surfaces cache-only entries alongside or without TQMS results', () => {
+    const emptyTqmsResult = parseTqmsVehicleSearchMatches({
       Data: {
         tqms_results: [],
         cache_results: [
@@ -163,21 +162,47 @@ describe('Frontend Debloat & Optimization Regressions', () => {
       },
     }, 'JHA');
 
+    assert.deepEqual(emptyTqmsResult, []);
+
+    const mixedResult = parseTqmsVehicleSearchMatches({
+      Data: {
+        tqms_results: [
+          {
+            VehicleId: 35634,
+            VehicleType: 'Bulker 14 wheeler',
+            VehicleNumber: 'Ga Pra-02-001-JHA-2020',
+            Owners: [{ Name: 'Nabina New', Phone: '9800000001' }],
+          },
+        ],
+        cache_results: [
+          {
+            cache_id: 9396,
+            VehicleId: 35634,
+            VehicleType: 'Bulker 12 wheeler',
+            VehicleNumber: 'Ga Pra-02-001-JHA-2020',
+            Owners: [{ Name: 'Nabina Old', Phone: '9600000005' }],
+            has_valid_bill: true,
+            valid_bill_resource_id: '330',
+          },
+          {
+            cache_id: 9400,
+            VehicleId: 35635,
+            VehicleType: 'Truck',
+            VehicleNumber: 'Ga Pra-02-001-JHA-2021',
+            Owners: [{ Name: 'Old Cached Entry', Phone: '9800000002' }],
+            is_in_tqms: false,
+            has_valid_bill: true,
+            valid_bill_resource_id: '331',
+          },
+        ],
+      },
+    }, 'JHA');
+
     assert.equal(mixedResult.length, 1);
     assert.equal(mixedResult[0]?.tqmsVehicle.vehicleNumber, 'Ga Pra-02-001-JHA-2020');
-    assert.equal(mixedResult[0]?.isInTqms, false);
-    assert.equal(mixedResult[0]?.hasValidBill, true);
-    assert.equal(mixedResult[0]?.validBillResourceId, '330');
-
-    const reconciliation = await reconcileVehicleLookup('Ga Pra-02-001-JHA-2020', {
-      preloadedMatch: mixedResult[0],
-      receipts: [],
-    });
-    assert.equal(reconciliation.type, 'MATCHED');
-    if (reconciliation.type === 'MATCHED') {
-      assert.equal(reconciliation.billingVehicle.cacheId, '9396');
-      assert.equal(reconciliation.diffs.length, 0);
-    }
+    assert.equal(mixedResult[0]?.tqmsVehicle.ownerName, 'Nabina New');
+    assert.equal(mixedResult[0]?.cacheVehicle?.ownerName, 'Nabina Old');
+    assert.equal(mixedResult[0]?.isInTqms, true);
   });
 
   test('readVehicleManagementTags avoids network fetch when resourceContent carries metadata', async () => {
@@ -444,5 +469,28 @@ describe('Frontend Debloat & Optimization Regressions', () => {
       endpoints.dashboard.overview({ fiscalYear: '2083/84', fullBreakdown: true }),
       'dashboard/overview?fiscalYear=2083%2F84&fullBreakdown=true',
     );
+  });
+
+  test('vehicle blacklist uses projected members/list and bootstrap suppresses duplicate mount calls', () => {
+    const blacklistApi = readWorkspaceFile('features', 'vehicle', 'blacklist', 'api', 'vehicle-blacklist.api.ts');
+    assert.ok(blacklistApi.includes('endpoints.members.list('));
+    assert.ok(blacklistApi.includes("tab: 'blacklisted'"));
+    assert.equal(blacklistApi.includes('searchResourceFast'), false);
+    assert.equal(blacklistApi.includes("'BLACKLISTED'"), true);
+    assert.equal(blacklistApi.includes('status/BLACKLISTED'), false);
+
+    const bootstrapContext = readWorkspaceFile('contexts', 'bootstrap-context.tsx');
+    assert.ok(bootstrapContext.includes('seedBootstrapCaches(queryClient, data, user)'));
+
+    const permissionsContext = readWorkspaceFile('contexts', 'permissions-context.tsx');
+    assert.ok(permissionsContext.includes('!hasBootstrapPermissions'));
+
+    const tenantContext = readWorkspaceFile('contexts', 'tenant-context.tsx');
+    assert.ok(tenantContext.includes('!hasBootstrapBranches'));
+    assert.ok(tenantContext.includes('!hasBootstrapAccess'));
+
+    const syncProvider = readWorkspaceFile('provider', 'tenant-organization-sync.tsx');
+    assert.ok(syncProvider.includes('!hasBootstrapBillingEntities'));
+    assert.ok(syncProvider.includes('!hasBootstrapBranches'));
   });
 });

@@ -12,32 +12,40 @@ import { administrationKeys } from '@/lib/query/query-keys';
 
 export function TenantOrganizationSync() {
   const { isAuthenticated, user } = useAuth();
-  const { isLoading: bootstrapLoading } = useBootstrapContext();
+  const { bootstrap, isLoading: bootstrapLoading } = useBootstrapContext();
   const { setActiveOrganization } = useOrganization();
   const lastSignatureRef = useRef<string>('');
   const wasAuthenticatedRef = useRef(false);
+  const hasBootstrapBillingEntities = Boolean(bootstrap?.hasBillingEntities);
+  const hasBootstrapBranches = Boolean(bootstrap?.hasCompleteBranchDetails && bootstrap.branches.length > 0);
 
   const entitiesQuery = useQuery({
     queryKey: administrationKeys.billingEntities(),
     queryFn: fetchBillingEntities,
-    enabled: isAuthenticated && !bootstrapLoading,
+    enabled: isAuthenticated && !bootstrapLoading && !hasBootstrapBillingEntities,
   });
 
   const branchesQuery = useQuery({
     queryKey: administrationKeys.branches(),
     queryFn: fetchBranches,
-    enabled: isAuthenticated && !bootstrapLoading,
+    enabled: isAuthenticated && !bootstrapLoading && !hasBootstrapBranches,
   });
 
   const tenantId = user?.tenantId?.trim() || null;
+  const billingEntities = hasBootstrapBillingEntities
+    ? (bootstrap?.billingEntities ?? [])
+    : (entitiesQuery.data ?? []);
+  const branches = hasBootstrapBranches
+    ? (bootstrap?.branches ?? [])
+    : (branchesQuery.data ?? []);
 
   const derivedConfig = useMemo(
     () => deriveOrganizationConfigFromTenantData(
       tenantId,
-      entitiesQuery.data ?? [],
-      branchesQuery.data ?? [],
+      billingEntities,
+      branches,
     ),
-    [branchesQuery.data, entitiesQuery.data, tenantId],
+    [billingEntities, branches, tenantId],
   );
 
   useEffect(() => {
@@ -51,7 +59,11 @@ export function TenantOrganizationSync() {
     }
 
     wasAuthenticatedRef.current = true;
-    const signature = JSON.stringify({ tenantId, derivedConfig });
+    const signature = JSON.stringify({
+      userKey: user?.id ?? null,
+      tenantId,
+      derivedConfig,
+    });
     if (lastSignatureRef.current === signature) {
       return;
     }

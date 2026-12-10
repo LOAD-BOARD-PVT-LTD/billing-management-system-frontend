@@ -33,6 +33,7 @@ import {
   resolveTenantHeaderValue,
   setApiRequestContext,
 } from '@/lib/api/request-context';
+import { clearStoredTenantSelections } from '@/lib/tenant/tenant-storage';
 import { accessKeys, permissionsKeys } from '@/lib/query/query-keys';
 
 const initialState: AuthState = {
@@ -126,6 +127,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const handleUnauthorized = () => {
       clearApiRequestContext();
+      clearStoredTenantSelections();
       queryClient?.clear();
       setState({
         user: null,
@@ -144,6 +146,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (credentials: LoginCredentials): Promise<LoginResult> => {
       clearApiRequestContext();
+      clearStoredTenantSelections();
       queryClient?.clear();
       setState((previous) => ({
         ...previous,
@@ -227,6 +230,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await logoutRequest();
     } finally {
       clearApiRequestContext();
+      clearStoredTenantSelections();
       queryClient?.clear();
       setState({
         user: null,

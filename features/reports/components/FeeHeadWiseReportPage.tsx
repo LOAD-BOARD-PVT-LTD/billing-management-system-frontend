@@ -6,6 +6,9 @@ import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables
 import { Button } from '@/components/ui/button';
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
 import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
+import { ReportSearchBar } from '@/features/reports/components/ReportSearchBar';
+import { ReportHighlightText } from '@/features/reports/components/ReportSearchHighlight';
+import { matchReportRow } from '@/features/reports/utils/report-search';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
 import { useReportBranchScope } from '@/features/reports/hooks/useReportBranchScope';
@@ -124,6 +127,7 @@ export function FeeHeadWiseReportPage() {
   );
   const [includeHeader, setIncludeHeader] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [tableSearch, setTableSearch] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const validDateRange = hasValidIncomeReportDateRange(filters);
@@ -160,18 +164,53 @@ export function FeeHeadWiseReportPage() {
   }, [rawRows, reportFilters, scopedReceipts, selectedFiscalYear, validDateRange]);
 
   const allRows = useMemo(() => makeReportRows(filteredReceipts, configuredFeeHeads), [filteredReceipts, configuredFeeHeads]);
+  const { searchedRows, exactMatchRowIds } = useMemo(() => {
+    if (!tableSearch.trim()) {
+      return { searchedRows: allRows, exactMatchRowIds: new Set<string>() };
+    }
+    const nextRows: FeeHeadReportRow[] = [];
+    const nextExactIds = new Set<string>();
+    for (const row of allRows) {
+      const feeFields = configuredFeeHeads.flatMap((feeHead) => {
+        const amt = row.amounts[feeHead.id] ?? 0;
+        return amt !== 0 ? [feeHead.name, amt, formatReportAmount(amt)] : [];
+      });
+      const result = matchReportRow([
+        row.receipt.receiptNumber,
+        row.receipt.vehicleNumber,
+        row.receipt.customerName,
+        getOperatorName(row.receipt),
+        row.receipt.bill.content.vehicle.phone,
+        row.receipt.bill.content.vehicle.address,
+        row.receipt.bill.content.vehicle.vehicleType,
+        row.receipt.billingDate,
+        formatReportDate(row.receipt.billingDate),
+        row.receipt.totalAmount,
+        formatReportAmount(row.receipt.totalAmount),
+        row.receipt.bill.content.note,
+        ...feeFields,
+      ], tableSearch);
+      if (!result.matched) continue;
+      nextRows.push(row);
+      if (result.isExactMatch) {
+        nextExactIds.add(row.receipt.id);
+      }
+    }
+    return { searchedRows: nextRows, exactMatchRowIds: nextExactIds };
+  }, [allRows, configuredFeeHeads, tableSearch]);
+
   const visibleFeeHeads = useMemo(() => {
-    const amounts = totalsForRows(allRows, configuredFeeHeads).amounts;
+    const amounts = totalsForRows(searchedRows, configuredFeeHeads).amounts;
     return configuredFeeHeads.filter((feeHead) =>
       (amounts[feeHead.id] ?? 0) !== 0,
     );
-  }, [allRows, configuredFeeHeads]);
-  const pageCount = Math.max(1, Math.ceil(allRows.length / pageSize));
+  }, [configuredFeeHeads, searchedRows]);
+  const pageCount = Math.max(1, Math.ceil(searchedRows.length / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const pageRows = allRows.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+  const pageRows = searchedRows.slice((currentPage - 1) * pageSize, currentPage * pageSize)
     .map((row, index) => ({ ...row, rowNumber: (currentPage - 1) * pageSize + index + 1 }));
   const pageTotals = useMemo(() => totalsForRows(pageRows, visibleFeeHeads), [pageRows, visibleFeeHeads]);
-  const allTotals = useMemo(() => totalsForRows(allRows, visibleFeeHeads), [allRows, visibleFeeHeads]);
+  const allTotals = useMemo(() => totalsForRows(searchedRows, visibleFeeHeads), [searchedRows, visibleFeeHeads]);
 
   const updateReportFilter = (key: Parameters<typeof updateFilter>[0], value: string) => {
     updateFilter(key, value);
@@ -250,7 +289,7 @@ export function FeeHeadWiseReportPage() {
         showUserFilter={false}
         showFeeHeadFilter={false}
         onUpdate={updateReportFilter}
-        onClear={() => { clearFilters(); setPage(1); }}
+        onClear={() => { clearFilters(); setTableSearch(''); setPage(1); }}
         onGenerate={() => {
           setPage(1);
           void receiptsQuery.reload();
@@ -271,9 +310,23 @@ export function FeeHeadWiseReportPage() {
             <p className="mt-0.5 text-xs text-muted-foreground">मिति अनुसार समूहबद्ध रसिद विवरण र शुल्क शीर्षकको जम्मा।</p>
           </div>
           <span className="text-xs text-muted-foreground" aria-live="polite">
-            जम्मा रेकर्ड: {isLoading || error ? '—' : toNepaliDigits(allRows.length)}
+            जम्मा रेकर्ड: {isLoading || error ? '—' : toNepaliDigits(searchedRows.length)}
           </span>
         </div>
+        <ReportSearchBar
+          id="fee-head-report-search"
+          value={tableSearch}
+          onChange={(value) => {
+            setTableSearch(value);
+            setPage(1);
+          }}
+          placeholder="रसिद नं., सवारी नं., धनी/संचालक, फोन, शुल्क शीर्षक वा रकम खोज्नुहोस्..."
+          totalCount={searchedRows.length}
+          exactMatchCount={exactMatchRowIds.size}
+          isLoading={isLoading || Boolean(error)}
+          countLabel="जम्मा रेकर्ड"
+          className="mb-3"
+        />
         <Table aria-label="शीर्षक अनुसार रसिद विवरण" className="min-w-max" containerClassName="rounded-md border-border/80">
             <TableHeader>
               <TableRow>
@@ -317,27 +370,49 @@ export function FeeHeadWiseReportPage() {
                         </TableCell>
                       </TableRow>,
                       ...dateRows.map((row) => (
-                        <TableRow key={row.receipt.id}>
+                        <TableRow
+                          key={row.receipt.id}
+                          className={exactMatchRowIds.has(row.receipt.id) ? 'report-exact-row-blink' : undefined}
+                        >
                           <TableCell className="text-center tabular-nums">{toNepaliDigits(row.rowNumber)}</TableCell>
-                          <TableCell className="whitespace-nowrap">{toNepaliDigits(row.receipt.receiptNumber)}</TableCell>
-                          <TableCell className="whitespace-nowrap">{row.receipt.vehicleNumber}</TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            <ReportHighlightText text={toNepaliDigits(row.receipt.receiptNumber)} query={tableSearch} />
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            <ReportHighlightText text={row.receipt.vehicleNumber} query={tableSearch} />
+                          </TableCell>
                           <TableCell>
-                            <span className="block font-medium">{row.receipt.customerName || '—'}</span>
+                            <span className="block font-medium">
+                              <ReportHighlightText text={row.receipt.customerName || '—'} query={tableSearch} />
+                            </span>
                             {getOperatorName(row.receipt) ? (
-                              <span className="block text-xs text-muted-foreground">संचालक: {getOperatorName(row.receipt)}</span>
+                              <span className="block text-xs text-muted-foreground">
+                                संचालक: <ReportHighlightText text={getOperatorName(row.receipt)} query={tableSearch} />
+                              </span>
                             ) : null}
                             <span className="block text-xs text-muted-foreground">
-                              {toNepaliDigits([row.receipt.bill.content.vehicle.phone, row.receipt.bill.content.vehicle.address].filter(Boolean).join(' · ') || '—')}
+                              <ReportHighlightText
+                                text={toNepaliDigits([row.receipt.bill.content.vehicle.phone, row.receipt.bill.content.vehicle.address].filter(Boolean).join(' · ') || '—')}
+                                query={tableSearch}
+                              />
                             </span>
                           </TableCell>
-                          <TableCell>{row.receipt.bill.content.vehicle.vehicleType || '—'}</TableCell>
+                          <TableCell>
+                            <ReportHighlightText text={row.receipt.bill.content.vehicle.vehicleType || '—'} query={tableSearch} />
+                          </TableCell>
                           {visibleFeeHeads.map((feeHead) => (
                             <TableCell key={feeHead.id} className="text-right tabular-nums">
-                              {(row.amounts[feeHead.id] ?? 0) !== 0 ? formatReportCurrency(row.amounts[feeHead.id]) : '—'}
+                              {(row.amounts[feeHead.id] ?? 0) !== 0 ? (
+                                <ReportHighlightText text={formatReportCurrency(row.amounts[feeHead.id])} query={tableSearch} />
+                              ) : '—'}
                             </TableCell>
                           ))}
-                          <TableCell className="text-right font-medium tabular-nums">{formatReportCurrency(row.receipt.totalAmount)}</TableCell>
-                          <TableCell className="max-w-48 truncate" title={row.receipt.bill.content.note}>{row.receipt.bill.content.note || '—'}</TableCell>
+                          <TableCell className="text-right font-medium tabular-nums">
+                            <ReportHighlightText text={formatReportCurrency(row.receipt.totalAmount)} query={tableSearch} />
+                          </TableCell>
+                          <TableCell className="max-w-48 truncate" title={row.receipt.bill.content.note}>
+                            <ReportHighlightText text={row.receipt.bill.content.note || '—'} query={tableSearch} />
+                          </TableCell>
                         </TableRow>
                       )),
                       <TableRow key={`subtotal-${date}`} className="bg-muted/30 font-medium">
@@ -352,7 +427,7 @@ export function FeeHeadWiseReportPage() {
                   });
                 })()
               )}
-              {!isLoading && !error && allRows.length > 0 ? (
+              {!isLoading && !error && searchedRows.length > 0 ? (
                 <>
                   <TableRow className="bg-sky-50 font-semibold text-sky-950">
                     <TableCell colSpan={5} className="text-right">यस पृष्ठको जम्मा</TableCell>
@@ -377,7 +452,7 @@ export function FeeHeadWiseReportPage() {
         <DataTablePagination
           page={currentPage}
           pageSize={pageSize}
-          total={allRows.length}
+          total={searchedRows.length}
           onPageChange={setPage}
           onPageSizeChange={(size) => {
             setPageSize(size);

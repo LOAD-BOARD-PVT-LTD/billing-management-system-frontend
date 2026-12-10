@@ -1,6 +1,7 @@
 import type { BillingVehicle } from '@/features/billing/model/types';
 import {
 	findVehicleResource,
+	readVehicleResource,
 	updateVehicleResource,
 	type VehicleResourceDocument,
 } from '@/features/billing/api/vehicle-resource.api';
@@ -21,12 +22,57 @@ import { resolveTqmsVehicleOwners } from '@/features/billing/utils/resolve-tqms-
 type ReconciledSnapshotRecord = {
 	innerContent: Record<string, unknown>;
 	externalContent: Record<string, unknown>;
+	previousFingerprint?: string;
+	previousOwnersFingerprint?: string;
+	reconciledOwnersFingerprint?: string;
 	updatedAt: number;
 };
 
+const RECONCILED_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
 const RECONCILED_SNAPSHOT_STORAGE_KEY = 'billing:reconciled-vehicle-snapshots';
 const reconciledSnapshotsByCacheId = new Map<string, ReconciledSnapshotRecord>();
 const reconciledSnapshotsByTqmsId = new Map<string, ReconciledSnapshotRecord>();
+
+function readRegistrationStatusRaw(registration: unknown): string {
+	if (!registration || typeof registration !== 'object' || Array.isArray(registration)) return '';
+	const record = registration as Record<string, unknown>;
+	return String(record.Status ?? record.status ?? '').trim();
+}
+
+function normalizeReconciliationOwnersForFingerprint(rawOwners: unknown): Array<Record<string, string>> {
+	if (!Array.isArray(rawOwners)) return [];
+	return rawOwners
+		.filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object' && !Array.isArray(o)))
+		.map((o) => ({
+			name: normalizeReconciliationText(o.Name ?? o.name),
+			phone: normalizeReconciliationText(o.Phone ?? o.phone),
+			address: normalizeReconciliationText(o.Address ?? o.address),
+			email: normalizeReconciliationText(o.Email ?? o.email),
+			ownerId: normalizeReconciliationText(o.OwnerId ?? o.ownerId ?? o.DhaniId ?? o.dhaniId),
+			citizenship: normalizeReconciliationText(
+				o.CitizenshipNumber ?? o.citizenshipNumber ?? o.IdentityNumber ?? o.identityNumber,
+			),
+		}));
+}
+
+export function buildOwnersReconciliationFingerprint(innerContent: Record<string, unknown>): string {
+	const owners = normalizeReconciliationOwnersForFingerprint(innerContent.Owners ?? innerContent.owners);
+	return JSON.stringify(owners);
+}
+
+export function buildReconciliationFingerprint(innerContent: Record<string, unknown>): string {
+	const owners = normalizeReconciliationOwnersForFingerprint(innerContent.Owners ?? innerContent.owners);
+
+	return JSON.stringify({
+		vehicleNumber: normalizeReconciliationText(
+			innerContent.VehicleNumber ?? innerContent.NormalizedVehicleNumber ?? innerContent.vehicleNumber,
+		),
+		vehicleId: normalizeReconciliationText(innerContent.VehicleId ?? innerContent.vehicleId),
+		vehicleType: normalizeReconciliationText(innerContent.VehicleType ?? innerContent.vehicleType),
+		registrationStatus: normalizeReconciliationText(readRegistrationStatusRaw(innerContent.Registration)),
+		owners,
+	});
+}
 
 function readSessionSnapshot(storageKey: string): ReconciledSnapshotRecord | null {
 	try {
@@ -54,12 +100,37 @@ function writeSessionSnapshot(storageKeys: string[], entry: ReconciledSnapshotRe
 	}
 }
 
+function evictReconciledSnapshot(cacheId: string, tqmsId: string): void {
+	if (cacheId) reconciledSnapshotsByCacheId.delete(cacheId);
+	if (tqmsId) reconciledSnapshotsByTqmsId.delete(tqmsId);
+	try {
+		if (typeof window === 'undefined' || !window.sessionStorage) return;
+		const raw = window.sessionStorage.getItem(RECONCILED_SNAPSHOT_STORAGE_KEY);
+		if (!raw) return;
+		const parsed = JSON.parse(raw) as Record<string, ReconciledSnapshotRecord>;
+		if (cacheId) delete parsed[`cache:${cacheId}`];
+		if (tqmsId) delete parsed[`tqms:${tqmsId}`];
+		if (Object.keys(parsed).length === 0) {
+			window.sessionStorage.removeItem(RECONCILED_SNAPSHOT_STORAGE_KEY);
+		} else {
+			window.sessionStorage.setItem(RECONCILED_SNAPSHOT_STORAGE_KEY, JSON.stringify(parsed));
+		}
+	} catch {
+		// Ignore sessionStorage restrictions.
+	}
+}
+
 export function cleanVehicleInnerContent(raw: Record<string, unknown>): Record<string, unknown> {
 	const cleaned = { ...raw };
 	delete cleaned.cache_id;
 	delete cleaned.source;
 	delete cleaned.is_in_billing;
 	delete cleaned.is_in_tqms;
+	delete cleaned.has_valid_bill;
+	delete cleaned.valid_bill_resource_id;
+	delete cleaned.valid_bill_count;
+	delete cleaned.vehicleCategoryId;
+	delete cleaned.vehicleCategoryName;
 	delete cleaned.external_content;
 	delete cleaned.externalContent;
 	return cleaned;
@@ -70,6 +141,7 @@ export function recordReconciledVehicleSnapshot(params: {
 	tqmsVehicleId?: string | null;
 	innerContent: Record<string, unknown>;
 	externalContent: Record<string, unknown>;
+	previousInnerContent?: Record<string, unknown>;
 }): void {
 	const cacheId = String(params.cacheId ?? '').trim();
 	const tqmsId = String(params.tqmsVehicleId ?? '').trim().toLocaleLowerCase();
@@ -78,6 +150,13 @@ export function recordReconciledVehicleSnapshot(params: {
 	const entry: ReconciledSnapshotRecord = {
 		innerContent: cleanVehicleInnerContent(params.innerContent),
 		externalContent: { ...params.externalContent },
+		reconciledOwnersFingerprint: buildOwnersReconciliationFingerprint(params.innerContent),
+		...(params.previousInnerContent
+			? {
+					previousFingerprint: buildReconciliationFingerprint(params.previousInnerContent),
+					previousOwnersFingerprint: buildOwnersReconciliationFingerprint(params.previousInnerContent),
+				}
+			: {}),
 		updatedAt: Date.now(),
 	};
 	const sessionKeys: string[] = [];
@@ -92,10 +171,14 @@ export function recordReconciledVehicleSnapshot(params: {
 	writeSessionSnapshot(sessionKeys, entry);
 }
 
-export function getReconciledVehicleSnapshot(
+function readStoredReconciledSnapshot(
 	cacheId: string | null | undefined,
 	tqmsVehicleId: string | null | undefined,
-): { innerContent: Record<string, unknown>; externalContent: Record<string, unknown> } | null {
+): {
+	normalizedCacheId: string;
+	normalizedTqmsId: string;
+	cached: ReconciledSnapshotRecord;
+} | null {
 	const normalizedCacheId = String(cacheId ?? '').trim();
 	const normalizedTqmsId = String(tqmsVehicleId ?? '').trim().toLocaleLowerCase();
 	const cached = (normalizedCacheId ? reconciledSnapshotsByCacheId.get(normalizedCacheId) : undefined)
@@ -103,10 +186,99 @@ export function getReconciledVehicleSnapshot(
 		?? (normalizedCacheId ? readSessionSnapshot(`cache:${normalizedCacheId}`) : null)
 		?? (normalizedTqmsId ? readSessionSnapshot(`tqms:${normalizedTqmsId}`) : null);
 	if (!cached) return null;
+
+	if (typeof cached.updatedAt !== 'number' || Date.now() - cached.updatedAt > RECONCILED_SNAPSHOT_TTL_MS) {
+		evictReconciledSnapshot(normalizedCacheId, normalizedTqmsId);
+		return null;
+	}
+
+	return { normalizedCacheId, normalizedTqmsId, cached };
+}
+
+export function getReconciledVehicleSnapshot(
+	cacheId: string | null | undefined,
+	tqmsVehicleId: string | null | undefined,
+	currentBillingInnerContent?: Record<string, unknown>,
+): { innerContent: Record<string, unknown>; externalContent: Record<string, unknown> } | null {
+	const stored = readStoredReconciledSnapshot(cacheId, tqmsVehicleId);
+	if (!stored) return null;
+	const { normalizedCacheId, normalizedTqmsId, cached } = stored;
+
+	if (cached.previousFingerprint && currentBillingInnerContent) {
+		if (buildReconciliationFingerprint(currentBillingInnerContent) !== cached.previousFingerprint) {
+			evictReconciledSnapshot(normalizedCacheId, normalizedTqmsId);
+			return null;
+		}
+	}
+
 	return {
 		innerContent: cleanVehicleInnerContent(cached.innerContent),
 		externalContent: { ...cached.externalContent },
 	};
+}
+
+export function getReconciledOwnersRollbackSnapshot(
+	cacheId: string | null | undefined,
+	tqmsVehicleId: string | null | undefined,
+	currentBillingInnerContent: Record<string, unknown>,
+	tqmsInnerContent: Record<string, unknown>,
+): { innerContent: Record<string, unknown>; externalContent: Record<string, unknown> } | null {
+	const stored = readStoredReconciledSnapshot(cacheId, tqmsVehicleId);
+	if (!stored) return null;
+	const { cached } = stored;
+
+	if (!cached.previousOwnersFingerprint || !cached.reconciledOwnersFingerprint) {
+		return null;
+	}
+	if (cached.previousOwnersFingerprint === cached.reconciledOwnersFingerprint) {
+		return null;
+	}
+	if (
+		!cached.previousFingerprint
+		|| buildReconciliationFingerprint(currentBillingInnerContent) === cached.previousFingerprint
+	) {
+		return null;
+	}
+	if (buildOwnersReconciliationFingerprint(currentBillingInnerContent) !== cached.previousOwnersFingerprint) {
+		return null;
+	}
+	if (buildOwnersReconciliationFingerprint(tqmsInnerContent) !== cached.reconciledOwnersFingerprint) {
+		return null;
+	}
+
+	return {
+		innerContent: cleanVehicleInnerContent(cached.innerContent),
+		externalContent: { ...cached.externalContent },
+	};
+}
+
+function mergeReconciledOwnersOntoResource(
+	liveResource: VehicleResourceDocument,
+	rollbackSnapshot: { innerContent: Record<string, unknown>; externalContent: Record<string, unknown> },
+): { innerContent: Record<string, unknown>; externalContent: Record<string, unknown> } {
+	const confirmedOwners = rollbackSnapshot.innerContent.Owners ?? rollbackSnapshot.innerContent.owners ?? [];
+	const innerContent = cleanVehicleInnerContent({
+		...liveResource.innerContent,
+		Owners: confirmedOwners,
+	});
+	delete innerContent.owners;
+
+	const liveExternal = { ...liveResource.externalContent };
+	const externalContent: Record<string, unknown> = {
+		...liveExternal,
+	};
+	const hasLiveAudit = Array.isArray(liveExternal.reconciliationAudit)
+		&& liveExternal.reconciliationAudit.length > 0;
+	if (!hasLiveAudit && Array.isArray(rollbackSnapshot.externalContent.reconciliationAudit)) {
+		externalContent.reconciliationAudit = rollbackSnapshot.externalContent.reconciliationAudit;
+	}
+	const hasLiveOwnershipHistory = Array.isArray(liveExternal.ownershipHistory)
+		&& liveExternal.ownershipHistory.length > 0;
+	if (!hasLiveOwnershipHistory && Array.isArray(rollbackSnapshot.externalContent.ownershipHistory)) {
+		externalContent.ownershipHistory = rollbackSnapshot.externalContent.ownershipHistory;
+	}
+
+	return { innerContent, externalContent };
 }
 
 export function clearReconciledVehicleSnapshots(): void {
@@ -222,6 +394,14 @@ export function areOwnersArraysEqual(billingOwnersRaw: unknown, tqmsOwnersRaw: u
 			t.CitizenshipNumber ?? t.citizenshipNumber ?? t.IdentityNumber ?? t.identityNumber,
 		);
 		if (bCit !== tCit) return false;
+
+		const bEmail = normalizeReconciliationText(b.Email ?? b.email);
+		const tEmail = normalizeReconciliationText(t.Email ?? t.email);
+		if (bEmail !== tEmail) return false;
+
+		const bOwnerId = normalizeReconciliationText(b.OwnerId ?? b.ownerId ?? b.DhaniId ?? b.dhaniId);
+		const tOwnerId = normalizeReconciliationText(t.OwnerId ?? t.ownerId ?? t.DhaniId ?? t.dhaniId);
+		if (bOwnerId && tOwnerId && bOwnerId !== tOwnerId) return false;
 	}
 
 	return true;
@@ -261,8 +441,8 @@ export function compareVehiclesForReconciliation(
 	billing: BillingVehicle,
 	tqms: BillingVehicle,
 ): ReconciliationFieldDiff[] {
-	const billingOwners = billing.resourceContent?.Owners ?? [];
-	const tqmsOwners = tqms.resourceContent?.Owners ?? [];
+	const billingOwners = billing.resourceContent?.Owners ?? billing.resourceContent?.owners ?? [];
+	const tqmsOwners = tqms.resourceContent?.Owners ?? tqms.resourceContent?.owners ?? [];
 	const areOwnersEqual = areOwnersArraysEqual(billingOwners, tqmsOwners);
 
 	const fields: Array<{
@@ -343,6 +523,20 @@ export function compareVehiclesForReconciliation(
 			isChanged: !areOwnersEqual,
 		},
 	];
+
+	const billingRegRaw = readRegistrationStatusRaw(billing.resourceContent?.Registration);
+	const tqmsRegRaw = readRegistrationStatusRaw(tqms.resourceContent?.Registration);
+	const billingRegNorm = normalizeReconciliationText(billingRegRaw);
+	const tqmsRegNorm = normalizeReconciliationText(tqmsRegRaw);
+	if (billingRegNorm && tqmsRegNorm && billingRegNorm !== tqmsRegNorm) {
+		fields.push({
+			key: 'registrationStatus',
+			label: 'दर्ता अवस्था',
+			billingValue: billingRegRaw,
+			tqmsValue: tqmsRegRaw,
+			isChanged: true,
+		});
+	}
 
 	return fields;
 }
@@ -428,6 +622,10 @@ export async function reconcileVehicleLookup(
 		preloadedMatch?: TqmsVehicleSearchMatch;
 		fallbackSmsPhone?: string;
 		receipts?: ReceiptRecord[];
+		loadFallbackReceipts?: (
+			tqmsVehicle: BillingVehicle,
+			billingVehicle: BillingVehicle,
+		) => Promise<ReceiptRecord[]>;
 	},
 ): Promise<ReconciliationLookupResult> {
 	const query = vehicleNumber.trim();
@@ -447,6 +645,7 @@ export async function reconcileVehicleLookup(
 
 	let billingResource: VehicleResourceDocument | null = null;
 	let billingVehicle: BillingVehicle | null = null;
+	let usedFallbackResource = false;
 	if (match.cacheRecord && match.cacheVehicle) {
 		const cacheId = match.cacheId?.trim();
 		if (!cacheId) {
@@ -480,6 +679,7 @@ export async function reconcileVehicleLookup(
 			tqmsVehicle.vehicleNumber,
 		).catch(() => null);
 		if (fallbackResource) {
+			usedFallbackResource = true;
 			billingResource = fallbackResource;
 			billingVehicle = vehicleResourceToBillingVehicle(
 				fallbackResource,
@@ -489,11 +689,37 @@ export async function reconcileVehicleLookup(
 	}
 
 	const hasReceiptsContext = options?.receipts !== undefined;
-	const hasBillingHistory = hasVehicleBillingHistory(
-		options?.receipts ?? [],
+	let effectiveReceipts = options?.receipts ?? [];
+	let hasBillingHistory = hasVehicleBillingHistory(
+		effectiveReceipts,
 		[tqmsVehicle.tqmsVehicleId, billingVehicle?.tqmsVehicleId ?? ''],
 		[query, tqmsVehicle.vehicleNumber, billingVehicle?.vehicleNumber ?? ''],
 	);
+
+	if (
+		usedFallbackResource
+		&& hasReceiptsContext
+		&& !hasBillingHistory
+		&& billingVehicle
+		&& options?.loadFallbackReceipts
+	) {
+		const fallbackReceipts = await options.loadFallbackReceipts(tqmsVehicle, billingVehicle);
+		if (fallbackReceipts.length > 0) {
+			const mergedById = new Map<string, ReceiptRecord>();
+			for (const receipt of effectiveReceipts) {
+				mergedById.set(receipt.id, receipt);
+			}
+			for (const receipt of fallbackReceipts) {
+				mergedById.set(receipt.id, receipt);
+			}
+			effectiveReceipts = Array.from(mergedById.values());
+			hasBillingHistory = hasVehicleBillingHistory(
+				effectiveReceipts,
+				[tqmsVehicle.tqmsVehicleId, billingVehicle.tqmsVehicleId],
+				[query, tqmsVehicle.vehicleNumber, billingVehicle.vehicleNumber],
+			);
+		}
+	}
 
 	if (!billingResource || !billingVehicle) {
 		return {
@@ -503,47 +729,116 @@ export async function reconcileVehicleLookup(
 		};
 	}
 
-	if (match?.isInTqms === false && match.hasValidBill) {
-		return {
-			type: 'MATCHED',
-			billingVehicle,
-			tqmsVehicle: billingVehicle,
-			billingResource,
-			diffs: [],
-		};
-	}
-
 	let diffs = compareVehiclesForReconciliation(billingVehicle, tqmsVehicle);
 	let changedDiffs = diffs.filter((d) => d.isChanged);
+	let healedCacheUpdated = false;
 
-	if (changedDiffs.length > 0) {
-		const persistedSnapshot = getReconciledVehicleSnapshot(
-			billingResource.id,
+	if (changedDiffs.length > 0 && !usedFallbackResource && billingResource.id) {
+		const liveResource = await readVehicleResource(
 			tqmsVehicle.tqmsVehicleId || billingVehicle.tqmsVehicleId,
-		);
-		if (persistedSnapshot) {
-			const persistedResource = buildVehicleResourceEnvelope(
-				billingResource.id,
-				persistedSnapshot.innerContent,
-				persistedSnapshot.externalContent,
-			);
-			const persistedVehicle = vehicleResourceToBillingVehicle(
-				persistedResource,
+			tqmsVehicle.vehicleNumber,
+			billingResource.id,
+		).catch(() => null);
+		if (liveResource) {
+			billingResource = liveResource;
+			const liveVehicle = vehicleResourceToBillingVehicle(
+				liveResource,
 				billingVehicle.smsPhone || options?.fallbackSmsPhone,
 			);
-			billingResource = persistedResource;
 			billingVehicle = {
-				...persistedVehicle,
-				id: billingResource.id,
-				vehicleResourceId: billingResource.id,
-				cacheId: match.cacheId?.trim() || billingResource.id,
-				smsPhone: persistedVehicle.smsPhone
+				...liveVehicle,
+				id: liveResource.id,
+				vehicleResourceId: liveResource.id,
+				cacheId: match.cacheId?.trim() || liveResource.id,
+				smsPhone: liveVehicle.smsPhone
 					|| billingVehicle.smsPhone
 					|| options?.fallbackSmsPhone
-					|| persistedVehicle.phone,
+					|| liveVehicle.phone,
 			};
 			diffs = compareVehiclesForReconciliation(billingVehicle, tqmsVehicle);
 			changedDiffs = diffs.filter((d) => d.isChanged);
+		}
+	}
+
+	if (changedDiffs.length > 0) {
+		const tqmsId = tqmsVehicle.tqmsVehicleId || billingVehicle.tqmsVehicleId;
+		const rollbackSnapshot = getReconciledOwnersRollbackSnapshot(
+			billingResource.id,
+			tqmsId,
+			billingResource.innerContent,
+			tqmsVehicle.resourceContent,
+		);
+		if (rollbackSnapshot) {
+			const previousInnerContent = billingResource.innerContent;
+			const { innerContent, externalContent } = mergeReconciledOwnersOntoResource(
+				billingResource,
+				rollbackSnapshot,
+			);
+			await updateVehicleResource(billingResource, innerContent, externalContent);
+			recordReconciledVehicleSnapshot({
+				cacheId: billingResource.id,
+				tqmsVehicleId: tqmsId,
+				innerContent,
+				externalContent,
+				previousInnerContent,
+			});
+			billingResource = {
+				...billingResource,
+				resource: {
+					...billingResource.resource,
+					inner_content: innerContent,
+					external_content: externalContent,
+				},
+				innerContent,
+				externalContent,
+			};
+			const healedVehicle = vehicleResourceToBillingVehicle(
+				billingResource,
+				billingVehicle.smsPhone || options?.fallbackSmsPhone,
+			);
+			billingVehicle = {
+				...healedVehicle,
+				id: billingResource.id,
+				vehicleResourceId: billingResource.id,
+				cacheId: match.cacheId?.trim() || billingResource.id,
+				smsPhone: healedVehicle.smsPhone
+					|| billingVehicle.smsPhone
+					|| options?.fallbackSmsPhone
+					|| healedVehicle.phone,
+			};
+			diffs = compareVehiclesForReconciliation(billingVehicle, tqmsVehicle);
+			changedDiffs = diffs.filter((d) => d.isChanged);
+			healedCacheUpdated = true;
+		} else {
+			const persistedSnapshot = getReconciledVehicleSnapshot(
+				billingResource.id,
+				tqmsId,
+				billingResource.innerContent,
+			);
+			if (persistedSnapshot) {
+				const persistedResource = buildVehicleResourceEnvelope(
+					billingResource.id,
+					persistedSnapshot.innerContent,
+					persistedSnapshot.externalContent,
+				);
+				const persistedVehicle = vehicleResourceToBillingVehicle(
+					persistedResource,
+					billingVehicle.smsPhone || options?.fallbackSmsPhone,
+				);
+				billingResource = persistedResource;
+				billingVehicle = {
+					...persistedVehicle,
+					id: billingResource.id,
+					vehicleResourceId: billingResource.id,
+					cacheId: match.cacheId?.trim() || billingResource.id,
+					smsPhone: persistedVehicle.smsPhone
+						|| billingVehicle.smsPhone
+						|| options?.fallbackSmsPhone
+						|| persistedVehicle.phone,
+				};
+				diffs = compareVehiclesForReconciliation(billingVehicle, tqmsVehicle);
+				changedDiffs = diffs.filter((d) => d.isChanged);
+			}
 		}
 	}
 
@@ -558,6 +853,7 @@ export async function reconcileVehicleLookup(
 			tqmsVehicleId: tqmsVehicle.tqmsVehicleId || billingVehicle.tqmsVehicleId,
 			innerContent,
 			externalContent,
+			previousInnerContent: billingResource.innerContent,
 		});
 		const syncedResource = buildVehicleResourceEnvelope(
 			billingResource.id,
@@ -593,6 +889,7 @@ export async function reconcileVehicleLookup(
 			tqmsVehicle,
 			billingResource,
 			diffs,
+			...(healedCacheUpdated ? { cacheUpdated: true } : {}),
 		};
 	}
 
@@ -602,6 +899,7 @@ export async function reconcileVehicleLookup(
 		tqmsVehicle,
 		billingResource,
 		diffs,
+		...(hasReceiptsContext ? { receipts: effectiveReceipts } : {}),
 	};
 }
 

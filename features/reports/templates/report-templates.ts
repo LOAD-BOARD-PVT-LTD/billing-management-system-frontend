@@ -11,7 +11,7 @@ import {
   resolveVehicleFinalDigits,
 } from '@/features/reports/utils/report-format';
 import type { ReportExportColumn, ReportExportTemplate } from '@/shared/report-export';
-import { toNepaliDigits } from '@/utils/numbers';
+import { toEnglishDigits, toNepaliDigits } from '@/utils/numbers';
 
 function buildStandardHeader(header: ReportHeaderDetails) {
   const branchLine = `शाखा: ${header.branchName}`;
@@ -91,7 +91,7 @@ export function createFeeHeadWiseReportTemplate(options: {
         label: 'अन्तिम अङ्क',
         width: 44,
         align: 'center',
-        pdfValue: (row) => toNepaliDigits(resolveVehicleFinalDigits(row.receipt.vehicleNumber, row.receipt.finalDigits) || '-'),
+        pdfValue: (row) => resolveVehicleFinalDigits(row.receipt.vehicleNumber, row.receipt.finalDigits) || '-',
       },
       {
         id: 'owner',
@@ -162,8 +162,8 @@ export function createMahasangReportTemplate(options: {
       label: columnLabels.finalDigits,
       width: 44,
       align: 'center',
-      pdfValue: (r) => toNepaliDigits(r.finalDigits || '-'),
-      excelValue: (r) => r.finalDigits || '-',
+      pdfValue: (r) => toEnglishDigits(r.finalDigits || '') || '-',
+      excelValue: (r) => toEnglishDigits(r.finalDigits || '') || '-',
     },
     previousVehicleNumber: { id: 'previousVehicleNumber', label: columnLabels.previousVehicleNumber, width: 72, pdfValue: (r) => r.previousVehicleNumber || '-' },
     vehicleType: { id: 'vehicleType', label: columnLabels.vehicleType, width: 62, pdfValue: (r) => r.vehicleType || '-' },
@@ -286,7 +286,7 @@ export function createVehicleCategoryReportTemplate(options: {
     columns: [
       { id: 'serial', label: 'क्र.सं.', width: 32, align: 'center', pdfValue: (_r, i) => toNepaliDigits(i + 1), excelValue: (_r, i) => i + 1 },
       { id: 'vehicleNumber', label: 'गाडी नं.', width: 72, pdfValue: (r) => r.vehicleNumber || '-' },
-      { id: 'finalDigits', label: 'अन्तिम अङ्क', width: 44, align: 'center', pdfValue: (r) => toNepaliDigits(r.finalDigits || '-') },
+      { id: 'finalDigits', label: 'अन्तिम अङ्क', width: 44, align: 'center', pdfValue: (r) => toEnglishDigits(r.finalDigits || '') || '-' },
       { id: 'vehicleType', label: 'सवारी प्रकार', width: 56, pdfValue: (r) => r.vehicleType || '-' },
       { id: 'route', label: 'रुट परमिट', width: 64, pdfValue: (r) => r.route || '-' },
       {

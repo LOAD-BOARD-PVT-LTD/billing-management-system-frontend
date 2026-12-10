@@ -4,6 +4,7 @@ import { DataTable, type DataTableColumn } from '@/components/data-tables/DataTa
 import { DataTableColumnHeader, type SortDirection } from '@/components/data-tables/DataTableColumnHeader';
 import { TableCell, TableFooter, TableRow } from '@/components/ui/table';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
+import { ReportHighlightText } from '@/features/reports/components/ReportSearchHighlight';
 import type { IncomeReportRow } from '@/features/reports/types/income-report';
 import type { IncomeReportColumnId } from '@/features/reports/utils/income-report-columns';
 import { formatCurrency, toNepaliDigits } from '@/utils/numbers';
@@ -72,6 +73,8 @@ type IncomeReportTableProps = {
   sortDirection: SortDirection;
   onSort: (column: IncomeReportSortKey, direction: SortDirection) => void;
   isLoading: boolean;
+  searchQuery?: string;
+  exactMatchRowIds?: ReadonlySet<string>;
 };
 
 function renderSummaryRow(
@@ -105,18 +108,36 @@ function renderSummaryRow(
   );
 }
 
-export function IncomeReportTable({ rows, allRows, visibleColumns, sortColumn, sortDirection, onSort, isLoading }: IncomeReportTableProps) {
+export function IncomeReportTable({
+  rows,
+  allRows,
+  visibleColumns,
+  sortColumn,
+  sortDirection,
+  onSort,
+  isLoading,
+  searchQuery = '',
+  exactMatchRowIds,
+}: IncomeReportTableProps) {
   const allColumns: Record<IncomeReportColumnId, DataTableColumn<IncomeReportRow>> = {
     vehicleNumber: {
       id: 'vehicleNumber',
       header: heading('गाडी नं.', 'vehicleNumber', sortColumn, sortDirection, onSort),
-      cell: (row) => <span className="block max-w-40 break-words font-medium">{row.vehicleNumber || '—'}</span>,
+      cell: (row) => (
+        <span className="block max-w-40 break-words font-medium">
+          <ReportHighlightText text={row.vehicleNumber || '—'} query={searchQuery} />
+        </span>
+      ),
       headerClassName: 'min-w-36',
     },
     vehicleType: {
       id: 'vehicleType',
       header: heading('सवारी प्रकार', 'vehicleType', sortColumn, sortDirection, onSort),
-      cell: (row) => <span className="whitespace-nowrap">{row.vehicleType || '—'}</span>,
+      cell: (row) => (
+        <span className="whitespace-nowrap">
+          <ReportHighlightText text={row.vehicleType || '—'} query={searchQuery} />
+        </span>
+      ),
       headerClassName: 'min-w-28',
     },
     customerName: {
@@ -130,7 +151,10 @@ export function IncomeReportTable({ rows, allRows, visibleColumns, sortColumn, s
             {lines.map((line) => (
               <p key={`${line.label}-${line.name}`} className="break-words text-xs leading-snug">
                 {line.label ? <span className="text-muted-foreground">{line.label} </span> : null}
-                <span className="font-medium">{line.name}{line.suffix}</span>
+                <span className="font-medium">
+                  <ReportHighlightText text={line.name} query={searchQuery} />
+                  {line.suffix}
+                </span>
               </p>
             ))}
           </div>
@@ -141,39 +165,63 @@ export function IncomeReportTable({ rows, allRows, visibleColumns, sortColumn, s
     customerPhone: {
       id: 'customerPhone',
       header: heading('धनीको फोन', 'customerPhone', sortColumn, sortDirection, onSort),
-      cell: (row) => <span className="whitespace-nowrap tabular-nums">{row.customerPhone || '—'}</span>,
+      cell: (row) => (
+        <span className="whitespace-nowrap tabular-nums">
+          <ReportHighlightText text={row.customerPhone || '—'} query={searchQuery} />
+        </span>
+      ),
       headerClassName: 'min-w-32',
     },
     note: {
       id: 'note',
       header: 'कैफियत',
-      cell: (row) => <span className="block max-w-44 break-words text-xs">{row.note || '—'}</span>,
+      cell: (row) => (
+        <span className="block max-w-44 break-words text-xs">
+          <ReportHighlightText text={row.note || '—'} query={searchQuery} />
+        </span>
+      ),
       headerClassName: 'min-w-32',
     },
     receiptNumber: {
       id: 'receiptNumber',
       header: heading('रसिद नं.', 'receiptNumber', sortColumn, sortDirection, onSort),
-      cell: (row) => <span className="whitespace-nowrap font-medium">{toNepaliDigits(row.receiptNumber)}</span>,
+      cell: (row) => (
+        <span className="whitespace-nowrap font-medium">
+          <ReportHighlightText text={toNepaliDigits(row.receiptNumber)} query={searchQuery} />
+        </span>
+      ),
       headerClassName: 'min-w-28',
     },
     membershipIncome: {
       id: 'membershipIncome',
       header: <div className="text-right">{heading('सदस्यताबाट', 'membershipIncome', sortColumn, sortDirection, onSort)}</div>,
-      cell: (row) => <span className="block whitespace-nowrap text-right tabular-nums">{toNepaliDigits(formatCurrency(row.membershipIncome))}</span>,
+      cell: (row) => (
+        <span className="block whitespace-nowrap text-right tabular-nums">
+          <ReportHighlightText text={toNepaliDigits(formatCurrency(row.membershipIncome))} query={searchQuery} />
+        </span>
+      ),
       headerClassName: 'min-w-28 text-right',
       cellClassName: 'text-right',
     },
     otherIncome: {
       id: 'otherIncome',
       header: <div className="text-right">{heading('अन्य आम्दानी', 'otherIncome', sortColumn, sortDirection, onSort)}</div>,
-      cell: (row) => <span className="block whitespace-nowrap text-right tabular-nums">{toNepaliDigits(formatCurrency(row.otherIncome))}</span>,
+      cell: (row) => (
+        <span className="block whitespace-nowrap text-right tabular-nums">
+          <ReportHighlightText text={toNepaliDigits(formatCurrency(row.otherIncome))} query={searchQuery} />
+        </span>
+      ),
       headerClassName: 'min-w-28 text-right',
       cellClassName: 'text-right',
     },
     receiptTotal: {
       id: 'receiptTotal',
       header: <div className="text-right">{heading('जम्मा', 'receiptTotal', sortColumn, sortDirection, onSort)}</div>,
-      cell: (row) => <span className="block whitespace-nowrap text-right font-medium tabular-nums">{toNepaliDigits(formatCurrency(row.receiptTotal))}</span>,
+      cell: (row) => (
+        <span className="block whitespace-nowrap text-right font-medium tabular-nums">
+          <ReportHighlightText text={toNepaliDigits(formatCurrency(row.receiptTotal))} query={searchQuery} />
+        </span>
+      ),
       headerClassName: 'min-w-28 text-right',
       cellClassName: 'text-right',
     },
@@ -187,25 +235,41 @@ export function IncomeReportTable({ rows, allRows, visibleColumns, sortColumn, s
     paymentMethod: {
       id: 'paymentMethod',
       header: heading('भुक्तानी तरिका', 'paymentMethod', sortColumn, sortDirection, onSort),
-      cell: (row) => <span className="whitespace-nowrap">{row.paymentMethod || '—'}</span>,
+      cell: (row) => (
+        <span className="whitespace-nowrap">
+          <ReportHighlightText text={row.paymentMethod || '—'} query={searchQuery} />
+        </span>
+      ),
       headerClassName: 'min-w-28',
     },
     paymentDate: {
       id: 'paymentDate',
       header: heading('का. मिति', 'paymentDate', sortColumn, sortDirection, onSort),
-      cell: (row) => <span className="whitespace-nowrap">{displayDate(row.paymentDate)}</span>,
+      cell: (row) => (
+        <span className="whitespace-nowrap">
+          <ReportHighlightText text={displayDate(row.paymentDate)} query={searchQuery} />
+        </span>
+      ),
       headerClassName: 'min-w-28',
     },
     periodStart: {
       id: 'periodStart',
       header: heading('देखि', 'periodStart', sortColumn, sortDirection, onSort),
-      cell: (row) => <span className="whitespace-nowrap">{displayDate(row.periodStart)}</span>,
+      cell: (row) => (
+        <span className="whitespace-nowrap">
+          <ReportHighlightText text={displayDate(row.periodStart)} query={searchQuery} />
+        </span>
+      ),
       headerClassName: 'min-w-28',
     },
     periodEnd: {
       id: 'periodEnd',
       header: heading('सम्म', 'periodEnd', sortColumn, sortDirection, onSort),
-      cell: (row) => <span className="whitespace-nowrap">{displayDate(row.periodEnd)}</span>,
+      cell: (row) => (
+        <span className="whitespace-nowrap">
+          <ReportHighlightText text={displayDate(row.periodEnd)} query={searchQuery} />
+        </span>
+      ),
       headerClassName: 'min-w-28',
     },
   };
@@ -244,6 +308,7 @@ export function IncomeReportTable({ rows, allRows, visibleColumns, sortColumn, s
       columns={columns}
       data={rows}
       getRowId={(row) => row.receiptId}
+      getRowClassName={(row) => (exactMatchRowIds?.has(row.receiptId) ? 'report-exact-row-blink' : undefined)}
       isLoading={isLoading}
       loadingLabel="आम्दानी विवरण लोड हुँदैछ..."
       ariaLabel="आम्दानी विवरण"

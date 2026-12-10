@@ -6,7 +6,7 @@ import {
   useMemo,
   type ReactNode,
 } from 'react';
-import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { useAuth } from '@/contexts/auth-context';
 import {
@@ -27,12 +27,14 @@ export interface BootstrapContextValue {
   bootstrap: BootstrapPayload | null;
   isLoading: boolean;
   isProjectedApiEnabled: boolean;
+  refetch: () => Promise<unknown>;
 }
 
 const DEFAULT_BOOTSTRAP_CONTEXT: BootstrapContextValue = {
   bootstrap: null,
   isLoading: false,
   isProjectedApiEnabled: process.env.NEXT_PUBLIC_ENABLE_PROJECTED_API === 'true',
+  refetch: async () => null,
 };
 
 const BootstrapContext = createContext<BootstrapContextValue>(DEFAULT_BOOTSTRAP_CONTEXT);
@@ -85,11 +87,16 @@ export function seedBootstrapCaches(
 
 export function BootstrapProvider({ children }: { children: ReactNode }) {
   const { user, isAuthenticated, authReady } = useAuth();
+  const queryClient = useQueryClient();
 
   const enabled = authReady && isAuthenticated && Boolean(user);
   const query = useQuery<BootstrapPayload | null>({
     queryKey: bootstrapKeys.session(user?.id, user?.tenantId),
-    queryFn: async ({ signal }) => fetchSessionBootstrap(signal, user),
+    queryFn: async ({ signal }) => {
+      const data = await fetchSessionBootstrap(signal, user);
+      seedBootstrapCaches(queryClient, data, user);
+      return data;
+    },
     enabled,
     retry: false,
     refetchOnWindowFocus: false,
@@ -105,8 +112,9 @@ export function BootstrapProvider({ children }: { children: ReactNode }) {
       bootstrap,
       isLoading,
       isProjectedApiEnabled,
+      refetch: query.refetch,
     }),
-    [bootstrap, isLoading, isProjectedApiEnabled],
+    [bootstrap, isLoading, isProjectedApiEnabled, query.refetch],
   );
 
   return (

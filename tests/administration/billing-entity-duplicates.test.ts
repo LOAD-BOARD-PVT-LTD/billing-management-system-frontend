@@ -24,7 +24,7 @@ function makeEntityFields(overrides: Partial<BillingEntityFields> = {}): Billing
     contactPerson: 'Suman Shrestha',
     email: 'office@narayani.org',
     phoneNumber: '9800000001',
-    hotlineNumber: '057-520001',
+    hotlineNumber: '9800000002',
     website: 'https://narayani.org',
     address: 'Hetauda-4, Makwanpur',
     status: 'ACTIVE',

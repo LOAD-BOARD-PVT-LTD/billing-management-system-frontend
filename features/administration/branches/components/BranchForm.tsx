@@ -6,7 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
-import { validatePhoneNumber } from '@/lib/validation/phone';
+import { PHONE_NUMBER_MAX_LENGTH, sanitizePhoneNumberInput, validatePhoneNumber } from '@/lib/validation/phone';
 import {
   DUPLICATE_BRANCH_CODE_ERROR,
   DUPLICATE_BRANCH_NAME_ERROR,
@@ -123,11 +123,12 @@ export function BranchForm({
           <label className="space-y-1.5 text-sm font-medium">फोन नम्बर
             <Input
               type="tel"
-              inputMode="tel"
-              maxLength={20}
+              inputMode="numeric"
+              maxLength={PHONE_NUMBER_MAX_LENGTH}
+              pattern="[0-9]{10}"
               value={form.phone}
               aria-invalid={Boolean(phoneInlineError)}
-              onChange={(event) => update('phone', event.target.value)}
+              onChange={(event) => update('phone', sanitizePhoneNumberInput(event.target.value))}
               placeholder="9841234567"
             />
             {phoneInlineError ? (

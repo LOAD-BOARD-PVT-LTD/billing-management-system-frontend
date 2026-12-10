@@ -216,7 +216,7 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     ]);
   });
 
-  test('MemberColumnMenu & MembersTable omit अन्तिम बिल, शाखा, and कार्य while rendering समाप्ति मिति, फोन नं., इमेल, ठेगाना, and दर्ता मिति', () => {
+  test('MemberColumnMenu & MembersTable keep कार्य visible beside the selectable member columns', () => {
     const longMemberName = 'SindhuBikasBankLimitedWithoutSpaces';
     const menuHtml = renderComponentHtml(
       createElement(MemberColumnMenu, {
@@ -265,6 +265,9 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assertContainsText(tableHtml, 'इमेल');
     assertContainsText(tableHtml, 'ठेगाना');
     assertContainsText(tableHtml, 'दर्ता मिति');
+    assertContainsText(tableHtml, '>कार्य<');
+    assertContainsText(tableHtml, 'सदस्य विवरण हेर्नुहोस्');
+    assertContainsText(tableHtml, 'कालोसूची');
     assertContainsText(tableHtml, '9845000001');
     assertContainsText(tableHtml, 'ram@example.org');
     assertContainsText(tableHtml, longMemberName);
@@ -273,7 +276,6 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assertContainsText(tableHtml, '[overflow-wrap:anywhere]');
     assertExcludesText(tableHtml, '>शाखा<');
     assertExcludesText(tableHtml, '>अन्तिम बिल<');
-    assertExcludesText(tableHtml, '>कार्य<');
     assertExcludesText(tableHtml, 'Main Branch');
   });
 

@@ -5,7 +5,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { INVALID_PHONE_NUMBER_ERROR_EN, validatePhoneNumber } from '@/lib/validation/phone';
+import {
+  INVALID_PHONE_NUMBER_ERROR_EN,
+  PHONE_NUMBER_MAX_LENGTH,
+  sanitizePhoneNumberInput,
+  validatePhoneNumber,
+} from '@/lib/validation/phone';
 import {
   DUPLICATE_BILLING_ENTITY_NAME_ERROR,
   findDuplicateBillingEntityByName,
@@ -106,13 +111,17 @@ export function BillingEntityForm({
                 <span>{label}{required ? ' *' : ''}</span>
                 <Input
                   type={key === 'email' ? 'email' : isPhoneField ? 'tel' : 'text'}
-                  inputMode={isPhoneField ? 'tel' : undefined}
-                  maxLength={isPhoneField ? 20 : undefined}
+                  inputMode={isPhoneField ? 'numeric' : undefined}
+                  maxLength={isPhoneField ? PHONE_NUMBER_MAX_LENGTH : undefined}
+                  pattern={isPhoneField ? '[0-9]{10}' : undefined}
                   value={form[key]}
                   required={required}
                   aria-invalid={Boolean(inlineError)}
-                  onChange={(event) => update(key, event.target.value)}
-                  placeholder={label}
+                  onChange={(event) => update(
+                    key,
+                    isPhoneField ? sanitizePhoneNumberInput(event.target.value) : event.target.value,
+                  )}
+                  placeholder={isPhoneField ? '9841234567' : label}
                 />
                 {inlineError ? (
                   <p role="alert" className="text-xs font-normal text-destructive">

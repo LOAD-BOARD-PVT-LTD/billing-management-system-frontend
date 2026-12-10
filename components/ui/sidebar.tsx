@@ -49,10 +49,7 @@ const SidebarProvider = React.forwardRef<
   const [desktopState, setDesktopState] = React.useState<"expanded" | "collapsed">(
     defaultOpen ? "expanded" : "collapsed"
   )
-  const [isMobile, setIsMobile] = React.useState(() => {
-    if (typeof window === "undefined") return false
-    return window.innerWidth < 768
-  })
+  const [isMobile, setIsMobile] = React.useState(false)
 
                                                                  
   const open = React.useMemo(() => {

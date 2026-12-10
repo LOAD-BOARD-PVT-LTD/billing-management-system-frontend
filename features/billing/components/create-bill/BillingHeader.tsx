@@ -167,15 +167,30 @@ export const BillingHeader = memo(function BillingHeader({
 
 		try {
 			let resolvedMatch = searchMatch;
-			if (!resolvedMatch) {
-				const searchMatches = await searchTqmsVehicleMatches(vehicle.vehicleNumber);
-				const normalizedTarget = vehicle.vehicleNumber.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
-				resolvedMatch = searchMatches.find((candidate) => (
-					candidate.tqmsVehicle.vehicleNumber.trim().replace(/\s+/gu, ' ').toLocaleLowerCase() === normalizedTarget
-				)) ?? searchMatches[0];
-				if (!resolvedMatch) {
-					throw new Error(`सवारी नम्बर "${vehicle.vehicleNumber.trim()}" TQMS मा फेला परेन।`);
-				}
+			const searchMatches = await searchTqmsVehicleMatches(vehicle.vehicleNumber);
+			const normalizedTarget = vehicle.vehicleNumber.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+			const normalizedVehicleId = vehicle.tqmsVehicleId?.trim().toLocaleLowerCase() ?? '';
+			const matchingPlateCandidates = searchMatches.filter((candidate) => (
+				candidate.tqmsVehicle.vehicleNumber.trim().replace(/\s+/gu, ' ').toLocaleLowerCase() === normalizedTarget
+			));
+			const freshMatch = (
+				(normalizedVehicleId
+					? matchingPlateCandidates.find(
+						(candidate) => candidate.tqmsVehicle.tqmsVehicleId.trim().toLocaleLowerCase() === normalizedVehicleId,
+					)
+					: undefined)
+				?? (normalizedVehicleId
+					? searchMatches.find(
+						(candidate) => candidate.tqmsVehicle.tqmsVehicleId.trim().toLocaleLowerCase() === normalizedVehicleId,
+					)
+					: undefined)
+				?? matchingPlateCandidates[0]
+				?? searchMatches[0]
+			);
+			if (freshMatch) {
+				resolvedMatch = freshMatch;
+			} else if (!resolvedMatch) {
+				throw new Error(`सवारी नम्बर "${vehicle.vehicleNumber.trim()}" TQMS मा फेला परेन।`);
 			}
 
 			const resolvedVehicle = resolvedMatch.tqmsVehicle;
@@ -193,6 +208,10 @@ export const BillingHeader = memo(function BillingHeader({
 				preloadedMatch: resolvedMatch,
 				fallbackSmsPhone: resolvedVehicle.smsPhone,
 				receipts: billingHistory,
+				loadFallbackReceipts: (tqms, billing) => loadReceipts(tqms, {
+					vehicleNumber: billing.vehicleNumber,
+					vehicleId: billing.tqmsVehicleId,
+				}),
 			});
 
 			if (result.type === 'RESOURCE_MISSING') {
@@ -213,12 +232,6 @@ export const BillingHeader = memo(function BillingHeader({
 				if (vehicleToSelect && (result.cacheUpdated || vehicleToSelect.id !== selectedVehicle?.id)) {
 					onSelectVehicle(vehicleToSelect);
 				}
-				if (resolvedMatch.isInTqms === false && resolvedMatch.hasValidBill) {
-					toast({
-						title: 'TQMS मा भेटिएन · मान्य बिल अभिलेखबाट लोड गरियो',
-						description: `सवारी नम्बर "${resolvedVehicle.vehicleNumber}" हाल TQMS मा नभए पनि मान्य बिल (#${resolvedMatch.validBillResourceId}) उपलब्ध भएकाले अभिलेख देखाइएको छ।`,
-					});
-				}
 				return;
 			}
 
@@ -229,7 +242,7 @@ export const BillingHeader = memo(function BillingHeader({
 					tqmsVehicle: result.tqmsVehicle,
 					billingResource: result.billingResource,
 					diffs: result.diffs,
-					receipts: billingHistory,
+					receipts: result.receipts ?? billingHistory,
 				});
 			}
 		} catch (error) {
@@ -306,9 +319,7 @@ export const BillingHeader = memo(function BillingHeader({
 								<span className="block truncate font-medium">{match.tqmsVehicle.vehicleNumber}</span>
 								<span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
 									{match.tqmsVehicle.vehicleType} · {match.tqmsVehicle.ownerName}
-									{match.isInTqms === false && match.hasValidBill
-										? ' · TQMS मा भेटिएन · मान्य बिल अभिलेख उपलब्ध'
-										: match.cacheVehicle ? ' · बिलिङमा अभिलेख छ' : ''}
+									{match.cacheVehicle ? ' · बिलिङमा अभिलेख छ' : ''}
 								</span>
 							</span>
 							{isSelected && (

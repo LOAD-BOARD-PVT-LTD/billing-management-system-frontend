@@ -27,7 +27,12 @@ import {
   validateSmsProviderConfig,
 } from '@/features/notifications/api/notification-settings.api';
 import { useNotificationSettings } from '@/features/notifications/hooks/useNotificationSettings';
-import { isValidPhoneNumber } from '@/lib/validation/phone';
+import {
+  isValidPhoneNumber,
+  PHONE_NUMBER_MAX_LENGTH,
+  sanitizePhoneNumberInput,
+  validatePhoneNumber,
+} from '@/lib/validation/phone';
 import type {
   SmsProviderConfig,
   SmsProviderId,
@@ -118,6 +123,7 @@ export function SmsProviderSettingsControl() {
     [notificationSettings.settings],
   );
   const form = draft ?? savedConfig;
+  const testPhoneInlineError = validatePhoneNumber(testPhone, { required: false });
   const isDirty = useMemo(
     () => draft !== null && JSON.stringify(draft) !== JSON.stringify(savedConfig),
     [draft, savedConfig],
@@ -149,7 +155,7 @@ export function SmsProviderSettingsControl() {
     setValidationError(null);
     setTestNotice(null);
     if (!isValidPhoneNumber(testPhone)) {
-      setValidationError('परीक्षण SMS पठाउन मान्य मोबाइल नम्बर लेख्नुहोस्।');
+      setValidationError('परीक्षण SMS पठाउन मान्य १० अंकको फोन नम्बर लेख्नुहोस्।');
       return;
     }
 
@@ -366,30 +372,41 @@ export function SmsProviderSettingsControl() {
                 <label htmlFor="sms-test-phone" className="text-sm font-medium text-foreground">
                   परीक्षण SMS
                 </label>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Input
-                    id="sms-test-phone"
-                    type="tel"
-                    value={testPhone}
-                    disabled={isDisabled}
-                    placeholder="परीक्षणका लागि मोबाइल नम्बर"
-                    onChange={(event) => {
-                      setTestPhone(event.target.value);
-                      setValidationError(null);
-                      setTestNotice(null);
-                    }}
-                    className="min-w-0 flex-1"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={isDisabled}
-                    onClick={handleSendTest}
-                    className="shrink-0 border-primary/40 text-primary hover:bg-primary/10 hover:text-primary"
-                  >
-                    <Send className="mr-1.5 size-4" aria-hidden="true" />
-                    परीक्षण पठाउनुहोस्
-                  </Button>
+                <div className="space-y-1.5">
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <Input
+                      id="sms-test-phone"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={PHONE_NUMBER_MAX_LENGTH}
+                      pattern="[0-9]{10}"
+                      value={testPhone}
+                      aria-invalid={Boolean(testPhoneInlineError)}
+                      disabled={isDisabled}
+                      placeholder="9841234567"
+                      onChange={(event) => {
+                        setTestPhone(sanitizePhoneNumberInput(event.target.value));
+                        setValidationError(null);
+                        setTestNotice(null);
+                      }}
+                      className="min-w-0 flex-1"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={isDisabled || Boolean(testPhoneInlineError)}
+                      onClick={handleSendTest}
+                      className="shrink-0 border-primary/40 text-primary hover:bg-primary/10 hover:text-primary"
+                    >
+                      <Send className="mr-1.5 size-4" aria-hidden="true" />
+                      परीक्षण पठाउनुहोस्
+                    </Button>
+                  </div>
+                  {testPhoneInlineError ? (
+                    <p role="alert" className="text-xs text-destructive">
+                      {testPhoneInlineError}
+                    </p>
+                  ) : null}
                 </div>
               </div>
             </div>

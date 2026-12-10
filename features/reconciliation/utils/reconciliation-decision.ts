@@ -1,4 +1,5 @@
 import {
+	readVehicleResource,
 	updateVehicleResource,
 	type VehicleResourceDocument,
 } from '@/features/billing/api/vehicle-resource.api';
@@ -45,6 +46,7 @@ export type ReconciliationAttemptCheckpoint = {
 	timestamp: string;
 	resourceUpdated: boolean;
 	historyRecorded: boolean;
+	targetResource: VehicleResourceDocument;
 	preparedPayload?: PreparedVehiclePayload;
 	updatedVehicle: BillingVehicle;
 };
@@ -338,15 +340,49 @@ export async function executeReconciliationDecision(
 	input: ReconciliationDecisionAttempt,
 	checkpoints: Map<string, ReconciliationAttemptCheckpoint>,
 ): Promise<BillingVehicle> {
-	const { preparedPayload, updatedVehicle } = resolveUpdatedVehicleAndPayload(input);
 	const key = buildReconciliationAttemptKey(input);
 	let checkpoint = checkpoints.get(key);
 	if (!checkpoint) {
+		const willUpdateResource = Boolean(
+			input.ownerChangeType || (input.option !== null && input.option !== 'KEEP_BILLING'),
+		);
+		let effectiveBillingResource = input.billingResource;
+		if (willUpdateResource && input.billingResource.id.trim()) {
+			const liveResource = await readVehicleResource(
+				input.tqmsVehicle.tqmsVehicleId || input.billingVehicle.tqmsVehicleId,
+				input.billingVehicle.vehicleNumber,
+				input.billingResource.id,
+			).catch(() => null);
+			if (liveResource) {
+				const liveInner = cleanVehicleInnerContent(liveResource.innerContent);
+				const inputInner = cleanVehicleInnerContent(input.billingResource.innerContent);
+				effectiveBillingResource = {
+					...liveResource,
+					innerContent: {
+						...liveInner,
+						...inputInner,
+						...(inputInner.metadata === undefined && liveInner.metadata !== undefined
+							? { metadata: liveInner.metadata }
+							: {}),
+					},
+					externalContent: {
+						...liveResource.externalContent,
+						...input.billingResource.externalContent,
+					},
+				};
+			}
+		}
+
+		const { preparedPayload, updatedVehicle } = resolveUpdatedVehicleAndPayload({
+			...input,
+			billingResource: effectiveBillingResource,
+		});
 		checkpoint = {
 			key,
 			timestamp: input.timestamp ?? new Date().toISOString(),
 			resourceUpdated: false,
 			historyRecorded: false,
+			targetResource: effectiveBillingResource,
 			...(preparedPayload ? { preparedPayload } : {}),
 			updatedVehicle,
 		};
@@ -355,7 +391,7 @@ export async function executeReconciliationDecision(
 
 	if (checkpoint.preparedPayload && !checkpoint.resourceUpdated) {
 		await updateVehicleResource(
-			input.billingResource,
+			checkpoint.targetResource,
 			checkpoint.preparedPayload.innerContent,
 			checkpoint.preparedPayload.externalContent,
 		);
@@ -365,9 +401,10 @@ export async function executeReconciliationDecision(
 	if (!checkpoint.historyRecorded) {
 		const historyPayload = buildReconciliationVehicleHistoryPayload({
 			...input,
+			billingResource: checkpoint.targetResource,
 			resultingInnerContent: checkpoint.preparedPayload
 				? checkpoint.preparedPayload.innerContent
-				: input.billingResource.innerContent,
+				: checkpoint.targetResource.innerContent,
 			timestamp: checkpoint.timestamp,
 		});
 		try {
@@ -386,10 +423,11 @@ export async function executeReconciliationDecision(
 
 	if (checkpoint.preparedPayload) {
 		recordReconciledVehicleSnapshot({
-			cacheId: input.billingResource.id,
+			cacheId: checkpoint.targetResource.id,
 			tqmsVehicleId: input.tqmsVehicle.tqmsVehicleId || input.billingVehicle.tqmsVehicleId,
 			innerContent: checkpoint.preparedPayload.innerContent,
 			externalContent: checkpoint.preparedPayload.externalContent,
+			previousInnerContent: checkpoint.targetResource.innerContent,
 		});
 	}
 

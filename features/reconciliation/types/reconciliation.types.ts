@@ -1,5 +1,6 @@
 import type { BillingVehicle } from '@/features/billing/model/types';
 import type { VehicleResourceDocument } from '@/features/billing/api/vehicle-resource.api';
+import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 
 export type ReconciliationOption = 'KEEP_BILLING' | 'UPDATE_TQMS' | 'CREATE_NEW_MEMBER';
 export type OwnerChangeType = 'NAME_CORRECTION' | 'OWNERSHIP_TRANSFER';
@@ -67,6 +68,7 @@ export type ReconciliationLookupResult =
 			tqmsVehicle: BillingVehicle;
 			billingResource: VehicleResourceDocument;
 			diffs: ReconciliationFieldDiff[];
+			receipts?: ReceiptRecord[];
 	  };
 
 export type ReconciliationDecisionInput = {

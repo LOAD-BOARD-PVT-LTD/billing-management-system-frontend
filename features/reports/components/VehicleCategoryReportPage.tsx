@@ -10,6 +10,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/components/ui/use-toast';
 import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
+import { ReportSearchBar } from '@/features/reports/components/ReportSearchBar';
+import { ReportHighlightText } from '@/features/reports/components/ReportSearchHighlight';
+import { matchReportRow } from '@/features/reports/utils/report-search';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
@@ -253,6 +256,7 @@ export function VehicleCategoryReportPage() {
   const { toast } = useToast();
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [vehicleTypeFilter, setVehicleTypeFilter] = useState('all');
+  const [tableSearch, setTableSearch] = useState('');
   const [includeHeader, setIncludeHeader] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [page, setPage] = useState(1);
@@ -306,14 +310,56 @@ export function VehicleCategoryReportPage() {
       && (!reportFilters.dateFrom || date >= reportFilters.dateFrom)
       && (!reportFilters.dateTo || date <= reportFilters.dateTo);
   }), [categoryFilter, reportFilters.dateFrom, reportFilters.dateTo, reportFilters.feeHead, reportFilters.fiscalYear, reportRows, validDateRange, vehicleTypeFilter]);
-  const pageCount = Math.max(1, Math.ceil(allFilteredRows.length / pageSize));
+
+  const { searchedRows, exactMatchRowIds } = useMemo(() => {
+    if (!tableSearch.trim()) {
+      return { searchedRows: allFilteredRows, exactMatchRowIds: new Set<string>() };
+    }
+    const nextRows: VehicleIncomeRow[] = [];
+    const nextExactIds = new Set<string>();
+    for (const row of allFilteredRows) {
+      const result = matchReportRow([
+        row.receipt.vehicleNumber,
+        row.vehicleType,
+        row.category,
+        row.route,
+        row.routePermitExpiry,
+        row.routePermitExpiry === '—' ? '' : formatReportDate(row.routePermitExpiry),
+        row.operatorName,
+        row.ownerName,
+        row.receipt.bill.content.note,
+        row.receipt.receiptNumber,
+        row.membershipIncome,
+        formatReportAmount(row.membershipIncome),
+        row.otherIncome,
+        formatReportAmount(row.otherIncome),
+        row.total,
+        formatReportAmount(row.total),
+        row.receipt.paymentMethod,
+        row.receipt.billingDate,
+        formatReportDate(row.receipt.billingDate),
+        row.receipt.bill.content.periodStart,
+        formatReportDate(row.receipt.bill.content.periodStart),
+        row.receipt.bill.content.periodEnd,
+        formatReportDate(row.receipt.bill.content.periodEnd),
+      ], tableSearch);
+      if (!result.matched) continue;
+      nextRows.push(row);
+      if (result.isExactMatch) {
+        nextExactIds.add(row.receipt.id);
+      }
+    }
+    return { searchedRows: nextRows, exactMatchRowIds: nextExactIds };
+  }, [allFilteredRows, tableSearch]);
+
+  const pageCount = Math.max(1, Math.ceil(searchedRows.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const pageRows = useMemo(
-    () => allFilteredRows.slice((currentPage - 1) * pageSize, currentPage * pageSize),
-    [allFilteredRows, currentPage, pageSize],
+    () => searchedRows.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [searchedRows, currentPage, pageSize],
   );
   const pageTotals = useMemo(() => getRowTotals(pageRows), [pageRows]);
-  const filteredTotals = useMemo(() => getRowTotals(allFilteredRows), [allFilteredRows]);
+  const filteredTotals = useMemo(() => getRowTotals(searchedRows), [searchedRows]);
   const error = branchScope.message || receiptsQuery.error || vehicleTypeQuery.loadError;
   const isLoading = branchScope.isLoading
     || (receiptsQuery.isLoading && receiptsQuery.records.length === 0)
@@ -327,6 +373,7 @@ export function VehicleCategoryReportPage() {
     clearFilters();
     setCategoryFilter('all');
     setVehicleTypeFilter('all');
+    setTableSearch('');
     setPage(1);
   };
   const createExportContext = () => ({
@@ -454,11 +501,26 @@ export function VehicleCategoryReportPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
           <div>
             <h2 className="text-base font-semibold">मासिक आम्दानी विवरण</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">फिल्टरसँग मिल्ने रसिद: {isLoading || error ? '—' : toNepaliDigits(allFilteredRows.length)}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">फिल्टरसँग मिल्ने रसिद: {isLoading || error ? '—' : toNepaliDigits(searchedRows.length)}</p>
           </div>
           <span className="rounded-full bg-primary/5 px-3 py-1 text-xs font-medium text-primary">
             पृष्ठ {toNepaliDigits(currentPage)} / {toNepaliDigits(pageCount)}
           </span>
+        </div>
+        <div className="border-b border-border/70 px-4 py-3">
+          <ReportSearchBar
+            id="vehicle-category-report-search"
+            value={tableSearch}
+            onChange={(value) => {
+              setTableSearch(value);
+              setPage(1);
+            }}
+            placeholder="गाडी नं., रसिद नं., धनीको नाम, रुट परमिट वा रकम खोज्नुहोस्..."
+            totalCount={searchedRows.length}
+            exactMatchCount={exactMatchRowIds.size}
+            isLoading={isLoading || Boolean(error)}
+            countLabel="फिल्टरसँग मिल्ने रसिद"
+          />
         </div>
         <Table aria-label="सवारी वर्गअनुसार मासिक आम्दानी रिपोर्ट" className="min-w-[1900px]">
             <TableHeader>
@@ -490,30 +552,67 @@ export function VehicleCategoryReportPage() {
                 <TableRow><TableCell colSpan={16} className="h-36 text-center text-sm text-muted-foreground">छानिएका फिल्टरसँग मिल्ने विवरण भेटिएन।</TableCell></TableRow>
               ) : (
                 pageRows.map((row, index) => (
-                  <TableRow key={row.receipt.id} className={index % 2 === 1 ? 'bg-muted/20' : undefined}>
+                  <TableRow
+                    key={row.receipt.id}
+                    className={exactMatchRowIds.has(row.receipt.id)
+                      ? 'report-exact-row-blink'
+                      : index % 2 === 1 ? 'bg-muted/20' : undefined}
+                  >
                     <TableCell className="text-center tabular-nums">{toNepaliDigits((currentPage - 1) * pageSize + index + 1)}</TableCell>
-                    <TableCell className="font-medium">{row.receipt.vehicleNumber}</TableCell>
-                    <TableCell className="whitespace-normal">{row.vehicleType}</TableCell>
-                    <TableCell>{row.route}</TableCell>
-                    <TableCell className="whitespace-nowrap">{row.routePermitExpiry === '—' ? '—' : formatReportDate(row.routePermitExpiry)}</TableCell>
-                    <TableCell className="whitespace-normal">
-                      {row.operatorName ? <span className="block text-xs text-muted-foreground">संचालक: {row.operatorName}</span> : null}
-                      <span className="block text-xs">धनीको नाम: {row.ownerName}</span>
+                    <TableCell className="font-medium">
+                      <ReportHighlightText text={row.receipt.vehicleNumber} query={tableSearch} />
                     </TableCell>
-                    <TableCell className="max-w-48 truncate" title={row.receipt.bill.content.note}>{row.receipt.bill.content.note || '—'}</TableCell>
-                    <TableCell className="whitespace-nowrap">{toNepaliDigits(row.receipt.receiptNumber)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatReportAmount(row.membershipIncome)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatReportAmount(row.otherIncome)}</TableCell>
-                    <TableCell className="text-right font-semibold tabular-nums">{formatReportAmount(row.total)}</TableCell>
+                    <TableCell className="whitespace-normal">
+                      <ReportHighlightText text={row.vehicleType} query={tableSearch} />
+                    </TableCell>
+                    <TableCell>
+                      <ReportHighlightText text={row.route} query={tableSearch} />
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <ReportHighlightText text={row.routePermitExpiry === '—' ? '—' : formatReportDate(row.routePermitExpiry)} query={tableSearch} />
+                    </TableCell>
+                    <TableCell className="whitespace-normal">
+                      {row.operatorName ? (
+                        <span className="block text-xs text-muted-foreground">
+                          संचालक: <ReportHighlightText text={row.operatorName} query={tableSearch} />
+                        </span>
+                      ) : null}
+                      <span className="block text-xs">
+                        धनीको नाम: <ReportHighlightText text={row.ownerName} query={tableSearch} />
+                      </span>
+                    </TableCell>
+                    <TableCell className="max-w-48 truncate" title={row.receipt.bill.content.note}>
+                      <ReportHighlightText text={row.receipt.bill.content.note || '—'} query={tableSearch} />
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <ReportHighlightText text={toNepaliDigits(row.receipt.receiptNumber)} query={tableSearch} />
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      <ReportHighlightText text={formatReportAmount(row.membershipIncome)} query={tableSearch} />
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      <ReportHighlightText text={formatReportAmount(row.otherIncome)} query={tableSearch} />
+                    </TableCell>
+                    <TableCell className="text-right font-semibold tabular-nums">
+                      <ReportHighlightText text={formatReportAmount(row.total)} query={tableSearch} />
+                    </TableCell>
                     <TableCell className="text-center tabular-nums">{row.receipt.bill.content.billingMonths ? toNepaliDigits(row.receipt.bill.content.billingMonths) : '—'}</TableCell>
-                    <TableCell>{row.receipt.paymentMethod || '—'}</TableCell>
-                    <TableCell className="whitespace-nowrap">{formatReportDate(row.receipt.billingDate)}</TableCell>
-                    <TableCell className="whitespace-nowrap">{formatReportDate(row.receipt.bill.content.periodStart)}</TableCell>
-                    <TableCell className="whitespace-nowrap">{formatReportDate(row.receipt.bill.content.periodEnd)}</TableCell>
+                    <TableCell>
+                      <ReportHighlightText text={row.receipt.paymentMethod || '—'} query={tableSearch} />
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <ReportHighlightText text={formatReportDate(row.receipt.billingDate)} query={tableSearch} />
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <ReportHighlightText text={formatReportDate(row.receipt.bill.content.periodStart)} query={tableSearch} />
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <ReportHighlightText text={formatReportDate(row.receipt.bill.content.periodEnd)} query={tableSearch} />
+                    </TableCell>
                   </TableRow>
                 ))
               )}
-              {!isLoading && !error && allFilteredRows.length > 0 ? (
+              {!isLoading && !error && searchedRows.length > 0 ? (
                 <>
                   <TableRow className="bg-muted/70 font-semibold">
                     <TableCell colSpan={8}>यस पृष्ठको जम्मा</TableCell>
@@ -536,7 +635,7 @@ export function VehicleCategoryReportPage() {
         <DataTablePagination
           page={currentPage}
           pageSize={pageSize}
-          total={allFilteredRows.length}
+          total={searchedRows.length}
           onPageChange={setPage}
           onPageSizeChange={(size) => {
             setPageSize(size);

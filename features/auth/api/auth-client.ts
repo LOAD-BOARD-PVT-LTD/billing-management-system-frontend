@@ -2,6 +2,7 @@ import { Role, type LoginCredentials, type User } from '@/types/auth';
 import { endpoints } from '@/lib/api/endpoints';
 import { buildApiUrl } from '@/lib/api/request';
 import { authenticatedFetch } from '@/lib/authentication/authenticated-fetch';
+import { clearStoredTenantSelections } from '@/lib/tenant/tenant-storage';
 import {
   getAccessToken,
   getStoredSanghBranch,
@@ -173,6 +174,7 @@ export async function loginRequest(
   credentials: LoginCredentials,
 ): Promise<LoginRequestResult> {
   removeAccessToken();
+  clearStoredTenantSelections();
 
   const response = await fetch(buildApiUrl(endpoints.auth.login), {
     method: 'POST',
@@ -253,5 +255,6 @@ export async function logoutRequest(): Promise<void> {
     }
   } finally {
     removeAccessToken();
+    clearStoredTenantSelections();
   }
 }

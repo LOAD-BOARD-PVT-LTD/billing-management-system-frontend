@@ -4,13 +4,17 @@ import {
   updateVehicleResource,
   type VehicleResourceDocument,
 } from '@/features/billing/api/vehicle-resource.api';
+import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
-import { searchResourceFast } from '@/lib/api/stream-resource';
 import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
 import type { VehicleBlacklistRecord, VehicleStatusMetadata } from '@/features/vehicle/blacklist';
 import { dedupeVehicleBlacklistRecords } from '@/features/vehicle/blacklist/utils/dedupe-vehicle-blacklist';
+import { getNepaliFiscalYear } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
 type JsonRecord = Record<string, unknown>;
+
+const BLACKLIST_PAGE_SIZE = 100;
+const MAX_BLACKLIST_PAGES = 50;
 
 const EMPTY_METADATA: VehicleStatusMetadata = {
   isBlacklisted: false,
@@ -28,22 +32,6 @@ function asRecord(value: unknown): JsonRecord | null {
 
 function asText(value: unknown): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
-}
-
-function parseExternalContent(value: unknown): JsonRecord {
-  if (value === undefined || value === null) return {};
-  if (typeof value === 'string') {
-    try {
-      const parsed = asRecord(JSON.parse(value));
-      if (parsed) return parsed;
-    } catch {
-      throw new Error('VehicleResource external_content is not valid JSON.');
-    }
-    throw new Error('VehicleResource external_content is not a JSON object.');
-  }
-  const record = asRecord(value);
-  if (!record) throw new Error('VehicleResource external_content is not an object.');
-  return record;
 }
 
 function parseMetadata(value: unknown): VehicleStatusMetadata {
@@ -69,82 +57,149 @@ function parseMetadata(value: unknown): VehicleStatusMetadata {
   };
 }
 
-function getOwnerDetails(content: JsonRecord): JsonRecord | null {
-  const owners = Array.isArray(content.Owners)
-    ? content.Owners.map(asRecord).filter((owner): owner is JsonRecord => owner !== null)
-    : [];
-  return owners.find((owner) => asText(owner.Type).toLowerCase() === 'main owner') ?? owners[0] ?? null;
+function readTextField(record: JsonRecord, keys: readonly string[]): string {
+  for (const key of keys) {
+    const text = asText(record[key]);
+    if (text) return text;
+  }
+  return '';
 }
 
-function mapResourceToStatusRecord(value: unknown): VehicleBlacklistRecord {
-  const root = asRecord(value);
-  const innerContent = asRecord(root?.inner_content ?? root?.innerContent);
-  if (!root || !innerContent) throw new Error('VehicleResource metadata search returned a malformed resource.');
-  if ((root.resource_name ?? root.resourceName) !== 'VehicleResource') {
-    throw new Error('Vehicle status search returned a resource other than VehicleResource.');
+function readStringTags(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.map((tag) => (typeof tag === 'string' ? tag.trim() : '')).filter(Boolean))];
+}
+
+function mapMemberBlacklistRowToRecord(value: unknown): VehicleBlacklistRecord | null {
+  const row = asRecord(value);
+  if (!row) return null;
+
+  const metadata = asRecord(row.metadata);
+  const vehicleId = readTextField(row, ['vehicleId', 'vehicle_id']);
+  const vehicleNumber = readTextField(row, ['vehicleNumber', 'vehicle_number']);
+  if (!vehicleId && !vehicleNumber) {
+    return null;
   }
-  const externalContent = parseExternalContent(root.external_content ?? root.externalContent);
-  const metadata = parseMetadata({
-    ...innerContent,
-    ...asRecord(externalContent.metadata),
-    ...asRecord(root.metadata),
-    ...asRecord(innerContent.metadata),
-    ...(root.status !== undefined ? { status: root.status } : {}),
-  });
-  const vehicleId = asText(innerContent.VehicleId);
-  const resourceId = asText(root.id);
-  if (!vehicleId || !resourceId) {
-    throw new Error('VehicleResource is missing its resource id or TQMS VehicleId.');
-  }
-  const owner = getOwnerDetails(innerContent);
+
+  const id = readTextField(row, ['vehicleResourceId', 'vehicle_resource_id', 'cacheId', 'cache_id', 'id']) || vehicleId;
+  const memberNumber = readTextField(row, ['memberNumber', 'member_number']);
+  const statusText = asText(row.status).toUpperCase();
+  const isBlacklisted = (
+    row.isBlacklisted === true
+    || row.is_blacklisted === true
+    || statusText === 'BLACKLISTED'
+    || metadata?.isBlacklisted === true
+  );
+
+  const rawSource = asText(row.blacklistSource ?? row.blacklist_source ?? metadata?.blacklistSource);
+  const blacklistSource: 'billing-member' | 'tqms' = rawSource === 'billing-member'
+    ? 'billing-member'
+    : rawSource === 'tqms'
+      ? 'tqms'
+      : memberNumber
+        ? 'billing-member'
+        : 'tqms';
+
+  const tags = readStringTags(
+    row.currentTags ?? row.current_tags ?? row.tags ?? metadata?.tags,
+  );
+
   return {
-    id: resourceId,
-    vehicleId,
-    vehicleNumber: asText(innerContent.VehicleNumber ?? innerContent.NormalizedVehicleNumber),
-    vehicleType: asText(innerContent.VehicleType),
-    ownerName: asText(owner?.Name),
-    phone: asText(owner?.Phone),
-    branch: asText(owner?.SanghBranch),
-    performedBy: metadata.performedBy ?? null,
-    ...metadata,
+    id,
+    vehicleId: vehicleId || id,
+    vehicleNumber,
+    vehicleType: readTextField(row, ['vehicleType', 'vehicle_type', 'tqmsVehicleType', 'tqms_vehicle_type']),
+    ownerName: readTextField(row, ['ownerName', 'sawariDhaniName', 'owner_name', 'sanchalakName', 'operatorName']),
+    phone: asText(row.phone),
+    branch: readTextField(row, ['branchName', 'branch', 'sanghBranch', 'sangh_branch']),
+    performedBy: asText(row.performedBy ?? row.performed_by ?? metadata?.performedBy) || null,
+    isBlacklisted,
+    blacklistedReason: asText(row.blacklistedReason ?? row.blacklisted_reason ?? metadata?.blacklistedReason) || null,
+    blacklistedAt: asText(row.blacklistedAt ?? row.blacklisted_at ?? metadata?.blacklistedAt) || null,
+    blacklistRemovalReason: asText(
+      row.blacklistRemovalReason ?? row.blacklist_removal_reason ?? metadata?.blacklistRemovalReason,
+    ) || null,
+    blacklistSource,
+    tags,
   };
 }
 
-function unwrapResourceRows(payload: unknown): unknown[] {
-  if (Array.isArray(payload)) return payload.flatMap(unwrapResourceRows);
-  const record = asRecord(payload);
-  if (!record) return [];
-  if (record.resource_name === 'VehicleResource' || record.resourceName === 'VehicleResource') {
-    return [record];
+function unwrapMemberListPage(payload: unknown): {
+  rows: unknown[];
+  total: number | null;
+  totalPages: number | null;
+} {
+  if (Array.isArray(payload)) {
+    return { rows: payload, total: payload.length, totalPages: 1 };
   }
-  for (const key of ['items', 'Items', 'records', 'Records', 'resources', 'Resources', 'data', 'Data', 'result', 'Result']) {
-    const nested = record[key];
-    if (Array.isArray(nested)) return nested.flatMap(unwrapResourceRows);
-    if (asRecord(nested)) {
-      const rows = unwrapResourceRows(nested);
-      if (rows.length) return rows;
+  const root = asRecord(payload);
+  if (!root) {
+    return { rows: [], total: 0, totalPages: 1 };
+  }
+  const data = asRecord(root.data ?? root.Data) ?? root;
+  const rows = Array.isArray(data.rows)
+    ? data.rows
+    : Array.isArray(data.items)
+      ? data.items
+      : Array.isArray(root.rows)
+        ? root.rows
+        : Array.isArray(root.items)
+          ? root.items
+          : [];
+  const totalRaw = Number(data.total ?? root.total);
+  const totalPagesRaw = Number(data.totalPages ?? data.total_pages ?? root.totalPages ?? root.total_pages);
+  return {
+    rows,
+    total: Number.isFinite(totalRaw) && totalRaw >= 0 ? totalRaw : null,
+    totalPages: Number.isFinite(totalPagesRaw) && totalPagesRaw > 0 ? totalPagesRaw : null,
+  };
+}
+
+async function fetchBlacklistedMembers(
+  fiscalYear: string,
+  signal?: AbortSignal,
+): Promise<VehicleBlacklistRecord[]> {
+  const collected: VehicleBlacklistRecord[] = [];
+  for (let page = 1; page <= MAX_BLACKLIST_PAGES; page += 1) {
+    const payload = await apiClient.get<unknown>(
+      endpoints.members.list({
+        fiscalYear,
+        tab: 'blacklisted',
+        page,
+        pageSize: BLACKLIST_PAGE_SIZE,
+      }),
+      { signal },
+    );
+    const { rows, total, totalPages } = unwrapMemberListPage(payload);
+    for (const row of rows) {
+      const mapped = mapMemberBlacklistRowToRecord(row);
+      if (mapped) collected.push(mapped);
     }
+    if (rows.length === 0) break;
+    if (totalPages !== null) {
+      if (page >= totalPages) break;
+      continue;
+    }
+    if (total !== null) {
+      if (collected.length >= total) break;
+      continue;
+    }
+    if (rows.length < BLACKLIST_PAGE_SIZE) break;
   }
-  if (asRecord(record.inner_content ?? record.innerContent)) return [record];
-  return [];
+  return collected;
 }
 
-async function searchBlacklistedVehicles(signal?: AbortSignal): Promise<VehicleBlacklistRecord[]> {
-  const payload = await searchResourceFast(endpoints.resources.vehicle, {
-    field: 'status',
-    value: 'BLACKLISTED',
-    limit: 'all',
-    signal,
-  });
-  return unwrapResourceRows(payload).map(mapResourceToStatusRecord);
-}
-
-export async function fetchVehicleBlacklist(signal?: AbortSignal, branchName = ''): Promise<VehicleBlacklistRecord[]> {
-  const records = await searchBlacklistedVehicles(signal);
+export async function fetchVehicleBlacklist(
+  signal?: AbortSignal,
+  branchName = '',
+  fiscalYear?: string,
+): Promise<VehicleBlacklistRecord[]> {
+  const resolvedFiscalYear = fiscalYear?.trim() || getNepaliFiscalYear(new Date());
+  const records = await fetchBlacklistedMembers(resolvedFiscalYear, signal);
   if (records.length === 0) return [];
   return dedupeVehicleBlacklistRecords(records
     .filter((record) => record.isBlacklisted)
-    .filter((record) => matchesTqmsSanghBranch(record.branch, branchName)))
+    .filter((record) => !record.branch || matchesTqmsSanghBranch(record.branch, branchName)))
     .sort((left, right) => (right.blacklistedAt ?? '').localeCompare(left.blacklistedAt ?? ''));
 }
 

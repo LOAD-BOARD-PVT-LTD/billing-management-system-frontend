@@ -27,6 +27,19 @@ import {
   setApiRequestContext,
 } from '@/lib/api/request-context';
 import { asRecord } from '@/lib/api/resource-utils';
+import {
+  clearStoredTenantSelections,
+  readStoredBranchId,
+  readStoredKnownTenantsRaw,
+  readStoredSanghBranch,
+  subscribeBranchSelection,
+  subscribeSanghSelection,
+  writeStoredBranchId,
+  writeStoredKnownTenant,
+  writeStoredSanghBranch,
+} from '@/lib/tenant/tenant-storage';
+
+export { clearStoredTenantSelections };
 
 export interface TenantContextValue {
   tenantId: string | null;
@@ -43,8 +56,38 @@ export interface TenantContextValue {
   isLoadingBranches: boolean;
 }
 
-const ACTIVE_SANGH_STORAGE_KEY = 'active_sangh_branch';
-const KNOWN_SANGH_STORAGE_KEY = 'known_sangh_branches';
+const TenantContext = createContext<TenantContextValue | null>(null);
+
+export function resolveActiveBranchId(params: {
+  isAuthenticated: boolean;
+  allowedBranches: readonly Pick<BranchRecord, 'id'>[];
+  storedBranchId: string | null;
+  bootstrapUserBranchId: string | null;
+  userBranchId: string | null;
+  canSelectAllBranches: boolean;
+}): string | null {
+  if (!params.isAuthenticated) return null;
+  const allowedIds = new Set(params.allowedBranches.map((branch) => branch.id));
+  const isAllowed = (id: string | null | undefined): id is string => {
+    const trimmed = id?.trim() ?? '';
+    return Boolean(trimmed) && (allowedIds.size === 0 || allowedIds.has(trimmed));
+  };
+
+  const assignedBranchId = params.bootstrapUserBranchId?.trim() || params.userBranchId?.trim() || null;
+  if (!params.canSelectAllBranches && isAllowed(assignedBranchId)) {
+    return assignedBranchId;
+  }
+  if (isAllowed(params.storedBranchId)) {
+    return params.storedBranchId.trim();
+  }
+  if (isAllowed(params.bootstrapUserBranchId)) {
+    return params.bootstrapUserBranchId.trim();
+  }
+  if (isAllowed(params.userBranchId)) {
+    return params.userBranchId.trim();
+  }
+  return params.allowedBranches[0]?.id ?? null;
+}
 
 function readNonEmptyString(
   record: Record<string, unknown> | null | undefined,
@@ -82,147 +125,23 @@ function extractBootstrapSanghBranch(bootstrap: BootstrapPayload | null): string
   return readNonEmptyString(settingsResolved, ['SanghBranch', 'sanghBranch', 'sangh_branch']);
 }
 
-const TenantContext = createContext<TenantContextValue | null>(null);
-const branchStorageListeners = new Set<() => void>();
-const sanghStorageListeners = new Set<() => void>();
-
-function notifyListeners(listeners: Set<() => void>) {
-  for (const listener of listeners) {
-    listener();
-  }
-}
-
-function branchStorageKey(tenantId: string | null): string {
-  return `active_branch:${tenantId ?? 'default'}`;
-}
-
-function subscribeBranchSelection(listener: () => void): () => void {
-  branchStorageListeners.add(listener);
-  if (typeof window === 'undefined') {
-    return () => {
-      branchStorageListeners.delete(listener);
-    };
-  }
-  const onStorage = () => listener();
-  window.addEventListener('storage', onStorage);
-  return () => {
-    branchStorageListeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
-  };
-}
-
-function subscribeSanghSelection(listener: () => void): () => void {
-  sanghStorageListeners.add(listener);
-  if (typeof window === 'undefined') {
-    return () => {
-      sanghStorageListeners.delete(listener);
-    };
-  }
-  const onStorage = () => listener();
-  window.addEventListener('storage', onStorage);
-  return () => {
-    sanghStorageListeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
-  };
-}
-
-function readStoredBranchId(tenantId: string | null): string | null {
-  if (typeof window === 'undefined' || !tenantId) return null;
-  try {
-    const raw = window.sessionStorage.getItem(branchStorageKey(tenantId));
-    return raw?.trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredBranchId(tenantId: string | null, branchId: string | null): void {
-  if (typeof window === 'undefined' || !tenantId) return;
-  try {
-    const key = branchStorageKey(tenantId);
-    if (branchId?.trim()) {
-      window.sessionStorage.setItem(key, branchId.trim());
-    } else {
-      window.sessionStorage.removeItem(key);
-    }
-  } catch {
-    // Ignore storage quota or private browsing errors.
-  }
-  notifyListeners(branchStorageListeners);
-}
-
-function readStoredSanghBranch(): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.sessionStorage.getItem(ACTIVE_SANGH_STORAGE_KEY);
-    return raw?.trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredSanghBranch(branch: string | null): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (branch?.trim()) {
-      window.sessionStorage.setItem(ACTIVE_SANGH_STORAGE_KEY, branch.trim());
-    } else {
-      window.sessionStorage.removeItem(ACTIVE_SANGH_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage quota or private browsing errors.
-  }
-  notifyListeners(sanghStorageListeners);
-}
-
-function readStoredKnownTenantsRaw(): string {
-  if (typeof window === 'undefined') return '[]';
-  try {
-    return window.sessionStorage.getItem(KNOWN_SANGH_STORAGE_KEY) ?? '[]';
-  } catch {
-    return '[]';
-  }
-}
-
-function writeStoredKnownTenant(branch: string): void {
-  if (typeof window === 'undefined') return;
-  const trimmed = branch.trim();
-  if (!trimmed) return;
-  try {
-    const existing = JSON.parse(readStoredKnownTenantsRaw()) as unknown;
-    const list = Array.isArray(existing)
-      ? existing.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
-      : [];
-    const merged = mergeAvailableTenants({ extraTenants: [...list, trimmed] });
-    window.sessionStorage.setItem(KNOWN_SANGH_STORAGE_KEY, JSON.stringify(merged));
-  } catch {
-    // Ignore storage quota or private browsing errors.
-  }
-  notifyListeners(sanghStorageListeners);
-}
-
-function clearStoredTenantSelections(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.sessionStorage.removeItem(ACTIVE_SANGH_STORAGE_KEY);
-    window.sessionStorage.removeItem(KNOWN_SANGH_STORAGE_KEY);
-  } catch {
-    // Ignore storage errors.
-  }
-  notifyListeners(sanghStorageListeners);
-}
-
 export function TenantProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated, authReady, user } = useAuth();
   const queryClient = useContext(QueryClientContext);
   const { bootstrap, isLoading: bootstrapLoading } = useBootstrapContext();
   const { permissions } = usePermissions();
   const { organizationId } = useOrganization();
+  const hasBootstrapBranches = Boolean(bootstrap?.hasCompleteBranchDetails && bootstrap.branches.length > 0);
+  const hasBootstrapAccess = Boolean(bootstrap?.access);
   const { records: branchRecords, isLoading: isLoadingBranches } = useBranches({
-    enabled: isAuthenticated && !bootstrapLoading,
+    enabled: isAuthenticated && !bootstrapLoading && !hasBootstrapBranches,
   });
   const branches = useMemo(() => {
-    const source = branchRecords.length > 0 ? branchRecords : (bootstrap?.branches ?? []);
+    const source = hasBootstrapBranches
+      ? (bootstrap?.branches ?? [])
+      : branchRecords.length > 0
+        ? branchRecords
+        : (bootstrap?.branches ?? []);
     return [...source].sort((left, right) => {
       const leftNum = Number(left.id);
       const rightNum = Number(right.id);
@@ -231,9 +150,13 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       }
       return left.id.localeCompare(right.id, 'en', { numeric: true });
     });
-  }, [bootstrap?.branches, branchRecords]);
-  const selectableBranchesQuery = useSelectableBranches(isAuthenticated && !bootstrapLoading);
-  const selectableBranches = selectableBranchesQuery.data;
+  }, [bootstrap?.branches, branchRecords, hasBootstrapBranches]);
+  const selectableBranchesQuery = useSelectableBranches(
+    isAuthenticated && !bootstrapLoading && !hasBootstrapAccess,
+  );
+  const selectableBranches = hasBootstrapAccess
+    ? (bootstrap?.access ?? null)
+    : selectableBranchesQuery.data;
 
   const tenantId = useMemo(() => {
     if (!isAuthenticated) return null;
@@ -337,13 +260,17 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       : []),
     [defaultSanghBranch, extraTenants, isAuthenticated, sanghBranch, sthaniyaBranches],
   );
+  const userStorageId = isAuthenticated
+    ? (user?.id?.trim() || user?.email?.trim() || null)
+    : null;
+
   const canSelectAllBranches = isAuthenticated
     ? Boolean(selectableBranches?.canSelectAllBranches)
     : false;
 
   const storedBranchId = useSyncExternalStore(
     subscribeBranchSelection,
-    () => (isAuthenticated ? readStoredBranchId(tenantId) : null),
+    () => (isAuthenticated ? readStoredBranchId(tenantId, userStorageId) : null),
     () => null,
   );
 
@@ -352,25 +279,24 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     [bootstrap, isAuthenticated],
   );
 
-  const activeBranchId = useMemo(() => {
-    if (!isAuthenticated) return null;
-    const allowedIds = new Set(allowedBranches.map((branch) => branch.id));
-
-    if (storedBranchId && (allowedIds.size === 0 || allowedIds.has(storedBranchId))) {
-      return storedBranchId;
-    }
-
-    if (bootstrapUserBranchId && (allowedIds.size === 0 || allowedIds.has(bootstrapUserBranchId))) {
-      return bootstrapUserBranchId;
-    }
-
-    const userBranchId = user?.branchId?.trim() || null;
-    if (userBranchId && (allowedIds.size === 0 || allowedIds.has(userBranchId))) {
-      return userBranchId;
-    }
-
-    return allowedBranches[0]?.id ?? null;
-  }, [allowedBranches, bootstrapUserBranchId, isAuthenticated, storedBranchId, user?.branchId]);
+  const activeBranchId = useMemo(
+    () => resolveActiveBranchId({
+      isAuthenticated,
+      allowedBranches,
+      storedBranchId,
+      bootstrapUserBranchId,
+      userBranchId: user?.branchId?.trim() || null,
+      canSelectAllBranches,
+    }),
+    [
+      allowedBranches,
+      bootstrapUserBranchId,
+      canSelectAllBranches,
+      isAuthenticated,
+      storedBranchId,
+      user?.branchId,
+    ],
+  );
 
   const activeBranch = useMemo(
     () => allowedBranches.find((branch) => branch.id === activeBranchId) ?? null,
@@ -378,22 +304,29 @@ export function TenantProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
-    if (!isAuthenticated || !tenantId || storedBranchId || !activeBranchId || allowedBranches.length === 0) {
+    if (
+      !isAuthenticated
+      || !tenantId
+      || !userStorageId
+      || storedBranchId
+      || !activeBranchId
+      || allowedBranches.length === 0
+    ) {
       return;
     }
-    writeStoredBranchId(tenantId, activeBranchId);
-  }, [activeBranchId, allowedBranches.length, isAuthenticated, storedBranchId, tenantId]);
+    writeStoredBranchId(tenantId, userStorageId, activeBranchId);
+  }, [activeBranchId, allowedBranches.length, isAuthenticated, storedBranchId, tenantId, userStorageId]);
 
   const setActiveBranchId = useCallback(
     (branchId: string | null) => {
-      if (!isAuthenticated || !tenantId) return;
+      if (!isAuthenticated || !tenantId || !userStorageId) return;
       const trimmed = branchId?.trim() || null;
       if (trimmed && allowedBranches.length > 0 && !allowedBranches.some((b) => b.id === trimmed)) {
         return;
       }
-      writeStoredBranchId(tenantId, trimmed);
+      writeStoredBranchId(tenantId, userStorageId, trimmed);
     },
-    [allowedBranches, isAuthenticated, tenantId],
+    [allowedBranches, isAuthenticated, tenantId, userStorageId],
   );
 
   const setActiveSanghBranch = useCallback(
@@ -401,7 +334,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       if (!isAuthenticated) return;
       const normalized = branch?.trim() || null;
       writeStoredSanghBranch(normalized);
-      writeStoredBranchId(tenantId, null);
+      writeStoredBranchId(tenantId, userStorageId, null);
 
       const nextHeader = resolveTenantHeaderValue({
         sanghBranch: normalized ?? user?.sanghBranch,
@@ -419,7 +352,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [bootstrapSanghBranch, isAuthenticated, queryClient, tenantId, user?.sanghBranch],
+    [bootstrapSanghBranch, isAuthenticated, queryClient, tenantId, user?.sanghBranch, userStorageId],
   );
 
   const registerKnownTenant = useCallback(
@@ -457,14 +390,21 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       setActiveBranchId,
       setActiveSanghBranch,
       registerKnownTenant,
-      isLoadingBranches: isLoadingBranches || selectableBranchesQuery.isLoading,
+      isLoadingBranches: (
+        bootstrapLoading
+        || (!hasBootstrapBranches && isLoadingBranches)
+        || (!hasBootstrapAccess && selectableBranchesQuery.isLoading)
+      ),
     }),
     [
       activeBranch,
       activeBranchId,
       allowedBranches,
       availableTenants,
+      bootstrapLoading,
       canSelectAllBranches,
+      hasBootstrapAccess,
+      hasBootstrapBranches,
       isLoadingBranches,
       registerKnownTenant,
       sanghBranch,

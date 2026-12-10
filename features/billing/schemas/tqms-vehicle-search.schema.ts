@@ -262,18 +262,9 @@ export function parseTqmsVehicleSearchMatches(
 		const vehicle = toBillingVehicle(row);
 		return record && vehicle
 			? [{
-				raw: record,
 				record: getVehicleResourceContent(record),
 				vehicle,
 				cacheId: text(record.cache_id ?? record.id) || null,
-				hasValidBill: Boolean(
-					(record.has_valid_bill === true || record.hasValidBill === true)
-					&& text(record.valid_bill_resource_id ?? record.validBillResourceId),
-				),
-				validBillResourceId: text(record.valid_bill_resource_id ?? record.validBillResourceId) || null,
-				validBillCount: typeof (record.valid_bill_count ?? record.validBillCount) === 'number'
-					? Number(record.valid_bill_count ?? record.validBillCount)
-					: (record.has_valid_bill === true || record.hasValidBill === true) ? 1 : 0,
 			}]
 			: [];
 	});
@@ -281,15 +272,9 @@ export function parseTqmsVehicleSearchMatches(
 		throw new Error('TQMS vehicle search returned an unsupported cache record.');
 	}
 
-	const matchedCacheIds = new Set<string>();
-	const matchedTqmsIds = new Set<string>();
-	const matchedNumbers = new Set<string>();
-
-	const tqmsMatches: TqmsVehicleSearchMatch[] = tqmsVehicles.map((tqmsVehicle) => {
+	return tqmsVehicles.map((tqmsVehicle) => {
 		const tqmsId = normalizedIdentity(tqmsVehicle.tqmsVehicleId);
 		const tqmsNumber = normalizedIdentity(tqmsVehicle.vehicleNumber);
-		if (tqmsId) matchedTqmsIds.add(tqmsId);
-		if (tqmsNumber) matchedNumbers.add(tqmsNumber);
 		const idMatches = tqmsId
 			? caches.filter(({ vehicle }) => normalizedIdentity(vehicle.tqmsVehicleId) === tqmsId)
 			: [];
@@ -297,7 +282,6 @@ export function parseTqmsVehicleSearchMatches(
 			? idMatches
 			: caches.filter(({ vehicle }) => normalizedIdentity(vehicle.vehicleNumber) === tqmsNumber);
 		const cache = selectLatestCacheEntry(numberMatches);
-		if (cache?.cacheId) matchedCacheIds.add(cache.cacheId);
 		return {
 			tqmsVehicle,
 			cacheVehicle: cache?.vehicle ?? null,
@@ -306,54 +290,6 @@ export function parseTqmsVehicleSearchMatches(
 			isInTqms: true,
 		};
 	});
-
-	const validBillCandidates = caches.filter((entry) => {
-		if (!entry.hasValidBill || !entry.validBillResourceId) return false;
-		if (entry.cacheId && matchedCacheIds.has(entry.cacheId)) return false;
-		const entryTqmsId = normalizedIdentity(entry.vehicle.tqmsVehicleId);
-		const entryNumber = normalizedIdentity(entry.vehicle.vehicleNumber);
-		return !((entryTqmsId && matchedTqmsIds.has(entryTqmsId)) || (entryNumber && matchedNumbers.has(entryNumber)));
-	});
-	const directCacheMatches = validBillCandidates.filter((entry) => (
-		matchesVehicleQuery(entry.vehicle.vehicleNumber, vehicleNumber)
-	));
-	const selectedCacheCandidates = directCacheMatches.length > 0 ? directCacheMatches : validBillCandidates;
-
-	const validBillCacheOnlyEntries = new Map<string, typeof caches[number]>();
-	for (const entry of selectedCacheCandidates) {
-		const entryTqmsId = normalizedIdentity(entry.vehicle.tqmsVehicleId);
-		const entryNumber = normalizedIdentity(entry.vehicle.vehicleNumber);
-		const groupKey = entryTqmsId || entryNumber || entry.cacheId || '';
-		if (!groupKey) continue;
-		const current = validBillCacheOnlyEntries.get(groupKey);
-		if (!current) {
-			validBillCacheOnlyEntries.set(groupKey, entry);
-			continue;
-		}
-		const preferred = selectLatestCacheEntry([current, entry]);
-		if (preferred) {
-			validBillCacheOnlyEntries.set(groupKey, preferred as typeof caches[number]);
-		}
-	}
-
-	const cacheOnlyMatches: TqmsVehicleSearchMatch[] = Array.from(validBillCacheOnlyEntries.values()).map((cache) => {
-		const resolvedVehicle: BillingVehicle = {
-			...cache.vehicle,
-			...(cache.cacheId ? { cacheId: cache.cacheId, vehicleResourceId: cache.cacheId } : {}),
-		};
-		return {
-			tqmsVehicle: resolvedVehicle,
-			cacheVehicle: resolvedVehicle,
-			cacheRecord: cache.record,
-			cacheId: cache.cacheId,
-			isInTqms: false,
-			hasValidBill: true,
-			validBillResourceId: cache.validBillResourceId,
-			validBillCount: cache.validBillCount,
-		};
-	});
-
-	return [...tqmsMatches, ...cacheOnlyMatches];
 }
 
 export function parseTqmsVehicleSearchResponse(payload: unknown, vehicleNumber: string): BillingVehicle[] {

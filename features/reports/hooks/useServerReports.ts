@@ -3,6 +3,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import {
+  extractServerReportRowId,
   fetchReportFilterOptions,
   fetchServerFeeHeadReport,
   fetchServerIncomeReport,
@@ -54,16 +55,39 @@ export function useServerMahasangReport(params: ServerReportQueryParams = {}, en
     queryKey: reportsKeys.mahasang(params),
     queryFn: async ({ signal }) => {
       const firstPage = await fetchServerMahasangReport(params, signal);
-      if (firstPage.rows.length === 0 || firstPage.total <= firstPage.rows.length) {
+      if (firstPage.rows.length === 0) {
         return firstPage;
       }
-      const allRows = [...firstPage.rows];
+      const allRows: typeof firstPage.rows = [];
+      const seenRowIds = new Set<string>();
+      for (const row of firstPage.rows) {
+        const rowId = extractServerReportRowId(row);
+        if (rowId !== null) {
+          if (seenRowIds.has(rowId)) continue;
+          seenRowIds.add(rowId);
+        }
+        allRows.push(row);
+      }
+      if (allRows.length >= firstPage.total) {
+        return { ...firstPage, rows: allRows };
+      }
       const basePage = params.page ?? 1;
       const pageSize = params.pageSize ?? firstPage.pageSize;
       for (let offset = 1; offset < 100 && allRows.length < firstPage.total; offset += 1) {
-        const nextPage = await fetchServerMahasangReport({ ...params, page: basePage + offset, pageSize }, signal);
-        if (nextPage.rows.length === 0) break;
-        allRows.push(...nextPage.rows);
+        const targetPage = basePage + offset;
+        const nextPage = await fetchServerMahasangReport({ ...params, page: targetPage, pageSize }, signal);
+        if (nextPage.rows.length === 0 || nextPage.page < targetPage) break;
+        let addedCount = 0;
+        for (const row of nextPage.rows) {
+          const rowId = extractServerReportRowId(row);
+          if (rowId !== null) {
+            if (seenRowIds.has(rowId)) continue;
+            seenRowIds.add(rowId);
+          }
+          allRows.push(row);
+          addedCount += 1;
+        }
+        if (addedCount === 0) break;
       }
       return { ...firstPage, rows: allRows };
     },

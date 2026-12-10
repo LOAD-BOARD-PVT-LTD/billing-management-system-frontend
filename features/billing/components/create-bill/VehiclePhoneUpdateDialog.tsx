@@ -7,6 +7,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input';
 import { vehiclePhoneUpdateSchema, type VehiclePhoneUpdateInput } from '@/features/billing/schemas/vehicle-phone-update.schema';
 import type { BillingVehicle } from '@/features/billing/model/types';
+import {
+	PHONE_NUMBER_MAX_LENGTH,
+	sanitizePhoneNumberInput,
+	validatePhoneNumber,
+} from '@/lib/validation/phone';
 
 export function VehiclePhoneUpdateDialog({
 	vehicle,
@@ -23,6 +28,7 @@ export function VehiclePhoneUpdateDialog({
 }) {
 	const [phone, setPhone] = useState(vehicle.smsPhone || vehicle.phone);
 	const [error, setError] = useState<string | null>(null);
+	const phoneInlineError = validatePhoneNumber(phone, { required: false });
 
 	const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
@@ -61,14 +67,25 @@ export function VehiclePhoneUpdateDialog({
 						सक्रिय SMS नम्बर
 						<Input
 							type="tel"
-							inputMode="tel"
+							inputMode="numeric"
 							autoComplete="tel"
+							maxLength={PHONE_NUMBER_MAX_LENGTH}
+							pattern="[0-9]{10}"
 							value={phone}
-							onChange={(event) => { setPhone(event.target.value); setError(null); }}
-							placeholder="९८XXXXXXXX"
+							aria-invalid={Boolean(phoneInlineError || error)}
+							onChange={(event) => {
+								setPhone(sanitizePhoneNumberInput(event.target.value));
+								setError(null);
+							}}
+							placeholder="9841234567"
 							required
 						/>
 						<span className="block text-xs font-normal text-muted-foreground">यो नम्बर सक्रिय SMS नम्बरका रूपमा VehicleResource को metadata र tags मा सुरक्षित हुनेछ।</span>
+						{phoneInlineError ? (
+							<p role="alert" className="text-xs font-normal text-destructive">
+								{phoneInlineError}
+							</p>
+						) : null}
 					</label>
 
 					{error && (
@@ -82,12 +99,12 @@ export function VehiclePhoneUpdateDialog({
 							type="button"
 							variant="outline"
 							disabled={isSaving}
-							onClick={() => { setPhone(vehicle.phone); setError(null); }}
+							onClick={() => { setPhone(sanitizePhoneNumberInput(vehicle.phone)); setError(null); }}
 							leftIcon={<RotateCcw className="h-4 w-4" />}
 						>
 							हालको नम्बर राख्नुहोस्
 						</Button>
-						<Button type="submit" loading={isSaving}>सेभ गर्नुहोस्</Button>
+						<Button type="submit" loading={isSaving} disabled={isSaving || Boolean(phoneInlineError)}>सेभ गर्नुहोस्</Button>
 					</div>
 				</form>
 			</DialogContent>

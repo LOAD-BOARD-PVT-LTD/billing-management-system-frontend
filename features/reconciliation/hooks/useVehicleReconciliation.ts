@@ -22,6 +22,10 @@ export type ReconcileLookupOptions = {
 	preloadedMatch?: TqmsVehicleSearchMatch;
 	fallbackSmsPhone?: string;
 	receipts?: ReceiptRecord[];
+	loadFallbackReceipts?: (
+		tqmsVehicle: BillingVehicle,
+		billingVehicle: BillingVehicle,
+	) => Promise<ReceiptRecord[]>;
 };
 
 export type ApplyDecisionOptions = {

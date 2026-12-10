@@ -20,6 +20,12 @@ import {
   type OnboardSanghTenantResult,
 } from '@/features/platform/api/platform-tenants.api';
 import { slugifyTenantId } from '@/features/platform/utils/platform-access';
+import {
+  INVALID_PHONE_NUMBER_ERROR_EN,
+  PHONE_NUMBER_MAX_LENGTH,
+  sanitizePhoneNumberInput,
+  validatePhoneNumber,
+} from '@/lib/validation/phone';
 
 export interface TenantOnboardingDialogProps {
   open: boolean;
@@ -48,6 +54,10 @@ export function TenantOnboardingDialog({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<OnboardSanghTenantResult | null>(null);
+  const phoneInlineError = validatePhoneNumber(phoneNumber, {
+    required: false,
+    invalidMessage: INVALID_PHONE_NUMBER_ERROR_EN,
+  });
 
   const resetForm = () => {
     setSanghBranch('');
@@ -89,6 +99,10 @@ export function TenantOnboardingDialog({
     }
     if ((adminEmail.trim() && !adminPassword.trim()) || (!adminEmail.trim() && adminPassword.trim())) {
       setError('Provide both admin email and password, or leave both blank.');
+      return;
+    }
+    if (phoneInlineError) {
+      setError(phoneInlineError);
       return;
     }
 
@@ -258,10 +272,21 @@ export function TenantOnboardingDialog({
                 <Label htmlFor="onboard-phone">Phone</Label>
                 <Input
                   id="onboard-phone"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={PHONE_NUMBER_MAX_LENGTH}
+                  pattern="[0-9]{10}"
                   value={phoneNumber}
-                  onChange={(event) => setPhoneNumber(event.target.value)}
-                  placeholder="98XXXXXXXX"
+                  aria-invalid={Boolean(phoneInlineError)}
+                  onChange={(event) => {
+                    setPhoneNumber(sanitizePhoneNumberInput(event.target.value));
+                    if (error) setError(null);
+                  }}
+                  placeholder="9841234567"
                 />
+                {phoneInlineError ? (
+                  <p role="alert" className="text-xs text-destructive">{phoneInlineError}</p>
+                ) : null}
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
@@ -350,7 +375,7 @@ export function TenantOnboardingDialog({
               <Button
                 type="submit"
                 className="bg-[#EA5A29] text-white hover:bg-[#CE4522]"
-                disabled={isSubmitting}
+                disabled={isSubmitting || Boolean(phoneInlineError)}
               >
                 {isSubmitting ? 'Provisioning...' : 'Provision Sangh Tenant'}
               </Button>

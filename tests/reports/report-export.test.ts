@@ -128,6 +128,28 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     ]);
   });
 
+  it('stops paginating and deduplicates rows when the server repeats page 1 or duplicate IDs', async () => {
+    const requestedPages: number[] = [];
+    const rows = await fetchAllServerReportRows(async (params) => {
+      const requestedPage = params?.page ?? 1;
+      requestedPages.push(requestedPage);
+      return {
+        rows: [{ id: '83', receiptNumber: 'MAIN.83' }, { id: '90', receiptNumber: 'MAIN.90' }],
+        total: 38,
+        page: 1,
+        pageSize: 25,
+        summary: null,
+        columns: [],
+      };
+    }, { fiscalYear: '2083/84' });
+
+    assert.deepEqual(rows, [
+      { id: '83', receiptNumber: 'MAIN.83' },
+      { id: '90', receiptNumber: 'MAIN.90' },
+    ]);
+    assert.deepEqual(requestedPages, [1, 2]);
+  });
+
   it('exports Amdani vehicle numbers and a dedicated अन्तिम अंक column in Excel', async () => {
     const receipts = Array.from({ length: 24 }, (_, idx) => makeReceipt(String(idx + 1), {
       totalAmount: (idx + 1) * 1000,
@@ -272,7 +294,7 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     const feeHeadExcel = new TextDecoder().decode(generateReportExcelBytes(fhTemplate, fhRows));
     assert.ok(feeHeadExcel.includes('सदस्यता शुल्क'));
     assert.ok(feeHeadExcel.includes('अन्तिम अङ्क'));
-    assert.ok(feeHeadExcel.includes('००३३'));
+    assert.ok(feeHeadExcel.includes('0033'));
 
     // 2. Mahasang template
     const mahasangTemplate = createMahasangReportTemplate({
@@ -336,7 +358,7 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     const vehicleCategoryExcel = new TextDecoder().decode(generateReportExcelBytes(vcTemplate, vcRows));
     assert.ok(vehicleCategoryExcel.includes('हेटौंडा - काठमाडौं'));
     assert.ok(vehicleCategoryExcel.includes('अन्तिम अङ्क'));
-    assert.ok(vehicleCategoryExcel.includes('१०२३'));
+    assert.ok(vehicleCategoryExcel.includes('1023'));
 
     // 4. Member Transaction template
     const mtTemplate = createMemberTransactionReportTemplate({
@@ -672,5 +694,108 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     const excelXml = new TextDecoder().decode(generateReportExcelBytes(template, rows25));
     assert.ok(excelXml.includes('अन्तिम अंक'), 'Excel export must retain अन्तिम अंक column');
     assert.ok(excelXml.includes('धनीको फोन'), 'Excel export must retain धनीको फोन column');
+  });
+
+  it('keeps finalDigits (अन्तिम अङ्क) in English digits across report UI and all PDF/Excel templates', () => {
+    const headerDetails = {
+      organizationName: 'नारायणी यातायात व्यवसायी संघ',
+      branchName: 'Main Branch',
+      officeAddress: 'हेटौंडा',
+      reportTitle: 'Test Report',
+      reportDateRange: '२०८३/०८/२४ - २०८३/०८/२४',
+      reportDateLine: '२०८३/०८/२४ देखि २०८३/०८/२४ सम्म',
+    };
+
+    const amdaniTemplate = createAmdaniReportTemplate({ header: headerDetails, filename: 'amdani' });
+    const amdaniFinalDigits = amdaniTemplate.columns.find((col) => col.id === 'finalDigits');
+    const [amdaniRow] = buildAmdaniExportRows([makeReceipt('1', { vehicleNumber: 'BA-1-KHA-4567', finalDigits: '४५६७' })]);
+    assert.equal(amdaniFinalDigits?.pdfValue(amdaniRow, 0), '4567');
+    assert.equal(amdaniFinalDigits?.excelValue?.(amdaniRow, 0), '4567');
+
+    const feeHeadTemplate = createFeeHeadWiseReportTemplate({
+      header: headerDetails,
+      visibleFeeHeads: [],
+      allFeeHeads: [],
+    });
+    const feeHeadFinalDigits = feeHeadTemplate.columns.find((col) => col.id === 'finalDigits');
+    const feeHeadRow = {
+      receipt: makeReceipt('2', { vehicleNumber: 'KA-9-BA-0205', finalDigits: '०२०५' }),
+      rowNumber: 1,
+      amounts: {},
+      operatorName: '',
+    };
+    assert.equal(feeHeadFinalDigits?.pdfValue(feeHeadRow, 0), '0205');
+
+    const mahasangTemplate = createMahasangReportTemplate({
+      header: headerDetails,
+      visibleColumns: ['vehicleNumber', 'finalDigits'],
+      columnLabels: {
+        vehicleNumber: 'गाडी नं.',
+        finalDigits: 'अन्तिम अङ्क',
+        previousVehicleNumber: 'पुरानो गाडी नं.',
+        vehicleType: 'सवारी प्रकार',
+        ownerName: 'धनीको नाम',
+        ownerPhone: 'धनीको फोन',
+        note: 'कैफियत',
+        receiptNumber: 'रसिद नं.',
+        membershipIncome: 'सदस्यताबाट',
+        otherIncome: 'अन्य आम्दानी',
+        total: 'जम्मा',
+        periodMonths: 'अवधि महिना',
+        paymentMethod: 'भुक्तानी तरिका',
+        billingDate: 'का. मिति',
+        periodStart: 'देखि',
+        periodEnd: 'सम्म',
+      },
+    });
+    const mahasangFinalDigits = mahasangTemplate.columns.find((col) => col.id === 'finalDigits');
+    const mahasangRow = {
+      id: '1',
+      vehicleNumber: 'GA-02-TA-0202',
+      finalDigits: '०२०२',
+      branchId: '1',
+      branchName: 'Main Branch',
+      previousVehicleNumber: '—',
+      vehicleType: 'Truck',
+      ownerName: 'Owner',
+      operatorName: '',
+      ownerPhone: '9800000000',
+      note: '',
+      receiptNumber: 'MAIN.1',
+      membershipIncome: 1000,
+      otherIncome: 0,
+      total: 1000,
+      periodMonths: 1,
+      paymentMethod: 'Cash',
+      billingDate: '2026-12-10',
+      paymentDate: '2026-12-10',
+      periodStart: '2026-12-10',
+      periodEnd: '2026-12-10',
+    };
+    assert.equal(mahasangFinalDigits?.pdfValue(mahasangRow, 0), '0202');
+    assert.equal(mahasangFinalDigits?.excelValue?.(mahasangRow, 0), '0202');
+
+    const vehicleCatTemplate = createVehicleCategoryReportTemplate({ header: headerDetails });
+    const vehicleCatFinalDigits = vehicleCatTemplate.columns.find((col) => col.id === 'finalDigits');
+    const vehicleCatRow = {
+      vehicleNumber: 'State-4-E-AA-5699',
+      finalDigits: '५६९९',
+      vehicleType: 'Truck',
+      route: '-',
+      routePermitExpiry: '-',
+      ownerName: 'Owner',
+      operatorName: '',
+      note: '',
+      receiptNumber: 'MAIN.2',
+      membershipIncome: 1000,
+      otherIncome: 0,
+      total: 1000,
+      periodMonths: 1,
+      paymentMethod: 'Cash',
+      billingDate: '2026-12-10',
+      periodStart: '2026-12-10',
+      periodEnd: '2026-12-10',
+    };
+    assert.equal(vehicleCatFinalDigits?.pdfValue(vehicleCatRow, 0), '5699');
   });
 });

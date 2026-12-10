@@ -55,13 +55,21 @@ export const PermissionsContext = createContext<PermissionsContextValue | null>(
 
 export function PermissionsProvider({ children }: { children: ReactNode }) {
   const { user, isAuthenticated, isLoading: authLoading, authReady } = useAuth();
-  const { isLoading: bootstrapLoading } = useBootstrapContext();
+  const { bootstrap, isLoading: bootstrapLoading, refetch: refetchBootstrap } = useBootstrapContext();
   const isSuperAdmin = isSuperAdminRole(user?.role);
+  const hasBootstrapPermissions = Boolean(bootstrap?.permissions);
 
   const query = useQuery({
     queryKey: permissionsKeys.me(user?.id, user?.tenantId, user?.role),
     queryFn: () => fetchMyPermissions(user),
-    enabled: authReady && isAuthenticated && Boolean(user) && !bootstrapLoading && !isSuperAdmin,
+    enabled: (
+      authReady
+      && isAuthenticated
+      && Boolean(user)
+      && !bootstrapLoading
+      && !isSuperAdmin
+      && !hasBootstrapPermissions
+    ),
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     retry: (failureCount, error) => (
@@ -77,6 +85,9 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
     if (isSuperAdmin) {
       return createSuperAdminPermissions(user);
     }
+    if (hasBootstrapPermissions && bootstrap?.permissions) {
+      return bootstrap.permissions;
+    }
     if (query.error) {
       if (isStandardUserRole(user.role)) {
         return createDefaultUserPermissions(user);
@@ -84,10 +95,10 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
       return createDenyAllPermissions('ERROR', user);
     }
     return query.data ?? EMPTY_DENY_ALL_PERMISSIONS;
-  }, [isAuthenticated, isSuperAdmin, user, query.data, query.error]);
+  }, [bootstrap?.permissions, hasBootstrapPermissions, isAuthenticated, isSuperAdmin, user, query.data, query.error]);
 
   const isLoading = !authReady || authLoading || (
-    !isSuperAdmin && (bootstrapLoading || (isAuthenticated && query.isLoading))
+    !isSuperAdmin && (bootstrapLoading || (isAuthenticated && !hasBootstrapPermissions && query.isLoading))
   );
   const isReady = !isLoading && (!isAuthenticated || permissions.loaded || Boolean(query.error));
 
@@ -127,7 +138,10 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
     [isLoading, permissions],
   );
 
-  const refetch = useCallback(() => query.refetch(), [query]);
+  const refetch = useCallback(
+    () => (hasBootstrapPermissions ? refetchBootstrap() : query.refetch()),
+    [hasBootstrapPermissions, query, refetchBootstrap],
+  );
   const errorMessage = query.error instanceof Error ? query.error.message : null;
 
   const value = useMemo<PermissionsContextValue>(

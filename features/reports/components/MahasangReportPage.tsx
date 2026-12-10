@@ -19,6 +19,7 @@ import { MahasangReportColumnMenu } from '@/features/reports/components/Mahasang
 import { ReportDataTable } from '@/features/reports/components/ReportDataTable';
 import { ReportFiltersCard } from '@/features/reports/components/ReportFiltersCard';
 import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
+import { ReportHighlightText } from '@/features/reports/components/ReportSearchHighlight';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useMahasangReportColumns } from '@/features/reports/hooks/use-mahasang-report-columns';
 import { useReportBranchScope } from '@/features/reports/hooks/useReportBranchScope';
@@ -43,7 +44,7 @@ import { useMemberVehicleResourceList } from '@/features/vehicle/hooks/useVehicl
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
 import { asRecord } from '@/lib/api/resource-utils';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
-import { toNepaliDigits } from '@/utils/numbers';
+import { toEnglishDigits, toNepaliDigits } from '@/utils/numbers';
 
 function readServerText(record: Record<string, unknown>, keys: readonly string[], fallback = ''): string {
   for (const key of keys) {
@@ -64,6 +65,17 @@ function readServerNumber(record: Record<string, unknown>, keys: readonly string
     }
   }
   return fallback;
+}
+
+function dedupeMahasangReportRowsById(rows: readonly MahasangReportRow[]): MahasangReportRow[] {
+  const seenIds = new Set<string>();
+  const unique: MahasangReportRow[] = [];
+  for (const row of rows) {
+    if (seenIds.has(row.id)) continue;
+    seenIds.add(row.id);
+    unique.push(row);
+  }
+  return unique;
 }
 
 export function normalizeServerMahasangRow(raw: unknown, index: number): MahasangReportRow | null {
@@ -124,6 +136,7 @@ export function MahasangReportPage() {
     ...(branchScope.isAssignedBranchUser ? { branch: 'all' } : {}),
   }), [branchScope.isAssignedBranchUser, filters]);
   const [selectedVehicleTypesOverride, setSelectedVehicleTypesOverride] = useState<string[] | null>(null);
+  const [tableSearch, setTableSearch] = useState('');
   const [includeHeader, setIncludeHeader] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
@@ -156,21 +169,24 @@ export function MahasangReportPage() {
     dateFrom: filters.dateFrom || undefined,
     dateTo: filters.dateTo || undefined,
     dateBasis: filters.dateBasis,
-    vehicleTypes: selectedVehicleTypes.length > 0 ? selectedVehicleTypes.join(',') : undefined,
+    vehicleTypes: selectedVehicleTypes.length > 0 ? selectedVehicleTypes : undefined,
   }), [branchScope.branchId, branchScope.isAssignedBranchUser, filters, selectedVehicleTypes]);
 
+  const waitForMahasangSettings = mahasangSettings.isLoading && selectedVehicleTypesOverride === null;
   const filterOptionsQuery = useReportFilterOptions(isProjectedApiEnabled);
   const serverQuery = useServerMahasangReport(
     serverQueryParams,
-    isProjectedApiEnabled && validDateRange && branchScope.status === 'ready',
+    isProjectedApiEnabled && validDateRange && branchScope.status === 'ready' && !waitForMahasangSettings,
   );
 
   const serverRows = useMemo(
     () => sortMahasangReportRows(
-      (serverQuery.data?.rows ?? [])
-        .map((entry, idx) => normalizeServerMahasangRow(entry, idx))
-        .filter((entry): entry is MahasangReportRow => entry !== null)
-        .filter((entry) => branchScope.matchesBranch(entry.branchId, entry.branchName)),
+      dedupeMahasangReportRowsById(
+        (serverQuery.data?.rows ?? [])
+          .map((entry, idx) => normalizeServerMahasangRow(entry, idx))
+          .filter((entry): entry is MahasangReportRow => entry !== null)
+          .filter((entry) => branchScope.matchesBranch(entry.branchId, entry.branchName)),
+      ),
       filters.dateBasis,
     ),
     [branchScope, filters.dateBasis, serverQuery.data?.rows],
@@ -178,12 +194,13 @@ export function MahasangReportPage() {
   const canUseServerRows = Boolean(
     isProjectedApiEnabled
     && branchScope.status === 'ready'
+    && !waitForMahasangSettings
     && serverQuery.data
     && !serverQuery.isError
     && (serverQuery.data.rows.length === 0 || serverRows.length > 0),
   );
   const shouldRunLegacy = !isProjectedApiEnabled
-    || (!serverQuery.isLoading && (!serverQuery.data || serverQuery.isError || !canUseServerRows));
+    || (!waitForMahasangSettings && !serverQuery.isLoading && (!serverQuery.data || serverQuery.isError || !canUseServerRows));
 
   const { records, isLoading: legacyLoading, error: legacyError } = useReceipts({
     enabled: shouldRunLegacy && branchScope.status === 'ready',
@@ -250,16 +267,16 @@ export function MahasangReportPage() {
   const error = canUseServerRows
     ? (serverQuery.error instanceof Error ? serverQuery.error.message : branchScope.message ?? null)
     : branchScope.message ?? legacyError;
-  const isLoading = branchScope.isLoading || (canUseServerRows
+  const isLoading = branchScope.isLoading || waitForMahasangSettings || (canUseServerRows
     ? serverQuery.isLoading
     : ((isProjectedApiEnabled && serverQuery.isLoading) || legacyLoading));
 
   const columns = useMemo<DataTableColumn<MahasangReportRow>[]>(() => {
     const allColumns: Record<MahasangReportColumnId, DataTableColumn<MahasangReportRow>> = {
-      vehicleNumber: { id: 'vehicleNumber', header: 'गाडी नं.', cell: (row) => row.vehicleNumber },
-      finalDigits: { id: 'finalDigits', header: 'अन्तिम अङ्क', cell: (row) => toNepaliDigits(row.finalDigits || '—') },
-      previousVehicleNumber: { id: 'previousVehicleNumber', header: 'पुरानो गाडी नं.', cell: (row) => row.previousVehicleNumber },
-      vehicleType: { id: 'vehicleType', header: 'सवारी प्रकार', cell: (row) => row.vehicleType },
+      vehicleNumber: { id: 'vehicleNumber', header: 'गाडी नं.', cell: (row) => <ReportHighlightText text={row.vehicleNumber} query={tableSearch} /> },
+      finalDigits: { id: 'finalDigits', header: 'अन्तिम अङ्क', cell: (row) => <ReportHighlightText text={toEnglishDigits(row.finalDigits || '') || '—'} query={tableSearch} /> },
+      previousVehicleNumber: { id: 'previousVehicleNumber', header: 'पुरानो गाडी नं.', cell: (row) => <ReportHighlightText text={row.previousVehicleNumber} query={tableSearch} /> },
+      vehicleType: { id: 'vehicleType', header: 'सवारी प्रकार', cell: (row) => <ReportHighlightText text={row.vehicleType} query={tableSearch} /> },
       ownerName: {
         id: 'ownerName',
         header: 'धनीको नाम',
@@ -268,26 +285,26 @@ export function MahasangReportPage() {
             {getMemberOwnerDisplayLines(row.ownerName, row.operatorName).map((line) => (
               <p key={`${line.label}-${line.name}`} className="text-xs">
                 {line.label ? <span className="text-muted-foreground">{line.label}</span> : null}
-                {line.label ? ' ' : ''}<span className="font-medium">{line.name}{line.suffix}</span>
+                {line.label ? ' ' : ''}<span className="font-medium"><ReportHighlightText text={line.name} query={tableSearch} />{line.suffix}</span>
               </p>
             ))}
           </div>
         ),
       },
-      ownerPhone: { id: 'ownerPhone', header: 'धनीको फोन', cell: (row) => row.ownerPhone },
-      note: { id: 'note', header: 'कैफियत', cell: (row) => row.note },
-      receiptNumber: { id: 'receiptNumber', header: 'रसिद नं.', cell: (row) => toNepaliDigits(row.receiptNumber) },
-      membershipIncome: { id: 'membershipIncome', header: 'सदस्यताबाट', cell: (row) => formatReportAmount(row.membershipIncome) },
-      otherIncome: { id: 'otherIncome', header: 'अन्य आम्दानी', cell: (row) => formatReportAmount(row.otherIncome) },
-      total: { id: 'total', header: 'जम्मा', cell: (row) => formatReportAmount(row.total) },
-      periodMonths: { id: 'periodMonths', header: 'अवधि महिना', cell: (row) => toNepaliDigits(row.periodMonths) },
-      paymentMethod: { id: 'paymentMethod', header: 'भुक्तानी तरिका', cell: (row) => row.paymentMethod },
-      billingDate: { id: 'billingDate', header: 'का. मिति', cell: (row) => formatReportDate(row.billingDate) },
-      periodStart: { id: 'periodStart', header: 'देखि', cell: (row) => formatReportDate(row.periodStart) },
-      periodEnd: { id: 'periodEnd', header: 'सम्म', cell: (row) => formatReportDate(row.periodEnd) },
+      ownerPhone: { id: 'ownerPhone', header: 'धनीको फोन', cell: (row) => <ReportHighlightText text={row.ownerPhone} query={tableSearch} /> },
+      note: { id: 'note', header: 'कैफियत', cell: (row) => <ReportHighlightText text={row.note} query={tableSearch} /> },
+      receiptNumber: { id: 'receiptNumber', header: 'रसिद नं.', cell: (row) => <ReportHighlightText text={toNepaliDigits(row.receiptNumber)} query={tableSearch} /> },
+      membershipIncome: { id: 'membershipIncome', header: 'सदस्यताबाट', cell: (row) => <ReportHighlightText text={formatReportAmount(row.membershipIncome)} query={tableSearch} /> },
+      otherIncome: { id: 'otherIncome', header: 'अन्य आम्दानी', cell: (row) => <ReportHighlightText text={formatReportAmount(row.otherIncome)} query={tableSearch} /> },
+      total: { id: 'total', header: 'जम्मा', cell: (row) => <ReportHighlightText text={formatReportAmount(row.total)} query={tableSearch} /> },
+      periodMonths: { id: 'periodMonths', header: 'अवधि महिना', cell: (row) => <ReportHighlightText text={toNepaliDigits(row.periodMonths)} query={tableSearch} /> },
+      paymentMethod: { id: 'paymentMethod', header: 'भुक्तानी तरिका', cell: (row) => <ReportHighlightText text={row.paymentMethod} query={tableSearch} /> },
+      billingDate: { id: 'billingDate', header: 'का. मिति', cell: (row) => <ReportHighlightText text={formatReportDate(row.billingDate)} query={tableSearch} /> },
+      periodStart: { id: 'periodStart', header: 'देखि', cell: (row) => <ReportHighlightText text={formatReportDate(row.periodStart)} query={tableSearch} /> },
+      periodEnd: { id: 'periodEnd', header: 'सम्म', cell: (row) => <ReportHighlightText text={formatReportDate(row.periodEnd)} query={tableSearch} /> },
     };
     return visibleColumns.map((id) => allColumns[id]);
-  }, [visibleColumns]);
+  }, [tableSearch, visibleColumns]);
   const buildExportTemplate = () => {
     const exportLabels = Object.fromEntries(
       MAHASANG_REPORT_COLUMN_OPTIONS.map((column) => [column.id, column.label]),
@@ -302,10 +319,12 @@ export function MahasangReportPage() {
   const getExportRows = async () => {
     if (!canUseServerRows) return rows;
     return sortMahasangReportRows(
-      (await fetchAllServerReportRows(fetchServerMahasangReport, serverQueryParams))
-        .map((entry, idx) => normalizeServerMahasangRow(entry, idx))
-        .filter((entry): entry is MahasangReportRow => entry !== null)
-        .filter((entry) => branchScope.matchesBranch(entry.branchId, entry.branchName)),
+      dedupeMahasangReportRowsById(
+        (await fetchAllServerReportRows(fetchServerMahasangReport, serverQueryParams))
+          .map((entry, idx) => normalizeServerMahasangRow(entry, idx))
+          .filter((entry): entry is MahasangReportRow => entry !== null)
+          .filter((entry) => branchScope.matchesBranch(entry.branchId, entry.branchName)),
+      ),
       filters.dateBasis,
     );
   };
@@ -336,9 +355,9 @@ export function MahasangReportPage() {
     }
   };
   const hasVehicleData = (vehiclesQuery.data?.length ?? 0) > 0;
-  const isTableLoading = canUseServerRows
+  const isTableLoading = waitForMahasangSettings || (canUseServerRows
     ? (serverQuery.isLoading && !serverQuery.data)
-    : ((isLoading && records.length === 0) || (vehiclesQuery.isLoading && !hasVehicleData));
+    : ((isLoading && records.length === 0) || (vehiclesQuery.isLoading && !hasVehicleData)));
 
   const hasAnyFilterApplied = isFiltered || selectedVehicleTypes.length > 0;
   const handleClearFilters = () => {
@@ -408,6 +427,29 @@ export function MahasangReportPage() {
         <ReportDataTable
           rows={rows}
           columns={columns}
+          searchId="mahasang-report-search"
+          search={tableSearch}
+          onSearchChange={setTableSearch}
+          searchLabel="गाडी नं., रसिद नं., धनीको नाम, फोन वा मिति खोज्नुहोस्..."
+          searchFields={(row) => [
+            row.vehicleNumber,
+            row.finalDigits,
+            row.previousVehicleNumber,
+            row.vehicleType,
+            row.ownerName,
+            row.operatorName,
+            row.ownerPhone,
+            row.note,
+            row.receiptNumber,
+            row.paymentMethod,
+            formatReportDate(row.billingDate),
+            formatReportDate(row.periodStart),
+            formatReportDate(row.periodEnd),
+            row.membershipIncome,
+            row.otherIncome,
+            row.total,
+            formatReportAmount(row.total),
+          ]}
           searchableText={(row) => `${row.vehicleNumber} ${row.previousVehicleNumber} ${row.ownerName} ${row.operatorName} ${row.ownerPhone} ${row.receiptNumber} ${row.vehicleType} ${row.note}`}
           getRowId={(row) => row.id}
           isLoading={isTableLoading}

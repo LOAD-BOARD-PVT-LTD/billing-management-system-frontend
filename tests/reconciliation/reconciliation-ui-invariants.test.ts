@@ -1,13 +1,17 @@
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
 
 import {
   compareVehiclesForReconciliation,
   isOwnerReconciliationDiff,
+  OwnerChangeDecision,
   reconcileVehicleLookup,
+  VehicleReconciliationView,
 } from '@/features/reconciliation';
 import { mockApiClient } from '@/tests/helpers/api-mock';
 import { createTestBillingVehicle, createTestReceipt } from '@/tests/helpers/fixtures';
+import { assertContainsText, assertExcludesText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
 import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 
 describe('Reconciliation UI Layer Invariants', () => {
@@ -148,6 +152,69 @@ describe('Reconciliation UI Layer Invariants', () => {
       assert.equal(result.billingVehicle.vehicleType, 'Tipper');
       assert.equal(result.billingVehicle.ownerName, 'Edited Owner');
     }
+  });
+
+  it('renders VehicleReconciliationView vehicle diff table and OwnerChangeDecision modal when vehicle and owner details differ while excluding branch', () => {
+    const billing = createTestBillingVehicle({
+      vehicleType: 'Truck',
+      ownerName: 'Ram Bahadur',
+      operatorName: 'Ram Bahadur',
+      phone: '9800000001',
+      ownerAddress: 'Hetauda',
+      branch: 'Old Branch',
+      resourceContent: {
+        Owners: [{ Name: 'Ram Bahadur', Phone: '9800000001', Address: 'Hetauda', SanghBranch: 'Old Branch' }],
+      },
+    });
+    const tqms = createTestBillingVehicle({
+      vehicleType: 'Tipper',
+      ownerName: 'Sita Gurung',
+      operatorName: 'Sita Gurung',
+      phone: '9841999999',
+      ownerAddress: 'Bharatpur',
+      branch: 'New Branch',
+      resourceContent: {
+        Owners: [{ Name: 'Sita Gurung', Phone: '9841999999', Address: 'Bharatpur', SanghBranch: 'New Branch' }],
+      },
+    });
+    const diffs = compareVehiclesForReconciliation(billing, tqms);
+    const viewHtml = renderComponentHtml(
+      createElement(VehicleReconciliationView, {
+        billingVehicle: billing,
+        tqmsVehicle: tqms,
+        billingResource: { id: '1', resource: {}, innerContent: billing.resourceContent, externalContent: {} },
+        diffs,
+        receipts: [createTestReceipt('1')],
+        isLoadingReceipts: false,
+        receiptsError: null,
+        isSubmitting: false,
+        onCancel: () => {},
+        onConfirm: async () => {},
+      }),
+    );
+    assertContainsText(viewHtml, 'Truck');
+    assertContainsText(viewHtml, 'Tipper');
+    assertContainsText(viewHtml, 'धनीको विवरण परिवर्तन');
+    assertContainsText(viewHtml, 'Ram Bahadur');
+    assertContainsText(viewHtml, 'Sita Gurung');
+    assertExcludesText(viewHtml, 'Old Branch');
+    assertExcludesText(viewHtml, 'New Branch');
+
+    const ownerModalHtml = renderComponentHtml(
+      createElement(OwnerChangeDecision, {
+        billingVehicle: billing,
+        tqmsVehicle: tqms,
+        value: null,
+        onChange: () => {},
+        onCancel: () => {},
+        onSave: () => {},
+      }),
+    );
+    assertContainsText(ownerModalHtml, 'धनीको विवरण परिवर्तन');
+    assertContainsText(ownerModalHtml, 'Ram Bahadur');
+    assertContainsText(ownerModalHtml, 'Sita Gurung');
+    assertExcludesText(ownerModalHtml, 'Old Branch');
+    assertExcludesText(ownerModalHtml, 'New Branch');
   });
 
   it('guards ReconciliationComparisonTable UI against rendering branch diffs', () => {

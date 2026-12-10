@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Download, FileDown, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
@@ -14,6 +14,7 @@ import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules'
 import { IncomeReportColumnMenu } from '@/features/reports/components/IncomeReportColumnMenu';
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
 import { ReportHeader } from '@/features/reports/components/ReportHeader';
+import { ReportSearchBar } from '@/features/reports/components/ReportSearchBar';
 import { IncomeReportTable, type IncomeReportSortKey } from '@/features/reports/components/IncomeReportTable';
 import { useIncomeReportColumns } from '@/features/reports/hooks/use-income-report-columns';
 import { useIncomeReport } from '@/features/reports/hooks/use-income-report';
@@ -42,10 +43,12 @@ import { useUrlQueryState } from '@/hooks/use-url-query-state';
 import { useBillsList } from '@/features/receipts/hooks/use-bills-list';
 import { asRecord } from '@/lib/api/resource-utils';
 import { resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
+import { formatReportDate } from '@/features/reports/utils/report-format';
+import { matchReportRow } from '@/features/reports/utils/report-search';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import type { IncomeReportFilters as IncomeReportFilterValues, IncomeReportRow } from '@/features/reports/types/income-report';
 import type { SortDirection } from '@/components/data-tables/DataTableColumnHeader';
-import { toNepaliDigits } from '@/utils/numbers';
+import { formatCurrency, toEnglishDigits, toNepaliDigits } from '@/utils/numbers';
 
 const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 
@@ -160,9 +163,17 @@ export function IncomeReportPage() {
   const setPageSize = (nextSize: number) => setQueryValues({ pageSize: String(Math.max(1, nextSize)), page: '1' });
   const [includeHeaderDetails, setIncludeHeaderDetails] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [tableSearch, setTableSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [sortColumn, setSortColumn] = useState<IncomeReportSortKey>('paymentDate');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const validDateRange = hasValidIncomeReportDateRange(filters);
+
+  useEffect(() => {
+    const trimmed = toEnglishDigits(tableSearch.trim());
+    const timerId = window.setTimeout(() => setDebouncedSearch(trimmed), 250);
+    return () => window.clearTimeout(timerId);
+  }, [tableSearch]);
 
   const serverQueryParams: ServerReportQueryParams = useMemo(() => ({
     page,
@@ -174,7 +185,8 @@ export function IncomeReportPage() {
     dateFrom: filters.dateFrom || undefined,
     dateTo: filters.dateTo || undefined,
     dateBasis: filters.dateBasis,
-  }), [filters, page, pageSize]);
+    search: debouncedSearch || undefined,
+  }), [debouncedSearch, filters, page, pageSize]);
 
   const filterOptionsQuery = useReportFilterOptions(isProjectedApiEnabled);
   const serverQuery = useServerIncomeReport(
@@ -277,15 +289,58 @@ export function IncomeReportPage() {
     });
   }, [canUseServerRows, hydratedServerIncomeRows, receiptRows, sortColumn, sortDirection]);
 
-  const totalRowsCount = canUseServerRows && serverQuery.data ? serverQuery.data.total : sortedRows.length;
+  const { searchedRows, exactMatchRowIds } = useMemo(() => {
+    if (!tableSearch.trim()) {
+      return { searchedRows: sortedRows, exactMatchRowIds: new Set<string>() };
+    }
+    const nextRows: IncomeReportRow[] = [];
+    const nextExactIds = new Set<string>();
+    for (const row of sortedRows) {
+      const result = matchReportRow([
+        row.receiptNumber,
+        row.vehicleNumber,
+        row.finalDigits,
+        row.vehicleType,
+        row.customerName,
+        row.operatorName,
+        row.customerPhone,
+        row.note,
+        row.paymentMethod,
+        row.branchName,
+        row.feeTitle,
+        row.paymentDate,
+        formatReportDate(row.paymentDate),
+        row.periodStart,
+        formatReportDate(row.periodStart),
+        row.periodEnd,
+        formatReportDate(row.periodEnd),
+        row.membershipIncome,
+        formatCurrency(row.membershipIncome),
+        row.otherIncome,
+        formatCurrency(row.otherIncome),
+        row.receiptTotal,
+        formatCurrency(row.receiptTotal),
+      ], tableSearch);
+      if (!result.matched) continue;
+      nextRows.push(row);
+      if (result.isExactMatch) {
+        nextExactIds.add(row.receiptId);
+      }
+    }
+    return { searchedRows: nextRows, exactMatchRowIds: nextExactIds };
+  }, [sortedRows, tableSearch]);
+
+  const totalRowsCount = canUseServerRows && serverQuery.data
+    ? (tableSearch.trim() && searchedRows.length < sortedRows.length ? searchedRows.length : serverQuery.data.total)
+    : searchedRows.length;
   const pageCount = Math.max(1, Math.ceil(totalRowsCount / pageSize));
   const currentPage = Math.min(page, pageCount);
   const pageRows = useMemo(() => {
     const slice = canUseServerRows
-      ? sortedRows
-      : sortedRows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+      ? searchedRows
+      : searchedRows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
     return slice.map((row, index) => ({ ...row, displayNumber: (currentPage - 1) * pageSize + index + 1 }));
-  }, [canUseServerRows, sortedRows, currentPage, pageSize]);
+  }, [canUseServerRows, searchedRows, currentPage, pageSize]);
 
   const { fiscalYears, branches, users, feeHeads } = useMemo(() => {
     if (canUseServerRows && filterOptionsQuery.data) {
@@ -463,7 +518,7 @@ export function IncomeReportPage() {
         showBranchFilter={showBranchFilter || branchScope.isAssignedBranchUser}
         showUserFilter={false}
         onUpdate={updateReportFilter}
-        onClear={() => { clearFilters(); setPage(1); }}
+        onClear={() => { clearFilters(); setTableSearch(''); setPage(1); }}
       />
 
       {!validDateRange ? (
@@ -480,14 +535,30 @@ export function IncomeReportPage() {
           </div>
           <span className="text-xs text-muted-foreground" aria-live="polite">कुल रेकर्ड: {isTableLoading || error ? '—' : toNepaliDigits(totalRowsCount)}</span>
         </div>
+        <ReportSearchBar
+          id="income-report-search"
+          value={tableSearch}
+          onChange={(value) => {
+            setTableSearch(value);
+            setPage(1);
+          }}
+          placeholder="रसिद नं., गाडी नं., धनीको नाम, फोन, मिति वा रकम खोज्नुहोस्..."
+          totalCount={totalRowsCount}
+          exactMatchCount={exactMatchRowIds.size}
+          isLoading={isTableLoading || Boolean(error)}
+          countLabel="कुल रेकर्ड"
+          className="mb-3"
+        />
         <IncomeReportTable
           rows={pageRows}
-          allRows={sortedRows}
+          allRows={searchedRows}
           visibleColumns={visibleColumns}
           sortColumn={sortColumn}
           sortDirection={sortDirection}
           onSort={(column, direction) => { setSortColumn(column); setSortDirection(direction); }}
           isLoading={isTableLoading}
+          searchQuery={tableSearch}
+          exactMatchRowIds={exactMatchRowIds}
         />
         <DataTablePagination
           page={currentPage}

@@ -1,6 +1,9 @@
 export type ResourceId = string | number;
 
-export type QueryParamsRecord = Record<string, string | number | boolean | undefined | null>;
+export type QueryParamsRecord = Record<
+  string,
+  string | number | boolean | readonly string[] | undefined | null
+>;
 
 export interface ResourceEndpoints {
   list: (fields?: readonly string[]) => string;
@@ -22,6 +25,14 @@ function buildQueryString(params?: QueryParamsRecord): string {
   if (!params) return '';
   const searchParams = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === 'string' && item.trim()) {
+          searchParams.append(key, item.trim());
+        }
+      }
+      continue;
+    }
     if (value !== undefined && value !== null && value !== '') {
       searchParams.set(key, String(value));
     }
@@ -199,19 +210,19 @@ export const endpoints = {
   },
   reports: {
     filterOptions: 'reports/filter-options',
-    income: (params?: Record<string, string | number | boolean | undefined | null>) => `reports/income${buildQueryString(params)}`,
-    incomeExport: (params?: Record<string, string | number | boolean | undefined | null>) => `reports/income/export${buildQueryString(params)}`,
-    feeHeadWise: (params?: Record<string, string | number | boolean | undefined | null>) => `reports/fee-head-wise${buildQueryString(params)}`,
-    feeHeadWiseExport: (params?: Record<string, string | number | boolean | undefined | null>) => `reports/fee-head-wise/export${buildQueryString(params)}`,
-    vehicleCategory: (params?: Record<string, string | number | boolean | undefined | null>) => `reports/vehicle-category${buildQueryString(params)}`,
-    vehicleCategoryExport: (params?: Record<string, string | number | boolean | undefined | null>) => `reports/vehicle-category/export${buildQueryString(params)}`,
-    mahasang: (params?: Record<string, string | number | boolean | undefined | null>) => `reports/mahasang${buildQueryString(params)}`,
+    income: (params?: QueryParamsRecord) => `reports/income${buildQueryString(params)}`,
+    incomeExport: (params?: QueryParamsRecord) => `reports/income/export${buildQueryString(params)}`,
+    feeHeadWise: (params?: QueryParamsRecord) => `reports/fee-head-wise${buildQueryString(params)}`,
+    feeHeadWiseExport: (params?: QueryParamsRecord) => `reports/fee-head-wise/export${buildQueryString(params)}`,
+    vehicleCategory: (params?: QueryParamsRecord) => `reports/vehicle-category${buildQueryString(params)}`,
+    vehicleCategoryExport: (params?: QueryParamsRecord) => `reports/vehicle-category/export${buildQueryString(params)}`,
+    mahasang: (params?: QueryParamsRecord) => `reports/mahasang${buildQueryString(params)}`,
     mahasangExport: 'reports/mahasang/export',
     memberTransactionsSearch: (query: string) => `reports/member-transactions/search${buildQueryString({ q: query })}`,
-    memberTransactions: (vehicleNumber: string, params?: Record<string, string | number | boolean | undefined | null>) => (
+    memberTransactions: (vehicleNumber: string, params?: QueryParamsRecord) => (
       `reports/member-transactions/${encodeURIComponent(vehicleNumber)}${buildQueryString(params)}`
     ),
-    memberTransactionsExport: (vehicleNumber: string, params?: Record<string, string | number | boolean | undefined | null>) => (
+    memberTransactionsExport: (vehicleNumber: string, params?: QueryParamsRecord) => (
       `reports/member-transactions/${encodeURIComponent(vehicleNumber)}/export${buildQueryString(params)}`
     ),
   },
