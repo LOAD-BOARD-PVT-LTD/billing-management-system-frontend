@@ -138,9 +138,10 @@ export async function searchMemberResources(field: string, value: string, limit 
 export async function tagMemberDisplaced(input: MemberResourceInput): Promise<void> {
   const vehicleId = input.vehicleId.trim();
   if (!vehicleId) throw new Error('A TQMS vehicle ID is required to tag a vehicle as displaced.');
+  const reason = input.reason?.trim() ?? '';
   await updateVehicleDisplacement(vehicleId, input.vehicleNumber, {
     isDisplaced: true,
-    reason: input.reason,
+    reason,
     taggedAt: input.taggedAt,
     performedBy: input.performedBy,
   }, input.vehicleResourceId);

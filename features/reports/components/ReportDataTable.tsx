@@ -83,7 +83,8 @@ export function ReportDataTable<TRow>({
       id: 'report-row-number',
       header: 'सि.नं.',
       cell: (entry) => toNepaliDigits(entry.reportIndex),
-      headerClassName: 'w-16',
+      headerClassName: 'w-14 text-center',
+      cellClassName: 'text-center tabular-nums',
     },
     ...columns.map((column) => ({
       ...column,

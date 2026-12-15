@@ -66,6 +66,7 @@ export function MembersDialogs({
 }: MembersDialogsProps) {
   const { t } = useTranslations();
   const [reason, setReason] = useState('');
+  const [reasonError, setReasonError] = useState<string | null>(null);
   const [blacklistReason, setBlacklistReason] = useState('');
   const [blacklistRemovalReason, setBlacklistRemovalReason] = useState('');
   const {
@@ -200,7 +201,16 @@ export function MembersDialogs({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={tagTarget !== null} onOpenChange={(open) => { if (!open && !isSaving) onCloseTag(); }}>
+      <Dialog
+        open={tagTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !isSaving) {
+            setReason('');
+            setReasonError(null);
+            onCloseTag();
+          }
+        }}
+      >
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>विस्थापित ट्याग लगाउनुहोस्</DialogTitle>
@@ -208,24 +218,66 @@ export function MembersDialogs({
               {tagTarget?.ownerName} · {tagTarget?.vehicleNumber} · ID {tagTarget?.vehicleId}
             </DialogDescription>
           </DialogHeader>
-          <label htmlFor="member-displaced-reason" className="text-sm font-medium">विस्थापितको कारण</label>
-          <Textarea
-            id="member-displaced-reason"
-            value={reason}
-            maxLength={300}
-            onChange={(event) => setReason(event.target.value)}
-            placeholder="विस्थापितमा राख्ने कारण लेख्नुहोस्"
-          />
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onCloseTag} disabled={isSaving}>रद्द गर्नुहोस्</Button>
-            <Button
-              type="button"
-              onClick={() => { if (tagTarget) void onConfirmTag(tagTarget, reason); }}
-              disabled={isSaving || !reason.trim()}
-            >
-              <Users className="mr-2 size-4" aria-hidden="true" />ट्याग लगाउनुहोस्
-            </Button>
-          </DialogFooter>
+          <form
+            noValidate
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const trimmed = reason.trim();
+              if (trimmed.length > 300) {
+                setReasonError('विस्थापितको कारण ३०० अक्षरभन्दा कम हुनुपर्छ।');
+                return;
+              }
+              setReasonError(null);
+              if (tagTarget) void onConfirmTag(tagTarget, trimmed);
+            }}
+          >
+            <div className="space-y-1.5">
+              <label htmlFor="member-displaced-reason" className="text-sm font-medium">
+                विस्थापितको कारण <span className="text-xs font-normal text-muted-foreground">(ऐच्छिक)</span>
+              </label>
+              <Textarea
+                id="member-displaced-reason"
+                value={reason}
+                maxLength={300}
+                aria-invalid={reasonError ? 'true' : undefined}
+                onChange={(event) => {
+                  const nextValue = event.target.value;
+                  setReason(nextValue);
+                  if (reasonError && nextValue.trim().length <= 300) {
+                    setReasonError(null);
+                  }
+                }}
+                placeholder="विस्थापितमा राख्ने कारण लेख्नुहोस् (ऐच्छिक)"
+              />
+              {reasonError ? (
+                <p role="alert" className="text-xs text-destructive">{reasonError}</p>
+              ) : (
+                <p className="text-xs text-muted-foreground">विस्थापितको कारण ऐच्छिक छ।</p>
+              )}
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setReason('');
+                  setReasonError(null);
+                  onCloseTag();
+                }}
+                disabled={isSaving}
+              >
+                रद्द गर्नुहोस्
+              </Button>
+              <Button
+                type="submit"
+                loading={isSaving}
+                disabled={isSaving}
+              >
+                <Users className="mr-2 size-4" aria-hidden="true" />ट्याग लगाउनुहोस्
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 

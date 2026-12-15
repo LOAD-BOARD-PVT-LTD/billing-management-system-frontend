@@ -29,7 +29,6 @@ import type { BillingEntityFields } from '@/features/administration/billing-enti
 import { LodbodBrandLogo } from '@/features/platform/components/LodbodBrandLogo';
 import { OrganizationFormDialog } from '@/features/platform/components/OrganizationFormDialog';
 import { PlatformTruckArtScene } from '@/features/platform/components/PlatformTruckArtScene';
-import { TenantOnboardingDialog } from '@/features/platform/components/TenantOnboardingDialog';
 import { usePlatformOverview } from '@/features/platform/hooks/usePlatformOverview';
 import { useTenantContext } from '@/contexts/tenant-context';
 import type {
@@ -123,7 +122,6 @@ export function PlatformDashboard() {
     availableTenants,
     canSelectAllBranches,
     setActiveSanghBranch,
-    registerKnownTenant,
   } = useTenantContext();
 
   const [search, setSearch] = useState('');
@@ -131,7 +129,6 @@ export function PlatformDashboard() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
-  const [onboardDialogOpen, setOnboardDialogOpen] = useState(false);
 
   const filteredOrganizations = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -221,13 +218,15 @@ export function PlatformDashboard() {
                 New Billing Entity
               </Button>
               <Button
+                asChild
                 type="button"
                 size="sm"
                 className="gap-1.5 bg-[#EA5A29] text-white transition-transform duration-150 hover:bg-[#CE4522] active:scale-[0.98]"
-                onClick={() => setOnboardDialogOpen(true)}
               >
-                <Building2 className="h-4 w-4" aria-hidden="true" />
-                Onboard Sangh Tenant
+                <Link href="/platform/organizations/onboard">
+                  <Building2 className="h-4 w-4" aria-hidden="true" />
+                  Onboard Sangh Tenant
+                </Link>
               </Button>
             </div>
           </div>
@@ -701,14 +700,6 @@ export function PlatformDashboard() {
         mode="create"
         isSaving={isSavingOrganization}
         onSubmit={handleCreateOrganization}
-      />
-      <TenantOnboardingDialog
-        open={onboardDialogOpen}
-        onOpenChange={setOnboardDialogOpen}
-        onOnboarded={async (result) => {
-          registerKnownTenant(result.sanghBranch);
-          await reloadAll();
-        }}
       />
     </div>
   );

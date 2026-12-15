@@ -7,6 +7,7 @@ import {
 	getRelatedMembershipBills,
 	hasReconciliationHistory,
 } from '@/features/reconciliation/components/ReconciliationMemberHistory';
+import { hasVehicleBillingHistory } from '@/features/reconciliation/utils/reconciliation-history';
 
 function makeVehicle(overrides: Partial<BillingVehicle> = {}): BillingVehicle {
 	return {
@@ -204,6 +205,22 @@ describe('Reconciliation membership history', () => {
 		assert.deepEqual(
 			getRelatedMembershipBills([receipt], vehicle, makeResource()).map((item) => item.id),
 			['legacy-nepali'],
+		);
+	});
+
+	it('matches receipts whose currentVehicleNumber reflects the updated TQMS plate number', () => {
+		const vehicle = makeVehicle({ tqmsVehicleId: '36059', vehicleNumber: 'KA-09-PHA-9010' });
+		const receipt: ReceiptRecord = {
+			...makeReceipt('bill-168', '36039', 'KA-09-PHA-9009'),
+			currentVehicleNumber: 'KA-09-PHA-9010',
+		};
+		assert.deepEqual(
+			getRelatedMembershipBills([receipt], vehicle, makeResource()).map((item) => item.id),
+			['bill-168'],
+		);
+		assert.equal(
+			hasVehicleBillingHistory([receipt], ['36059'], ['KA-09-PHA-9010']),
+			true,
 		);
 	});
 });

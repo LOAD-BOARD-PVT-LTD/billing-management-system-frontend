@@ -8,6 +8,7 @@ import type {
   ReportColumnTotalsRow,
   ReportExportColumn,
   ReportExportTemplate,
+  ReportFooterLegend,
   ReportPdfLayoutOptions,
   ReportSummaryBox,
 } from './types';
@@ -647,6 +648,92 @@ function drawSummaryFooter(
   return top + boxHeight;
 }
 
+function drawFooterLegend(
+  initialPage: PDFPage,
+  initialTop: number,
+  legend: ReportFooterLegend,
+  innerWidth: number,
+  pageWidth: number,
+  pageHeight: number,
+  maxBottomY: number,
+  pdf: PDFDocument,
+  template: ReportExportTemplate<unknown>,
+  fonts: ReportFonts,
+  layout: ResolvedPdfLayout,
+): { page: PDFPage; top: number } {
+  if (legend.items.length === 0) return { page: initialPage, top: initialTop };
+  const cols = Math.max(1, legend.columns ?? 3);
+  const colWidth = innerWidth / cols;
+  const fontSize = 7.5;
+  const lineHeight = 9.5;
+  const titleHeight = 16;
+  let page = initialPage;
+  let top = initialTop;
+
+  const drawTitleBar = () => {
+    drawAlignedCell(
+      page,
+      [legend.title],
+      layout.marginX,
+      top,
+      innerWidth,
+      titleHeight,
+      8,
+      10,
+      fonts,
+      'left',
+      true,
+      true,
+      HEADER_FILL,
+      4,
+      2,
+    );
+    top += titleHeight;
+  };
+
+  if (top + titleHeight + 16 > maxBottomY) {
+    page = pdf.addPage([pageWidth, pageHeight]);
+    top = drawContinuationHeader(page, template, fonts, layout);
+  }
+  drawTitleBar();
+
+  for (let i = 0; i < legend.items.length; i += cols) {
+    const slice = legend.items.slice(i, i + cols);
+    const wrapped = slice.map((item) => wrapCellValue(item, colWidth - 8, fontSize, fonts, false));
+    const maxLines = Math.max(1, ...wrapped.map((lines) => lines.length));
+    const rowHeight = Math.max(14, maxLines * lineHeight + 4);
+
+    if (top + rowHeight > maxBottomY) {
+      page = pdf.addPage([pageWidth, pageHeight]);
+      top = drawContinuationHeader(page, template, fonts, layout);
+      drawTitleBar();
+    }
+
+    for (let colIdx = 0; colIdx < cols; colIdx += 1) {
+      drawAlignedCell(
+        page,
+        wrapped[colIdx] ?? [''],
+        layout.marginX + colIdx * colWidth,
+        top,
+        colWidth,
+        rowHeight,
+        fontSize,
+        lineHeight,
+        fonts,
+        'left',
+        false,
+        true,
+        undefined,
+        4,
+        2,
+      );
+    }
+    top += rowHeight;
+  }
+
+  return { page, top };
+}
+
 interface PreparedTotalsRow {
   height: number;
   draw: (targetPage: PDFPage, targetTop: number) => void;
@@ -861,7 +948,26 @@ export async function generateReportPdfBytes<TRow>(
     } else {
       top += 8;
     }
-    drawSummaryFooter(page, top, summaryBoxes, innerWidth, layout.marginX, fonts);
+    top = drawSummaryFooter(page, top, summaryBoxes, innerWidth, layout.marginX, fonts);
+  }
+
+  if (template.footerLegend?.items.length) {
+    top += 8;
+    const legendResult = drawFooterLegend(
+      page,
+      top,
+      template.footerLegend,
+      innerWidth,
+      pageWidth,
+      pageHeight,
+      maxBottomY,
+      pdf,
+      template as ReportExportTemplate<unknown>,
+      fonts,
+      layout,
+    );
+    page = legendResult.page;
+    top = legendResult.top;
   }
 
   if (layout.pageNumbers) {

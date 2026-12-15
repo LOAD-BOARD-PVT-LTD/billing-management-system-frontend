@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Building2, MoreHorizontal, Plus, RefreshCw, Search } from 'lucide-react';
 
@@ -20,7 +21,6 @@ import { TableActionIconButton } from '@/components/ui/table-action-icon-button'
 import { useToast } from '@/components/ui/use-toast';
 import type { BillingEntityFields } from '@/features/administration/billing-entities/types/billing-entity.types';
 import { OrganizationFormDialog } from '@/features/platform/components/OrganizationFormDialog';
-import { TenantOnboardingDialog } from '@/features/platform/components/TenantOnboardingDialog';
 import { usePlatformOverview } from '@/features/platform/hooks/usePlatformOverview';
 import { useTenantContext } from '@/contexts/tenant-context';
 import type {
@@ -55,7 +55,6 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [onboardDialogOpen, setOnboardDialogOpen] = useState(false);
   const [editing, setEditing] = useState<PlatformOrganizationSummary | null>(null);
   const router = useRouter();
   const { toast } = useToast();
@@ -63,7 +62,6 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
     sanghBranch,
     availableTenants,
     setActiveSanghBranch,
-    registerKnownTenant,
   } = useTenantContext();
 
   const filtered = useMemo(() => {
@@ -159,13 +157,15 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
             New Billing Entity
           </Button>
           <Button
+            asChild
             type="button"
             size="sm"
-            onClick={() => setOnboardDialogOpen(true)}
             className="gap-1.5 bg-[#EA5A29] text-white hover:bg-[#CE4522]"
           >
-            <Building2 className="h-4 w-4" aria-hidden="true" />
-            Onboard New Sangh
+            <Link href="/platform/organizations/onboard">
+              <Building2 className="h-4 w-4" aria-hidden="true" />
+              Onboard New Sangh
+            </Link>
           </Button>
         </div>
       </div>
@@ -386,14 +386,6 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
         mode={editing ? 'edit' : 'create'}
         isSaving={isSavingOrganization}
         onSubmit={handleSave}
-      />
-      <TenantOnboardingDialog
-        open={onboardDialogOpen}
-        onOpenChange={setOnboardDialogOpen}
-        onOnboarded={async (result) => {
-          registerKnownTenant(result.sanghBranch);
-          await reloadAll();
-        }}
       />
     </div>
   );

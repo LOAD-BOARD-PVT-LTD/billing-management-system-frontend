@@ -1,11 +1,9 @@
-export { BillTemplate } from './templates/pdf/billing/bill.template';
-export { ReceiptTemplate } from './templates/pdf/receipts/receipt.template';
-export { DotMatrixReceiptTemplate } from './templates/pdf/receipts/dot-matrix-receipt.template';
-export { renderPdf, renderPdfPages, renderPdfUrl, downloadDocument } from './renderers/pdf.renderer';
-export { renderHtmlDocument } from './renderers/html.renderer';
+export {
+  DEFAULT_COMPANY_BRANDING,
+  resolveBillBranding,
+  type ResolvableBrandingEntity,
+} from './utils/resolve-bill-branding';
+export { BILL_FOOTER_LABELS, getBillFooterDetails } from './utils/bill-footer';
 export { formatAmountInNepaliWords, formatDocumentCurrency, formatDocumentCount } from './utils/format-currency';
-export { formatDocumentNepaliDate, formatDocumentTime } from './utils/format-date';
-export { createDocumentFilename } from './utils/filename';
-export { parseDocumentOptions } from './schemas/document-options.schema';
+export { formatDocumentNepaliDate, formatDocumentTime, formatDocumentEnglishTimestamp } from './utils/format-date';
 export type { DocumentOptions, CompanyBrandingOptions, DocumentOrientation } from './types/document.types';
-export type { BillTemplateProps, ReceiptTemplateProps } from './types/template.types';

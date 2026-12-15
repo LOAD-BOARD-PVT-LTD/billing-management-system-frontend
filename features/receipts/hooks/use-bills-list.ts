@@ -25,6 +25,31 @@ export function useBillsList(
   });
 }
 
+export function useBillsFilterOptions(
+  fiscalYear?: string,
+  enabled = true,
+) {
+  const normalizedFiscalYear = fiscalYear && fiscalYear !== 'all' ? fiscalYear : undefined;
+  return useQuery<BillsListPage | null>({
+    queryKey: receiptsKeys.projectedList({
+      scope: 'filterOptions',
+      fiscalYear: normalizedFiscalYear ?? 'all',
+    }),
+    queryFn: ({ signal }) => fetchBillsList(
+      {
+        page: 1,
+        pageSize: 1,
+        fiscalYear: normalizedFiscalYear,
+        includeFilterOptions: true,
+      },
+      signal,
+    ),
+    enabled,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
 export function useBillDetailPrefetch() {
   const prefetchBill = useCallback((_billId: string | number) => {}, []);
 

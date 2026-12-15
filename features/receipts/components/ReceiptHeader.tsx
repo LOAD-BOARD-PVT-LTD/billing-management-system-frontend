@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { Download, Plus, Settings2 } from 'lucide-react';
+import { Download, Plus, RefreshCw, Settings2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -16,11 +16,14 @@ interface ReceiptHeaderProps {
 	copyCount: number;
 	onCopyCountChange: (value: number) => void;
 	onExport: () => void;
+	isExporting?: boolean;
+	onRefresh?: () => void;
+	isRefreshing?: boolean;
 	columnsMenu: ReactNode;
 	resultCount: number;
 }
 
-export function ReceiptHeader({ fiscalYear, fiscalYears, onFiscalYearChange, copyCount, onCopyCountChange, onExport, columnsMenu, resultCount }: ReceiptHeaderProps) {
+export function ReceiptHeader({ fiscalYear, fiscalYears, onFiscalYearChange, copyCount, onCopyCountChange, onExport, isExporting = false, onRefresh, isRefreshing = false, columnsMenu, resultCount }: ReceiptHeaderProps) {
 	const optionsOverride = fiscalYears.map((value) => ({ value, label: toNepaliDigits(value) }));
 
 	return (
@@ -46,9 +49,14 @@ export function ReceiptHeader({ fiscalYear, fiscalYears, onFiscalYearChange, cop
 								<SelectContent>{[1, 2, 3, 4, 5].map((count) => <SelectItem key={count} value={String(count)}>{toNepaliDigits(count)}</SelectItem>)}</SelectContent>
 							</Select>
 						</div>
-						<Button type="button" variant="outline" size="sm" className="h-9 gap-2 text-xs" onClick={onExport} disabled={resultCount === 0}>
+						<Button type="button" variant="outline" size="sm" className="h-9 gap-2 text-xs" onClick={onExport} disabled={resultCount === 0 || isExporting} loading={isExporting}>
 							<Download className="h-4 w-4" aria-hidden="true" />Excel निकाल्नुहोस्
 						</Button>
+						{onRefresh ? (
+							<Button type="button" variant="outline" size="sm" className="h-9 gap-2 text-xs" onClick={onRefresh} disabled={isRefreshing}>
+								<RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />ताजा गर्नुहोस्
+							</Button>
+						) : null}
 						<Button asChild type="button" variant="outline" size="sm" className="h-9 gap-2 text-xs">
 							<Link href="/dashboard/settings?tab=billing-receipts"><Settings2 className="h-4 w-4" aria-hidden="true" />रसिद सेटिङ</Link>
 						</Button>

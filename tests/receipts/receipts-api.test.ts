@@ -443,82 +443,144 @@ describe('4. Bill API, Receipts, and Numbering', () => {
       printedCopyCount: 0,
     };
 
-    test('validates correction reason and required fields', async () => {
-      const correction: ReceiptCorrection = {
-        billingDate: '2081-04-10',
+    test('validates required repair fields, dates, items, and requires at least one change', async () => {
+      const baseCorrection: ReceiptCorrection = {
+        billingDate: '2081-04-01',
         periodStart: '2081-04-01',
         periodEnd: '2081-04-30',
         paymentMethod: 'नगद',
-        items: [{ title: 'Fee', amount: 500, feeHeadId: '1', billingEntityId: '1', billingEntity: 'E', ruleId: null }],
-        note: 'Corrected payment date',
+        items: [{ title: 'Dues', amount: 500, feeHeadId: '1', billingEntityId: '1', billingEntity: 'E', ruleId: null }],
+        note: '',
       };
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, correction, '  '),
-        /रसिद सुधार गर्ने कारण लेख्नुहोस्।/,
+        () => correctReceipt(baseReceipt, baseCorrection),
+        /सुधार गर्न कम्तीमा एउटा विवरण परिवर्तन गर्नुहोस्।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...correction, billingDate: '' }, 'Reason'),
-        /भुक्तानी विधि र सबै मितिहरू आवश्यक छन्।/,
+        () => correctReceipt(baseReceipt, { ...baseCorrection, billingDate: '' }),
+        /भुक्तानी विधि र आवश्यक मितिहरू आवश्यक छन्।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...correction, periodStart: '2081-05-01', periodEnd: '2081-04-01' }, 'Reason'),
+        () => correctReceipt(baseReceipt, { ...baseCorrection, periodEnd: '' }),
+        /भुक्तानी विधि र आवश्यक मितिहरू आवश्यक छन्।/,
+      );
+
+      await assert.rejects(
+        () => correctReceipt(baseReceipt, { ...baseCorrection, periodStart: '2081-05-01', periodEnd: '2081-04-01' }),
         /सेवा सुरु मिति समाप्ति मितिभन्दा पछि हुन मिल्दैन।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...correction, items: [] }, 'Reason'),
+        () => correctReceipt(baseReceipt, { ...baseCorrection, items: [] }),
         /कम्तीमा एउटा शुल्क शीर्षक आवश्यक छ।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...correction, items: [{ ...correction.items[0], amount: -10 }] }, 'Reason'),
+        () => correctReceipt(baseReceipt, { ...baseCorrection, items: [{ ...baseCorrection.items[0], amount: -10 }] }),
         /शुल्क शीर्षक र मान्य रकम आवश्यक छन्।/,
       );
     });
 
-    test('preserves vehicle number and owner name immutable during correction', async () => {
-      let putInner: {
-        vehicle: { vehicleNumber: string; ownerName: string };
-        billingDate: string;
-        paymentMethod: string;
-        subtotal: number;
-        total: number;
-        note: string;
-        auditHistory: Array<{ action: string; reason: string }>;
-      } | undefined;
+    test('sends changed fields and edited शुल्क शीर्षक amounts to PUT bills/repair/{id}', async () => {
+      let calledPath = '';
+      let sentBody: Record<string, unknown> | undefined;
 
-      apiClient.put = async <T>(_url: string, body?: unknown): Promise<T> => {
-        const parsed = body as { inner_content: typeof putInner };
-        putInner = parsed?.inner_content;
-        return undefined as unknown as T;
+      apiClient.put = async <T>(url: string, body?: unknown): Promise<T> => {
+        calledPath = url;
+        sentBody = body as Record<string, unknown>;
+        return {
+          success: true,
+          billId: 10,
+          archivedBillId: 99,
+          changedFields: ['paymentMethod', 'billingDate', 'periodEnd', 'items'],
+          bill: [],
+          archivedBill: [],
+        } as unknown as T;
       };
 
       const correction: ReceiptCorrection = {
-        billingDate: '2081-04-10',
-        periodStart: '2081-04-01',
-        periodEnd: '2081-04-30',
-        paymentMethod: 'बैंक',
+        billingDate: '2026-12-13',
+        periodStart: '2026-11-01',
+        periodEnd: '2027-02-10',
+        paymentMethod: 'eSewa',
         items: [
-          { title: 'Corrected Fee', amount: 1000, feeHeadId: '1', billingEntityId: '1', billingEntity: 'E', ruleId: null },
+          { title: 'Updated Fee', amount: 2000, feeHeadId: '1', billingEntityId: '1', billingEntity: 'E', ruleId: null },
         ],
-        note: 'Changed payment method to Bank',
+        note: '',
       };
 
-      await correctReceipt(baseReceipt, correction, 'Clerical correction');
-      assert.ok(putInner);
-      assert.equal(putInner?.vehicle.vehicleNumber, 'Ba 1 Ja 9999');
-      assert.equal(putInner?.vehicle.ownerName, 'Deepak Thapa');
-      assert.equal(putInner?.billingDate, '2081-04-10');
-      assert.equal(putInner?.paymentMethod, 'बैंक');
-      assert.equal(putInner?.subtotal, 1000);
-      assert.equal(putInner?.total, 950);
-      assert.equal(putInner?.note, 'Changed payment method to Bank');
-      const lastAudit = putInner?.auditHistory.at(-1);
-      assert.equal(lastAudit?.action, 'CORRECTED');
-      assert.equal(lastAudit?.reason, 'Clerical correction');
+      const response = await correctReceipt(baseReceipt, correction);
+      assert.equal(calledPath, 'bills/repair/B10');
+      assert.deepEqual(sentBody, {
+        paymentMethod: 'eSewa',
+        billingDate: '2026-12-13',
+        periodEnd: '2027-02-10',
+        items: [
+          {
+            title: 'Updated Fee',
+            amount: 2000,
+            feeHeadId: '1',
+            billingEntityId: '1',
+            billingEntity: 'E',
+          },
+        ],
+      });
+      assert.equal(response.success, true);
+      assert.equal(response.archivedBillId, 99);
+      assert.deepEqual(response.changedFields, ['paymentMethod', 'billingDate', 'periodEnd', 'items']);
+    });
+
+    test('repairs GENERAL receipts without requiring periodEnd when only paymentMethod or item amount changed', async () => {
+      let sentBody: Record<string, unknown> | undefined;
+      apiClient.put = async <T>(_url: string, body?: unknown): Promise<T> => {
+        sentBody = body as Record<string, unknown>;
+        return {
+          success: true,
+          billId: 11,
+          archivedBillId: 100,
+          changedFields: ['items'],
+        } as unknown as T;
+      };
+
+      const generalReceipt: ReceiptRecord = {
+        ...baseReceipt,
+        id: '11',
+        billingType: 'GENERAL',
+        validUntil: '',
+        bill: {
+          ...baseReceipt.bill,
+          id: '11',
+          content: {
+            ...baseReceipt.bill.content,
+            billingType: 'GENERAL',
+            billingDate: '2026-12-10',
+            periodStart: '',
+            periodEnd: '',
+            items: [{ feeHeadId: '', title: 'General Service', billingEntityId: '1', billingEntity: 'E', ruleId: null, amount: 500 }],
+          },
+        },
+      };
+
+      await correctReceipt(generalReceipt, {
+        billingDate: '2026-12-10',
+        periodEnd: '',
+        paymentMethod: 'नगद',
+        items: [{ feeHeadId: '', title: 'General Service', billingEntityId: '1', billingEntity: 'E', ruleId: null, amount: 1250 }],
+      });
+
+      assert.deepEqual(sentBody, {
+        items: [
+          {
+            title: 'General Service',
+            amount: 1250,
+            billingEntityId: '1',
+            billingEntity: 'E',
+          },
+        ],
+      });
     });
   });
 

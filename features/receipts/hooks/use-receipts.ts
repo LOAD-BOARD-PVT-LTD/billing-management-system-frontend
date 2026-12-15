@@ -139,6 +139,7 @@ export function useVehicleReceipts(vehicle: VehicleReceiptTarget | null | undefi
   return {
     records,
     isLoading: hasTarget ? query.isLoading : false,
+    isFetching: hasTarget ? query.isFetching : false,
     error: hasTarget && query.error instanceof Error ? query.error.message : null,
     reload: () => query.refetch(),
     ensureRecordsForVehicle,

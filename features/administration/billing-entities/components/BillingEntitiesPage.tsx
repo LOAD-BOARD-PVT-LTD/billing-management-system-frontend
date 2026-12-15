@@ -12,11 +12,36 @@ import { useBillingEntities } from '../hooks/useBillingEntities';
 import type { BillingEntityFields, BillingEntityRecord, BillingEntityStatus } from '../types/billing-entity.types';
 
 export function BillingEntitiesPage() {
-  const { records, isLoading, isSaving, error, create, update, reload } = useBillingEntities();
+  const { records, isLoading, isFetching, isSaving, error, create, update, reload } = useBillingEntities();
   const [search, setSearch] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<BillingEntityRecord | null>(null);
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const { toast } = useToast();
+  const isRefreshing = isManualRefreshing || isFetching;
+
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      const result = await reload();
+      if (result.error) {
+        toast({
+          title: 'Refresh failed',
+          description: result.error instanceof Error ? result.error.message : 'Could not refresh billing entities.',
+          variant: 'destructive',
+        });
+      }
+    } catch (refreshError) {
+      toast({
+        title: 'Refresh failed',
+        description: refreshError instanceof Error ? refreshError.message : 'Could not refresh billing entities.',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsManualRefreshing(false);
+    }
+  };
 
   const filteredRecords = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -133,8 +158,8 @@ export function BillingEntitiesPage() {
               className="pl-9"
             />
           </div>
-          <Button type="button" variant="outline" className="gap-2" onClick={() => void reload()}>
-            <RefreshCw className="h-4 w-4" />
+          <Button type="button" variant="outline" className="gap-2" onClick={() => void handleRefresh()} disabled={isRefreshing}>
+            <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
             Refresh
           </Button>
         </div>

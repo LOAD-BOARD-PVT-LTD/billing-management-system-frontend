@@ -4,6 +4,7 @@ import {
 	removeMemberDisplaced,
 	tagMemberDisplaced,
 } from '@/features/members/api/member-resource.api';
+import { isSystemVehicleTag } from '@/features/billing/api/vehicle-resource.api';
 import { fetchMemberVehicleDetails, parseMemberVehicleResource } from '@/features/members/api/member-vehicle.api';
 import { apiClient } from '@/lib/api/client';
 
@@ -59,6 +60,40 @@ describe('Member displacement is stored in VehicleResource metadata', () => {
 		assert.equal(metadata.displacedReason, 'Route moved');
 		assert.equal(metadata.displacedAt, '2026-11-16T10:00:00.000Z');
 		assert.equal(metadata.displacedBy, 'admin@example.com');
+	});
+
+	it('allows displacing a vehicle without a reason and reserves Nepali displacement tag names', async () => {
+		let updatedBody: Record<string, unknown> | undefined;
+		apiClient.get = async <T>(): Promise<T> => ([{
+			id: 'vehicle-resource-1',
+			resource_name: 'VehicleResource',
+			inner_content: {
+				VehicleId: 'V1',
+				VehicleNumber: 'Ba 1 Ja 1234',
+				metadata: {
+					tags: ['swoyam'],
+				},
+			},
+		}] as T);
+		apiClient.put = async <T>(_path: string, body?: unknown): Promise<T> => {
+			updatedBody = body as Record<string, unknown>;
+			return undefined as T;
+		};
+
+		await tagMemberDisplaced({
+			...vehicle,
+			reason: '   \n\t ',
+			taggedAt: '2026-11-16T10:00:00.000Z',
+			performedBy: 'admin@example.com',
+		});
+
+		const innerContent = updatedBody?.inner_content as Record<string, unknown>;
+		const metadata = innerContent.metadata as Record<string, unknown>;
+		assert.deepEqual(metadata.tags, ['swoyam', 'displaced']);
+		assert.equal(metadata.isDisplaced, true);
+		assert.equal(metadata.displacedReason, '');
+		assert.equal(isSystemVehicleTag('विस्थापित'), true);
+		assert.equal(isSystemVehicleTag('कालोसूची'), true);
 	});
 
 	it('removes only the displaced metadata and tag from VehicleResource', async () => {

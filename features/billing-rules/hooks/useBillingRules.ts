@@ -78,15 +78,14 @@ export function useBillingRules() {
     return promise;
   }, [queryClient, saveMutation]);
 
-  const load = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: billingRulesKeys.config() });
-  }, [queryClient]);
+  const load = useCallback(() => query.refetch(), [query]);
 
   return {
     config: query.data?.config ?? EMPTY_BILLING_RULE_CONFIG,
     resourceId: query.data?.resourceId ?? null,
     setConfig,
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
     hasLoaded: query.isSuccess,
     isSaving: saveMutation.isPending,
     error: query.error instanceof Error ? query.error.message : saveMutation.error instanceof Error ? saveMutation.error.message : null,
@@ -109,7 +108,6 @@ export function useActiveBillingRules(
   fiscalYear: string,
   options?: { enabled?: boolean },
 ) {
-  const queryClient = useQueryClient();
   const { isProjectedApiEnabled } = useBootstrapContext();
   const normalizedFiscalYear = fiscalYear.trim();
   const enabled = (options?.enabled ?? true) && (!isProjectedApiEnabled || Boolean(normalizedFiscalYear));
@@ -126,18 +124,13 @@ export function useActiveBillingRules(
     enabled,
   });
 
-  const load = useCallback(() => {
-    void queryClient.invalidateQueries({
-      queryKey: isProjectedApiEnabled
-        ? billingRulesKeys.active(normalizedFiscalYear)
-        : billingRulesKeys.config(),
-    });
-  }, [isProjectedApiEnabled, normalizedFiscalYear, queryClient]);
+  const load = useCallback(() => query.refetch(), [query]);
 
   return {
     config: query.data?.config ?? EMPTY_BILLING_RULE_CONFIG,
     resourceId: query.data?.resourceId ?? null,
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
     hasLoaded: query.isSuccess,
     error: query.error instanceof Error ? query.error.message : null,
     load,

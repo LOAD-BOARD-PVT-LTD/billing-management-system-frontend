@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import {
   buildReceiptSearchIndex,
+  compareReceiptsLatestFirst,
   filterReceiptRecords,
   matchesReceiptSearch,
+  normalizeReceiptApiSearchQuery,
 } from '@/features/receipts/utils/receipt-search';
 import { createTestReceipt } from '@/tests/helpers/fixtures';
 
@@ -241,5 +243,45 @@ describe('Receipt search and general filtering', () => {
       },
     });
     assert.equal(statusMismatch.length, 0);
+  });
+
+  it('normalizes owner/receipt queries and orders latest created bill first regardless of receipt prefix', () => {
+    assert.equal(normalizeReceiptApiSearchQuery('धनीको नाम: बसनती देवी T02.५४९'), 'बसनती देवी T02.549');
+    assert.equal(normalizeReceiptApiSearchQuery('संचालक: Aman Bahadur '), 'Aman Bahadur');
+
+    const olderMain = createTestReceipt('301', {
+      receiptNumber: 'MAIN.301',
+      billingDate: '2026-11-30',
+      paymentDate: '2026-11-30',
+      customerName: 'Dinesh Kumar Shrestha',
+    });
+    olderMain.bill.createdAt = '2026-11-30T08:00:00Z';
+
+    const newerLodbod = createTestReceipt('538', {
+      receiptNumber: 'LB-01.538',
+      billingDate: '2026-12-13',
+      paymentDate: '2026-12-13',
+      customerName: 'Aman Bahadur Gurung',
+    });
+    newerLodbod.bill.createdAt = '2026-12-13T10:00:00Z';
+    newerLodbod.bill.content.vehicle.operatorName = 'Yuijan Operator';
+
+    const newestT02 = createTestReceipt('549', {
+      receiptNumber: 'T02.549',
+      billingDate: '2026-12-14',
+      paymentDate: '2026-12-14',
+      customerName: 'Basanti Devi Khatri',
+    });
+    newestT02.bill.createdAt = '2026-12-14T11:30:00Z';
+
+    const ordered = [olderMain, newerLodbod, newestT02].sort(compareReceiptsLatestFirst);
+    assert.deepEqual(ordered.map((r) => r.receiptNumber), ['T02.549', 'LB-01.538', 'MAIN.301']);
+
+    // Owner name, operator name, and formatted receipt number searches all match cleanly
+    assert.equal(matchesReceiptSearch(newestT02, 'Basanti Devi Khatri'), true);
+    assert.equal(matchesReceiptSearch(newestT02, 'T02.549'), true);
+    assert.equal(matchesReceiptSearch(newestT02, 'T02.५४९'), true);
+    assert.equal(matchesReceiptSearch(newerLodbod, 'Yuijan Operator'), true);
+    assert.equal(matchesReceiptSearch(olderMain, 'MAIN.301'), true);
   });
 });

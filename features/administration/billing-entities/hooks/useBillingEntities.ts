@@ -31,11 +31,12 @@ export function useBillingEntities() {
     ]),
   });
 
-  const reload = () => queryClient.invalidateQueries({ queryKey: BILLING_ENTITIES_QUERY_KEY });
+  const reload = () => query.refetch();
 
   return {
     records: query.data ?? EMPTY_BILLING_ENTITIES,
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
     isSaving: createMutation.isPending || updateMutation.isPending,
     error: query.error instanceof Error
       ? query.error.message

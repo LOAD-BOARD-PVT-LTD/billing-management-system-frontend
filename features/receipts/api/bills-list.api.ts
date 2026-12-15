@@ -93,8 +93,8 @@ function summaryRowToReceiptRecord(row: JsonRecord): ReceiptRecord | null {
   const vehicleId = readText(row, ['vehicleId', 'vehicle_id']);
   const memberNumber = readText(row, ['memberNumber', 'member_number'], billingType === 'GENERAL' ? '' : vehicleId);
   const vehicleNumber = readText(row, ['vehicleNumber', 'vehicle_number']);
-  const customerName = readText(row, ['customerName', 'ownerName', 'customer_name'], '—');
-  const operatorName = readText(row, ['operatorName', 'operator_name']);
+  const customerName = readText(row, ['customerName', 'ownerName', 'dhaniName', 'customer_name'], '—');
+  const operatorName = readText(row, ['operatorName', 'sanchalakName', 'operator_name']);
   const phone = readText(row, ['phone', 'customerPhone', 'customer_phone']);
   const fiscalYear = readText(row, ['fiscalYear', 'fiscal_year', 'fiscalYearName']);
   const branchName = readText(row, ['branchName', 'branch_name', 'branch']);
@@ -102,14 +102,26 @@ function summaryRowToReceiptRecord(row: JsonRecord): ReceiptRecord | null {
   const validUntil = readText(row, ['validUntil', 'periodEnd', 'period_end']);
   const paymentMethod = readText(row, ['paymentMethod', 'payment_method']);
   const totalAmount = readNumber(row, ['totalAmount', 'total', 'amount'], 0);
-  const receiptNumber = readText(row, ['receiptNumber', 'receipt_number'], id);
+  const rawBranchCode = readText(row, ['branchCode', 'BranchCode']);
+  const receiptNumber = readText(
+    row,
+    ['receiptNumber', 'receipt_number'],
+    rawBranchCode ? `${rawBranchCode.replace(/\.+$/u, '')}.${id}` : id,
+  );
   const finalDigits = readText(
     row,
     ['finalDigits', 'final_digits'],
     vehicleNumber.match(/[0-9०-९]+$/u)?.[0] ?? '',
   );
   const status = normalizeStatus(readText(row, ['status'], 'PAID'));
-  const userName = readText(row, ['userName', 'createdByName', 'user_name'], '—');
+  const createdByRecord = asRecord(parseJsonIfString(row.createdBy ?? row.created_by));
+  const creatorId = readText(createdByRecord, ['id', 'userId', 'user_id'])
+    || readText(row, ['createdById', 'created_by_id', 'userId', 'user_id']);
+  const creatorUsername = readText(createdByRecord, ['username', 'email'])
+    || readText(row, ['createdByUsername', 'createdByEmail', 'created_by_username', 'created_by_email', 'userEmail', 'user_email', 'username', 'email']);
+  const creatorName = readText(createdByRecord, ['name', 'displayName'])
+    || readText(row, ['createdByName', 'created_by_name', 'userName', 'user_name']);
+  const userName = creatorName || creatorUsername || '—';
   const printedCopyCount = readNumber(row, ['printedCopyCount', 'printed_copy_count'], 0);
 
   return {
@@ -169,6 +181,13 @@ function summaryRowToReceiptRecord(row: JsonRecord): ReceiptRecord | null {
         total: totalAmount,
         paymentMethod,
         note: readText(row, ['note']),
+        ...(creatorId || creatorName || creatorUsername ? {
+          createdBy: {
+            id: creatorId,
+            name: creatorName,
+            username: creatorUsername,
+          },
+        } : {}),
       },
     },
   };
@@ -227,6 +246,51 @@ export async function fetchBillsList(
     }
     throw error;
   }
+}
+
+const EXPORT_BATCH_SIZE = 200;
+const MAX_EXPORT_PAGES = 100;
+
+export async function fetchAllBillsList(
+  params: Omit<BillsListQueryParams, 'page' | 'pageSize' | 'includeFilterOptions'> = {},
+  signal?: AbortSignal,
+): Promise<ReceiptRecord[]> {
+  const collected: ReceiptRecord[] = [];
+  const seenIds = new Set<string>();
+
+  for (let page = 1; page <= MAX_EXPORT_PAGES; page += 1) {
+    const pageData = await fetchBillsList(
+      {
+        ...params,
+        page,
+        pageSize: EXPORT_BATCH_SIZE,
+        includeFilterOptions: false,
+      },
+      signal,
+    );
+    if (!pageData || pageData.rows.length === 0) {
+      break;
+    }
+
+    let added = 0;
+    for (const row of pageData.rows) {
+      const dedupeKey = row.id || row.receiptNumber;
+      if (dedupeKey && seenIds.has(dedupeKey)) continue;
+      if (dedupeKey) seenIds.add(dedupeKey);
+      collected.push(row);
+      added += 1;
+    }
+
+    if (
+      collected.length >= pageData.total
+      || pageData.rows.length < pageData.pageSize
+      || added === 0
+    ) {
+      break;
+    }
+  }
+
+  return collected;
 }
 
 export async function fetchBillResourceById(

@@ -5,6 +5,8 @@ import {
   buildReceiptFilterOptions,
   matchesReceiptBranchFilter,
   matchesReceiptUserFilter,
+  resolveReceiptApiUserFilter,
+  formatReceiptBranchOptionLabel,
 } from '@/features/receipts/utils/receipt-filter-options';
 import { createTestReceipt } from '@/tests/helpers/fixtures';
 
@@ -123,5 +125,44 @@ describe('Receipt filter options (branches & users)', () => {
 
     const chitwanOptions = buildReceiptFilterOptions(receipts, systemBranches, systemUsers, 'चितवन शाखा');
     assert.deepEqual(chitwanOptions.users, ['Chitwan Staff']);
+  });
+
+  it('includes server filterOptions branches/users across pages and resolves display names to email keys when filtering', () => {
+    const systemBranches = [{ id: '1', name: 'Main Branch' }];
+    const systemUsers = [
+      { name: 'nabina', email: 'nabina@gmail.com' },
+      { name: 'nikesh', email: 'nikesh@gmail.com' },
+    ];
+    const serverFilterOptions = {
+      branches: ['Loadboard sthaniya', 'Main Branch', 'Checking Test'],
+      users: ['nabina@gmail.com', 'nikesh', 'LODBOD', 'admin@narayanisangh.com'],
+    };
+
+    const options = buildReceiptFilterOptions([], systemBranches, systemUsers, 'all', serverFilterOptions);
+    assert.ok(options.branches.includes('Loadboard sthaniya'));
+    assert.ok(options.users.includes('nabina@gmail.com'));
+    assert.ok(options.users.includes('LODBOD'));
+    assert.ok(options.users.includes('admin@narayanisangh.com'));
+    assert.equal(options.users.includes('nabina'), false);
+
+    assert.equal(resolveReceiptApiUserFilter('nabina@gmail.com', systemUsers, serverFilterOptions.users), 'nabina@gmail.com');
+    assert.equal(resolveReceiptApiUserFilter('nabina', systemUsers, serverFilterOptions.users), 'nabina@gmail.com');
+    assert.equal(resolveReceiptApiUserFilter('all', systemUsers, serverFilterOptions.users), undefined);
+  });
+
+  it('includes both ACTIVE and INACTIVE branches and labels inactive branches clearly while keeping filter value exact', () => {
+    const branches = [
+      { id: '1', name: 'Main Branch', status: 'ACTIVE' as const },
+      { id: '2', name: 'Checking Test', status: 'INACTIVE' as const },
+    ];
+    const options = buildReceiptFilterOptions([], branches, [], 'all', {
+      branches: ['Main Branch', 'Checking Test'],
+      users: [],
+    });
+
+    assert.deepEqual(options.branches, ['Checking Test', 'Main Branch']);
+    assert.equal(formatReceiptBranchOptionLabel('Main Branch', branches), 'Main Branch');
+    assert.equal(formatReceiptBranchOptionLabel('Checking Test', branches), 'Checking Test (निष्क्रिय)');
+    assert.equal(formatReceiptBranchOptionLabel('checking test', branches), 'checking test (निष्क्रिय)');
   });
 });

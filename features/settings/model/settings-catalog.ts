@@ -60,7 +60,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = [
   },
   {
     id: 'paid-expired-rules', category: 'billing-rules', title: 'तिरेको तर म्याद सकिएको नियम',
-    description: 'भुक्तानी र म्याद सकिएको अवस्थाका लागि बिलिङ नियम छान्नुहोस्।', icon: ReceiptText,
+    description: 'भुक्तानी र म्याद सकिएको अवस्थाका लागि शुल्क शीर्षक छान्नुहोस्।', icon: ReceiptText,
     searchTerms: ['arrears', 'expired', 'तिरेको म्याद सकिएको'],
   },
   {

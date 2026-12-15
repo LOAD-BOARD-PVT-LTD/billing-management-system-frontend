@@ -10,7 +10,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
 import type { UserRecord } from '@/features/administration/users/types/user.types';
 import type { ReceiptFilters as ReceiptFiltersState, ReceiptRecord } from '@/features/receipts/model/receipt';
-import { buildReceiptFilterOptions } from '@/features/receipts/utils/receipt-filter-options';
+import {
+  buildReceiptFilterOptions,
+  formatReceiptBranchOptionLabel,
+  type ReceiptServerFilterOptions,
+} from '@/features/receipts/utils/receipt-filter-options';
 
 function toLocalDateValue(date: Date | undefined) {
   if (!date) return '';
@@ -28,8 +32,9 @@ function fromLocalDateValue(value: string) {
 
 interface ReceiptFiltersProps {
   records: ReceiptRecord[];
-  branches?: readonly (Pick<BranchRecord, 'name'> & { id?: string })[];
+  branches?: readonly (Pick<BranchRecord, 'name'> & { id?: string; status?: BranchRecord['status'] })[];
   users?: readonly (Pick<UserRecord, 'name' | 'email'> & { branchId?: string | null; branchName?: string | null })[];
+  serverFilterOptions?: ReceiptServerFilterOptions;
   filters: ReceiptFiltersState;
   showBranchFilter?: boolean;
   showUserFilter?: boolean;
@@ -43,6 +48,7 @@ export function ReceiptFilters({
   records,
   branches = [],
   users = [],
+  serverFilterOptions,
   filters,
   showBranchFilter = true,
   showUserFilter = true,
@@ -52,8 +58,8 @@ export function ReceiptFilters({
   isFiltered,
 }: ReceiptFiltersProps) {
   const { branches: branchOptions, users: userOptions } = useMemo(
-    () => buildReceiptFilterOptions(records, branches, users, filters.branch),
-    [branches, filters.branch, records, users],
+    () => buildReceiptFilterOptions(records, branches, users, filters.branch, serverFilterOptions),
+    [branches, filters.branch, records, serverFilterOptions, users],
   );
 
   return (
@@ -86,7 +92,7 @@ export function ReceiptFilters({
         <div className="mb-3 flex items-center gap-2 text-xs font-medium text-muted-foreground"><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />फिल्टर</div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[repeat(3,minmax(10rem,1fr))_auto]">
           {showBranchFilter ? (
-            <div className="space-y-1.5"><label htmlFor="receipt-branch" className="text-xs font-medium">शाखा</label><Select value={filters.branch} onValueChange={(value) => onUpdate('branch', value)}><SelectTrigger id="receipt-branch" className="h-10"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">सबै शाखा</SelectItem>{branchOptions.map((branch) => <SelectItem key={branch} value={branch}>{branch}</SelectItem>)}</SelectContent></Select></div>
+            <div className="space-y-1.5"><label htmlFor="receipt-branch" className="text-xs font-medium">शाखा</label><Select value={filters.branch} onValueChange={(value) => onUpdate('branch', value)}><SelectTrigger id="receipt-branch" className="h-10"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">सबै शाखा</SelectItem>{branchOptions.map((branch) => <SelectItem key={branch} value={branch}>{formatReceiptBranchOptionLabel(branch, branches)}</SelectItem>)}</SelectContent></Select></div>
           ) : null}
           {showUserFilter ? (
             <div className="space-y-1.5"><label htmlFor="receipt-user" className="text-xs font-medium">प्रयोगकर्ता</label><Select value={filters.user} onValueChange={(value) => onUpdate('user', value)}><SelectTrigger id="receipt-user" className="h-10"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">सबै प्रयोगकर्ता</SelectItem>{userOptions.map((user) => <SelectItem key={user} value={user}>{user}</SelectItem>)}</SelectContent></Select></div>
@@ -95,7 +101,6 @@ export function ReceiptFilters({
           <div className="flex items-end"><Button type="button" variant="ghost" size="sm" disabled={!isFiltered} onClick={onClear} className="gap-2 text-muted-foreground"><FilterX className="h-4 w-4" aria-hidden="true" />फिल्टर हटाउनुहोस्</Button></div>
         </div>
       </div>
-      {isFiltered ? <div className="mt-2 flex justify-end"><Button type="button" variant="link" size="xs" onClick={onClear}>सबै फिल्टर हटाउनुहोस्</Button></div> : null}
     </section>
   );
 }

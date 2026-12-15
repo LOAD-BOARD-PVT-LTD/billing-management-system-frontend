@@ -157,8 +157,8 @@ export function PlatformHeader({ onOpenMobileNavigation }: PlatformHeaderProps) 
               );
             })}
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => router.push('/platform/organizations')} className="text-xs font-medium text-[#EA5A29]">
-              Onboard or Manage Sangh Tenants →
+            <DropdownMenuItem onSelect={() => router.push('/platform/organizations/onboard')} className="text-xs font-medium text-[#EA5A29]">
+              Onboard New Sangh Tenant →
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

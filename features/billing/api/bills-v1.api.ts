@@ -32,6 +32,37 @@ export interface ModifyBillV1Payload {
   [key: string]: unknown;
 }
 
+export interface RepairBillV1ItemInput {
+  title: string;
+  amount: number;
+  feeHeadId?: string;
+  billingEntityId?: string;
+  billingEntity?: string;
+  ruleId?: string | null;
+  billingMonths?: number;
+  frequency?: 'ONE_TIME' | 'PERIODIC';
+  period?: 'FISCAL_YEAR' | 'MONTH' | null;
+  validity?: 'SAME_DAY' | 'END_OF_MONTH' | 'END_OF_FISCAL_YEAR';
+  validUntil?: string;
+  note?: string;
+}
+
+export interface RepairBillV1Payload {
+  paymentMethod?: string;
+  billingDate?: string;
+  periodEnd?: string;
+  items?: RepairBillV1ItemInput[];
+}
+
+export interface RepairBillV1Response {
+  success: boolean;
+  billId: string | number;
+  archivedBillId?: string | number | null;
+  changedFields: string[];
+  bill?: unknown;
+  archivedBill?: unknown;
+}
+
 export interface BillLogEntry {
   id: string;
   billId: string;
@@ -91,6 +122,13 @@ export function modifyBillV1<T = unknown>(
   payload: ModifyBillV1Payload,
 ): Promise<T> {
   return apiClient.put<T>(endpoints.bills.modify(billId), payload);
+}
+
+export function repairBillV1(
+  billId: string | number,
+  payload: RepairBillV1Payload,
+): Promise<RepairBillV1Response> {
+  return apiClient.put<RepairBillV1Response>(endpoints.bills.repair(billId), payload);
 }
 
 export function deleteBillV1<T = unknown>(billId: string | number): Promise<T> {

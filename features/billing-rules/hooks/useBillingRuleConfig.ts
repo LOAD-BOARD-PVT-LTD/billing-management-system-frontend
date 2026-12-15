@@ -11,7 +11,7 @@ import type {
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
 
 export function useBillingRuleConfig() {
-  const { config, setConfig, isLoading, hasLoaded, isSaving, error, load, save, update, remove } = useBillingRules();
+  const { config, setConfig, isLoading, isFetching, hasLoaded, isSaving, error, load, save, update, remove } = useBillingRules();
 
   const persist = useCallback(async (nextConfig: BillingRuleConfig) => {
     const saved = await save(nextConfig);
@@ -74,6 +74,7 @@ export function useBillingRuleConfig() {
     fiscalYears: config.fiscalYears,
     rules: config.rules,
     isLoading,
+    isFetching,
     hasLoaded,
     isSaving,
     error,

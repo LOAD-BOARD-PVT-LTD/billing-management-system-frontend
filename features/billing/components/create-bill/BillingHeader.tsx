@@ -18,7 +18,6 @@ import {
 import { SearchableCombobox } from '@/components/ui/SearchableCombobox';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useToast } from '@/components/ui/use-toast';
 import { getOptionalTqmsUrl } from '@/lib/config/tqms';
@@ -27,6 +26,7 @@ import { useTqmsVehicleSearch } from '@/features/billing/hooks/useTqmsVehicleSea
 import { useUpdateBillingVehiclePhone } from '@/features/billing/hooks/useUpdateBillingVehiclePhone';
 import {
 	readVehicleManagementTags,
+	toggleSingleManagementTag,
 	VEHICLE_MANAGEMENT_TAGS,
 	type VehicleManagementTag,
 	type VehicleResourceDocument,
@@ -141,11 +141,9 @@ export const BillingHeader = memo(function BillingHeader({
 		};
 	}, [selectedVehicle, managementTagsRetry]);
 
-	const handleManagementTagChange = async (tag: VehicleManagementTag, checked: boolean) => {
+	const handleManagementTagSelect = async (tag: VehicleManagementTag) => {
 		if (!selectedVehicle) return;
-		const nextTags = VEHICLE_MANAGEMENT_TAGS.filter((value) => (
-			checked ? managementTags.includes(value) || value === tag : managementTags.includes(value) && value !== tag
-		));
+		const nextTags = toggleSingleManagementTag(managementTags, tag);
 		setManagementTagsError(null);
 		try {
 			await updateManagementTags(selectedVehicle, nextTags);
@@ -400,18 +398,33 @@ export const BillingHeader = memo(function BillingHeader({
 										</Button>
 									</div>
 								) : null}
-								{VEHICLE_MANAGEMENT_TAGS.map((tag) => (
-									<label key={tag} className="flex cursor-pointer items-center gap-2 text-sm">
-										<Checkbox
-											checked={managementTags.includes(tag)}
-											disabled={isLoadingManagementTags || isUpdatingManagementTags || Boolean(managementTagsError)}
-											onCheckedChange={(checked) => {
-												void handleManagementTagChange(tag, checked === true);
-											}}
-										/>
-										{MANAGEMENT_TAG_LABELS[tag]}
-									</label>
-								))}
+								<div className="space-y-2" role="radiogroup" aria-label="व्यवस्थापन ट्याग">
+									{VEHICLE_MANAGEMENT_TAGS.map((tag) => {
+										const isSelected = managementTags.includes(tag);
+										return (
+											<button
+												key={tag}
+												type="button"
+												role="radio"
+												aria-checked={isSelected}
+												disabled={isLoadingManagementTags || isUpdatingManagementTags || Boolean(managementTagsError)}
+												onClick={() => {
+													void handleManagementTagSelect(tag);
+												}}
+												className="flex w-full cursor-pointer items-center gap-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-50"
+											>
+												<span
+													className={`flex size-4 items-center justify-center rounded-full border ${
+														isSelected ? 'border-primary' : 'border-muted-foreground/60'
+													}`}
+												>
+													{isSelected ? <span className="size-2 rounded-full bg-primary" /> : null}
+												</span>
+												{MANAGEMENT_TAG_LABELS[tag]}
+											</button>
+										);
+									})}
+								</div>
 								{isLoadingManagementTags ? (
 									<p role="status" className="text-xs text-muted-foreground">व्यवस्थापन ट्याग लोड हुँदैछ...</p>
 								) : null}

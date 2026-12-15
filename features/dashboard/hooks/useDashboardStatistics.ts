@@ -14,6 +14,7 @@ export function useDashboardStatistics(fiscalYear?: string, enabled = true) {
   return {
     statistics: query.data ?? null,
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
     error: query.error instanceof Error ? query.error.message : null,
     reload: () => query.refetch(),
   };

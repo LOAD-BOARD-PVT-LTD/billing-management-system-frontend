@@ -11,11 +11,13 @@ import { useBillingEntities } from '@/features/administration/billing-entities/h
 import type { SavedBill } from '@/features/billing/model/bill.types';
 import type { CompanyBrandingOptions } from '@/shared/document-generation/types/document.types';
 import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
-import { createReceiptPdfBlob } from '@/features/receipts/services/receipt-document.service';
+import {
+  createBillPreviewPdf,
+  downloadBillPdf,
+  resolveArchivedReceiptPdfUrl,
+} from '@/features/receipts/services/receipt-document.service';
 import { recordReceiptPrint } from '@/features/receipts/api/bill-resource.api';
 import { receiptsKeys } from '@/lib/query/query-keys';
-import { downloadDocument } from '@/shared/document-generation';
-import { resolvePublicFileUrl } from '@/shared/files';
 
 type PdfState =
   | { status: 'generating' }
@@ -63,13 +65,12 @@ export function PrintableBillReceipt({
 
   const generatePdf = useCallback(async () => {
     try {
-      const blob = await createReceiptPdfBlob(bill, copyCount, {
+      const { url } = await createBillPreviewPdf(bill, {
+        copies: copyCount,
         voided,
         branding: resolvedBranding,
         branches: resolvedBranches,
       });
-      if (blob.type !== 'application/pdf' || blob.size === 0) throw new Error('रसिद PDF तयार भएन।');
-      const url = URL.createObjectURL(blob);
       setPdfState({ status: 'ready', url });
     } catch (error) {
       setPdfState({
@@ -94,36 +95,11 @@ export function PrintableBillReceipt({
 
   const downloadPdf = async () => {
     try {
-      if (!voided && bill.content.receiptPdf) {
-        const publicUrl = resolvePublicFileUrl(bill.content.receiptPdf);
-        if (publicUrl) {
-          try {
-            const response = await fetch(publicUrl, { cache: 'no-store' });
-            if (response.ok) {
-              const storedBlob = await response.blob();
-              if (storedBlob.size > 0 && (!storedBlob.type || storedBlob.type === 'application/pdf')) {
-                const url = URL.createObjectURL(storedBlob);
-                downloadDocument(url, `receipt-${bill.receiptNumber}`);
-                window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-                return;
-              }
-            }
-          } catch {
-            // Fall back to regenerating the PDF client-side if the public file is unavailable.
-          }
-        }
-      }
-
-      const blob = await createReceiptPdfBlob(bill, 1, {
+      await downloadBillPdf(bill, {
         voided,
         branding: resolvedBranding,
         branches: resolvedBranches,
-        showCopyLabel: false,
       });
-      if (blob.type !== 'application/pdf' || blob.size === 0) throw new Error('रसिद PDF तयार भएन।');
-      const url = URL.createObjectURL(blob);
-      downloadDocument(url, `receipt-${bill.receiptNumber}`);
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (error) {
       toast({
         title: 'रसिद डाउनलोड गर्न सकिएन',
@@ -198,7 +174,7 @@ export function PrintableBillReceipt({
           <h1 className="text-lg font-semibold">रसिद पूर्वावलोकन</h1>
           {bill.content.receiptPdf ? (
             <a
-              href={resolvePublicFileUrl(bill.content.receiptPdf)}
+              href={resolveArchivedReceiptPdfUrl(bill)}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"

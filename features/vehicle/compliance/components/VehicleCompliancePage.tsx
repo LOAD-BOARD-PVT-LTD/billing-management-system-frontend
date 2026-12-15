@@ -267,7 +267,10 @@ export function VehicleCompliancePage() {
   const isRuleDrivenView = viewType === 'paidExpired' || viewType === 'monthlyPaid';
   const documentKey = isDocumentView ? (viewType as DocumentViewKey) : null;
   const listRuleDisabled =
-    (viewType === 'paidExpired' && (!arrearsSettingsQuery.settings?.paidExpired.enabled || !arrearsSettingsQuery.settings?.paidExpired.billingRuleId))
+    (viewType === 'paidExpired' && (
+      !arrearsSettingsQuery.settings?.paidExpired.enabled
+      || (!arrearsSettingsQuery.settings?.paidExpired.feeHeadId && !arrearsSettingsQuery.settings?.paidExpired.billingRuleId)
+    ))
     || (viewType === 'monthlyPaid' && (
       !arrearsSettingsQuery.settings?.monthlyPaid.enabled
       || (!arrearsSettingsQuery.settings?.monthlyPaid.feeHeadId && !arrearsSettingsQuery.settings?.monthlyPaid.billingRuleId)
@@ -353,6 +356,7 @@ export function VehicleCompliancePage() {
         view: viewType,
         vehicles: scopedVehicles,
         receipts: receiptsQuery.records,
+        paidExpiredFeeHeadId: arrearsSettingsQuery.settings?.paidExpired.feeHeadId ?? '',
         paidExpiredRuleId: arrearsSettingsQuery.settings?.paidExpired.billingRuleId ?? '',
         monthlyFiscalYear: arrearsSettingsQuery.settings?.monthlyPaid.fiscalYear ?? '',
         monthlyFeeHeadId: arrearsSettingsQuery.settings?.monthlyPaid.feeHeadId ?? '',

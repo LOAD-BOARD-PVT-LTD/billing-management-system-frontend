@@ -6,6 +6,7 @@ import {
 	isSystemVehicleTag,
 	readVehicleManagementTags,
 	readVehicleTags,
+	toggleSingleManagementTag,
 	updateVehicleManagementTags,
 	updateVehicleTags,
 	type VehicleManagementTag,
@@ -194,5 +195,44 @@ describe('VehicleResource management tags', () => {
 			/reason for removing/i,
 		);
 		assert.equal(requestCount, 0);
+	});
+
+	it('enforces single-select management tags in extract, toggle, and save helpers', async () => {
+		assert.deepEqual(
+			extractEditableVehicleTags(['VIP', 'swoyam', 'sangh', 'Priority']),
+			{
+				managementTags: ['swoyam'],
+				customTags: ['VIP', 'Priority'],
+				allTags: ['swoyam', 'VIP', 'Priority'],
+			},
+		);
+
+		assert.deepEqual(toggleSingleManagementTag([], 'swoyam'), ['swoyam']);
+		assert.deepEqual(toggleSingleManagementTag(['swoyam'], 'sangh'), ['sangh']);
+		assert.deepEqual(toggleSingleManagementTag(['sangh'], 'sangh'), []);
+
+		let updatedBody: Record<string, unknown> | undefined;
+		apiClient.get = async <T>(): Promise<T> => ([{
+			id: 'vehicle-resource-1',
+			resource_name: 'VehicleResource',
+			inner_content: {
+				VehicleId: 'V1',
+				VehicleNumber: 'Ba 1 Ja 1234',
+				metadata: { tags: ['blacklisted', 'swoyam', 'VIP'] },
+			},
+		}] as T);
+		apiClient.put = async <T>(_path: string, body?: unknown): Promise<T> => {
+			updatedBody = body as Record<string, unknown>;
+			return undefined as T;
+		};
+
+		const saved = await updateVehicleTags('V1', 'Ba 1 Ja 1234', {
+			managementTags: ['swoyam', 'sangh'],
+			customTags: ['VIP'],
+		});
+		assert.deepEqual(saved.managementTags, ['swoyam']);
+		const innerContent = updatedBody?.inner_content as Record<string, unknown>;
+		const metadata = innerContent.metadata as Record<string, unknown>;
+		assert.deepEqual(metadata.tags, ['blacklisted', 'swoyam', 'VIP']);
 	});
 });

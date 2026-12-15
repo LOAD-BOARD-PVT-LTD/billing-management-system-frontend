@@ -35,6 +35,7 @@ export function useMembers(options?: { enabled?: boolean }) {
   return {
     memberResources: query.data ?? [],
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
     error: query.error instanceof Error ? query.error.message : null,
     reload: () => query.refetch(),
     tagDisplaced: (input: MemberResourceInput) => tagMutation.mutateAsync(input),

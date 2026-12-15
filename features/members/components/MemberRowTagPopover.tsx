@@ -4,7 +4,6 @@ import { useState, type FormEvent } from 'react';
 import { Flag, LoaderCircle, Plus, Shield, ShieldOff, Tag, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TableActionIconButton } from '@/components/ui/table-action-icon-button';
@@ -12,6 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import {
   extractEditableVehicleTags,
   isSystemVehicleTag,
+  toggleSingleManagementTag,
   VEHICLE_MANAGEMENT_TAG_LABELS,
   VEHICLE_MANAGEMENT_TAGS,
   type VehicleEditableTags,
@@ -103,12 +103,8 @@ export function MemberRowTagPopover({
     }
   };
 
-  const handleManagementToggle = (tag: VehicleManagementTag, checked: boolean) => {
-    const nextManagement = VEHICLE_MANAGEMENT_TAGS.filter((item) => (
-      checked
-        ? editableTags.managementTags.includes(item) || item === tag
-        : editableTags.managementTags.includes(item) && item !== tag
-    ));
+  const handleManagementSelect = (tag: VehicleManagementTag) => {
+    const nextManagement = toggleSingleManagementTag(editableTags.managementTags, tag);
     void persistTags({
       managementTags: nextManagement,
       customTags: editableTags.customTags,
@@ -202,17 +198,30 @@ export function MemberRowTagPopover({
 
         <div className="space-y-1.5">
           <p className="text-[11px] font-medium text-muted-foreground">व्यवस्थापन ट्याग</p>
-          <div className="flex items-center gap-4">
-            {VEHICLE_MANAGEMENT_TAGS.map((tag) => (
-              <label key={tag} className="flex cursor-pointer items-center gap-1.5 text-xs font-medium">
-                <Checkbox
-                  checked={editableTags.managementTags.includes(tag)}
+          <div className="flex items-center gap-4" role="radiogroup" aria-label="व्यवस्थापन ट्याग">
+            {VEHICLE_MANAGEMENT_TAGS.map((tag) => {
+              const isSelected = editableTags.managementTags.includes(tag);
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
                   disabled={controlsDisabled || Boolean(loadError) || !onSaveTags}
-                  onCheckedChange={(checked) => handleManagementToggle(tag, checked === true)}
-                />
-                {VEHICLE_MANAGEMENT_TAG_LABELS[tag]}
-              </label>
-            ))}
+                  onClick={() => handleManagementSelect(tag)}
+                  className="flex cursor-pointer items-center gap-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span
+                    className={`flex size-3.5 items-center justify-center rounded-full border ${
+                      isSelected ? 'border-primary' : 'border-muted-foreground/60'
+                    }`}
+                  >
+                    {isSelected ? <span className="size-2 rounded-full bg-primary" /> : null}
+                  </span>
+                  {VEHICLE_MANAGEMENT_TAG_LABELS[tag]}
+                </button>
+              );
+            })}
           </div>
         </div>
 

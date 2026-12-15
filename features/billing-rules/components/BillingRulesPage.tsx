@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { AlertCircle, Plus } from 'lucide-react';
+import { AlertCircle, Plus, RefreshCw } from 'lucide-react';
 
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { ErrorState } from '@/components/feedback/ErrorState';
@@ -23,6 +23,7 @@ import {
   findDuplicateRule,
 } from '@/features/billing-rules/schemas/billingRuleSchema';
 import { buildFiscalYearIdentityResolver } from '@/features/billing-rules/utils/fee-head-name-validation';
+import { appendNewRuleFeeHeadsToDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
 import { filterBillingRules, groupVehicleTypeRules, sortBillingRules, type BillingRuleSortColumn } from '@/features/billing-rules/utils/rule-grouping';
 import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 import { useTranslations } from '@/utils/translations';
@@ -39,6 +40,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
   const {
     config,
     isLoading,
+    isFetching,
     hasLoaded,
     isSaving,
     error,
@@ -51,11 +53,47 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
   const {
     records: billingEntities,
     isLoading: isLoadingBillingEntities,
+    isFetching: isFetchingBillingEntities,
     error: billingEntitiesError,
     reload: reloadBillingEntities,
   } = useBillingEntities();
-  const { records: vehicleCategories, error: vehicleError } = useVehicleTypes();
+  const {
+    records: vehicleCategories,
+    isFetching: isFetchingVehicleTypes,
+    error: vehicleError,
+    reload: reloadVehicleTypes,
+  } = useVehicleTypes();
   const { toast } = useToast();
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+  const isRefreshing = isManualRefreshing || isFetching || isFetchingBillingEntities || isFetchingVehicleTypes;
+
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      const [rulesRes, entitiesRes, vehiclesRes] = await Promise.all([
+        reload(),
+        reloadBillingEntities(),
+        reloadVehicleTypes(),
+      ]);
+      const refreshError = rulesRes.error ?? entitiesRes.error ?? vehiclesRes.error;
+      if (refreshError) {
+        toast({
+          title: 'बिलिङ नियम ताजा गर्न सकिएन',
+          description: refreshError instanceof Error ? refreshError.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+          variant: 'destructive',
+        });
+      }
+    } catch (refreshError) {
+      toast({
+        title: 'बिलिङ नियम ताजा गर्न सकिएन',
+        description: refreshError instanceof Error ? refreshError.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsManualRefreshing(false);
+    }
+  };
 
   const [scope, setScope] = useState<Scope>('VEHICLE_TYPE');
   const [fiscalYearChoice, setFiscalYearChoice] = useState<string | null>(null);
@@ -203,10 +241,23 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
       });
       return;
     }
+    const updatedFeeHeads = [
+      ...config.feeHeads.filter((item) => item.id !== feeHead.id),
+      feeHead,
+    ];
+    const updatedRules = [
+      ...config.rules.filter((item) => item.id !== ruleWithEntity.id),
+      ruleWithEntity,
+    ];
     const nextConfig = {
       ...config,
-      feeHeads: [...config.feeHeads.filter((item) => item.id !== feeHead.id), feeHead],
-      rules: [...config.rules.filter((item) => item.id !== ruleWithEntity.id), ruleWithEntity],
+      feeHeads: appendNewRuleFeeHeadsToDisplayOrder(
+        updatedFeeHeads,
+        config.rules,
+        updatedRules,
+        resolveFiscalYearIdentity,
+      ),
+      rules: updatedRules,
     };
     try {
       await save(nextConfig);
@@ -256,8 +307,24 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
       rules.push(rule);
     }
 
+    const feeHeadsById = new Map(config.feeHeads.map((feeHead) => [feeHead.id, feeHead]));
+    for (const { feeHead } of items) {
+      if (!feeHeadsById.has(feeHead.id)) {
+        feeHeadsById.set(feeHead.id, feeHead);
+      }
+    }
+
     try {
-      await save({ ...config, rules });
+      await save({
+        ...config,
+        feeHeads: appendNewRuleFeeHeadsToDisplayOrder(
+          Array.from(feeHeadsById.values()),
+          config.rules,
+          rules,
+          resolveFiscalYearIdentity,
+        ),
+        rules,
+      });
       toast({
         title: 'Common Rules सिर्जना भए',
         description: `${items.length} वटा नियम सफलतापूर्वक सुरक्षित भए।`,
@@ -304,11 +371,18 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
       }
     }
 
+    const nextRules = Array.from(rulesById.values());
+
     try {
       await save({
         ...config,
-        feeHeads: Array.from(feeHeadsById.values()),
-        rules: Array.from(rulesById.values()),
+        feeHeads: appendNewRuleFeeHeadsToDisplayOrder(
+          Array.from(feeHeadsById.values()),
+          config.rules,
+          nextRules,
+          resolveFiscalYearIdentity,
+        ),
+        rules: nextRules,
       });
       toast({
         title: editingRule ? 'बिलिङ नियम परिवर्तन सुरक्षित भयो' : 'बिलिङ नियम सिर्जना भयो',
@@ -507,11 +581,23 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
             </Select>
           </div>
 
-          {!isRuleEditorOpen ? (
-            <Button type="button" onClick={openCreateDialog} disabled={!hasLoaded} leftIcon={<Plus className="h-4 w-4" />} className="shrink-0">
-              नयाँ नियम थप्नुहोस्
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleRefresh()}
+              disabled={isRefreshing}
+              className="gap-2 shrink-0"
+            >
+              <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+              ताजा गर्नुहोस्
             </Button>
-          ) : null}
+            {!isRuleEditorOpen ? (
+              <Button type="button" onClick={openCreateDialog} disabled={!hasLoaded} leftIcon={<Plus className="h-4 w-4" />} className="shrink-0">
+                नयाँ नियम थप्नुहोस्
+              </Button>
+            ) : null}
+          </div>
         </div>
       </header>
 

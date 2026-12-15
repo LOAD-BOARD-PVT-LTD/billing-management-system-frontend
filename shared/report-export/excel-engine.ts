@@ -105,7 +105,9 @@ function buildZipStore(entries: Array<{ name: string; content: Uint8Array }>): U
 
 
 function escapeXml(value: string): string {
+  // Strip illegal XML 1.0 control characters so Excel never rejects dirty text.
   return value
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/gu, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -159,10 +161,32 @@ function formattedNumberCharLength(value: number): number {
   return intPart.length + commas + 3 + sign + 3;
 }
 
+function formattedIntegerCharLength(value: number): number {
+  return String(Math.round(Number.isFinite(value) ? value : 0)).length + 3;
+}
+
+function integerStyleForAlign(align?: ReportCellAlign): number {
+  if (align === 'left') return 13;
+  if (align === 'center') return 14;
+  return 15;
+}
+
 function summaryAlignStyle(align: ReportCellAlign): number {
   if (align === 'left') return 10;
   if (align === 'right') return 11;
   return 8;
+}
+
+function measureStringColumnWidth(value: string): number {
+  const lines = value.split(/\r?\n/u);
+  const longest = lines.reduce((max, line) => Math.max(max, line.length), 0);
+  return Math.min(48, Math.max(8, longest + 4));
+}
+
+function estimateWrappedLineCount(value: string, colWidthChars: number): number {
+  const safeWidth = Math.max(10, colWidthChars - 2);
+  const lines = value.split(/\r?\n/u);
+  return lines.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / safeWidth)), 0);
 }
 
 // Style indices in styles.xml:
@@ -179,6 +203,10 @@ function summaryAlignStyle(align: ReportCellAlign): number {
 // 10: summary footer left (bold 10pt left, #DCE6F1 fill, thin border, wrap)
 // 11: summary footer right (bold 10pt right, #DCE6F1 fill, thin border, wrap)
 // 12: summary footer number right (bold 10pt, #,##0.00, #DCE6F1 fill, thin border)
+// 13: body integer left (9.5pt, 0, thin border)
+// 14: body integer center (9.5pt, 0, thin border)
+// 15: body integer right (9.5pt, 0, thin border)
+// 16: meta center (9.5pt)
 const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <fonts count="4">
@@ -205,7 +233,7 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="13">
+  <cellXfs count="17">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
@@ -219,6 +247,10 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="4" fontId="2" fillId="2" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="1" fontId="3" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="top"/></xf>
+    <xf numFmtId="1" fontId="3" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf>
+    <xf numFmtId="1" fontId="3" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
   </cellXfs>
 </styleSheet>`;
 
@@ -234,6 +266,7 @@ export function generateReportExcelBytes<TRow>(
 
   if (template.includeHeader !== false) {
     const { header } = template;
+    const metaStyle = header.metaAlign === 'center' ? 16 : 9;
     if (header.organizationName) {
       sheetRows.push(`<row r="${rowNum}" ht="22" customHeight="1">${inlineStringCell(rowNum, 0, header.organizationName, 1)}</row>`);
       if (lastCol > 0) merges.push(`${cellRef(rowNum, 0)}:${cellRef(rowNum, lastCol)}`);
@@ -251,7 +284,7 @@ export function generateReportExcelBytes<TRow>(
     }
     if (header.leftMeta || header.rightMeta) {
       const metaLine = [header.leftMeta, header.rightMeta].filter(Boolean).join('   |   ');
-      sheetRows.push(`<row r="${rowNum}">${inlineStringCell(rowNum, 0, metaLine, 9)}</row>`);
+      sheetRows.push(`<row r="${rowNum}">${inlineStringCell(rowNum, 0, metaLine, metaStyle)}</row>`);
       if (lastCol > 0) merges.push(`${cellRef(rowNum, 0)}:${cellRef(rowNum, lastCol)}`);
       rowNum += 1;
     }
@@ -259,8 +292,9 @@ export function generateReportExcelBytes<TRow>(
       const pairsPerRow = Math.min(3, colCount);
       for (let i = 0; i < header.metaPairs.length; i += pairsPerRow) {
         const slice = header.metaPairs.slice(i, i + pairsPerRow);
-        const baseSpan = Math.floor(colCount / pairsPerRow);
-        let remainder = colCount % pairsPerRow;
+        const slotCount = header.metaAlign === 'center' ? Math.max(1, slice.length) : pairsPerRow;
+        const baseSpan = Math.floor(colCount / slotCount);
+        let remainder = colCount % slotCount;
         const rowCells: string[] = [];
         let colIdx = 0;
         let maxEstLines = 1;
@@ -272,9 +306,9 @@ export function generateReportExcelBytes<TRow>(
           const lines = text.split(/\r?\n/u);
           const estLines = lines.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 32)), 0);
           maxEstLines = Math.max(maxEstLines, estLines);
-          rowCells.push(inlineStringCell(rowNum, colIdx, text, 9));
+          rowCells.push(inlineStringCell(rowNum, colIdx, text, metaStyle));
           for (let k = 1; k < span && colIdx + k < colCount; k += 1) {
-            rowCells.push(emptyStyledCell(rowNum, colIdx + k, 9));
+            rowCells.push(emptyStyledCell(rowNum, colIdx + k, metaStyle));
           }
           const endCol = Math.min(lastCol, colIdx + span - 1);
           if (endCol > colIdx) {
@@ -284,7 +318,7 @@ export function generateReportExcelBytes<TRow>(
         });
 
         while (colIdx < colCount) {
-          rowCells.push(emptyStyledCell(rowNum, colIdx, 9));
+          rowCells.push(emptyStyledCell(rowNum, colIdx, metaStyle));
           colIdx += 1;
         }
 
@@ -325,19 +359,45 @@ export function generateReportExcelBytes<TRow>(
   sheetRows.push(`<row r="${rowNum}" ht="22" customHeight="1">${headerCells.join('')}</row>`);
   rowNum += 1;
 
-  const minColChars = new Array<number>(colCount).fill(8);
+  const minColChars = template.columns.map((col) => Math.min(36, Math.max(8, col.label.length + 4)));
+  const totalWeight = template.columns.reduce((sum, col) => sum + Math.max(1, col.width), 0);
 
-  rows.forEach((row, rowIndex) => {
-    const cells = template.columns.map((col, colIdx) => {
+  const preparedRows = rows.map((row, rowIndex) => (
+    template.columns.map((col, colIdx) => {
       const val = defaultExcelValue(col, row, rowIndex);
       if (typeof val === 'number' && Number.isFinite(val)) {
+        if (col.excelNumFmt === 'integer') {
+          const intVal = Math.round(val);
+          minColChars[colIdx] = Math.max(minColChars[colIdx], formattedIntegerCharLength(intVal));
+          return { kind: 'number' as const, value: intVal, style: integerStyleForAlign(col.align), text: '' };
+        }
         minColChars[colIdx] = Math.max(minColChars[colIdx], formattedNumberCharLength(val));
-        return numberCell(rowNum, colIdx, val, 7);
+        return { kind: 'number' as const, value: val, style: 7, text: '' };
       }
+      const strVal = String(val ?? '');
+      minColChars[colIdx] = Math.max(minColChars[colIdx], measureStringColumnWidth(strVal));
       const alignStyle = col.align === 'center' ? 5 : col.align === 'right' ? 6 : 4;
-      return inlineStringCell(rowNum, colIdx, String(val ?? ''), alignStyle);
+      return { kind: 'string' as const, value: 0, style: alignStyle, text: strVal };
+    })
+  ));
+
+  const resolvedColWidths = template.columns.map((col, idx) => (
+    Math.max(minColChars[idx], Math.round((Math.max(1, col.width) / totalWeight) * 165))
+  ));
+
+  preparedRows.forEach((preparedCells) => {
+    let maxLines = 1;
+    const cells = preparedCells.map((cell, colIdx) => {
+      if (cell.kind === 'number') {
+        return numberCell(rowNum, colIdx, cell.value, cell.style);
+      }
+      maxLines = Math.max(maxLines, estimateWrappedLineCount(cell.text, resolvedColWidths[colIdx] ?? 14));
+      return inlineStringCell(rowNum, colIdx, cell.text, cell.style);
     });
-    sheetRows.push(`<row r="${rowNum}">${cells.join('')}</row>`);
+    const heightAttr = maxLines > 1
+      ? ` ht="${Math.max(20, maxLines * 15 + 6)}" customHeight="1"`
+      : '';
+    sheetRows.push(`<row r="${rowNum}"${heightAttr}>${cells.join('')}</row>`);
     rowNum += 1;
   });
 
@@ -390,6 +450,7 @@ export function generateReportExcelBytes<TRow>(
     let colIdx = 0;
 
     summaryBoxes.forEach((box) => {
+      if (colIdx >= colCount) return;
       const span = Math.max(1, baseSpan + (remainder > 0 ? 1 : 0));
       if (remainder > 0) remainder -= 1;
       const text = box.value !== undefined ? `${box.label}\n${box.value}` : box.label;
@@ -404,9 +465,40 @@ export function generateReportExcelBytes<TRow>(
       colIdx = endCol + 1;
     });
     sheetRows.push(`<row r="${rowNum}" ht="30" customHeight="1">${summaryCells.join('')}</row>`);
+    rowNum += 1;
   }
 
-  const totalWeight = template.columns.reduce((sum, col) => sum + Math.max(1, col.width), 0);
+  if (template.footerLegend?.items.length) {
+    rowNum += 1;
+    const legendCols = Math.max(1, Math.min(template.footerLegend.columns ?? 3, colCount));
+    sheetRows.push(`<row r="${rowNum}" ht="20" customHeight="1">${inlineStringCell(rowNum, 0, template.footerLegend.title, 10)}</row>`);
+    if (lastCol > 0) merges.push(`${cellRef(rowNum, 0)}:${cellRef(rowNum, lastCol)}`);
+    rowNum += 1;
+
+    const baseSpan = Math.floor(colCount / legendCols);
+    for (let i = 0; i < template.footerLegend.items.length; i += legendCols) {
+      let remainder = colCount % legendCols;
+      const rowCells: string[] = [];
+      let colIdx = 0;
+      for (let slot = 0; slot < legendCols; slot += 1) {
+        const span = Math.max(1, baseSpan + (remainder > 0 ? 1 : 0));
+        if (remainder > 0) remainder -= 1;
+        const text = template.footerLegend.items[i + slot] ?? '';
+        rowCells.push(inlineStringCell(rowNum, colIdx, text, 4));
+        for (let k = 1; k < span && colIdx + k < colCount; k += 1) {
+          rowCells.push(emptyStyledCell(rowNum, colIdx + k, 4));
+        }
+        const endCol = Math.min(lastCol, colIdx + span - 1);
+        if (endCol > colIdx) {
+          merges.push(`${cellRef(rowNum, colIdx)}:${cellRef(rowNum, endCol)}`);
+        }
+        colIdx = endCol + 1;
+      }
+      sheetRows.push(`<row r="${rowNum}" ht="18" customHeight="1">${rowCells.join('')}</row>`);
+      rowNum += 1;
+    }
+  }
+
   const colsXml = template.columns
     .map((col, idx) => {
       const widthChars = Math.max(minColChars[idx], Math.round((Math.max(1, col.width) / totalWeight) * 165));

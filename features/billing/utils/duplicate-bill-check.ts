@@ -24,6 +24,7 @@ type ExistingBillLike = {
   bill?: { content?: BillResourceContent };
   content?: BillResourceContent;
   vehicleNumber?: string;
+  currentVehicleNumber?: string;
   branchName?: string;
   paymentDate?: string;
   validUntil?: string;
@@ -67,14 +68,18 @@ function shouldMatchVehicleAndFiscalYear(
   const newVehicleId = normalizeComparableId(newBill.vehicle?.id);
   const existingVehicleId = normalizeComparableId(existingContent.vehicle?.id);
   const newVehicleNumber = normalizeVehicleNumberKey(newBill.vehicle?.vehicleNumber);
-  const existingVehicleNumber = normalizeVehicleNumberKey(
-    existingContent.vehicle?.vehicleNumber || existingBill.vehicleNumber,
-  );
+  const existingVehicleNumbers = [
+    existingContent.vehicle?.vehicleNumber,
+    existingBill.vehicleNumber,
+    existingBill.currentVehicleNumber,
+  ]
+    .map(normalizeVehicleNumberKey)
+    .filter(Boolean);
   const hasComparableId = Boolean(newVehicleId && existingVehicleId);
-  const hasComparableNumber = Boolean(newVehicleNumber && existingVehicleNumber);
+  const hasComparableNumber = Boolean(newVehicleNumber && existingVehicleNumbers.length > 0);
   const vehicleMatch = (!hasComparableId && !hasComparableNumber)
     || (hasComparableId && newVehicleId === existingVehicleId)
-    || (hasComparableNumber && newVehicleNumber === existingVehicleNumber);
+    || (hasComparableNumber && existingVehicleNumbers.includes(newVehicleNumber));
   const fiscalYearMatch = !normalizeComparableId(newBill.fiscalYear)
     || !normalizeComparableId(existingContent.fiscalYear)
     || normalizeComparableId(newBill.fiscalYear) === normalizeComparableId(existingContent.fiscalYear);

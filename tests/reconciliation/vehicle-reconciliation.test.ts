@@ -19,6 +19,7 @@ import {
 	vehicleResourceToBillingVehicle,
 	type ReconciliationAttemptCheckpoint,
 } from '@/features/reconciliation';
+import { buildReconciliationFingerprint } from '@/features/reconciliation/utils/reconciliation-helpers';
 import {
 	createVehicleResource,
 	findVehicleResource,
@@ -117,8 +118,12 @@ function createMockResource(
 	};
 }
 
-function createMockReceipt(vehicleId: string, vehicleNumber: string): ReceiptRecord {
-	const vehicle = createMockBillingVehicle({ tqmsVehicleId: vehicleId, vehicleNumber });
+function createMockReceipt(
+	vehicleId: string,
+	vehicleNumber: string,
+	vehicleOverrides: Partial<BillingVehicle> = {},
+): ReceiptRecord {
+	const vehicle = createMockBillingVehicle({ tqmsVehicleId: vehicleId, vehicleNumber, ...vehicleOverrides });
 	return {
 		id: `bill-${vehicleId}-${vehicleNumber}`,
 		billingType: 'MEMBERSHIP',
@@ -438,7 +443,7 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 			};
 
 			const result = await reconcileVehicleLookup('BA 01 KHA 1234', {
-				receipts: [createMockReceipt('101', 'BA 01 KHA 1234')],
+				receipts: [createMockReceipt('101', 'BA 01 KHA 1234', { operatorName: '' })],
 			});
 
 			assert.deepEqual(callSequence, ['POST:tqms/search']);
@@ -478,7 +483,7 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 			};
 
 			const result = await reconcileVehicleLookup('BA 01 KHA 1234', {
-				receipts: [createMockReceipt('101', 'BA 01 KHA 1234')],
+				receipts: [createMockReceipt('101', 'BA 01 KHA 1234', { operatorName: '' })],
 			});
 
 			assert.equal(result.type, 'RECONCILIATION_REQUIRED');
@@ -637,7 +642,7 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 			}] as T);
 
 			const result = await reconcileVehicleLookup('BA 01 KHA 1234', {
-				receipts: [createMockReceipt('101', 'BA 01 KHA 1234')],
+				receipts: [createMockReceipt('101', 'BA 01 KHA 1234', { operatorName: '' })],
 			});
 
 			assert.equal(result.type, 'RESOURCE_MISSING');
@@ -921,7 +926,7 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 			} as T);
 
 			const result = await reconcileVehicleLookup('Ga Pra-35-96-GA-2221', {
-				receipts: [createMockReceipt('2221', 'Ga Pra-35-96-GA-2221')],
+				receipts: [createMockReceipt('2221', 'Ga Pra-35-96-GA-2221', { operatorName: '' })],
 			});
 
 			assert.equal(result.type, 'MATCHED');
@@ -1907,6 +1912,113 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 			assert.equal(sentExternal.createdTime, '2026-12-01T06:43:42Z');
 			assert.equal((sentExternal.reconciliationAudit as Array<unknown>).length, 2);
 			assert.equal((sentExternal.ownershipHistory as Array<unknown>).length, 2);
+			assert.ok(typeof sentExternal.reconciledTqmsFingerprint === 'string' && sentExternal.reconciledTqmsFingerprint.length > 0);
+		});
+
+		test('triggers RECONCILIATION_REQUIRED against latest bill history when cache_results already matches TQMS and no reconciliation audit exists', async () => {
+			clearReconciledVehicleSnapshots();
+			const tqmsRecord = {
+				VehicleId: '36059',
+				VehicleNumber: 'KA-09-PHA-9010',
+				VehicleType: 'Truck',
+				Owners: [{ Name: 'New TQMS Owner', OwnerId: 501, Phone: '9800000010' }],
+			};
+			apiClient.post = async <T>(): Promise<T> => ({
+				Data: {
+					cache_results: [{ cache_id: 13134, ...tqmsRecord }],
+					tqms_results: [tqmsRecord],
+				},
+			} as T);
+			apiClient.get = async <T>(path: string): Promise<T> => {
+				assert.equal(path, 'read/VehicleResource/13134');
+				return {
+					id: 13134,
+					resource_name: 'VehicleResource',
+					inner_content: tqmsRecord,
+					external_content: { createdTime: '2026-12-01T06:43:42Z' },
+				} as T;
+			};
+
+			const latestBill = createMockReceipt('36039', 'KA-09-PHA-9009');
+			latestBill.id = '168';
+			latestBill.currentVehicleNumber = 'KA-09-PHA-9010';
+			latestBill.customerName = 'NIKESH MAINALI Owner Name Edit Gariyeko';
+			latestBill.bill.createdAt = '2026-12-03T06:43:42Z';
+			latestBill.bill.content.vehicle.ownerName = 'NIKESH MAINALI Owner Name Edit Gariyeko';
+			latestBill.bill.content.vehicle.operatorName = '';
+
+			const result = await reconcileVehicleLookup('KA-09-PHA-9010', {
+				receipts: [latestBill],
+			});
+
+			assert.equal(result.type, 'RECONCILIATION_REQUIRED');
+			if (result.type === 'RECONCILIATION_REQUIRED') {
+				assert.equal(result.billingVehicle.vehicleNumber, 'KA-09-PHA-9009');
+				assert.equal(result.billingVehicle.ownerName, 'NIKESH MAINALI Owner Name Edit Gariyeko');
+				assert.equal(result.tqmsVehicle.vehicleNumber, 'KA-09-PHA-9010');
+				assert.equal(result.tqmsVehicle.ownerName, 'New TQMS Owner');
+				assert.ok(result.diffs.some((diff) => diff.key === 'vehicleNumber' && diff.isChanged));
+				assert.ok(result.diffs.some((diff) => diff.key === 'ownerName' && diff.isChanged));
+			}
+		});
+
+		test('does not re-prompt against latest bill history when live VehicleResource already holds post-bill audit or matching reconciledTqmsFingerprint, but prompts again if TQMS changes later', async () => {
+			clearReconciledVehicleSnapshots();
+			const tqmsRecord = {
+				VehicleId: '36059',
+				VehicleNumber: 'KA-09-PHA-9010',
+				VehicleType: 'Truck',
+				Owners: [{ Name: 'New TQMS Owner', OwnerId: 501, Phone: '9800000010' }],
+			};
+			const matchingFingerprint = buildReconciliationFingerprint(tqmsRecord);
+			let externalContent: Record<string, unknown> = {
+				reconciliationAudit: [{
+					action: 'UPDATE_TQMS',
+					timestamp: '2026-12-09T12:49:33Z',
+					performedBy: 'admin@narayanisangh.com',
+					reason: 'Reconciled',
+					changedFields: [],
+				}],
+			};
+
+			apiClient.post = async <T>(): Promise<T> => ({
+				Data: {
+					cache_results: [{ cache_id: 13134, ...tqmsRecord }],
+					tqms_results: [tqmsRecord],
+				},
+			} as T);
+			apiClient.get = async <T>(): Promise<T> => ({
+				id: 13134,
+				resource_name: 'VehicleResource',
+				inner_content: tqmsRecord,
+				external_content: externalContent,
+			} as T);
+
+			const latestBill = createMockReceipt('36039', 'KA-09-PHA-9009');
+			latestBill.currentVehicleNumber = 'KA-09-PHA-9010';
+			latestBill.bill.createdAt = '2026-12-03T06:43:42Z';
+			latestBill.bill.content.vehicle.ownerName = 'NIKESH MAINALI Owner Name Edit Gariyeko';
+			latestBill.bill.content.vehicle.operatorName = '';
+
+			// 1. Legacy post-bill reconciliationAudit -> MATCHED
+			const matchedViaAudit = await reconcileVehicleLookup('KA-09-PHA-9010', {
+				receipts: [latestBill],
+			});
+			assert.equal(matchedViaAudit.type, 'MATCHED');
+
+			// 2. Saved matching reconciledTqmsFingerprint -> MATCHED
+			externalContent = { reconciledTqmsFingerprint: matchingFingerprint };
+			const matchedViaFingerprint = await reconcileVehicleLookup('KA-09-PHA-9010', {
+				receipts: [latestBill],
+			});
+			assert.equal(matchedViaFingerprint.type, 'MATCHED');
+
+			// 3. TQMS changed later -> fingerprint differs -> RECONCILIATION_REQUIRED
+			externalContent = { reconciledTqmsFingerprint: '{"stale":"fingerprint"}' };
+			const reTriggered = await reconcileVehicleLookup('KA-09-PHA-9010', {
+				receipts: [latestBill],
+			});
+			assert.equal(reTriggered.type, 'RECONCILIATION_REQUIRED');
 		});
 	});
 });

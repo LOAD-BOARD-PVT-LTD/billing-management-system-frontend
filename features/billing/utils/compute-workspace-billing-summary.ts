@@ -137,6 +137,7 @@ export function computeWorkspaceBillingSummary(
     existingBills as ReceiptRecord[],
     vehicle.tqmsVehicleId,
     fiscalYear,
+    vehicle.vehicleNumber,
   );
 
   const { selectedRuleIds: selectedLinkedItemIds, autoLinkedRuleIds: autoLinkedItemIds } =

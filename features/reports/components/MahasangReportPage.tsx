@@ -202,9 +202,23 @@ export function MahasangReportPage() {
   const shouldRunLegacy = !isProjectedApiEnabled
     || (!waitForMahasangSettings && !serverQuery.isLoading && (!serverQuery.data || serverQuery.isError || !canUseServerRows));
 
-  const { records, isLoading: legacyLoading, error: legacyError } = useReceipts({
+  const { records, isLoading: legacyLoading, isFetching: legacyFetching, error: legacyError, reload: legacyReload } = useReceipts({
     enabled: shouldRunLegacy && branchScope.status === 'ready',
   });
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+  const isRefreshing = isManualRefreshing || (canUseServerRows ? serverQuery.isFetching : legacyFetching);
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      await Promise.allSettled([
+        canUseServerRows ? serverQuery.refetch() : legacyReload(),
+        filterOptionsQuery.refetch(),
+      ]);
+    } finally {
+      setIsManualRefreshing(false);
+    }
+  };
   const vehiclesQuery = useMemberVehicleResourceList(shouldRunLegacy && branchScope.status === 'ready');
   const scopedRecords = useMemo(
     () => records.filter((receipt) => branchScope.matchesReceipt(receipt)),
@@ -273,35 +287,122 @@ export function MahasangReportPage() {
 
   const columns = useMemo<DataTableColumn<MahasangReportRow>[]>(() => {
     const allColumns: Record<MahasangReportColumnId, DataTableColumn<MahasangReportRow>> = {
-      vehicleNumber: { id: 'vehicleNumber', header: 'गाडी नं.', cell: (row) => <ReportHighlightText text={row.vehicleNumber} query={tableSearch} /> },
-      finalDigits: { id: 'finalDigits', header: 'अन्तिम अङ्क', cell: (row) => <ReportHighlightText text={toEnglishDigits(row.finalDigits || '') || '—'} query={tableSearch} /> },
-      previousVehicleNumber: { id: 'previousVehicleNumber', header: 'पुरानो गाडी नं.', cell: (row) => <ReportHighlightText text={row.previousVehicleNumber} query={tableSearch} /> },
-      vehicleType: { id: 'vehicleType', header: 'सवारी प्रकार', cell: (row) => <ReportHighlightText text={row.vehicleType} query={tableSearch} /> },
+      vehicleNumber: {
+        id: 'vehicleNumber',
+        header: 'गाडी नं.',
+        cell: (row) => <span className="whitespace-nowrap font-medium"><ReportHighlightText text={row.vehicleNumber} query={tableSearch} /></span>,
+        headerClassName: 'min-w-36',
+      },
+      finalDigits: {
+        id: 'finalDigits',
+        header: 'अन्तिम अङ्क',
+        cell: (row) => <span className="whitespace-nowrap tabular-nums"><ReportHighlightText text={toEnglishDigits(row.finalDigits || '') || '—'} query={tableSearch} /></span>,
+        headerClassName: 'min-w-24 text-center',
+        cellClassName: 'text-center',
+      },
+      previousVehicleNumber: {
+        id: 'previousVehicleNumber',
+        header: 'पुरानो गाडी नं.',
+        cell: (row) => <span className="whitespace-nowrap"><ReportHighlightText text={row.previousVehicleNumber} query={tableSearch} /></span>,
+        headerClassName: 'min-w-32',
+      },
+      vehicleType: {
+        id: 'vehicleType',
+        header: 'सवारी प्रकार',
+        cell: (row) => <span className="block max-w-44 break-words"><ReportHighlightText text={row.vehicleType} query={tableSearch} /></span>,
+        headerClassName: 'min-w-32',
+      },
       ownerName: {
         id: 'ownerName',
         header: 'धनीको नाम',
         cell: (row) => (
-          <div className="space-y-0.5">
+          <div className="max-w-52 space-y-0.5 [overflow-wrap:anywhere]">
             {getMemberOwnerDisplayLines(row.ownerName, row.operatorName).map((line) => (
-              <p key={`${line.label}-${line.name}`} className="text-xs">
+              <p key={`${line.label}-${line.name}`} className="text-xs leading-snug">
                 {line.label ? <span className="text-muted-foreground">{line.label}</span> : null}
                 {line.label ? ' ' : ''}<span className="font-medium"><ReportHighlightText text={line.name} query={tableSearch} />{line.suffix}</span>
               </p>
             ))}
           </div>
         ),
+        headerClassName: 'min-w-44',
       },
-      ownerPhone: { id: 'ownerPhone', header: 'धनीको फोन', cell: (row) => <ReportHighlightText text={row.ownerPhone} query={tableSearch} /> },
-      note: { id: 'note', header: 'कैफियत', cell: (row) => <ReportHighlightText text={row.note} query={tableSearch} /> },
-      receiptNumber: { id: 'receiptNumber', header: 'रसिद नं.', cell: (row) => <ReportHighlightText text={toNepaliDigits(row.receiptNumber)} query={tableSearch} /> },
-      membershipIncome: { id: 'membershipIncome', header: 'सदस्यताबाट', cell: (row) => <ReportHighlightText text={formatReportAmount(row.membershipIncome)} query={tableSearch} /> },
-      otherIncome: { id: 'otherIncome', header: 'अन्य आम्दानी', cell: (row) => <ReportHighlightText text={formatReportAmount(row.otherIncome)} query={tableSearch} /> },
-      total: { id: 'total', header: 'जम्मा', cell: (row) => <ReportHighlightText text={formatReportAmount(row.total)} query={tableSearch} /> },
-      periodMonths: { id: 'periodMonths', header: 'अवधि महिना', cell: (row) => <ReportHighlightText text={toNepaliDigits(row.periodMonths)} query={tableSearch} /> },
-      paymentMethod: { id: 'paymentMethod', header: 'भुक्तानी तरिका', cell: (row) => <ReportHighlightText text={row.paymentMethod} query={tableSearch} /> },
-      billingDate: { id: 'billingDate', header: 'का. मिति', cell: (row) => <ReportHighlightText text={formatReportDate(row.billingDate)} query={tableSearch} /> },
-      periodStart: { id: 'periodStart', header: 'देखि', cell: (row) => <ReportHighlightText text={formatReportDate(row.periodStart)} query={tableSearch} /> },
-      periodEnd: { id: 'periodEnd', header: 'सम्म', cell: (row) => <ReportHighlightText text={formatReportDate(row.periodEnd)} query={tableSearch} /> },
+      ownerPhone: {
+        id: 'ownerPhone',
+        header: 'धनीको फोन',
+        cell: (row) => <span className="whitespace-nowrap tabular-nums"><ReportHighlightText text={row.ownerPhone} query={tableSearch} /></span>,
+        headerClassName: 'min-w-32 text-center',
+        cellClassName: 'text-center',
+      },
+      note: {
+        id: 'note',
+        header: 'कैफियत',
+        cell: (row) => <span className="block max-w-48 break-words [overflow-wrap:anywhere] text-xs"><ReportHighlightText text={row.note} query={tableSearch} /></span>,
+        headerClassName: 'min-w-32',
+      },
+      receiptNumber: {
+        id: 'receiptNumber',
+        header: 'रसिद नं.',
+        cell: (row) => <span className="whitespace-nowrap font-medium"><ReportHighlightText text={toNepaliDigits(row.receiptNumber)} query={tableSearch} /></span>,
+        headerClassName: 'min-w-28 text-center',
+        cellClassName: 'text-center',
+      },
+      membershipIncome: {
+        id: 'membershipIncome',
+        header: 'सदस्यताबाट',
+        cell: (row) => <span className="block whitespace-nowrap text-right tabular-nums"><ReportHighlightText text={formatReportAmount(row.membershipIncome)} query={tableSearch} /></span>,
+        headerClassName: 'min-w-28 text-right',
+        cellClassName: 'text-right',
+      },
+      otherIncome: {
+        id: 'otherIncome',
+        header: 'अन्य आम्दानी',
+        cell: (row) => <span className="block whitespace-nowrap text-right tabular-nums"><ReportHighlightText text={formatReportAmount(row.otherIncome)} query={tableSearch} /></span>,
+        headerClassName: 'min-w-28 text-right',
+        cellClassName: 'text-right',
+      },
+      total: {
+        id: 'total',
+        header: 'जम्मा',
+        cell: (row) => <span className="block whitespace-nowrap text-right font-medium tabular-nums"><ReportHighlightText text={formatReportAmount(row.total)} query={tableSearch} /></span>,
+        headerClassName: 'min-w-28 text-right',
+        cellClassName: 'text-right',
+      },
+      periodMonths: {
+        id: 'periodMonths',
+        header: 'अवधि महिना',
+        cell: (row) => <span className="block whitespace-nowrap text-center tabular-nums"><ReportHighlightText text={toNepaliDigits(row.periodMonths)} query={tableSearch} /></span>,
+        headerClassName: 'min-w-24 text-center',
+        cellClassName: 'text-center',
+      },
+      paymentMethod: {
+        id: 'paymentMethod',
+        header: 'भुक्तानी तरिका',
+        cell: (row) => <span className="whitespace-nowrap"><ReportHighlightText text={row.paymentMethod} query={tableSearch} /></span>,
+        headerClassName: 'min-w-28 text-center',
+        cellClassName: 'text-center',
+      },
+      billingDate: {
+        id: 'billingDate',
+        header: 'का. मिति',
+        cell: (row) => <span className="whitespace-nowrap"><ReportHighlightText text={formatReportDate(row.billingDate)} query={tableSearch} /></span>,
+        headerClassName: 'min-w-28 text-center',
+        cellClassName: 'text-center',
+      },
+      periodStart: {
+        id: 'periodStart',
+        header: 'देखि',
+        cell: (row) => <span className="whitespace-nowrap"><ReportHighlightText text={formatReportDate(row.periodStart)} query={tableSearch} /></span>,
+        headerClassName: 'min-w-28 text-center',
+        cellClassName: 'text-center',
+      },
+      periodEnd: {
+        id: 'periodEnd',
+        header: 'सम्म',
+        cell: (row) => <span className="whitespace-nowrap"><ReportHighlightText text={formatReportDate(row.periodEnd)} query={tableSearch} /></span>,
+        headerClassName: 'min-w-28 text-center',
+        cellClassName: 'text-center',
+      },
     };
     return visibleColumns.map((id) => allColumns[id]);
   }, [tableSearch, visibleColumns]);
@@ -378,6 +479,8 @@ export function MahasangReportPage() {
         onExportPdf={() => void exportPdf()}
         isExportingPdf={isExportingPdf}
         exportDisabled={isTableLoading || Boolean(error) || rows.length === 0}
+        onRefresh={() => void handleRefresh()}
+        isRefreshing={isRefreshing}
       />
 
       {error ? (

@@ -43,6 +43,34 @@ describe('Phase 4: Multi-Tenant SaaS Readiness, Dynamic Branding & Dead Mock Cle
           status: 'ACTIVE',
           isDefault: true,
         },
+        {
+          id: 'ent-2',
+          entity: 'भरतपुर शाखा यातायात संघ',
+          registrationNumber: 'BR-901',
+          panNumber: '601234568',
+          contactPerson: 'Sita',
+          email: 'bharatpur@example.com',
+          phoneNumber: '056-520002',
+          hotlineNumber: '',
+          website: '',
+          address: 'भरतपुर',
+          status: 'ACTIVE',
+          isDefault: true,
+        },
+        {
+          id: 'ent-3',
+          entity: 'भरतपुर सहायक इकाइ',
+          registrationNumber: 'BR-902',
+          panNumber: '601234569',
+          contactPerson: 'Gita',
+          email: 'bharatpur-alt@example.com',
+          phoneNumber: '056-520003',
+          hotlineNumber: '',
+          website: '',
+          address: 'भरतपुर',
+          status: 'ACTIVE',
+          isDefault: false,
+        },
       ],
       [
         {
@@ -52,7 +80,7 @@ describe('Phase 4: Multi-Tenant SaaS Readiness, Dynamic Branding & Dead Mock Cle
           address: 'भरतपुर - १०',
           phone: '056-520001, 9855000001',
           contactPerson: 'Ram',
-          billingEntityIds: ['ent-1'],
+          billingEntityIds: ['ent-3', 'ent-2'],
           allowManualReceiptAmountOverride: false,
           status: 'ACTIVE',
         },
@@ -76,7 +104,7 @@ describe('Phase 4: Multi-Tenant SaaS Readiness, Dynamic Branding & Dead Mock Cle
     assert.equal(derived.panNumber, '601234567');
     assert.equal(derived.registrationNumber, 'REG-900');
     assert.deepEqual(derived.branches, [
-      { name: 'भरतपुर', phoneNumbers: ['056-520001', '9855000001'] },
+      { name: 'भरतपुर', phoneNumbers: ['056-520001', '9855000001'], registrationNumber: 'BR-901' },
     ]);
     assert.ok(derived.regionalOfficeText?.includes('भरतपुर'));
     assert.ok(!derived.regionalOfficeText?.includes('निष्क्रिय शाखा'));
@@ -121,6 +149,18 @@ describe('Phase 4: Multi-Tenant SaaS Readiness, Dynamic Branding & Dead Mock Cle
     assert.equal(fullBranding.logoUrl, '/custom-logo.png');
     assert.equal(fullBranding.registrationNumber, '789');
     assert.equal(fullBranding.panNumber, '987');
+  });
+
+  test('resolveBillBranding prefers the registration number linked to the bill branch', () => {
+    const bill = createTestReceipt('1').bill;
+    const branding = resolveBillBranding(bill, [], {
+      registrationNumber: 'ORG-900',
+      branches: [
+        { name: 'Main Branch', phoneNumbers: [], registrationNumber: 'BR-901' },
+      ],
+    });
+
+    assert.equal(branding.registrationNumber, 'BR-901');
   });
 
   test('formatReportOfficeAddress uses actual branch address instead of hardcoded Hetauda', () => {

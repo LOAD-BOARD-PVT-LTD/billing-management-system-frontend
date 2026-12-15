@@ -8,6 +8,7 @@ import { normalizePermissionsResponse } from '@/features/permissions';
 import {
   canMutateReceiptInBranch,
   canViewReceiptByScope,
+  isReceiptCreatedByUser,
   resolveLockedReceiptBranchName,
   resolveReceiptActionPermissions,
 } from '@/features/receipts/utils/receipt-permissions';
@@ -65,6 +66,12 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
   };
 
   const lalitpurReceipt = makeBranchReceipt('101', '6', 'Lalitpur', 'Lal');
+  lalitpurReceipt.userName = lalitpurUser.name;
+  lalitpurReceipt.bill.content.createdBy = {
+    id: lalitpurUser.id,
+    name: lalitpurUser.name,
+    username: lalitpurUser.email,
+  };
   const kathmanduReceipt = makeBranchReceipt('102', '2', 'Kathmandu', '05');
 
   it('allows org-wide viewing while restricting User mutations to their assigned branch', () => {
@@ -217,6 +224,101 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         branches: BRANCHES,
       }),
       { canRead: true, canUpdate: true, canVoid: true, canDelete: false, inActionBranch: true },
+    );
+  });
+
+  it('prevents a logged-in User from editing, cancelling, or deleting receipts created by another user or admin even in the same branch', () => {
+    const userWithRepairAndVoid = normalizePermissionsResponse(
+      {
+        schemaVersion: '1.0',
+        tenantId: 'loadboard-sthaniya',
+        role: 'User',
+        status: 'ACTIVE',
+        branchIds: ['6'],
+        allow: {
+          BillResource: ['CREATE', 'READ', 'UPDATE', 'CORRECT', 'REPAIR_INVOICE', 'VOID', 'CANCEL', 'DELETE'],
+        },
+        deny: {},
+      },
+      lalitpurUser,
+    );
+
+    const otherUserReceipt = makeBranchReceipt('103', '6', 'Lalitpur', 'Lal');
+    otherUserReceipt.userName = 'Other Lalitpur Staff';
+    otherUserReceipt.bill.content.createdBy = {
+      id: '26',
+      name: 'Other Lalitpur Staff',
+      username: 'other@narayanisangh.com',
+    };
+
+    const adminCreatedReceipt = makeBranchReceipt('104', '6', 'Lalitpur', 'Lal');
+    adminCreatedReceipt.userName = 'System Admin';
+    adminCreatedReceipt.bill.content.createdBy = {
+      id: '3',
+      name: 'System Admin',
+      username: 'admin@narayanisangh.com',
+    };
+
+    assert.equal(isReceiptCreatedByUser(lalitpurReceipt, lalitpurUser), true);
+    assert.equal(isReceiptCreatedByUser(otherUserReceipt, lalitpurUser), false);
+    assert.equal(isReceiptCreatedByUser(adminCreatedReceipt, lalitpurUser), false);
+
+    // Own receipt + explicit admin permission -> allowed
+    assert.deepEqual(
+      resolveReceiptActionPermissions({
+        receipt: lalitpurReceipt,
+        permissions: userWithRepairAndVoid,
+        user: lalitpurUser,
+        branches: BRANCHES,
+      }),
+      { canRead: true, canUpdate: true, canVoid: true, canDelete: true, inActionBranch: true },
+    );
+
+    // Receipt created by another user in same branch -> read allowed, edit/cancel/delete denied
+    assert.deepEqual(
+      resolveReceiptActionPermissions({
+        receipt: otherUserReceipt,
+        permissions: userWithRepairAndVoid,
+        user: lalitpurUser,
+        branches: BRANCHES,
+      }),
+      { canRead: true, canUpdate: false, canVoid: false, canDelete: false, inActionBranch: true },
+    );
+
+    // Receipt created by Admin in same branch -> read allowed, edit/cancel/delete denied
+    assert.deepEqual(
+      resolveReceiptActionPermissions({
+        receipt: adminCreatedReceipt,
+        permissions: userWithRepairAndVoid,
+        user: lalitpurUser,
+        branches: BRANCHES,
+      }),
+      { canRead: true, canUpdate: false, canVoid: false, canDelete: false, inActionBranch: true },
+    );
+
+    // Own receipt without admin-granted edit/cancel permissions -> denied
+    const userWithoutRepairOrVoid = normalizePermissionsResponse(
+      {
+        schemaVersion: '1.0',
+        tenantId: 'loadboard-sthaniya',
+        role: 'User',
+        status: 'ACTIVE',
+        branchIds: ['6'],
+        allow: {
+          BillResource: ['CREATE', 'READ'],
+        },
+        deny: {},
+      },
+      lalitpurUser,
+    );
+    assert.deepEqual(
+      resolveReceiptActionPermissions({
+        receipt: lalitpurReceipt,
+        permissions: userWithoutRepairOrVoid,
+        user: lalitpurUser,
+        branches: BRANCHES,
+      }),
+      { canRead: true, canUpdate: false, canVoid: false, canDelete: false, inActionBranch: true },
     );
   });
 

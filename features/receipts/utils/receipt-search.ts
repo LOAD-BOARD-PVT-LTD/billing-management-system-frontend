@@ -6,7 +6,7 @@ import {
   matchesReceiptBranchFilter,
   matchesReceiptUserFilter,
 } from '@/features/receipts/utils/receipt-filter-options';
-import { formatReceiptNumberWithFiscalYear } from '@/lib/receipts/receipt-number-display';
+import { formatReceiptNumberWithFiscalYear, getReceiptBillIdSortValue } from '@/lib/receipts/receipt-number-display';
 import { formatCurrency, toEnglishDigits } from '@/utils/numbers';
 
 export interface ReceiptSearchFieldForms {
@@ -40,6 +40,50 @@ export function normalizeReceiptSearchText(value: string): string {
 
 export function stripReceiptSearchLabels(query: string): string {
   return query.replace(UI_PREFIX_LABELS_RE, ' ');
+}
+
+/**
+ * Normalizes a user search query (strips UI owner labels and converts Nepali digits to ASCII)
+ * before sending it to backend search APIs.
+ */
+export function normalizeReceiptApiSearchQuery(query: string): string {
+  return toEnglishDigits(stripReceiptSearchLabels(query))
+    .normalize('NFKC')
+    .replace(ZERO_WIDTH_CHARS_RE, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+function receiptTimestampSortValue(receipt: ReceiptRecord): number {
+  const paidAt = receipt.bill?.content?.paidAt ? Date.parse(receipt.bill.content.paidAt) : Number.NaN;
+  if (!Number.isNaN(paidAt)) return paidAt;
+  const createdAt = receipt.bill?.createdAt ? Date.parse(receipt.bill.createdAt) : Number.NaN;
+  if (!Number.isNaN(createdAt)) return createdAt;
+  return 0;
+}
+
+/**
+ * Orders receipts so the most recently created bill always appears first.
+ */
+export function compareReceiptsLatestFirst(left: ReceiptRecord, right: ReceiptRecord): number {
+  const leftTime = receiptTimestampSortValue(left);
+  const rightTime = receiptTimestampSortValue(right);
+  if (leftTime > 0 && rightTime > 0 && rightTime !== leftTime) {
+    return rightTime - leftTime;
+  }
+
+  const leftId = getReceiptBillIdSortValue(left.bill?.id || left.id, left.receiptNumber);
+  const rightId = getReceiptBillIdSortValue(right.bill?.id || right.id, right.receiptNumber);
+  if (leftId !== null && rightId !== null && leftId !== rightId) {
+    return rightId > leftId ? 1 : -1;
+  }
+  if (leftId !== null && rightId === null) return -1;
+  if (rightId !== null && leftId === null) return 1;
+
+  const dateDiff = (right.billingDate || '').localeCompare(left.billingDate || '');
+  if (dateDiff !== 0) return dateDiff;
+
+  return String(right.receiptNumber || '').localeCompare(String(left.receiptNumber || ''), 'ne');
 }
 
 export function toSpacedSearchForm(normalized: string): string {

@@ -6,6 +6,7 @@ import {
   Gauge,
   Layers3,
   Link2,
+  Rocket,
   Settings2,
   ShieldCheck,
   Users,
@@ -26,7 +27,10 @@ export interface PlatformNavGroup {
 
 export const PLATFORM_NAVIGATION: PlatformNavGroup[] = [
   { label: 'Overview', items: [{ label: 'Dashboard', href: '/platform/dashboard', icon: Gauge }] },
-  { label: 'Organizations', items: [{ label: 'Organizations', href: '/platform/organizations', icon: Building2 }] },
+  { label: 'Organizations', items: [
+    { label: 'Organizations', href: '/platform/organizations', icon: Building2 },
+    { label: 'Tenant Onboarding', href: '/platform/organizations/onboard', icon: Rocket },
+  ] },
   { label: 'Product', items: [
     { label: 'Feature Management', href: '/platform/feature-management', icon: Layers3 },
     { label: 'Plans', href: '/platform/plans', icon: ChartNoAxesCombined },

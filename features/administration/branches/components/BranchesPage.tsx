@@ -71,9 +71,10 @@ function KpiCard({ title, value, detail, icon: Icon, tone, progress }: {
 }
 
 export function BranchesPage() {
-  const { records, isLoading, isSaving, loadError, create, update, reload } = useBranches();
-  const { records: entities, error: entityError } = useBillingEntities();
+  const { records, isLoading, isFetching, isSaving, loadError, create, update, reload } = useBranches();
+  const { records: entities, isFetching: isFetchingEntities, error: entityError, reload: reloadEntities } = useBillingEntities();
   const { toast } = useToast();
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | BranchStatus>('ALL');
   const [typeFilter, setTypeFilter] = useState<'ALL' | BranchType>('ALL');
@@ -81,6 +82,31 @@ export function BranchesPage() {
   const [editing, setEditing] = useState<BranchRecord | null>(null);
   const [viewing, setViewing] = useState<BranchRecord | null>(null);
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
+  const isRefreshing = isManualRefreshing || isFetching || isFetchingEntities;
+
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      const [branchResult, entityResult] = await Promise.all([reload(), reloadEntities()]);
+      const refreshError = branchResult.error ?? entityResult.error;
+      if (refreshError) {
+        toast({
+          title: 'शाखाहरू पुनः लोड गर्न सकिएन',
+          description: refreshError instanceof Error ? refreshError.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+          variant: 'destructive',
+        });
+      }
+    } catch (refreshError) {
+      toast({
+        title: 'शाखाहरू पुनः लोड गर्न सकिएन',
+        description: refreshError instanceof Error ? refreshError.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsManualRefreshing(false);
+    }
+  };
 
   const filteredBranches = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -212,8 +238,8 @@ export function BranchesPage() {
                 <SelectItem value="MULTIPLE_ENTITIES">धेरै बिलिङ इकाइ</SelectItem>
               </SelectContent>
             </Select>
-            <Button type="button" variant="outline" className="gap-2" onClick={() => void reload()}>
-              <RefreshCw className="h-4 w-4" />पुनः लोड
+            <Button type="button" variant="outline" className="gap-2" onClick={() => void handleRefresh()} disabled={isRefreshing}>
+              <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />पुनः लोड
             </Button>
           </div>
         </div>
@@ -232,7 +258,7 @@ export function BranchesPage() {
               <AlertCircle className="mb-3 h-9 w-9 text-muted-foreground" />
               <p className="font-medium">शाखाहरू लोड गर्न सकिएन</p>
               <p className="mt-1 text-sm text-muted-foreground">API जाँच गरी पुनः प्रयास गर्नुहोस्।</p>
-              <Button variant="outline" className="mt-4" onClick={() => void reload()}>पुनः प्रयास</Button>
+              <Button variant="outline" className="mt-4" onClick={() => void handleRefresh()} disabled={isRefreshing}>पुनः प्रयास</Button>
             </div>
           ) : filteredBranches.length ? (
             <BranchesTable

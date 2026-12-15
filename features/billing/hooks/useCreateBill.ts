@@ -8,7 +8,7 @@ import { useBillingEntities } from '@/features/administration/billing-entities/h
 import { createBill } from '@/features/billing/api/bill-resource.api';
 import { isBillingBranchAllowed } from '@/features/billing/utils/billing-branch-access';
 import type { CreateBillInput } from '@/features/billing/model/bill.types';
-import { archiveGeneratedBillPdf } from '@/features/receipts/services/receipt-pdf-archive';
+import { archiveGeneratedBillPdf } from '@/features/receipts/services/receipt-document.service';
 import {
   billingKeys,
   billsV1Keys,

@@ -8,7 +8,7 @@ import { useOrganization } from '@/contexts/organization-context';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import { recordReceiptPrint } from '@/features/receipts/api/bill-resource.api';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
-import { createReceiptPdfBlob } from '@/features/receipts/services/receipt-document.service';
+import { createBillPrintPdf } from '@/features/receipts/services/receipt-document.service';
 import { receiptsKeys } from '@/lib/query/query-keys';
 import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 
@@ -34,15 +34,17 @@ export function usePrintReceipt() {
 
 		setPrintingReceiptId(receipt.id);
 		let url = '';
+		let revokeUrl: (() => void) | null = null;
 		try {
-			const blob = await createReceiptPdfBlob(receipt.bill, copies, {
+			const output = await createBillPrintPdf(receipt.bill, {
+				copies,
 				voided: receipt.status === 'CANCELLED',
 				branding: resolveBillBranding(receipt.bill, billingEntities, organization),
 				branches: organization.branches,
 				copyNumberStart: receipt.printedCopyCount + 1,
 			});
-			if (blob.type !== 'application/pdf' || blob.size === 0) throw new Error('रसिद PDF तयार भएन।');
-			url = URL.createObjectURL(blob);
+			url = output.url;
+			revokeUrl = output.revoke;
 			printWindow.location.href = url;
 			await recordReceiptPrint(receipt.id, receipt.resourceContent ?? receipt.bill.content, receipt.externalContent, copies);
 			await queryClient.invalidateQueries({ queryKey: receiptsKeys.lists() });
@@ -53,14 +55,14 @@ export function usePrintReceipt() {
 			});
 		} catch (cause) {
 			printWindow.close();
-			if (url) URL.revokeObjectURL(url);
+			revokeUrl?.();
 			toast({
 				title: 'रसिद प्रिन्ट गर्न सकिएन',
 				description: cause instanceof Error ? cause.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
 				variant: 'destructive',
 			});
 		} finally {
-			if (url) window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+			if (revokeUrl) window.setTimeout(revokeUrl, 60_000);
 			setPrintingReceiptId(null);
 		}
 	};

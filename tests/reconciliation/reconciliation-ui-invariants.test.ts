@@ -79,8 +79,27 @@ describe('Reconciliation UI Layer Invariants', () => {
     });
     restoreApi = mock.restore;
 
+    const baseReceipt = createTestReceipt('701', {
+      vehicleNumber: 'Ga Pra-35-96-GA-2221',
+      customerName: 'Ram Bahadur',
+    });
     const result = await reconcileVehicleLookup('Ga Pra-35-96-GA-2221', {
-      receipts: [createTestReceipt('701', { vehicleNumber: 'Ga Pra-35-96-GA-2221' })],
+      receipts: [{
+        ...baseReceipt,
+        bill: {
+          ...baseReceipt.bill,
+          content: {
+            ...baseReceipt.bill.content,
+            vehicle: {
+              ...baseReceipt.bill.content.vehicle,
+              id: '701',
+              vehicleNumber: 'Ga Pra-35-96-GA-2221',
+              vehicleType: 'Bus',
+              ownerName: 'Ram Bahadur',
+            },
+          },
+        },
+      }],
     });
 
     assert.equal(result.type, 'MATCHED');

@@ -35,7 +35,11 @@ const MAX_CUSTOM_TAG_LENGTH = 40;
 
 export function isSystemVehicleTag(tag: string): boolean {
 	const normalized = tag.trim().toLowerCase();
-	return normalized === 'displaced' || normalized === 'blacklisted' || normalized.startsWith('sms:');
+	return normalized === 'displaced'
+		|| normalized === 'blacklisted'
+		|| normalized === 'विस्थापित'
+		|| normalized === 'कालोसूची'
+		|| normalized.startsWith('sms:');
 }
 
 export function formatVehicleTagLabel(tag: string): string {
@@ -46,8 +50,28 @@ export function formatVehicleTagLabel(tag: string): string {
 	return tag.trim();
 }
 
+export function normalizeSingleManagementTag(
+	rawTags: readonly string[],
+): VehicleManagementTag[] {
+	for (const raw of rawTags) {
+		const trimmed = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+		if (trimmed === 'swoyam' || trimmed === 'sangh') {
+			return [trimmed];
+		}
+	}
+	return [];
+}
+
+export function toggleSingleManagementTag(
+	currentTags: readonly VehicleManagementTag[],
+	targetTag: VehicleManagementTag,
+): VehicleManagementTag[] {
+	const selected = normalizeSingleManagementTag(currentTags)[0] ?? null;
+	return selected === targetTag ? [] : [targetTag];
+}
+
 export function extractEditableVehicleTags(rawTags: readonly string[]): VehicleEditableTags {
-	const managementTagSet = new Set<VehicleManagementTag>();
+	const rawManagementTags: string[] = [];
 	const customTags: string[] = [];
 	const seenCustom = new Set<string>();
 	const managedTagNames = new Set<string>(VEHICLE_MANAGEMENT_TAGS);
@@ -57,7 +81,7 @@ export function extractEditableVehicleTags(rawTags: readonly string[]): VehicleE
 		if (!trimmed) continue;
 		const lower = trimmed.toLowerCase();
 		if (lower === 'swoyam' || lower === 'sangh') {
-			managementTagSet.add(lower);
+			rawManagementTags.push(lower);
 			continue;
 		}
 		if (isSystemVehicleTag(trimmed) || managedTagNames.has(lower)) {
@@ -69,7 +93,7 @@ export function extractEditableVehicleTags(rawTags: readonly string[]): VehicleE
 		}
 	}
 
-	const managementTags = VEHICLE_MANAGEMENT_TAGS.filter((tag) => managementTagSet.has(tag));
+	const managementTags = normalizeSingleManagementTag(rawManagementTags);
 	return {
 		managementTags,
 		customTags,
@@ -543,7 +567,7 @@ export async function updateVehicleTags(
 	const currentTags = getMetadataTags(metadata);
 	const preservedSystemTags = currentTags.filter((tag) => isSystemVehicleTag(tag));
 
-	const normalizedManagement = VEHICLE_MANAGEMENT_TAGS.filter((tag) => input.managementTags.includes(tag));
+	const normalizedManagement = normalizeSingleManagementTag(input.managementTags);
 	const seenCustom = new Set<string>();
 	const managedSet = new Set<string>(VEHICLE_MANAGEMENT_TAGS);
 	const sanitizedCustom: string[] = [];
@@ -622,7 +646,7 @@ export async function updateVehicleManagementTags(
 	const managedTagSet = new Set<string>(VEHICLE_MANAGEMENT_TAGS);
 	const nextTags = [
 		...currentTags.filter((tag) => !managedTagSet.has(tag.toLowerCase())),
-		...VEHICLE_MANAGEMENT_TAGS.filter((tag) => managementTags.includes(tag)),
+		...normalizeSingleManagementTag(managementTags),
 	];
 	await updateVehicleResource(
 		resource,
@@ -643,9 +667,6 @@ export async function updateVehicleDisplacement(
 	input: VehicleDisplacementInput,
 	vehicleResourceId?: string,
 ): Promise<void> {
-	if (input.isDisplaced && !input.reason?.trim()) {
-		throw new Error('विस्थापितको कारण लेख्नुहोस्।');
-	}
 	const resource = await readVehicleResource(vehicleId, vehicleNumber, vehicleResourceId);
 	const metadata = {
 		...(Array.isArray(resource.innerContent.tags) ? { tags: resource.innerContent.tags } : {}),

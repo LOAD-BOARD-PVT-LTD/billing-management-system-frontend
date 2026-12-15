@@ -47,6 +47,7 @@ function sanitizeBranches(
           .map((phone: unknown) => (typeof phone === 'string' ? phone.trim() : ''))
           .filter(Boolean)
         : [],
+      registrationNumber: sanitizeOptionalText(branch?.registrationNumber),
     }))
     .filter((branch) => branch.name.length > 0);
 }
@@ -90,12 +91,20 @@ export function deriveOrganizationConfigFromTenantData(
   const activeBranches = branches.filter((branch) => branch.status === 'ACTIVE');
   const sourceBranches = activeBranches.length > 0 ? activeBranches : branches;
   const mappedBranches: OrganizationBranch[] = sourceBranches
-    .map((branch) => ({
-      name: branch.name.trim(),
-      phoneNumbers: branch.phone
-        ? branch.phone.split(/[,/]+/u).map((part) => part.trim()).filter(Boolean)
-        : [],
-    }))
+    .map((branch) => {
+      const linkedEntities = entities.filter((entity) => branch.billingEntityIds.includes(entity.id));
+      const defaultLinkedEntity = linkedEntities.find((entity) => entity.status === 'ACTIVE' && entity.isDefault)
+        ?? linkedEntities.find((entity) => entity.status === 'ACTIVE');
+      const registrationNumber = defaultLinkedEntity?.registrationNumber.trim();
+
+      return {
+        name: branch.name.trim(),
+        phoneNumbers: branch.phone
+          ? branch.phone.split(/[,/]+/u).map((part) => part.trim()).filter(Boolean)
+          : [],
+        ...(registrationNumber ? { registrationNumber } : {}),
+      };
+    })
     .filter((branch) => branch.name.length > 0);
 
   const regionalOfficeText = mappedBranches.length > 0

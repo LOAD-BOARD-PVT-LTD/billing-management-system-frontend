@@ -61,6 +61,7 @@ export function usePermissionResources(tenantId?: string) {
     catalog: catalogQuery.data ?? { resources: [] },
     policies: policiesQuery.data ?? [],
     isLoading: catalogQuery.isLoading || policiesQuery.isLoading,
+    isFetching: catalogQuery.isFetching || policiesQuery.isFetching,
     isMutating: (
       createMutation.isPending
       || updateMutation.isPending

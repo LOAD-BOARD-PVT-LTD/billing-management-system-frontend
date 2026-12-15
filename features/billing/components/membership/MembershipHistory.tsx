@@ -68,13 +68,14 @@ function directlyMatchesVehicle(receipt: ReceiptRecord, vehicleId: string, vehic
 	}
 
 	const normalizedTargetNumber = normalizeVehicleNumberKey(vehicleNumber);
-	const normalizedReceiptNumber = normalizeVehicleNumberKey(
-		receipt.bill.content.vehicle?.vehicleNumber || receipt.vehicleNumber,
-	);
+	const candidateNumbers = [
+		receipt.bill.content.vehicle?.vehicleNumber,
+		receipt.vehicleNumber,
+		receipt.currentVehicleNumber,
+	];
 	return Boolean(
 		normalizedTargetNumber
-		&& normalizedReceiptNumber
-		&& normalizedReceiptNumber === normalizedTargetNumber,
+		&& candidateNumbers.some((candidate) => normalizeVehicleNumberKey(candidate) === normalizedTargetNumber),
 	);
 }
 
@@ -105,6 +106,32 @@ function compareReceiptsNewestFirst(left: ReceiptRecord, right: ReceiptRecord): 
 	return String(right.id).localeCompare(String(left.id));
 }
 
+export function buildVehicleReceiptsHref(vehicleNumber: string): string {
+	const trimmed = vehicleNumber.trim();
+	if (!trimmed) return '/dashboard/receipts';
+	const params = new URLSearchParams({
+		search: trimmed,
+		fiscalYear: 'all',
+	});
+	return `/dashboard/receipts?${params.toString()}`;
+}
+
+export function buildVehicleMemberReportHref(
+	vehicleNumber: string,
+	vehicleId?: string,
+): string {
+	const trimmed = vehicleNumber.trim();
+	if (!trimmed) return '/dashboard/member-transaction-report';
+	const params = new URLSearchParams({
+		vehicle: trimmed,
+	});
+	const trimmedId = vehicleId?.trim();
+	if (trimmedId) {
+		params.set('vehicleId', trimmedId);
+	}
+	return `/dashboard/member-transaction-report?${params.toString()}`;
+}
+
 /**
  * Filters non-cancelled receipts belonging to a vehicle (including linked rename-chain bills)
  * and returns up to the 5 most recent entries.
@@ -114,11 +141,10 @@ export function filterMembershipHistory(
 	vehicleId: string,
 	vehicleNumber: string,
 ): ReceiptRecord[] {
-	const activeReceipts = records.filter((receipt) => receipt.status !== 'CANCELLED');
 	const linkedKeys = new Set<string>();
 	const directMatches = new Set<ReceiptRecord>();
 
-	for (const receipt of activeReceipts) {
+	for (const receipt of records) {
 		if (!directlyMatchesVehicle(receipt, vehicleId, vehicleNumber)) continue;
 		directMatches.add(receipt);
 		for (const key of extractLinkedVehicleKeys(receipt)) {
@@ -126,10 +152,13 @@ export function filterMembershipHistory(
 		}
 	}
 
-	return activeReceipts
+	return records
 		.filter((receipt) => (
-			directMatches.has(receipt)
-			|| extractLinkedVehicleKeys(receipt).some((key) => linkedKeys.has(key))
+			receipt.status !== 'CANCELLED'
+			&& (
+				directMatches.has(receipt)
+				|| extractLinkedVehicleKeys(receipt).some((key) => linkedKeys.has(key))
+			)
 		))
 		.sort(compareReceiptsNewestFirst)
 		.slice(0, 5);
@@ -158,10 +187,10 @@ export const MembershipHistory = memo(function MembershipHistory({
 				</h2>
 				<nav aria-label="सदस्यता लिङ्कहरू" className="flex items-center gap-1">
 					<Button asChild size="xs" className="h-6 px-2">
-						<Link href="/dashboard/receipts">रसीदहरू</Link>
+						<Link href={buildVehicleReceiptsHref(vehicleNumber)}>रसीदहरू</Link>
 					</Button>
 					<Button asChild type="button" variant="outline" size="xs" className="h-6 px-2">
-						<Link href="/dashboard/member-transaction-report">सदस्यता रिपोर्ट</Link>
+						<Link href={buildVehicleMemberReportHref(vehicleNumber, vehicleId)}>सदस्यता रिपोर्ट</Link>
 					</Button>
 				</nav>
 			</header>

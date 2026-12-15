@@ -132,6 +132,44 @@ function matchesSelectedBranch(row: IncomeReportRow, branch: string): boolean {
     .some((value) => String(value ?? '').trim().toLocaleLowerCase() === target);
 }
 
+function hydrateIncomeRowsCustomerPhone(
+  incomeRows: readonly IncomeReportRow[],
+  phoneBills: readonly {
+    id: string;
+    receiptNumber: string;
+    vehicleNumber: string;
+    customerPhone?: string;
+    bill: { content: { vehicle: { smsPhone?: string; phone?: string } } };
+  }[] | undefined,
+): IncomeReportRow[] {
+  if (!phoneBills || phoneBills.length === 0) return [...incomeRows];
+  const phoneByReceiptId = new Map<string, string>();
+  const phoneByReceiptNumber = new Map<string, string>();
+  const phoneByVehicleNumber = new Map<string, string>();
+  for (const billRow of phoneBills) {
+    const phone = billRow.customerPhone
+      || billRow.bill.content.vehicle.smsPhone
+      || billRow.bill.content.vehicle.phone
+      || '';
+    if (!phone) continue;
+    if (billRow.id && !phoneByReceiptId.has(billRow.id)) phoneByReceiptId.set(billRow.id, phone);
+    if (billRow.receiptNumber && !phoneByReceiptNumber.has(billRow.receiptNumber)) {
+      phoneByReceiptNumber.set(billRow.receiptNumber, phone);
+    }
+    if (billRow.vehicleNumber && !phoneByVehicleNumber.has(billRow.vehicleNumber)) {
+      phoneByVehicleNumber.set(billRow.vehicleNumber, phone);
+    }
+  }
+  return incomeRows.map((row) => {
+    if (row.customerPhone) return row;
+    const hydratedPhone = phoneByReceiptId.get(row.receiptId)
+      ?? phoneByReceiptNumber.get(row.receiptNumber)
+      ?? phoneByVehicleNumber.get(row.vehicleNumber)
+      ?? '';
+    return hydratedPhone ? { ...row, customerPhone: hydratedPhone } : row;
+  });
+}
+
 export function IncomeReportPage() {
   const { user: authUser } = useAuth();
   const { isProjectedApiEnabled } = useBootstrapContext();
@@ -209,7 +247,6 @@ export function IncomeReportPage() {
     && (serverQuery.data.rows.length === 0 || serverIncomeRows.length > 0),
   );
   const needsPhoneHydration = canUseServerRows
-    && visibleColumns.includes('customerPhone')
     && serverIncomeRows.some((row) => !row.customerPhone);
   const billsPhoneQuery = useBillsList({
     page: 1,
@@ -220,35 +257,10 @@ export function IncomeReportPage() {
     dateTo: serverQueryParams.dateTo,
     includeFilterOptions: false,
   }, needsPhoneHydration);
-  const hydratedServerIncomeRows = useMemo(() => {
-    const phoneBills = billsPhoneQuery.data?.rows;
-    if (!phoneBills || phoneBills.length === 0) return serverIncomeRows;
-    const phoneByReceiptId = new Map<string, string>();
-    const phoneByReceiptNumber = new Map<string, string>();
-    const phoneByVehicleNumber = new Map<string, string>();
-    for (const billRow of phoneBills) {
-      const phone = billRow.customerPhone
-        || billRow.bill.content.vehicle.smsPhone
-        || billRow.bill.content.vehicle.phone
-        || '';
-      if (!phone) continue;
-      if (billRow.id && !phoneByReceiptId.has(billRow.id)) phoneByReceiptId.set(billRow.id, phone);
-      if (billRow.receiptNumber && !phoneByReceiptNumber.has(billRow.receiptNumber)) {
-        phoneByReceiptNumber.set(billRow.receiptNumber, phone);
-      }
-      if (billRow.vehicleNumber && !phoneByVehicleNumber.has(billRow.vehicleNumber)) {
-        phoneByVehicleNumber.set(billRow.vehicleNumber, phone);
-      }
-    }
-    return serverIncomeRows.map((row) => {
-      if (row.customerPhone) return row;
-      const hydratedPhone = phoneByReceiptId.get(row.receiptId)
-        ?? phoneByReceiptNumber.get(row.receiptNumber)
-        ?? phoneByVehicleNumber.get(row.vehicleNumber)
-        ?? '';
-      return hydratedPhone ? { ...row, customerPhone: hydratedPhone } : row;
-    });
-  }, [billsPhoneQuery.data?.rows, serverIncomeRows]);
+  const hydratedServerIncomeRows = useMemo(
+    () => hydrateIncomeRowsCustomerPhone(serverIncomeRows, billsPhoneQuery.data?.rows),
+    [billsPhoneQuery.data?.rows, serverIncomeRows],
+  );
   const shouldRunLegacy = !isProjectedApiEnabled
     || (!serverQuery.isLoading && (!serverQuery.data || serverQuery.isError || !canUseServerRows));
 
@@ -256,6 +268,7 @@ export function IncomeReportPage() {
     rows,
     receipts,
     isLoading: legacyLoading,
+    isFetching: legacyFetching,
     error: legacyError,
     reload: legacyReload,
   } = useIncomeReport({ enabled: shouldRunLegacy && branchScope.status === 'ready' });
@@ -422,17 +435,31 @@ export function IncomeReportPage() {
   const error = branchScope.message ?? (canUseServerRows
     ? (serverQuery.error instanceof Error ? serverQuery.error.message : null)
     : legacyError);
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const reload = canUseServerRows ? () => serverQuery.refetch() : legacyReload;
+  const isRefreshing = isManualRefreshing || (canUseServerRows ? serverQuery.isFetching : legacyFetching);
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      await reload();
+    } finally {
+      setIsManualRefreshing(false);
+    }
+  };
   const isTableLoading = canUseServerRows
     ? (serverQuery.isLoading && !serverQuery.data)
     : (branchScope.isLoading || (isLoading && filteredRows.length === 0));
   const createExportContext = async () => {
     const exportRows = canUseServerRows
       ? buildAmdaniExportRowsFromIncomeRows(
-          (await fetchAllServerReportRows(fetchServerIncomeReport, serverQueryParams))
-            .map((entry, index) => normalizeServerIncomeRow(entry, index))
-            .filter((entry): entry is IncomeReportRow => entry !== null)
-            .filter((entry) => matchesSelectedBranch(entry, filters.branch)),
+          hydrateIncomeRowsCustomerPhone(
+            (await fetchAllServerReportRows(fetchServerIncomeReport, serverQueryParams))
+              .map((entry, index) => normalizeServerIncomeRow(entry, index))
+              .filter((entry): entry is IncomeReportRow => entry !== null)
+              .filter((entry) => matchesSelectedBranch(entry, filters.branch)),
+            billsPhoneQuery.data?.rows,
+          ),
         )
       : buildAmdaniExportRows(receipts, sortedRows.map((row) => row.receiptId));
     return {
@@ -491,6 +518,9 @@ export function IncomeReportPage() {
           />
         </div>
         <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-sky-100 pt-3">
+          <Button type="button" variant="outline" size="sm" className="h-9 gap-2 bg-white" onClick={() => void handleRefresh()} disabled={isRefreshing}>
+            <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />ताजा गर्नुहोस्
+          </Button>
           <IncomeReportColumnMenu visibleColumns={visibleColumns} onApply={applyColumns} />
           <Button type="button" variant="outline" size="sm" className="h-9 gap-2 bg-white" onClick={() => void exportExcel()} disabled={isTableLoading || Boolean(error) || sortedRows.length === 0}>
             <Download className="h-4 w-4" aria-hidden="true" />Excel मा निर्यात

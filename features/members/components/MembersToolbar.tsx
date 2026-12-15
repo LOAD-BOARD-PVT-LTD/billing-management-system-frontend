@@ -20,6 +20,7 @@ type MembersToolbarProps = {
   visibleCount: number;
   search: string;
   isLoading: boolean;
+  isRefreshing?: boolean;
   canExport: boolean;
   visibleColumns: MemberColumnId[];
   onSearchChange: (search: string) => void;
@@ -37,6 +38,7 @@ export function MembersToolbar({
   visibleCount,
   search,
   isLoading,
+  isRefreshing,
   canExport,
   visibleColumns,
   onSearchChange,
@@ -45,6 +47,7 @@ export function MembersToolbar({
   onReload,
   onColumnsChange,
 }: MembersToolbarProps) {
+  const showRefreshSpin = isRefreshing ?? isLoading;
   return (
     <CardHeader className="flex flex-col gap-3 border-b px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
       <div>
@@ -83,8 +86,8 @@ export function MembersToolbar({
         <Button type="button" variant="outline" onClick={onExport} disabled={!canExport}>
           <Download className="mr-2 size-4" aria-hidden="true" />Excel मा निर्यात
         </Button>
-        <Button type="button" variant="outline" onClick={onReload} disabled={isLoading}>
-          <RefreshCw className={`mr-2 size-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />पुनः लोड
+        <Button type="button" variant="outline" onClick={onReload} disabled={showRefreshSpin}>
+          <RefreshCw className={`mr-2 size-4 ${showRefreshSpin ? 'animate-spin' : ''}`} aria-hidden="true" />पुनः लोड
         </Button>
       </div>
     </CardHeader>

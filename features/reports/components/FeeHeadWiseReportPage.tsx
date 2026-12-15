@@ -5,10 +5,12 @@ import { AlertCircle, RefreshCw } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Button } from '@/components/ui/button';
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
+import { FeeHeadWiseReportColumnMenu } from '@/features/reports/components/FeeHeadWiseReportColumnMenu';
 import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
 import { ReportSearchBar } from '@/features/reports/components/ReportSearchBar';
 import { ReportHighlightText } from '@/features/reports/components/ReportSearchHighlight';
 import { matchReportRow } from '@/features/reports/utils/report-search';
+import { useFeeHeadWiseReportColumns } from '@/features/reports/hooks/use-fee-head-report-columns';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
 import { useReportBranchScope } from '@/features/reports/hooks/useReportBranchScope';
@@ -17,13 +19,13 @@ import type { FeeHead, FiscalYear } from '@/features/billing-rules/model/types';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { mapIncomeReportRows } from '@/features/reports/services/income-report.service';
-import { createFeeHeadWiseReportTemplate } from '@/features/reports/templates/report-templates';
+import { createFeeHeadWiseReportTemplate, formatFeeHeadWiseRemark } from '@/features/reports/templates/report-templates';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import { filterIncomeReportRows, hasValidIncomeReportDateRange } from '@/features/reports/utils/income-report-filters';
 import {
   buildReportFiscalYearOptions,
 } from '@/features/reports/utils/report-filter-options';
-import { formatReportAmount, formatReportDate } from '@/features/reports/utils/report-format';
+import { formatReportAmount, formatReportDate, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 import { toNepaliDigits } from '@/utils/numbers';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
@@ -130,6 +132,16 @@ export function FeeHeadWiseReportPage() {
   const [tableSearch, setTableSearch] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const { visibleColumns, applyColumns } = useFeeHeadWiseReportColumns();
+  const visibleColumnSet = useMemo(() => new Set(visibleColumns), [visibleColumns]);
+  const showReceiptNumber = visibleColumnSet.has('receiptNumber');
+  const showVehicleNumber = visibleColumnSet.has('vehicleNumber');
+  const showFinalDigits = visibleColumnSet.has('finalDigits');
+  const showVehicleType = visibleColumnSet.has('vehicleType');
+  const showOwnerName = visibleColumnSet.has('ownerName');
+  const showFeeHeadAmounts = visibleColumnSet.has('feeHeadAmounts');
+  const showTotal = visibleColumnSet.has('total');
+  const showNote = visibleColumnSet.has('note');
   const validDateRange = hasValidIncomeReportDateRange(filters);
 
   const scopedReceipts = useMemo(
@@ -143,9 +155,27 @@ export function FeeHeadWiseReportPage() {
   }), [billingRules.config.fiscalYears, scopedReceipts]);
 
   const selectedFiscalYear = resolveFiscalYear(billingRules.config.fiscalYears, filters.fiscalYear);
-  const configuredFeeHeads = useMemo(() => billingRules.config.feeHeads
-    .filter((feeHead) => !selectedFiscalYear || feeHead.fiscalYear === selectedFiscalYear.id),
-  [billingRules.config.feeHeads, selectedFiscalYear]);
+  const configuredFeeHeads = useMemo(() => {
+    const filtered = billingRules.config.feeHeads
+      .filter((feeHead) => !selectedFiscalYear || feeHead.fiscalYear === selectedFiscalYear.id);
+    return filtered
+      .map((feeHead, index) => ({ feeHead, index }))
+      .sort((left, right) => {
+        const leftOrder = left.feeHead.displayOrder;
+        const rightOrder = right.feeHead.displayOrder;
+        if (leftOrder !== undefined && rightOrder !== undefined && leftOrder !== rightOrder) {
+          return leftOrder - rightOrder;
+        }
+        if (leftOrder !== undefined && rightOrder === undefined) return -1;
+        if (leftOrder === undefined && rightOrder !== undefined) return 1;
+        return left.index - right.index;
+      })
+      .map((entry) => entry.feeHead);
+  }, [billingRules.config.feeHeads, selectedFiscalYear]);
+  const feeHeadOrderById = useMemo(
+    () => new Map(configuredFeeHeads.map((feeHead, index) => [feeHead.id, index + 1])),
+    [configuredFeeHeads],
+  );
   const filteredReceipts = useMemo(() => {
     if (!validDateRange) return [];
     const matchingReceiptIds = new Set(
@@ -178,16 +208,16 @@ export function FeeHeadWiseReportPage() {
       const result = matchReportRow([
         row.receipt.receiptNumber,
         row.receipt.vehicleNumber,
+        resolveVehicleFinalDigits(row.receipt.vehicleNumber, row.receipt.finalDigits),
         row.receipt.customerName,
         getOperatorName(row.receipt),
-        row.receipt.bill.content.vehicle.phone,
         row.receipt.bill.content.vehicle.address,
         row.receipt.bill.content.vehicle.vehicleType,
         row.receipt.billingDate,
         formatReportDate(row.receipt.billingDate),
         row.receipt.totalAmount,
         formatReportAmount(row.receipt.totalAmount),
-        row.receipt.bill.content.note,
+        formatFeeHeadWiseRemark(row.receipt),
         ...feeFields,
       ], tableSearch);
       if (!result.matched) continue;
@@ -217,6 +247,9 @@ export function FeeHeadWiseReportPage() {
     setPage(1);
   };
 
+  const legendTitle = selectedFiscalYear
+    ? `${selectedFiscalYear.name} का सबै शुल्क शीर्षक`
+    : 'सबै शुल्क शीर्षक';
   const createExportContext = () => ({
     rows: allRows.map((row) => ({
       ...row,
@@ -225,8 +258,10 @@ export function FeeHeadWiseReportPage() {
     template: createFeeHeadWiseReportTemplate({
       header: header.details,
       visibleFeeHeads,
-      allFeeHeads: billingRules.config.feeHeads,
+      allFeeHeads: configuredFeeHeads,
+      visibleColumns,
       includeHeader,
+      legendTitle,
     }),
   });
   const exportCsv = () => {
@@ -244,15 +279,62 @@ export function FeeHeadWiseReportPage() {
     }
   };
 
-  const retry = () => {
-    void receiptsQuery.reload();
-    billingRules.load();
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+  const isRefreshing = isManualRefreshing || receiptsQuery.isFetching || billingRules.isFetching;
+  const retry = async () => {
+    if (isRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      await Promise.allSettled([receiptsQuery.reload(), billingRules.load()]);
+    } finally {
+      setIsManualRefreshing(false);
+    }
   };
   const error = branchScope.message || receiptsQuery.error || billingRules.error;
   const isLoading = branchScope.isLoading
     || (receiptsQuery.isLoading && receiptsQuery.records.length === 0)
     || billingRules.isLoading;
-  const headerColumns = 7 + visibleFeeHeads.length;
+  const leadingColumnCount = 1
+    + (showReceiptNumber ? 1 : 0)
+    + (showVehicleNumber ? 1 : 0)
+    + (showFinalDigits ? 1 : 0)
+    + (showVehicleType ? 1 : 0)
+    + (showOwnerName ? 1 : 0);
+  const headerColumns = leadingColumnCount
+    + (showFeeHeadAmounts ? visibleFeeHeads.length : 0)
+    + (showTotal ? 1 : 0)
+    + (showNote ? 1 : 0);
+
+  const renderSummaryRow = (
+    key: string,
+    label: string,
+    totals: { amounts: Record<string, number>; total: number },
+    className: string,
+  ) => {
+    if (!showFeeHeadAmounts && !showTotal) {
+      return (
+        <TableRow key={key} className={className}>
+          <TableCell colSpan={headerColumns} className="text-right">
+            {label}: {formatReportCurrency(totals.total)}
+          </TableCell>
+        </TableRow>
+      );
+    }
+    return (
+      <TableRow key={key} className={className}>
+        <TableCell colSpan={leadingColumnCount} className="text-right">{label}</TableCell>
+        {showFeeHeadAmounts ? visibleFeeHeads.map((feeHead) => (
+          <TableCell key={feeHead.id} className="text-right tabular-nums">
+            {formatReportCurrency(totals.amounts[feeHead.id] ?? 0)}
+          </TableCell>
+        )) : null}
+        {showTotal ? (
+          <TableCell className="text-right tabular-nums">{formatReportCurrency(totals.total)}</TableCell>
+        ) : null}
+        {showNote ? <TableCell /> : null}
+      </TableRow>
+    );
+  };
 
   return (
     <section className="space-y-4 pb-8">
@@ -267,13 +349,15 @@ export function FeeHeadWiseReportPage() {
         onExportPdf={() => void exportPdf()}
         isExportingPdf={isExportingPdf}
         exportDisabled={isLoading || Boolean(error) || allRows.length === 0}
+        onRefresh={() => void retry()}
+        isRefreshing={isRefreshing}
       />
 
       {error ? (
         <div role="alert" className="flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive sm:flex-row sm:items-center sm:justify-between">
           <span className="flex items-start gap-2"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />रिपोर्ट लोड गर्न सकिएन: {error}</span>
-          <Button type="button" variant="outline" size="sm" onClick={retry} className="gap-2">
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />पुनः प्रयास
+          <Button type="button" variant="outline" size="sm" onClick={() => void retry()} disabled={isRefreshing} className="gap-2">
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />पुनः प्रयास
           </Button>
         </div>
       ) : null}
@@ -309,9 +393,12 @@ export function FeeHeadWiseReportPage() {
             <h2 className="text-base font-semibold">शीर्षक अनुसार रसिद विवरण</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">मिति अनुसार समूहबद्ध रसिद विवरण र शुल्क शीर्षकको जम्मा।</p>
           </div>
-          <span className="text-xs text-muted-foreground" aria-live="polite">
-            जम्मा रेकर्ड: {isLoading || error ? '—' : toNepaliDigits(searchedRows.length)}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground" aria-live="polite">
+              जम्मा रेकर्ड: {isLoading || error ? '—' : toNepaliDigits(searchedRows.length)}
+            </span>
+            <FeeHeadWiseReportColumnMenu visibleColumns={visibleColumns} onApply={applyColumns} />
+          </div>
         </div>
         <ReportSearchBar
           id="fee-head-report-search"
@@ -320,7 +407,7 @@ export function FeeHeadWiseReportPage() {
             setTableSearch(value);
             setPage(1);
           }}
-          placeholder="रसिद नं., सवारी नं., धनी/संचालक, फोन, शुल्क शीर्षक वा रकम खोज्नुहोस्..."
+          placeholder="रसिद नं., सवारी नं., अन्तिम अंक, धनी/संचालक, शाखा, शुल्क शीर्षक वा रकम खोज्नुहोस्..."
           totalCount={searchedRows.length}
           exactMatchCount={exactMatchRowIds.size}
           isLoading={isLoading || Boolean(error)}
@@ -331,20 +418,21 @@ export function FeeHeadWiseReportPage() {
             <TableHeader>
               <TableRow>
                 <TableHead className="min-w-14 text-center">सि.नं.</TableHead>
-                <TableHead className="min-w-28">रसिद नं.</TableHead>
-                <TableHead className="min-w-32">सवारी नं.</TableHead>
-                <TableHead className="min-w-44">धनी / संचालक विवरण</TableHead>
-                <TableHead className="min-w-28">सवारी प्रकार</TableHead>
-                {visibleFeeHeads.map((feeHead) => (
+                {showReceiptNumber ? <TableHead className="min-w-28">रसिद नं.</TableHead> : null}
+                {showVehicleNumber ? <TableHead className="min-w-32">गाडी नं.</TableHead> : null}
+                {showFinalDigits ? <TableHead className="min-w-24 text-center">अन्तिम अंक</TableHead> : null}
+                {showVehicleType ? <TableHead className="min-w-28">सवारी प्रकार</TableHead> : null}
+                {showOwnerName ? <TableHead className="min-w-44">धनीको नाम</TableHead> : null}
+                {showFeeHeadAmounts ? visibleFeeHeads.map((feeHead, visibleIndex) => (
                   <TableHead key={feeHead.id} className="min-w-28 text-right">
                     <span className="block text-[10px] text-muted-foreground">
-                      {toNepaliDigits(getFeeHeadNumber(billingRules.config.feeHeads.indexOf(feeHead)))}
+                      {toNepaliDigits(getFeeHeadNumber((feeHeadOrderById.get(feeHead.id) ?? visibleIndex + 1) - 1))}
                     </span>
                     {feeHead.name}
                   </TableHead>
-                ))}
-                <TableHead className="min-w-28 text-right">जम्मा</TableHead>
-                <TableHead className="min-w-36">कैफियत</TableHead>
+                )) : null}
+                {showTotal ? <TableHead className="min-w-28 text-right">जम्मा</TableHead> : null}
+                {showNote ? <TableHead className="min-w-36">कैफियत</TableHead> : null}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -369,82 +457,83 @@ export function FeeHeadWiseReportPage() {
                           बिलिङ मिति: {formatReportDate(date)}
                         </TableCell>
                       </TableRow>,
-                      ...dateRows.map((row) => (
-                        <TableRow
-                          key={row.receipt.id}
-                          className={exactMatchRowIds.has(row.receipt.id) ? 'report-exact-row-blink' : undefined}
-                        >
-                          <TableCell className="text-center tabular-nums">{toNepaliDigits(row.rowNumber)}</TableCell>
-                          <TableCell className="whitespace-nowrap">
-                            <ReportHighlightText text={toNepaliDigits(row.receipt.receiptNumber)} query={tableSearch} />
-                          </TableCell>
-                          <TableCell className="whitespace-nowrap">
-                            <ReportHighlightText text={row.receipt.vehicleNumber} query={tableSearch} />
-                          </TableCell>
-                          <TableCell>
-                            <span className="block font-medium">
-                              <ReportHighlightText text={row.receipt.customerName || '—'} query={tableSearch} />
-                            </span>
-                            {getOperatorName(row.receipt) ? (
-                              <span className="block text-xs text-muted-foreground">
-                                संचालक: <ReportHighlightText text={getOperatorName(row.receipt)} query={tableSearch} />
-                              </span>
+                      ...dateRows.map((row) => {
+                        const finalDigits = resolveVehicleFinalDigits(row.receipt.vehicleNumber, row.receipt.finalDigits);
+                        return (
+                          <TableRow
+                            key={row.receipt.id}
+                            className={exactMatchRowIds.has(row.receipt.id) ? 'report-exact-row-blink' : undefined}
+                          >
+                            <TableCell className="text-center tabular-nums">{toNepaliDigits(row.rowNumber)}</TableCell>
+                            {showReceiptNumber ? (
+                              <TableCell className="whitespace-nowrap">
+                                <ReportHighlightText text={toNepaliDigits(row.receipt.receiptNumber)} query={tableSearch} />
+                              </TableCell>
                             ) : null}
-                            <span className="block text-xs text-muted-foreground">
-                              <ReportHighlightText
-                                text={toNepaliDigits([row.receipt.bill.content.vehicle.phone, row.receipt.bill.content.vehicle.address].filter(Boolean).join(' · ') || '—')}
-                                query={tableSearch}
-                              />
-                            </span>
-                          </TableCell>
-                          <TableCell>
-                            <ReportHighlightText text={row.receipt.bill.content.vehicle.vehicleType || '—'} query={tableSearch} />
-                          </TableCell>
-                          {visibleFeeHeads.map((feeHead) => (
-                            <TableCell key={feeHead.id} className="text-right tabular-nums">
-                              {(row.amounts[feeHead.id] ?? 0) !== 0 ? (
-                                <ReportHighlightText text={formatReportCurrency(row.amounts[feeHead.id])} query={tableSearch} />
-                              ) : '—'}
-                            </TableCell>
-                          ))}
-                          <TableCell className="text-right font-medium tabular-nums">
-                            <ReportHighlightText text={formatReportCurrency(row.receipt.totalAmount)} query={tableSearch} />
-                          </TableCell>
-                          <TableCell className="max-w-48 truncate" title={row.receipt.bill.content.note}>
-                            <ReportHighlightText text={row.receipt.bill.content.note || '—'} query={tableSearch} />
-                          </TableCell>
-                        </TableRow>
-                      )),
-                      <TableRow key={`subtotal-${date}`} className="bg-muted/30 font-medium">
-                        <TableCell colSpan={5} className="text-right">मिति जम्मा</TableCell>
-                        {visibleFeeHeads.map((feeHead) => (
-                          <TableCell key={feeHead.id} className="text-right tabular-nums">{formatReportCurrency(dateTotals.amounts[feeHead.id] ?? 0)}</TableCell>
-                        ))}
-                        <TableCell className="text-right tabular-nums">{formatReportCurrency(dateTotals.total)}</TableCell>
-                        <TableCell />
-                      </TableRow>,
+                            {showVehicleNumber ? (
+                              <TableCell className="whitespace-nowrap">
+                                <ReportHighlightText text={row.receipt.vehicleNumber} query={tableSearch} />
+                              </TableCell>
+                            ) : null}
+                            {showFinalDigits ? (
+                              <TableCell className="text-center font-mono tabular-nums whitespace-nowrap">
+                                <ReportHighlightText text={finalDigits || '—'} query={tableSearch} />
+                              </TableCell>
+                            ) : null}
+                            {showVehicleType ? (
+                              <TableCell>
+                                <ReportHighlightText text={row.receipt.bill.content.vehicle.vehicleType || '—'} query={tableSearch} />
+                              </TableCell>
+                            ) : null}
+                            {showOwnerName ? (
+                              <TableCell>
+                                <span className="block font-medium">
+                                  <ReportHighlightText text={row.receipt.customerName || '—'} query={tableSearch} />
+                                </span>
+                                {getOperatorName(row.receipt) ? (
+                                  <span className="block text-xs text-muted-foreground">
+                                    संचालक: <ReportHighlightText text={getOperatorName(row.receipt)} query={tableSearch} />
+                                  </span>
+                                ) : null}
+                                {row.receipt.bill.content.vehicle.address ? (
+                                  <span className="block text-xs text-muted-foreground">
+                                    <ReportHighlightText
+                                      text={toNepaliDigits(row.receipt.bill.content.vehicle.address)}
+                                      query={tableSearch}
+                                    />
+                                  </span>
+                                ) : null}
+                              </TableCell>
+                            ) : null}
+                            {showFeeHeadAmounts ? visibleFeeHeads.map((feeHead) => (
+                              <TableCell key={feeHead.id} className="text-right tabular-nums">
+                                {(row.amounts[feeHead.id] ?? 0) !== 0 ? (
+                                  <ReportHighlightText text={formatReportCurrency(row.amounts[feeHead.id])} query={tableSearch} />
+                                ) : '—'}
+                              </TableCell>
+                            )) : null}
+                            {showTotal ? (
+                              <TableCell className="text-right font-medium tabular-nums">
+                                <ReportHighlightText text={formatReportCurrency(row.receipt.totalAmount)} query={tableSearch} />
+                              </TableCell>
+                            ) : null}
+                            {showNote ? (
+                              <TableCell className="max-w-56 break-words whitespace-normal" title={formatFeeHeadWiseRemark(row.receipt)}>
+                                <ReportHighlightText text={formatFeeHeadWiseRemark(row.receipt) || '—'} query={tableSearch} />
+                              </TableCell>
+                            ) : null}
+                          </TableRow>
+                        );
+                      }),
+                      renderSummaryRow(`subtotal-${date}`, 'मिति जम्मा', dateTotals, 'bg-muted/30 font-medium'),
                     ];
                   });
                 })()
               )}
               {!isLoading && !error && searchedRows.length > 0 ? (
                 <>
-                  <TableRow className="bg-sky-50 font-semibold text-sky-950">
-                    <TableCell colSpan={5} className="text-right">यस पृष्ठको जम्मा</TableCell>
-                    {visibleFeeHeads.map((feeHead) => (
-                      <TableCell key={feeHead.id} className="text-right tabular-nums">{formatReportCurrency(pageTotals.amounts[feeHead.id] ?? 0)}</TableCell>
-                    ))}
-                    <TableCell className="text-right tabular-nums">{formatReportCurrency(pageTotals.total)}</TableCell>
-                    <TableCell />
-                  </TableRow>
-                  <TableRow className="bg-emerald-50 font-semibold text-emerald-950">
-                    <TableCell colSpan={5} className="text-right">छानिएका सबै रेकर्डको जम्मा</TableCell>
-                    {visibleFeeHeads.map((feeHead) => (
-                      <TableCell key={feeHead.id} className="text-right tabular-nums">{formatReportCurrency(allTotals.amounts[feeHead.id] ?? 0)}</TableCell>
-                    ))}
-                    <TableCell className="text-right tabular-nums">{formatReportCurrency(allTotals.total)}</TableCell>
-                    <TableCell />
-                  </TableRow>
+                  {renderSummaryRow('page-total', 'यस पृष्ठको जम्मा', pageTotals, 'bg-sky-50 font-semibold text-sky-950')}
+                  {renderSummaryRow('all-total', 'छानिएका सबै रेकर्डको जम्मा', allTotals, 'bg-emerald-50 font-semibold text-emerald-950')}
                 </>
               ) : null}
             </TableBody>
@@ -466,9 +555,9 @@ export function FeeHeadWiseReportPage() {
 
       <section className="rounded-xl border border-border/80 bg-card p-4 shadow-sm" aria-label="सबै शुल्क शीर्षक">
         <h2 className="mb-2 text-sm font-semibold">
-          {selectedFiscalYear ? `${selectedFiscalYear.name} का सबै शुल्क शीर्षक` : 'सबै शुल्क शीर्षक'}
+          {legendTitle}
         </h2>
-        <FeeHeadList feeHeads={configuredFeeHeads} allFeeHeads={billingRules.config.feeHeads} />
+        <FeeHeadList feeHeads={configuredFeeHeads} allFeeHeads={configuredFeeHeads} />
       </section>
     </section>
   );

@@ -91,7 +91,7 @@ describe('Strict 10-digit phone number validation utility', () => {
       ['features', 'billing', 'components', 'create-bill', 'GeneralBillingWorkspace.tsx'],
       ['features', 'notifications', 'components', 'SmsProviderSettingsControl.tsx'],
       ['features', 'platform', 'components', 'OrganizationFormDialog.tsx'],
-      ['features', 'platform', 'components', 'TenantOnboardingDialog.tsx'],
+      ['features', 'platform', 'components', 'TenantOnboardingPage.tsx'],
     ] as const;
 
     for (const segments of phoneInputComponents) {

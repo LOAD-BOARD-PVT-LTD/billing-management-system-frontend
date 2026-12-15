@@ -3,7 +3,15 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 import type { ReportHeaderDetails } from '@/features/reports/types/report-header';
 import type { MahasangReportRow } from '@/features/reports/types/summary-reports';
+import {
+  DEFAULT_FEE_HEAD_REPORT_COLUMNS,
+  type FeeHeadReportColumnId,
+} from '@/features/reports/utils/fee-head-report-columns';
 import type { MahasangReportColumnId } from '@/features/reports/utils/mahasang-report-columns';
+import {
+  VEHICLE_CATEGORY_REPORT_COLUMN_OPTIONS,
+  type VehicleCategoryReportColumnId,
+} from '@/features/reports/utils/vehicle-category-report-columns';
 import {
   formatReportAmount,
   formatReportDate,
@@ -27,6 +35,17 @@ function buildStandardHeader(header: ReportHeaderDetails) {
   };
 }
 
+export function formatFeeHeadWiseRemark(receipt: ReceiptRecord): string {
+  const branchName = receipt.branchName?.trim() || receipt.bill.content.branch?.name?.trim() || '';
+  const note = receipt.bill.content.note?.trim() || '';
+  if (branchName && note) {
+    return branchName.toLocaleLowerCase() === note.toLocaleLowerCase()
+      ? branchName
+      : `${branchName} - ${note}`;
+  }
+  return branchName || note;
+}
+
 export interface FeeHeadWiseExportRow {
   receipt: ReceiptRecord;
   rowNumber: number;
@@ -38,13 +57,23 @@ export function createFeeHeadWiseReportTemplate(options: {
   header: ReportHeaderDetails;
   visibleFeeHeads: FeeHead[];
   allFeeHeads: FeeHead[];
+  visibleColumns?: FeeHeadReportColumnId[];
   includeHeader?: boolean;
+  legendTitle?: string;
 }): ReportExportTemplate<FeeHeadWiseExportRow> {
-  const { header, visibleFeeHeads, allFeeHeads, includeHeader = true } = options;
+  const {
+    header,
+    visibleFeeHeads,
+    allFeeHeads,
+    visibleColumns,
+    includeHeader = true,
+    legendTitle = 'सबै शुल्क शीर्षक',
+  } = options;
+  const visibleColumnSet = new Set(visibleColumns ?? DEFAULT_FEE_HEAD_REPORT_COLUMNS);
+  const orderByFeeHeadId = new Map(allFeeHeads.map((feeHead, index) => [feeHead.id, index + 1]));
 
-  const feeHeadColumns: ReportExportColumn<FeeHeadWiseExportRow>[] = visibleFeeHeads.map((feeHead) => {
-    const idx = allFeeHeads.findIndex((item) => item.id === feeHead.id);
-    const num = idx >= 0 ? idx + 1 : 1;
+  const feeHeadColumns: ReportExportColumn<FeeHeadWiseExportRow>[] = visibleFeeHeads.map((feeHead, visibleIndex) => {
+    const num = orderByFeeHeadId.get(feeHead.id) ?? visibleIndex + 1;
     return {
       id: `fh-${feeHead.id}`,
       label: `${toNepaliDigits(num)}. ${feeHead.name}`,
@@ -56,6 +85,89 @@ export function createFeeHeadWiseReportTemplate(options: {
     };
   });
 
+  const legendItems = allFeeHeads.map((feeHead, index) => `${toNepaliDigits(index + 1)}. ${feeHead.name}`);
+  const columns: ReportExportColumn<FeeHeadWiseExportRow>[] = [
+    {
+      id: 'serial',
+      label: 'क्र.सं.',
+      width: 34,
+      align: 'center',
+      pdfValue: (_row, index) => toNepaliDigits(index + 1),
+      excelValue: (_row, index) => index + 1,
+    },
+  ];
+  if (visibleColumnSet.has('receiptNumber')) {
+    columns.push({
+      id: 'receiptNumber',
+      label: 'रसिद नं.',
+      width: 56,
+      align: 'left',
+      pdfValue: (row) => row.receipt.receiptNumber,
+    });
+  }
+  if (visibleColumnSet.has('vehicleNumber')) {
+    columns.push({
+      id: 'vehicleNumber',
+      label: 'सवारी नं.',
+      width: 78,
+      align: 'left',
+      pdfValue: (row) => row.receipt.vehicleNumber || '-',
+    });
+  }
+  if (visibleColumnSet.has('finalDigits')) {
+    columns.push({
+      id: 'finalDigits',
+      label: 'अन्तिम अङ्क',
+      width: 44,
+      align: 'center',
+      pdfValue: (row) => resolveVehicleFinalDigits(row.receipt.vehicleNumber, row.receipt.finalDigits) || '-',
+    });
+  }
+  if (visibleColumnSet.has('vehicleType')) {
+    columns.push({
+      id: 'vehicleType',
+      label: 'सवारी प्रकार',
+      width: 60,
+      align: 'left',
+      pdfValue: (row) => row.receipt.bill.content.vehicle.vehicleType || '-',
+    });
+  }
+  if (visibleColumnSet.has('ownerName')) {
+    columns.push({
+      id: 'owner',
+      label: 'धनीको नाम',
+      width: 112,
+      align: 'left',
+      pdfValue: (row) => {
+        const lines = getMemberOwnerDisplayLines(row.receipt.customerName, row.operatorName)
+          .map((line) => `${line.label ? `${line.label} ` : ''}${line.name}${line.suffix}`.trim());
+        return lines.length ? lines : ['-'];
+      },
+    });
+  }
+  if (visibleColumnSet.has('feeHeadAmounts')) {
+    columns.push(...feeHeadColumns);
+  }
+  if (visibleColumnSet.has('total')) {
+    columns.push({
+      id: 'total',
+      label: 'जम्मा',
+      width: 56,
+      align: 'right',
+      pdfValue: (row) => formatReportAmount(row.receipt.totalAmount),
+      excelValue: (row) => row.receipt.totalAmount,
+    });
+  }
+  if (visibleColumnSet.has('note')) {
+    columns.push({
+      id: 'note',
+      label: 'कैफियत',
+      width: 72,
+      align: 'left',
+      pdfValue: (row) => formatFeeHeadWiseRemark(row.receipt) || '-',
+    });
+  }
+
   return {
     id: 'fee-head-wise-report',
     filename: 'sirsak-anusar-report',
@@ -63,74 +175,7 @@ export function createFeeHeadWiseReportTemplate(options: {
     orientation: 'landscape',
     includeHeader,
     header: buildStandardHeader(header),
-    columns: [
-      {
-        id: 'serial',
-        label: 'क्र.सं.',
-        width: 34,
-        align: 'center',
-        pdfValue: (_row, index) => toNepaliDigits(index + 1),
-        excelValue: (_row, index) => index + 1,
-      },
-      {
-        id: 'receiptNumber',
-        label: 'रसिद नं.',
-        width: 56,
-        align: 'left',
-        pdfValue: (row) => row.receipt.receiptNumber,
-      },
-      {
-        id: 'vehicleNumber',
-        label: 'सवारी नं.',
-        width: 78,
-        align: 'left',
-        pdfValue: (row) => row.receipt.vehicleNumber || '-',
-      },
-      {
-        id: 'finalDigits',
-        label: 'अन्तिम अङ्क',
-        width: 44,
-        align: 'center',
-        pdfValue: (row) => resolveVehicleFinalDigits(row.receipt.vehicleNumber, row.receipt.finalDigits) || '-',
-      },
-      {
-        id: 'owner',
-        label: 'धनी / संचालक विवरण',
-        width: 112,
-        align: 'left',
-        pdfValue: (row) => {
-          const lines = getMemberOwnerDisplayLines(row.receipt.customerName, row.operatorName)
-            .map((line) => `${line.label ? `${line.label} ` : ''}${line.name}${line.suffix}`.trim());
-          if (row.receipt.bill.content.vehicle.phone) {
-            lines.push(row.receipt.bill.content.vehicle.phone);
-          }
-          return lines.length ? lines : ['-'];
-        },
-      },
-      {
-        id: 'vehicleType',
-        label: 'सवारी प्रकार',
-        width: 60,
-        align: 'left',
-        pdfValue: (row) => row.receipt.bill.content.vehicle.vehicleType || '-',
-      },
-      ...feeHeadColumns,
-      {
-        id: 'total',
-        label: 'जम्मा',
-        width: 56,
-        align: 'right',
-        pdfValue: (row) => formatReportAmount(row.receipt.totalAmount),
-        excelValue: (row) => row.receipt.totalAmount,
-      },
-      {
-        id: 'note',
-        label: 'कैफियत',
-        width: 72,
-        align: 'left',
-        pdfValue: (row) => row.receipt.bill.content.note?.trim() || '-',
-      },
-    ],
+    columns,
     summaryFooter: (rows) => {
       const grandTotal = rows.reduce((sum, row) => sum + row.receipt.totalAmount, 0);
       return [
@@ -138,6 +183,15 @@ export function createFeeHeadWiseReportTemplate(options: {
         { label: 'कुल रकम', value: `रु ${formatReportAmount(grandTotal)}` },
       ];
     },
+    ...(legendItems.length > 0
+      ? {
+          footerLegend: {
+            title: legendTitle,
+            items: legendItems,
+            columns: 3,
+          },
+        }
+      : {}),
   };
 }
 
@@ -174,9 +228,9 @@ export function createMahasangReportTemplate(options: {
       pdfValue: (r) => getMemberOwnerDisplayLines(r.ownerName, r.operatorName)
         .map((line) => `${line.label ? `${line.label} ` : ''}${line.name}${line.suffix}`.trim()),
     },
-    ownerPhone: { id: 'ownerPhone', label: columnLabels.ownerPhone, width: 62, pdfValue: (r) => r.ownerPhone || '-' },
-    note: { id: 'note', label: columnLabels.note, width: 66, pdfValue: (r) => r.note || '-' },
-    receiptNumber: { id: 'receiptNumber', label: columnLabels.receiptNumber, width: 52, pdfValue: (r) => r.receiptNumber },
+    ownerPhone: { id: 'ownerPhone', label: columnLabels.ownerPhone, width: 60, align: 'center', pdfValue: (r) => r.ownerPhone || '-' },
+    note: { id: 'note', label: columnLabels.note, width: 64, pdfValue: (r) => r.note || '-' },
+    receiptNumber: { id: 'receiptNumber', label: columnLabels.receiptNumber, width: 52, align: 'center', pdfValue: (r) => r.receiptNumber },
     membershipIncome: {
       id: 'membershipIncome',
       label: columnLabels.membershipIncome,
@@ -224,6 +278,19 @@ export function createMahasangReportTemplate(options: {
     sheetName: 'महासंघ रिपोर्ट',
     orientation: 'landscape',
     includeHeader,
+    pdfLayout: {
+      marginX: 16,
+      marginTop: 18,
+      marginBottom: 18,
+      cellFontSize: 6.8,
+      cellLineHeight: 8.6,
+      cellPaddingX: 2.2,
+      cellPaddingY: 2.2,
+      minRowHeight: 14,
+      headerFontSize: 7.0,
+      headerLineHeight: 8.8,
+      pageNumbers: true,
+    },
     header: buildStandardHeader(header),
     columns: [
       {
@@ -257,6 +324,7 @@ export interface VehicleCategoryExportRow {
   route: string;
   routePermitExpiry: string;
   ownerName: string;
+  ownerPhone?: string;
   operatorName: string;
   note: string;
   receiptNumber: string;
@@ -272,9 +340,63 @@ export interface VehicleCategoryExportRow {
 
 export function createVehicleCategoryReportTemplate(options: {
   header: ReportHeaderDetails;
+  visibleColumns?: VehicleCategoryReportColumnId[];
   includeHeader?: boolean;
 }): ReportExportTemplate<VehicleCategoryExportRow> {
-  const { header, includeHeader = true } = options;
+  const { header, visibleColumns, includeHeader = true } = options;
+
+  const columnMap: Record<VehicleCategoryReportColumnId, ReportExportColumn<VehicleCategoryExportRow>> = {
+    serial: {
+      id: 'serial',
+      label: 'सि.नं.',
+      width: 32,
+      align: 'center',
+      pdfValue: (_r, i) => toNepaliDigits(i + 1),
+      excelValue: (_r, i) => i + 1,
+    },
+    vehicleNumber: { id: 'vehicleNumber', label: 'गाडी नं.', width: 72, pdfValue: (r) => r.vehicleNumber || '-' },
+    vehicleType: { id: 'vehicleType', label: 'सवारी प्रकार', width: 56, pdfValue: (r) => r.vehicleType || '-' },
+    route: { id: 'route', label: 'रुट परमिट', width: 64, pdfValue: (r) => r.route || '-' },
+    routePermitExpiry: {
+      id: 'routePermitExpiry',
+      label: 'रुट परमिट म्याद समाप्ति मिति',
+      width: 56,
+      align: 'center',
+      pdfValue: (r) => (!r.routePermitExpiry || r.routePermitExpiry === '—' ? '-' : formatReportDate(r.routePermitExpiry)),
+    },
+    ownerName: {
+      id: 'ownerName',
+      label: 'धनीको नाम',
+      width: 100,
+      pdfValue: (r) => getMemberOwnerDisplayLines(r.ownerName, r.operatorName)
+        .map((line) => `${line.label ? `${line.label} ` : ''}${line.name}${line.suffix}`.trim()),
+    },
+    ownerPhone: { id: 'ownerPhone', label: 'धनीको फोन', width: 56, align: 'center', pdfValue: (r) => r.ownerPhone || '-' },
+    note: { id: 'note', label: 'कैफियत', width: 60, pdfValue: (r) => r.note || '-' },
+    receiptNumber: { id: 'receiptNumber', label: 'रसिद नं.', width: 48, pdfValue: (r) => r.receiptNumber },
+    membershipIncome: { id: 'membershipIncome', label: 'सदस्यताबाट', group: 'आम्दानी शिर्षक', width: 48, align: 'right', pdfValue: (r) => formatReportAmount(r.membershipIncome), excelValue: (r) => r.membershipIncome },
+    otherIncome: { id: 'otherIncome', label: 'अन्य आम्दानी', group: 'आम्दानी शिर्षक', width: 40, align: 'right', pdfValue: (r) => formatReportAmount(r.otherIncome), excelValue: (r) => r.otherIncome },
+    total: { id: 'total', label: 'जम्मा', group: 'आम्दानी शिर्षक', width: 48, align: 'right', pdfValue: (r) => formatReportAmount(r.total), excelValue: (r) => r.total },
+    periodMonths: { id: 'periodMonths', label: 'अवधि महिना', width: 36, align: 'center', pdfValue: (r) => toNepaliDigits(r.periodMonths), excelValue: (r) => r.periodMonths },
+    paymentMethod: { id: 'paymentMethod', label: 'भुक्तानी तरिका', width: 44, align: 'center', pdfValue: (r) => r.paymentMethod || '-' },
+    billingDate: { id: 'billingDate', label: 'का. मिति', group: 'कारोबार मिति', width: 52, align: 'center', pdfValue: (r) => formatReportDate(r.billingDate) },
+    periodStart: { id: 'periodStart', label: 'देखि', group: 'कारोबार मिति', width: 52, align: 'center', pdfValue: (r) => formatReportDate(r.periodStart) },
+    periodEnd: { id: 'periodEnd', label: 'सम्म', group: 'कारोबार मिति', width: 52, align: 'center', pdfValue: (r) => formatReportDate(r.periodEnd) },
+  };
+
+  const columns: ReportExportColumn<VehicleCategoryExportRow>[] = visibleColumns
+    ? (() => {
+        const visibleSet = new Set(visibleColumns);
+        return VEHICLE_CATEGORY_REPORT_COLUMN_OPTIONS
+          .filter((column) => visibleSet.has(column.id))
+          .map((column) => columnMap[column.id]);
+      })()
+    : [
+        columnMap.serial,
+        columnMap.vehicleNumber,
+        { id: 'finalDigits', label: 'अन्तिम अङ्क', width: 44, align: 'center', pdfValue: (r) => toEnglishDigits(r.finalDigits || '') || '-' },
+        ...VEHICLE_CATEGORY_REPORT_COLUMN_OPTIONS.slice(2).map((column) => columnMap[column.id]),
+      ];
 
   return {
     id: 'vehicle-category-income-report',
@@ -283,30 +405,7 @@ export function createVehicleCategoryReportTemplate(options: {
     orientation: 'landscape',
     includeHeader,
     header: buildStandardHeader(header),
-    columns: [
-      { id: 'serial', label: 'क्र.सं.', width: 32, align: 'center', pdfValue: (_r, i) => toNepaliDigits(i + 1), excelValue: (_r, i) => i + 1 },
-      { id: 'vehicleNumber', label: 'गाडी नं.', width: 72, pdfValue: (r) => r.vehicleNumber || '-' },
-      { id: 'finalDigits', label: 'अन्तिम अङ्क', width: 44, align: 'center', pdfValue: (r) => toEnglishDigits(r.finalDigits || '') || '-' },
-      { id: 'vehicleType', label: 'सवारी प्रकार', width: 56, pdfValue: (r) => r.vehicleType || '-' },
-      { id: 'route', label: 'रुट परमिट', width: 64, pdfValue: (r) => r.route || '-' },
-      {
-        id: 'ownerName',
-        label: 'धनीको नाम',
-        width: 100,
-        pdfValue: (r) => getMemberOwnerDisplayLines(r.ownerName, r.operatorName)
-          .map((line) => `${line.label ? `${line.label} ` : ''}${line.name}${line.suffix}`.trim()),
-      },
-      { id: 'note', label: 'कैफियत', width: 60, pdfValue: (r) => r.note || '-' },
-      { id: 'receiptNumber', label: 'रसिद नं.', width: 48, pdfValue: (r) => r.receiptNumber },
-      { id: 'membershipIncome', label: 'सदस्यताबाट', group: 'आम्दानी शिर्षक', width: 48, align: 'right', pdfValue: (r) => formatReportAmount(r.membershipIncome), excelValue: (r) => r.membershipIncome },
-      { id: 'otherIncome', label: 'अन्य', group: 'आम्दानी शिर्षक', width: 36, align: 'right', pdfValue: (r) => formatReportAmount(r.otherIncome), excelValue: (r) => r.otherIncome },
-      { id: 'total', label: 'जम्मा', group: 'आम्दानी शिर्षक', width: 48, align: 'right', pdfValue: (r) => formatReportAmount(r.total), excelValue: (r) => r.total },
-      { id: 'periodMonths', label: '(महिना)', width: 34, align: 'center', pdfValue: (r) => toNepaliDigits(r.periodMonths), excelValue: (r) => r.periodMonths },
-      { id: 'paymentMethod', label: 'तरिका', width: 40, align: 'center', pdfValue: (r) => r.paymentMethod || '-' },
-      { id: 'billingDate', label: 'का. मिति', group: 'कारोबार मिति', width: 52, align: 'center', pdfValue: (r) => formatReportDate(r.billingDate) },
-      { id: 'periodStart', label: 'देखि', group: 'कारोबार मिति', width: 52, align: 'center', pdfValue: (r) => formatReportDate(r.periodStart) },
-      { id: 'periodEnd', label: 'सम्म', group: 'कारोबार मिति', width: 52, align: 'center', pdfValue: (r) => formatReportDate(r.periodEnd) },
-    ],
+    columns,
     summaryFooter: (rows) => {
       const membership = rows.reduce((sum, r) => sum + r.membershipIncome, 0);
       const other = rows.reduce((sum, r) => sum + r.otherIncome, 0);

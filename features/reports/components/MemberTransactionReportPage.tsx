@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Check, Columns3, Download, FileDown, Search, X } from 'lucide-react';
+import { Check, Columns3, Download, FileDown, RefreshCw, Search, X } from 'lucide-react';
 import type { DataTableColumn } from '@/components/data-tables/DataTable';
 import { DataTable, type DataTableColumn as DataTableColumnType } from '@/components/data-tables/DataTable';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
@@ -19,7 +19,6 @@ import { useTqmsVehicleDetails } from '@/features/billing/hooks/useTqmsVehicleDe
 import { useFiscalYearManagement } from '@/features/settings/hooks/useFiscalYearManagement';
 import { useVehicleBlacklist } from '@/features/vehicle/blacklist/hooks/useVehicleBlacklist';
 import { useVehicleReceipts } from '@/features/receipts/hooks/use-receipts';
-import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { searchMemberTransactionVehicles } from '@/features/reports/api/reports-v1.api';
 import { searchVehicleResourcesByField } from '@/features/vehicle/api/vehicle-resource-stream.api';
 import type { MemberTransactionRow } from '@/features/reports/types/summary-reports';
@@ -41,6 +40,7 @@ import { createMemberTransactionReportTemplate } from '@/features/reports/templa
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
 import { useReportBranchScope } from '@/features/reports/hooks/useReportBranchScope';
+import { useUrlQueryState } from '@/hooks/use-url-query-state';
 import { formatTqmsPeriodToBs } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import { reportsKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
 import { toEnglishDigits, toNepaliDigits } from '@/utils/numbers';
@@ -87,13 +87,44 @@ export function MemberTransactionReportPage() {
   const { toast } = useToast();
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [hasEditedSearch, setHasEditedSearch] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
-  const [selectedCandidateInfo, setSelectedCandidateInfo] = useState<Omit<MemberTransactionCandidate, 'transactions'> | null>(null);
+  const [manualCandidateInfo, setManualCandidateInfo] = useState<Omit<MemberTransactionCandidate, 'transactions'> | null>(null);
+  const { state: urlQueryState, setQueryValues: setUrlQueryValues } = useUrlQueryState({
+    vehicle: '',
+    vehicleNumber: '',
+    vehicleId: '',
+    search: '',
+  });
+  const urlPrefillVehicle = toEnglishDigits(
+    (urlQueryState.vehicle || urlQueryState.vehicleNumber || urlQueryState.search || '').trim(),
+  );
+  const urlPrefillVehicleId = urlQueryState.vehicleId.trim();
+  const activeSearchInput = hasEditedSearch ? search : (urlPrefillVehicle || search);
+  const activeDebouncedSearch = hasEditedSearch ? debouncedSearch : (urlPrefillVehicle || debouncedSearch);
+  const selectedCandidateInfo = useMemo<Omit<MemberTransactionCandidate, 'transactions'> | null>(() => {
+    if (manualCandidateInfo) return manualCandidateInfo;
+    if (!urlPrefillVehicle) return null;
+    return {
+      id: normalizeReportKey(urlPrefillVehicle),
+      vehicleNumber: urlPrefillVehicle,
+      memberNumber: urlPrefillVehicleId,
+      ownerName: '',
+      phone: '',
+      address: '',
+      vehicleType: '',
+      branchName: '',
+    };
+  }, [manualCandidateInfo, urlPrefillVehicle, urlPrefillVehicleId]);
   const selectedCandidateId = selectedCandidateInfo?.id ?? '';
   const selectedCandidateInScope = Boolean(
     selectedCandidateInfo
-    && branchScope.matchesBranch(undefined, selectedCandidateInfo.branchName),
+    && (
+      selectedCandidateInfo.branchName
+        ? branchScope.matchesBranch(undefined, selectedCandidateInfo.branchName)
+        : branchScope.status === 'ready'
+    ),
   );
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const [visibleColumns, setVisibleColumns] = useState<ReportColumnId[]>(
@@ -112,13 +143,14 @@ export function MemberTransactionReportPage() {
   });
 
   useEffect(() => {
+    if (!hasEditedSearch) return;
     const trimmed = search.trim();
     const timerId = window.setTimeout(() => {
       setDebouncedSearch(trimmed);
       setHighlightedIndex(0);
     }, DEBOUNCE_MS);
     return () => window.clearTimeout(timerId);
-  }, [search]);
+  }, [hasEditedSearch, search]);
 
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent) => {
@@ -135,7 +167,7 @@ export function MemberTransactionReportPage() {
     ?? '';
 
   const candidateSearchQuery = useQuery({
-    queryKey: [...reportsKeys.memberSearch(debouncedSearch), branchScope.branchId ?? 'all'],
+    queryKey: [...reportsKeys.memberSearch(activeDebouncedSearch), branchScope.branchId ?? 'all'],
     queryFn: async ({ signal }): Promise<MemberTransactionCandidate[]> => {
       const mergedByKey = new Map<string, MemberTransactionCandidate>();
       const registerCandidate = (candidate: MemberTransactionCandidate) => {
@@ -157,10 +189,10 @@ export function MemberTransactionReportPage() {
         });
       };
 
-      if (debouncedSearch.length >= 1) {
+      if (activeDebouncedSearch.length >= 1) {
         const [serverResult, vehicleResult] = await Promise.allSettled([
-          searchMemberTransactionVehicles(debouncedSearch, signal),
-          searchVehicleResourcesByField('VehicleNumber', debouncedSearch, 20, signal),
+          searchMemberTransactionVehicles(activeDebouncedSearch, signal),
+          searchVehicleResourcesByField('VehicleNumber', activeDebouncedSearch, 20, signal),
         ]);
 
         if (serverResult.status === 'fulfilled') {
@@ -218,7 +250,7 @@ export function MemberTransactionReportPage() {
       return Array.from(mergedByKey.values())
         .sort((first, second) => first.vehicleNumber.localeCompare(second.vehicleNumber, 'ne'));
     },
-    enabled: debouncedSearch.length >= 1 && branchScope.status === 'ready',
+    enabled: activeDebouncedSearch.length >= 1 && branchScope.status === 'ready',
   });
 
   const matchingCandidates = (candidateSearchQuery.data ?? [])
@@ -253,12 +285,45 @@ export function MemberTransactionReportPage() {
     () => records.filter(isReportableMemberTransactionReceipt),
     [records],
   );
-  const selectedVehicle = selectedVehicleQuery.data ?? undefined;
+  const rawSelectedVehicle = selectedVehicleQuery.data ?? undefined;
+  const selectedVehicle = rawSelectedVehicle
+    && (!rawSelectedVehicle.branch || branchScope.matchesBranch(undefined, rawSelectedVehicle.branch))
+    ? rawSelectedVehicle
+    : undefined;
+  const enrichedSelectedCandidateInfo = useMemo(() => {
+    if (!selectedCandidateInfo) return null;
+    if (!selectedVehicle) return selectedCandidateInfo;
+    return {
+      ...selectedCandidateInfo,
+      ownerName: selectedCandidateInfo.ownerName || selectedVehicle.sawariDhaniName || selectedVehicle.sanchalakName || '',
+      phone: selectedCandidateInfo.phone || toEnglishDigits(selectedVehicle.phone || ''),
+      address: selectedCandidateInfo.address || selectedVehicle.address || '',
+      vehicleType: selectedCandidateInfo.vehicleType || selectedVehicle.tqmsVehicleType || '',
+      branchName: selectedCandidateInfo.branchName || selectedVehicle.branch || '',
+    };
+  }, [selectedCandidateInfo, selectedVehicle]);
   const memberVehiclesError = selectedVehicleQuery.error instanceof Error
     ? selectedVehicleQuery.error.message
     : null;
   const isLoading = branchScope.isLoading || (selectedCandidateInScope && vehicleReceiptsQuery.isLoading);
   const isSearchingCandidates = candidateSearchQuery.isFetching;
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+  const isRefreshing = isManualRefreshing
+    || vehicleReceiptsQuery.isFetching
+    || selectedVehicleQuery.isFetching;
+
+  const handleRefresh = async () => {
+    if (!selectedCandidate || isRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      await Promise.allSettled([
+        vehicleReceiptsQuery.reload(),
+        selectedVehicleQuery.refetch(),
+      ]);
+    } finally {
+      setIsManualRefreshing(false);
+    }
+  };
   const error = branchScope.message ?? vehicleReceiptsQuery.error
     ?? (candidateSearchQuery.error instanceof Error ? candidateSearchQuery.error.message : null);
 
@@ -287,8 +352,8 @@ export function MemberTransactionReportPage() {
       }));
   }, [memberDetails, memberReceipts, selectedCandidateInScope, selectedCandidateInfo]);
 
-  const selectedCandidate: MemberTransactionCandidate | undefined = selectedCandidateInScope && selectedCandidateInfo
-    ? { ...selectedCandidateInfo, transactions: selectedRows }
+  const selectedCandidate: MemberTransactionCandidate | undefined = selectedCandidateInScope && enrichedSelectedCandidateInfo
+    ? { ...enrichedSelectedCandidateInfo, transactions: selectedRows }
     : undefined;
   const { details: tqmsVehicle, error: tqmsVehicleError } = useTqmsVehicleDetails(selectedCandidate?.vehicleNumber ?? '');
   const insurance = tqmsVehicle?.Compliance?.Insurance;
@@ -455,42 +520,54 @@ export function MemberTransactionReportPage() {
     </TableFooter>
   ) : null;
 
-  const normalizedSearch = search.trim();
-  const isDebouncing = normalizedSearch.length > 0 && normalizedSearch !== debouncedSearch;
+  const normalizedSearch = activeSearchInput.trim();
+  const isDebouncing = normalizedSearch.length > 0 && normalizedSearch !== activeDebouncedSearch;
 
   const selectCandidate = (candidate: MemberTransactionCandidate) => {
     const { transactions: _ignoredTransactions, ...candidateSummary } = candidate;
     void _ignoredTransactions;
-    setSelectedCandidateInfo(candidateSummary);
+    setManualCandidateInfo(candidateSummary);
+    setHasEditedSearch(true);
     setSearch(candidate.vehicleNumber);
     setDebouncedSearch(candidate.vehicleNumber);
+    setUrlQueryValues({
+      vehicle: candidate.vehicleNumber,
+      vehicleId: candidate.memberNumber || '',
+      vehicleNumber: '',
+      search: '',
+    });
     setDropdownOpen(false);
     setTableSearch('');
     setPage(1);
   };
 
   const handleSearchChange = (value: string) => {
+    setHasEditedSearch(true);
     setSearch(value);
     setHighlightedIndex(0);
     setDropdownOpen(Boolean(value.trim()));
   };
 
   const handleClearSearch = () => {
+    setHasEditedSearch(true);
     setSearch('');
     setDebouncedSearch('');
+    setManualCandidateInfo(null);
+    setUrlQueryValues({ vehicle: '', vehicleId: '', vehicleNumber: '', search: '' });
     setDropdownOpen(false);
     setHighlightedIndex(0);
   };
 
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const nextSearch = search.trim();
+    const nextSearch = activeSearchInput.trim();
     if (!nextSearch) {
       setDropdownOpen(false);
       return;
     }
+    setHasEditedSearch(true);
     setDebouncedSearch(nextSearch);
-    if (nextSearch === debouncedSearch && matchingCandidates.length === 1) {
+    if (nextSearch === activeDebouncedSearch && matchingCandidates.length === 1) {
       selectCandidate(matchingCandidates[0]);
       return;
     }
@@ -570,7 +647,7 @@ export function MemberTransactionReportPage() {
           <div ref={searchContainerRef} className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <Input
-              value={search}
+              value={activeSearchInput}
               onChange={(event) => handleSearchChange(event.target.value)}
               onFocus={() => { if (normalizedSearch) setDropdownOpen(true); }}
               onKeyDown={handleSearchKeyDown}
@@ -578,9 +655,9 @@ export function MemberTransactionReportPage() {
               aria-label="सवारी नम्बर, धनीको नाम, फोन नम्बर, वा सदस्य नम्बर खोज्नुहोस्"
               aria-expanded={dropdownOpen && Boolean(normalizedSearch)}
               aria-autocomplete="list"
-              className={`h-10 pl-9 ${search ? 'pr-9' : ''}`}
+              className={`h-10 pl-9 ${activeSearchInput ? 'pr-9' : ''}`}
             />
-            {search ? (
+            {activeSearchInput ? (
               <button
                 type="button"
                 aria-label="खोज हटाउनुहोस्"
@@ -651,6 +728,9 @@ export function MemberTransactionReportPage() {
           </div>
           <Button type="submit" className="h-10 gap-2" disabled={!normalizedSearch || isLoading}>
             <Search className="h-4 w-4" aria-hidden="true" />खोज्नुहोस्
+          </Button>
+          <Button type="button" variant="outline" className="h-10 gap-2" onClick={() => void handleRefresh()} disabled={!selectedCandidate || isRefreshing}>
+            <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />ताजा गर्नुहोस्
           </Button>
           <Button type="button" variant="outline" className="h-10 gap-2" onClick={exportCsv} disabled={!selectedCandidate || selectedRows.length === 0}>
             <Download className="h-4 w-4" aria-hidden="true" />Excel निकाल्नुहोस्

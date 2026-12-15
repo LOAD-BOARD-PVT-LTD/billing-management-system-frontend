@@ -480,6 +480,8 @@ describe('Centralized File Module', () => {
     let uploadedFile: File | null = null;
     let updatedPayload: Record<string, unknown> | null = null;
     let updatedUrl = '';
+    let repairedPayload: Record<string, unknown> | null = null;
+    let repairedUrl = '';
 
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -500,6 +502,16 @@ describe('Centralized File Module', () => {
         updatedUrl = url;
         updatedPayload = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
         return new Response(JSON.stringify(updatedPayload), { status: 200 });
+      }
+      if (method === 'PUT' && url === '/backend-api/bills/repair/12') {
+        repairedUrl = url;
+        repairedPayload = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return new Response(JSON.stringify({
+          success: true,
+          billId: 12,
+          archivedBillId: 99,
+          changedFields: ['periodEnd', 'items'],
+        }), { status: 200 });
       }
       return new Response('Not found', { status: 404 });
     };
@@ -588,10 +600,10 @@ describe('Centralized File Module', () => {
           items: [{ feeHeadId: 'fh-1', title: 'शुल्क', billingEntityId: '1', billingEntity: 'संघ', ruleId: null, amount: 600 }],
           note: 'सुधार',
         },
-        'सुधार परीक्षण',
       );
-      const correctedInner = (updatedPayload as Record<string, unknown> | null)?.inner_content as Record<string, unknown>;
-      assert.equal('receiptPdf' in correctedInner, false);
+      assert.equal(repairedUrl, '/backend-api/bills/repair/12');
+      const repairedItems = (repairedPayload as { items?: Array<{ amount: number }> } | null)?.items;
+      assert.equal(repairedItems?.[0]?.amount, 600);
     } finally {
       env.restore();
     }

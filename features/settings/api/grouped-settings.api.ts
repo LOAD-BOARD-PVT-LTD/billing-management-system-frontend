@@ -80,7 +80,7 @@ export const DEFAULT_GROUPED_SETTINGS: GroupedSettingsContent = {
     },
   },
   arrears: {
-    paidExpired: { enabled: false, billingRuleId: '' },
+    paidExpired: { enabled: false, feeHeadId: '' },
     monthlyPaid: { enabled: false, fiscalYear: '', feeHeadId: '' },
   },
   linkedFeeRules: {
@@ -311,7 +311,8 @@ function mergeGroupedContent(content: JsonRecord): GroupedSettingsContent {
     arrears: {
       paidExpired: {
         enabled: typeof paidExpiredRaw?.enabled === 'boolean' ? paidExpiredRaw.enabled : false,
-        billingRuleId: typeof paidExpiredRaw?.billingRuleId === 'string' ? paidExpiredRaw.billingRuleId : '',
+        feeHeadId: typeof paidExpiredRaw?.feeHeadId === 'string' ? paidExpiredRaw.feeHeadId : '',
+        ...(typeof paidExpiredRaw?.billingRuleId === 'string' ? { billingRuleId: paidExpiredRaw.billingRuleId } : {}),
       },
       monthlyPaid: {
         enabled: typeof monthlyPaidRaw?.enabled === 'boolean' ? monthlyPaidRaw.enabled : false,
@@ -394,7 +395,8 @@ function buildMigratedSettingsFromLegacyRows(
         merged.arrears = {
           paidExpired: {
             enabled: paidExpired.enabled === true,
-            billingRuleId: typeof paidExpired.billingRuleId === 'string' ? paidExpired.billingRuleId : '',
+            feeHeadId: typeof paidExpired.feeHeadId === 'string' ? paidExpired.feeHeadId : '',
+            ...(typeof paidExpired.billingRuleId === 'string' ? { billingRuleId: paidExpired.billingRuleId } : {}),
           },
           monthlyPaid: {
             enabled: monthlyPaid.enabled === true,

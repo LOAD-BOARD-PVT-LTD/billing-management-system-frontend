@@ -196,6 +196,7 @@ export function MembersPage() {
   const [removeTarget, setRemoveTarget] = useState<MemberListRecord | null>(null);
   const [memberTagsByVehicleId, setMemberTagsByVehicleId] = useState<Record<string, string[]>>({});
   const [isSavingTags, setIsSavingTags] = useState(false);
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
 
   const {
     summary: membersDirectorySummary,
@@ -412,6 +413,26 @@ export function MembersPage() {
       reloadMembersDirectory(),
     ]);
   };
+  const isRefreshing = isManualRefreshing || (
+    useProjectedMembers
+      ? (countsQuery.isFetching || projectedListQuery.isFetching)
+      : isLoading
+  );
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      await reload();
+    } catch (refreshError) {
+      toast({
+        title: 'सदस्य विवरण पुनः लोड गर्न सकिएन',
+        description: refreshError instanceof Error ? refreshError.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsManualRefreshing(false);
+    }
+  };
   const resetPage = () => setPage(1);
 
   const invalidateMemberQueries = async () => {
@@ -487,12 +508,21 @@ export function MembersPage() {
 
   const handleTagDisplaced = async (record: MemberListRecord, reason: string) => {
     if (!displacedTaggingEnabled) return;
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) {
+      toast({
+        title: 'विस्थापितको कारण आवश्यक छ',
+        description: 'विस्थापितको कारण लेख्नुहोस्।',
+        variant: 'destructive',
+      });
+      return;
+    }
     try {
       await tagDisplaced({
         vehicleId: record.vehicleId,
         vehicleNumber: record.vehicleNumber,
         vehicleResourceId: record.vehicleResourceId || record.cacheId,
-        reason,
+        reason: trimmedReason,
         taggedAt: new Date().toISOString(),
         performedBy: user?.email ?? null,
       });
@@ -604,12 +634,13 @@ export function MembersPage() {
           visibleCount={totalFilteredCount}
           search={search}
           isLoading={isLoading}
+          isRefreshing={isRefreshing}
           canExport={filteredRecords.length > 0}
           visibleColumns={visibleColumns}
           onSearchChange={(value) => { setSearch(value); resetPage(); }}
           onFiscalYearChange={(value) => { setFiscalYearOverride(value); resetPage(); }}
           onExport={() => exportMembers(filteredRecords, organization.nameNepali)}
-          onReload={() => { void reload(); }}
+          onReload={() => void handleRefresh()}
           onColumnsChange={applyColumns}
         />
         <MembersTable

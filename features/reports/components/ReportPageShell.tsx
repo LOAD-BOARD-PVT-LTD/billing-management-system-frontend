@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { Download, FileDown } from 'lucide-react';
+import { Download, FileDown, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ReportHeader } from '@/features/reports/components/ReportHeader';
 import type { ReportHeaderDetails } from '@/features/reports/types/report-header';
@@ -17,6 +17,8 @@ type ReportPageShellProps = {
   onExportPdf?: () => void;
   exportDisabled: boolean;
   isExportingPdf?: boolean;
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
   children?: ReactNode;
 };
 
@@ -31,6 +33,8 @@ export function ReportPageShell({
   onExportPdf,
   exportDisabled,
   isExportingPdf = false,
+  onRefresh,
+  isRefreshing = false,
   children,
 }: ReportPageShellProps) {
   return (
@@ -49,6 +53,11 @@ export function ReportPageShell({
         />
       </div>
       <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-sky-100 pt-3">
+        {onRefresh ? (
+          <Button type="button" variant="outline" size="sm" className="h-9 gap-2 bg-white" onClick={onRefresh} disabled={isRefreshing}>
+            <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />ताजा गर्नुहोस्
+          </Button>
+        ) : null}
         <Button type="button" variant="outline" size="sm" className="h-9 gap-2 bg-white" onClick={onExportCsv} disabled={exportDisabled}>
           <Download className="h-4 w-4" aria-hidden="true" />Excel मा निर्यात
         </Button>

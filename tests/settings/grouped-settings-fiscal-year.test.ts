@@ -668,4 +668,139 @@ describe('Grouped SettingResource, Migration, Multi-Active Fiscal Year, and Vehi
     });
     assert.deepEqual(monthlyRows.map((row) => row.vehicleId), ['v-match']);
   });
+
+  test('persists paid-expired configuration as a fee head and filters expired receipts by feeHeadId', async () => {
+    let putBody: Record<string, unknown> | undefined;
+    apiClient.get = async <T>(): Promise<T> => ([{
+      id: 1,
+      resource_name: 'SettingResource',
+      inner_content: { schemaVersion: 1, integrations: { tqms: { SanghBranch: '' } } },
+    }] as T);
+    apiClient.put = async <T>(_path: string, body?: unknown): Promise<T> => {
+      putBody = body as Record<string, unknown>;
+      return undefined as T;
+    };
+
+    await assert.rejects(
+      () => saveArrearsRuleSettings(
+        {
+          paidExpired: { enabled: true, feeHeadId: '' },
+          monthlyPaid: { enabled: false, fiscalYear: '', feeHeadId: '' },
+        },
+        { resourceId: '1', settings: DEFAULT_GROUPED_SETTINGS.arrears },
+      ),
+      { message: 'तिरेको तर म्याद सकिएको सूचीका लागि शुल्क शीर्षक छान्नुहोस्।' },
+    );
+
+    await saveArrearsRuleSettings(
+      {
+        paidExpired: { enabled: true, feeHeadId: 'fh-expired-target' },
+        monthlyPaid: { enabled: false, fiscalYear: '', feeHeadId: '' },
+      },
+      { resourceId: '1', settings: DEFAULT_GROUPED_SETTINGS.arrears },
+    );
+
+    const content = putBody?.inner_content as Record<string, unknown>;
+    const billing = content.billing as Record<string, unknown>;
+    const arrears = billing.arrears as Record<string, unknown>;
+    assert.deepEqual(arrears.paidExpired, {
+      enabled: true,
+      feeHeadId: 'fh-expired-target',
+    });
+
+    const receipts: ReceiptRecord[] = [
+      {
+        id: 'r-exp-match',
+        receiptNumber: 'MAIN-1',
+        billingType: 'MEMBERSHIP',
+        fiscalYear: '2083/84',
+        branchName: 'Main',
+        vehicleNumber: 'Ga 1 Kha 9911',
+        customerName: 'Owner 1',
+        paymentMethod: 'Cash',
+        billingDate: '2024-01-01',
+        paymentDate: '2024-01-01',
+        validUntil: '2024-02-01',
+        finalDigits: '9911',
+        status: 'PAID',
+        organizationName: 'Sangh',
+        userName: 'Admin',
+        printedCopyCount: 1,
+        totalAmount: 500,
+        bill: {
+          id: 'r-exp-match',
+          receiptNumber: 'MAIN-1',
+          createdAt: '2024-01-01T00:00:00Z',
+          content: {
+            fiscalYear: '2083/84',
+            fiscalYearName: '2083/84',
+            billingType: 'MEMBERSHIP',
+            branch: { id: '1', name: 'Main', BranchCode: 'MAIN', address: '', phone: '', contactPerson: '' },
+            vehicle: { id: 'v-exp-match', vehicleNumber: 'Ga 1 Kha 9911', vehicleType: 'Truck', ownerName: 'Owner 1', phone: '9800000000', address: '' },
+            billingDate: '2024-01-01',
+            periodStart: '2024-01-01',
+            periodEnd: '2024-02-01',
+            billingMonths: 1,
+            items: [{ ruleId: 'rule-1', feeHeadId: 'fh-expired-target', title: 'Target', billingEntityId: '10', billingEntity: 'Sangh', amount: 500 }],
+            subtotal: 500,
+            discount: 0,
+            total: 500,
+            paymentMethod: 'Cash',
+            note: '',
+          },
+        },
+      },
+      {
+        id: 'r-exp-other',
+        receiptNumber: 'MAIN-2',
+        billingType: 'MEMBERSHIP',
+        fiscalYear: '2083/84',
+        branchName: 'Main',
+        vehicleNumber: 'Ga 1 Kha 9912',
+        customerName: 'Owner 2',
+        paymentMethod: 'Cash',
+        billingDate: '2024-01-01',
+        paymentDate: '2024-01-01',
+        validUntil: '2024-02-01',
+        finalDigits: '9912',
+        status: 'PAID',
+        organizationName: 'Sangh',
+        userName: 'Admin',
+        printedCopyCount: 1,
+        totalAmount: 500,
+        bill: {
+          id: 'r-exp-other',
+          receiptNumber: 'MAIN-2',
+          createdAt: '2024-01-01T00:00:00Z',
+          content: {
+            fiscalYear: '2083/84',
+            fiscalYearName: '2083/84',
+            billingType: 'MEMBERSHIP',
+            branch: { id: '1', name: 'Main', BranchCode: 'MAIN', address: '', phone: '', contactPerson: '' },
+            vehicle: { id: 'v-exp-other', vehicleNumber: 'Ga 1 Kha 9912', vehicleType: 'Truck', ownerName: 'Owner 2', phone: '9800000000', address: '' },
+            billingDate: '2024-01-01',
+            periodStart: '2024-01-01',
+            periodEnd: '2024-02-01',
+            billingMonths: 1,
+            items: [{ ruleId: 'rule-2', feeHeadId: 'fh-other', title: 'Other', billingEntityId: '10', billingEntity: 'Sangh', amount: 500 }],
+            subtotal: 500,
+            discount: 0,
+            total: 500,
+            paymentMethod: 'Cash',
+            note: '',
+          },
+        },
+      },
+    ];
+
+    const paidExpiredRows = getArrearsListRows({
+      view: 'paidExpired',
+      vehicles: [],
+      receipts,
+      paidExpiredFeeHeadId: 'fh-expired-target',
+      monthlyFiscalYear: '',
+      monthlyFeeHeadId: '',
+    });
+    assert.deepEqual(paidExpiredRows.map((row) => row.vehicleId), ['v-exp-match']);
+  });
 });

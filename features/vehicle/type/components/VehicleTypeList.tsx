@@ -1,7 +1,10 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, CarFront, Layers, Link2, Plus, RefreshCw, Search, X } from 'lucide-react';
+
+import { tqmsVehicleTypeKeys } from '@/lib/query/query-keys';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -24,12 +27,41 @@ function normalizeTypeId(value: string) {
 }
 
 export function VehicleTypeList() {
-  const { records, isLoading, isSaving, error, loadError, summary, create, update, reload } = useVehicleTypes();
+  const queryClient = useQueryClient();
+  const { records, isLoading, isFetching, isSaving, error, loadError, summary, create, update, reload } = useVehicleTypes();
   const [search, setSearch] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<VehicleTypeRecord | null>(null);
   const [assignment, setAssignment] = useState<{ source: VehicleTypeRecord; vehicleType: string } | null>(null);
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const { toast } = useToast();
+  const isRefreshing = isManualRefreshing || isFetching;
+
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      const [result] = await Promise.all([
+        reload(),
+        queryClient.invalidateQueries({ queryKey: tqmsVehicleTypeKeys.all }),
+      ]);
+      if (result.error) {
+        toast({
+          title: 'सवारी प्रकार ताजा गर्न सकिएन',
+          description: result.error instanceof Error ? result.error.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+          variant: 'destructive',
+        });
+      }
+    } catch (refreshError) {
+      toast({
+        title: 'सवारी प्रकार ताजा गर्न सकिएन',
+        description: refreshError instanceof Error ? refreshError.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsManualRefreshing(false);
+    }
+  };
 
   const filteredRecords = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -191,10 +223,10 @@ export function VehicleTypeList() {
               variant="outline"
               size="sm"
               className="h-9 gap-2 bg-card"
-              onClick={() => void reload()}
-              disabled={isLoading}
+              onClick={() => void handleRefresh()}
+              disabled={isRefreshing}
             >
-              <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
               ताजा गर्नुहोस्
             </Button>
             <Button

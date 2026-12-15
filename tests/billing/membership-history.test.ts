@@ -1,7 +1,14 @@
 import { test } from 'node:test';
+import assert from 'node:assert/strict';
 import { createElement } from 'react';
-import { MembershipHistory } from '@/features/billing/components/membership/MembershipHistory';
+import {
+  MembershipHistory,
+  buildVehicleMemberReportHref,
+  buildVehicleReceiptsHref,
+} from '@/features/billing/components/membership/MembershipHistory';
+import { parseBillResource } from '@/features/receipts/api/bill-resource.api';
 import { findDuplicateBillItems } from '@/features/billing/utils/duplicate-bill-check';
+import { getCoveredLinkedFeeHeadIds } from '@/features/billing/utils/resolve-linked-billing-rules';
 import type { SavedBill } from '@/features/billing/model/bill.types';
 import type { ReceiptRecord, ReceiptStatus } from '@/features/receipts/model/receipt';
 import { assertContainsText, assertExcludesText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
@@ -173,4 +180,230 @@ test('membership history shows bills matched by vehicleNumber and linked rename-
     [records[1]],
   );
   assertContainsText(duplicates[0]?.receiptNumber ?? '', '05.440');
+});
+
+test('KA-09-PHA-9010 by-vehicle payload preserves currentVehicleNumber, recovers malformed billingDate, and displays latest 5 active bills', () => {
+  const rawByVehicleRows = [
+    {
+      id: 345,
+      resource_name: 'BillResource',
+      currentVehicleNumber: 'KA-09-PHA-9010',
+      inner_content: {
+        status: 'CANCELLED',
+        billingDate: '2026-12-03',
+        paidAt: '2026-12-03T04:34:58.829Z',
+        fiscalYear: '2083/84',
+        billingType: 'MEMBERSHIP',
+        branch: { id: '8', name: 'Checking Test', BranchCode: 'T01' },
+        vehicle: { id: '36059', vehicleNumber: 'KA-09-PHA-9008', vehicleResourceId: '13136', ownerName: 'Basanti Devi Khatri' },
+        items: [{ title: 'बिलम्ब बापत', amount: 700, ruleId: '136', feeHeadId: '135', billingEntityId: '10' }],
+        total: 700,
+      },
+      external_content: null,
+    },
+    {
+      id: 170,
+      resource_name: 'BillResource',
+      currentVehicleNumber: 'KA-09-PHA-9010',
+      inner_content: {
+        status: 'CANCELLED',
+        billingDate: '2026-10-28',
+        paidAt: '2026-11-19T08:18:17.568Z',
+        fiscalYear: '2082/83',
+        branch: { id: '1', name: 'Main Branch', BranchCode: 'MAIN' },
+        vehicle: { id: 'VH-101', vehicleNumber: 'KA-09-PHA-9009', ownerName: 'NIKESH MAINALI' },
+        items: [{ title: 'Sadahitkosh Sulka', amount: 2000, ruleId: 'FEE-01', feeHeadId: 'FEE-01', billingEntityId: '1' }],
+        total: 2000,
+      },
+      external_content: { createdTime: '2026-11-19T08:18:17Z' },
+    },
+    {
+      id: 168,
+      resource_name: 'BillResource',
+      currentVehicleNumber: 'KA-09-PHA-9010',
+      inner_content: {
+        status: 'PAID',
+        billingDate: '<ac',
+        paidAt: '2026-11-19T08:18:00.000Z',
+        fiscalYear: '2082/2083',
+        branch: { id: '1', name: 'Main Branch', BranchCode: 'MAIN' },
+        vehicle: { id: '36039', vehicleNumber: 'KA-09-PHA-9009', ownerName: 'NIKESH MAINALI' },
+        items: [{ title: 'Sadahitkosh Sulka', amount: 2000, ruleId: 'FEE-01', feeHeadId: '148', billingEntityId: '1' }],
+        total: 2000,
+      },
+      external_content: { createdTime: '2026-11-19T08:18:00Z' },
+    },
+    {
+      id: 105,
+      resource_name: 'BillResource',
+      currentVehicleNumber: 'KA-09-PHA-9010',
+      inner_content: {
+        billingDate: '2026-11-16',
+        fiscalYear: '2082/2083',
+        billingType: 'MEMBERSHIP',
+        branch: { id: '1', name: 'Main Branch', BranchCode: 'MAIN' },
+        vehicle: { id: '36040', vehicleNumber: 'KA-09-PHA-9008', ownerName: 'Namuna bhandari' },
+        items: [{ title: 'Membership Fee', amount: 23, feeHeadId: '101', billingEntityId: '1' }],
+        total: 23,
+      },
+      external_content: null,
+    },
+    {
+      id: 103,
+      resource_name: 'BillResource',
+      currentVehicleNumber: 'KA-09-PHA-9010',
+      inner_content: {
+        status: 'PAID',
+        billingDate: '2026-11-16',
+        fiscalYear: '2082/2083',
+        branch: { id: '1', name: 'Main Branch', BranchCode: 'MAIN' },
+        vehicle: { id: '36039', vehicleNumber: 'NA-50-PHA-3690', ownerName: 'मान राज मोक्तान' },
+        items: [{ title: 'Sadahitkosh Sulka', amount: 2000, ruleId: 'FEE-01', feeHeadId: '148', billingEntityId: '1' }],
+        total: 2000,
+      },
+      external_content: null,
+    },
+    {
+      id: 99,
+      resource_name: 'BillResource',
+      currentVehicleNumber: 'KA-09-PHA-9010',
+      inner_content: {
+        billingDate: '2026-11-13',
+        fiscalYear: '2082/83',
+        billingType: 'MEMBERSHIP',
+        branch: { id: '1', name: 'Main Branch', BranchCode: 'MAIN' },
+        vehicle: { id: '36040', vehicleNumber: 'KA-09-PHA-9008', ownerName: 'Namuna bhandari' },
+        items: [{ title: 'Annual Fee', amount: 11, feeHeadId: '102', billingEntityId: '1' }],
+        total: 11,
+      },
+      external_content: null,
+    },
+    {
+      id: 98,
+      resource_name: 'BillResource',
+      currentVehicleNumber: 'KA-09-PHA-9010',
+      inner_content: {
+        billingDate: '2026-11-13',
+        fiscalYear: '2082/2083',
+        billingType: 'MEMBERSHIP',
+        branch: { id: '1', name: 'Main Branch', BranchCode: 'MAIN' },
+        vehicle: { id: '36040', vehicleNumber: 'KA-09-PHA-9009', ownerName: 'Namuna bhandari' },
+        items: [{ title: 'Late Fee', amount: 90, feeHeadId: '103', billingEntityId: '1' }],
+        total: 90,
+      },
+      external_content: null,
+    },
+    {
+      id: 97,
+      resource_name: 'BillResource',
+      currentVehicleNumber: 'KA-09-PHA-9010',
+      inner_content: {
+        status: 'CANCELLED',
+        billingDate: '2026-11-13',
+        fiscalYear: '2082/83',
+        billingType: 'MEMBERSHIP',
+        branch: { id: '1', name: 'Main Branch', BranchCode: 'MAIN' },
+        vehicle: { id: '36040', vehicleNumber: 'KA-09-PHA-9009', ownerName: 'Namuna bhandari' },
+        items: [{ title: 'Voided', amount: 1130, feeHeadId: '104', billingEntityId: '1' }],
+        total: 1130,
+      },
+      external_content: null,
+    },
+    {
+      id: 95,
+      resource_name: 'BillResource',
+      currentVehicleNumber: 'KA-09-PHA-9010',
+      inner_content: {
+        status: 'PAID',
+        billingDate: '<ac',
+        paidAt: '2026-11-12T08:00:00.000Z',
+        fiscalYear: '2082/2083',
+        branch: { id: '1', name: 'Main Branch', BranchCode: 'MAIN' },
+        vehicle: { id: '36039', vehicleNumber: 'KA-09-PHA-9009', ownerName: 'nabina didi' },
+        items: [{ title: 'Older Paid 95', amount: 2000, ruleId: 'FEE-01', feeHeadId: '148', billingEntityId: '1' }],
+        total: 2000,
+      },
+      external_content: { createdTime: '2026-11-12T08:00:00Z' },
+    },
+  ];
+
+  const records = rawByVehicleRows.map(parseBillResource);
+  const record168 = records.find((item) => item.id === '168');
+  assert.equal(record168?.currentVehicleNumber, 'KA-09-PHA-9010');
+  assert.equal(record168?.billingDate, '2026-11-19');
+
+  const html = renderComponentHtml(createElement(MembershipHistory, {
+    vehicleId: '36059',
+    vehicleNumber: 'KA-09-PHA-9010',
+    records,
+    isLoading: false,
+    error: null,
+    onReload: () => {},
+    onDownloadReceipt: () => {},
+    downloadingReceiptId: null,
+  }));
+
+  assertExcludesText(html, 'यस सवारीको अघिल्लो बिल भेटिएन।');
+  assertExcludesText(html, 'T01.345');
+  assertExcludesText(html, 'MAIN.170');
+  assertExcludesText(html, 'MAIN.97');
+  assertExcludesText(html, 'MAIN.95');
+  for (const receiptNumber of ['MAIN.168', 'MAIN.105', 'MAIN.103', 'MAIN.99', 'MAIN.98']) {
+    assertContainsText(html, receiptNumber);
+  }
+
+  const coveredFeeHeads = getCoveredLinkedFeeHeadIds(records, '36059', '2082/83', 'KA-09-PHA-9010');
+  assert.ok(coveredFeeHeads.has('148'));
+
+  const duplicates = findDuplicateBillItems(
+    {
+      vehicle: {
+        id: '36059',
+        vehicleNumber: 'KA-09-PHA-9010',
+        vehicleType: '20 chakkey truck malbahak',
+        ownerName: 'Basanti Devi Khatri',
+        phone: '9870932167',
+        address: 'Mustang',
+      },
+      branch: records[2].bill.content.branch,
+      fiscalYear: '2082/83',
+      periodStart: '2026-11-19',
+      periodEnd: '2026-11-19',
+      items: records[2].bill.content.items,
+    },
+    [records[2]],
+  );
+  assert.equal(duplicates.length, 1);
+  assert.equal(duplicates[0]?.existingBillId, '168');
+});
+
+test('membership history links prefill vehicle number and ID for receipts and member transaction report', () => {
+  assert.equal(
+    buildVehicleReceiptsHref('KA-09-PHA-9010'),
+    '/dashboard/receipts?search=KA-09-PHA-9010&fiscalYear=all',
+  );
+  assert.equal(buildVehicleReceiptsHref('   '), '/dashboard/receipts');
+  assert.equal(
+    buildVehicleMemberReportHref('KA-09-PHA-9010', '36059'),
+    '/dashboard/member-transaction-report?vehicle=KA-09-PHA-9010&vehicleId=36059',
+  );
+  assert.equal(
+    buildVehicleMemberReportHref('KA-09-PHA-9010'),
+    '/dashboard/member-transaction-report?vehicle=KA-09-PHA-9010',
+  );
+  assert.equal(buildVehicleMemberReportHref(''), '/dashboard/member-transaction-report');
+
+  const html = renderComponentHtml(createElement(MembershipHistory, {
+    vehicleId: '36059',
+    vehicleNumber: 'KA-09-PHA-9010',
+    records: [],
+    isLoading: false,
+    error: null,
+    onReload: () => {},
+    onDownloadReceipt: () => {},
+    downloadingReceiptId: null,
+  }));
+
+  assertContainsText(html, '/dashboard/receipts?search=KA-09-PHA-9010&amp;fiscalYear=all');
+  assertContainsText(html, '/dashboard/member-transaction-report?vehicle=KA-09-PHA-9010&amp;vehicleId=36059');
 });

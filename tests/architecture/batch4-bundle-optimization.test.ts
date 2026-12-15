@@ -46,10 +46,6 @@ describe('Batch 4: Bundle Optimization & Dependency Cleanup', () => {
     assert.ok(registryPageContent.includes('exportReportPdf('), 'PDF export should use the centralized exportReportPdf helper');
     assert.ok(registryPageContent.includes('exportReportExcel('), 'Excel export should use the centralized exportReportExcel helper');
     assertNoForbiddenPatterns(registryPageContent, ['window.open(', 'printWindow.print()'], 'member registry');
-
-    const rendererContent = readWorkspaceFile('shared', 'document-generation', 'renderers', 'pdf.renderer.ts');
-    assert.ok(rendererContent.includes("querySelector<HTMLElement>('[data-pdf-render-root]')"), 'shared renderer should find explicitly marked off-screen export content');
-    assert.ok(rendererContent.includes("setProperty('left', '0')"), 'shared renderer should reposition off-screen export content for capture');
   });
 
   it('confirms all report and list exporters route through shared/report-export without window.open print hacks', () => {

@@ -168,6 +168,7 @@ export const endpoints = {
     list: (params?: QueryParamsRecord) => `bills/list${buildQueryString(params)}`,
     byVehicle: (params?: QueryParamsRecord) => `bills/by-vehicle${buildQueryString(params)}`,
     create: 'bills/create',
+    repair: (billId: ResourceId) => `bills/repair/${encodeURIComponent(String(billId))}`,
     modify: (billId: ResourceId) => `bills/modify/${encodeURIComponent(String(billId))}`,
     delete: (billId: ResourceId) => `bills/delete/${encodeURIComponent(String(billId))}`,
     rollback: (billId: ResourceId) => `bills/rollback/${encodeURIComponent(String(billId))}`,
@@ -260,6 +261,7 @@ export const endpoints = {
   bootstrap: 'bootstrap',
   platform: {
     overview: 'platform/overview',
+    createTenantAdmin: 'platform/tenants/admin',
   },
   dashboard: {
     overview: (params?: { fiscalYear?: string; branch?: string; fullBreakdown?: boolean }) => (

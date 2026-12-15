@@ -4,9 +4,11 @@ import type { LinkedFeeRulesSettings } from '@/features/settings/api/linked-fee-
 
 type LinkedFeeReceipt = {
 	status: string;
+	vehicleNumber?: string;
+	currentVehicleNumber?: string;
 	bill: {
 		content: {
-			vehicle: { id: string };
+			vehicle: { id: string; vehicleNumber?: string };
 			fiscalYear: string;
 			fiscalYearName?: string;
 			items: readonly { feeHeadId: string }[];
@@ -14,20 +16,34 @@ type LinkedFeeReceipt = {
 	};
 };
 
+function normalizeVehicleNumberToken(value: string | undefined): string {
+	return (value ?? '').trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+}
+
 export function getCoveredLinkedFeeHeadIds(
 	receipts: readonly LinkedFeeReceipt[],
 	vehicleId: string,
 	fiscalYear: string,
+	vehicleNumber?: string,
 ): Set<string> {
+	const normalizedTargetNumber = normalizeVehicleNumberToken(vehicleNumber);
 	return new Set(receipts
-		.filter((receipt) => (
-			receipt.status === 'PAID'
-			&& receipt.bill.content.vehicle.id === vehicleId
-			&& (
-				receipt.bill.content.fiscalYear === fiscalYear
-				|| receipt.bill.content.fiscalYearName === fiscalYear
-			)
-		))
+		.filter((receipt) => {
+			if (receipt.status !== 'PAID') return false;
+			if (
+				receipt.bill.content.fiscalYear !== fiscalYear
+				&& receipt.bill.content.fiscalYearName !== fiscalYear
+			) {
+				return false;
+			}
+			if (receipt.bill.content.vehicle.id === vehicleId) return true;
+			if (!normalizedTargetNumber) return false;
+			return [
+				receipt.currentVehicleNumber,
+				receipt.bill.content.vehicle.vehicleNumber,
+				receipt.vehicleNumber,
+			].some((candidate) => normalizeVehicleNumberToken(candidate) === normalizedTargetNumber);
+		})
 		.flatMap((receipt) => receipt.bill.content.items.map((item) => item.feeHeadId)));
 }
 

@@ -11,14 +11,19 @@ import {
 import { receiptsKeys } from '@/lib/query/query-keys';
 import { formatBranchReceiptNumber } from '@/lib/receipts/receipt-number-display';
 import { parseStoredFileReference, parseStoredFileReferences } from '@/shared/files';
-import { deleteBillV1 } from '@/features/billing/api/bills-v1.api';
+import {
+  deleteBillV1,
+  repairBillV1,
+  type RepairBillV1ItemInput,
+  type RepairBillV1Payload,
+  type RepairBillV1Response,
+} from '@/features/billing/api/bills-v1.api';
 import type { BillResourceContent, SavedBill } from '@/features/billing/model/bill.types';
 import { canonicalizeFiscalYearLabel } from '@/features/billing-rules/api/billingRuleResource';
 import {
   fetchFiscalYearManagement,
   type FiscalYearManagementDocument,
 } from '@/features/settings/api/fiscal-year-management.api';
-import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
 import {
   formatNepaliFiscalYearLabel,
   getNepaliFiscalYear,
@@ -109,6 +114,21 @@ function dateValue(value: unknown): string {
   return isoDate?.[1] ?? normalized;
 }
 
+function validDateValue(value: unknown): string {
+  const candidate = dateValue(value);
+  if (!candidate) return '';
+  const ascii = candidate.replace(/[०-९]/gu, (digit) => String('०१२३४५६७८९'.indexOf(digit)));
+  const match = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/u.exec(ascii);
+  if (!match) return '';
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  const day = Number.parseInt(match[3], 10);
+  if (year < 1990 || month < 1 || month > 12 || day < 1 || day > 32) {
+    return '';
+  }
+  return candidate;
+}
+
 function resourceId(record: JsonRecord): string {
   for (const key of ['id', 'resourceId', 'resource_id']) {
     const value = text(record[key]);
@@ -179,7 +199,7 @@ export function parseBillResource(value: unknown): ReceiptRecord {
   );
   const fiscalYearName = canonicalizeFiscalYearLabel(rawFiscalYearName) ?? (rawFiscalYearName || fiscalYear);
   const externalContent = asRecord(resource.external_content ?? resource.externalContent);
-  const billingDate = [
+  const dateCandidates = [
     content.billingDate,
     content.billing_date,
     content.paymentDate,
@@ -188,7 +208,10 @@ export function parseBillResource(value: unknown): ReceiptRecord {
     resource.createdAt,
     resource.created_at,
     externalContent?.createdTime,
-  ].map(dateValue).find(Boolean) ?? '';
+  ];
+  const billingDate = dateCandidates.map(validDateValue).find(Boolean)
+    ?? dateCandidates.map(dateValue).find(Boolean)
+    ?? '';
   if (!branch || !fiscalYear) {
     throw new Error(`Could not read receipt ${id}: branch or fiscal year is missing.`);
   }
@@ -348,6 +371,12 @@ export function parseBillResource(value: unknown): ReceiptRecord {
     ?? content.memberNumber
     ?? content.member_number,
   ) || (billingType === 'GENERAL' ? '' : normalizedContent.vehicle.id);
+  const currentVehicleNumber = text(
+    resource.currentVehicleNumber
+    ?? resource.current_vehicle_number
+    ?? content.currentVehicleNumber
+    ?? content.current_vehicle_number,
+  );
 
   const parsedRecord: ReceiptRecord = {
     id,
@@ -358,6 +387,7 @@ export function parseBillResource(value: unknown): ReceiptRecord {
     memberNumber,
     fiscalYear: normalizedContent.fiscalYearName,
     vehicleNumber: normalizedContent.vehicle.vehicleNumber,
+    ...(currentVehicleNumber ? { currentVehicleNumber } : {}),
     finalDigits,
     customerName: customerName || '—',
     organizationName: text(customer?.organizationName)
@@ -400,12 +430,14 @@ export function parseBillResource(value: unknown): ReceiptRecord {
 
 export interface ReceiptCorrection {
   billingDate: string;
-  periodStart: string;
+  periodStart?: string;
   periodEnd: string;
   paymentMethod: string;
   items: BillResourceContent['items'];
-  note: string;
+  note?: string;
 }
+
+export type ReceiptRepairInput = ReceiptCorrection;
 
 function auditHistory(content: JsonRecord): JsonRecord[] {
   const value = content.auditHistory;
@@ -499,75 +531,112 @@ export async function deleteReceipt(receipt: ReceiptRecord, reason: string): Pro
   }
 }
 
+function normalizeRepairItem(item: BillResourceContent['items'][number]): RepairBillV1ItemInput {
+  const title = item.title.trim();
+  const billingMonths = typeof item.billingMonths === 'number' && Number.isFinite(item.billingMonths) && item.billingMonths > 0
+    ? item.billingMonths
+    : undefined;
+  return {
+    title,
+    amount: item.amount,
+    ...(item.feeHeadId ? { feeHeadId: item.feeHeadId } : {}),
+    ...(item.billingEntityId ? { billingEntityId: item.billingEntityId } : {}),
+    ...(item.billingEntity ? { billingEntity: item.billingEntity } : {}),
+    ...(item.ruleId ? { ruleId: item.ruleId } : {}),
+    ...(billingMonths !== undefined ? { billingMonths } : {}),
+    ...(item.frequency ? { frequency: item.frequency } : {}),
+    ...(item.period !== undefined ? { period: item.period } : {}),
+    ...(item.validity ? { validity: item.validity } : {}),
+    ...(item.validUntil ? { validUntil: item.validUntil } : {}),
+    ...(item.note ? { note: item.note } : {}),
+  };
+}
+
+export function buildReceiptRepairPayload(
+  receipt: ReceiptRecord,
+  correction: ReceiptCorrection,
+): RepairBillV1Payload {
+  const billingDate = correction.billingDate.trim();
+  const periodStart = (correction.periodStart ?? receipt.bill.content.periodStart ?? '').trim();
+  const periodEnd = correction.periodEnd.trim();
+  const paymentMethod = correction.paymentMethod.trim();
+  const originalPeriodEnd = (receipt.bill.content.periodEnd || receipt.validUntil || '').trim();
+  const requiresPeriodEnd = receipt.billingType === 'MEMBERSHIP' || Boolean(originalPeriodEnd);
+
+  if (!billingDate || !paymentMethod || (requiresPeriodEnd && !periodEnd)) {
+    throw new Error('भुक्तानी विधि र आवश्यक मितिहरू आवश्यक छन्।');
+  }
+  if (!isValidIsoDate(billingDate) || (periodEnd && !isValidIsoDate(periodEnd))) {
+    throw new Error('भुक्तानी र सेवा अवधिका मितिहरू मान्य हुनुपर्छ।');
+  }
+  if (periodStart && periodEnd && isValidIsoDate(periodStart) && periodStart > periodEnd) {
+    throw new Error('सेवा सुरु मिति समाप्ति मितिभन्दा पछि हुन मिल्दैन।');
+  }
+  if (!correction.items.length) {
+    throw new Error('कम्तीमा एउटा शुल्क शीर्षक आवश्यक छ।');
+  }
+
+  const items = correction.items.map((item) => {
+    const title = item.title.trim();
+    if (!title || !Number.isFinite(item.amount) || item.amount < 0) {
+      throw new Error('शुल्क शीर्षक र मान्य रकम आवश्यक छन्।');
+    }
+    return normalizeRepairItem(item);
+  });
+  const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
+  if (!Number.isFinite(subtotal)) {
+    throw new Error('शुल्कको जम्मा रकम मान्य छैन।');
+  }
+
+  const originalPaymentMethod = (receipt.bill.content.paymentMethod || receipt.paymentMethod || '').trim();
+  const originalBillingDate = (receipt.bill.content.billingDate || receipt.billingDate || '').trim();
+  const originalItems = receipt.bill.content.items.map(normalizeRepairItem);
+
+  const payload: RepairBillV1Payload = {};
+  if (paymentMethod !== originalPaymentMethod) {
+    payload.paymentMethod = paymentMethod;
+  }
+  if (billingDate !== originalBillingDate) {
+    payload.billingDate = billingDate;
+  }
+  if (periodEnd && periodEnd !== originalPeriodEnd) {
+    payload.periodEnd = periodEnd;
+  }
+  if (JSON.stringify(items) !== JSON.stringify(originalItems)) {
+    payload.items = items;
+  }
+
+  if (Object.keys(payload).length === 0) {
+    throw new Error('सुधार गर्न कम्तीमा एउटा विवरण परिवर्तन गर्नुहोस्।');
+  }
+
+  return payload;
+}
+
 export async function correctReceipt(
   receipt: ReceiptRecord,
   correction: ReceiptCorrection,
-  reason: string,
-): Promise<void> {
-  const normalizedReason = reason.trim();
-  if (!normalizedReason) throw new Error('रसिद सुधार गर्ने कारण लेख्नुहोस्।');
-  const billingDate = correction.billingDate.trim();
-  const periodStart = correction.periodStart.trim();
-  const periodEnd = correction.periodEnd.trim();
-  const paymentMethod = correction.paymentMethod.trim();
-  if (!billingDate || !periodStart || !periodEnd || !paymentMethod) {
-    throw new Error('भुक्तानी विधि र सबै मितिहरू आवश्यक छन्।');
+  _reason?: string,
+): Promise<RepairBillV1Response> {
+  void _reason;
+  const payload = buildReceiptRepairPayload(receipt, correction);
+  const response = await repairBillV1(receipt.id, payload);
+  if (response?.success === false) {
+    throw new Error('रसिद सुधार गर्न सकिएन।');
   }
-  const dates = [billingDate, periodStart, periodEnd];
-  if (dates.some((date) => !isValidIsoDate(date))) {
-    throw new Error('भुक्तानी र सेवा अवधिका मितिहरू मान्य हुनुपर्छ।');
-  }
-  if (periodStart > periodEnd) throw new Error('सेवा सुरु मिति समाप्ति मितिभन्दा पछि हुन मिल्दैन।');
-  if (!correction.items.length) throw new Error('कम्तीमा एउटा शुल्क शीर्षक आवश्यक छ।');
-  const items = correction.items.map((item) => {
-    if (!item.title.trim() || !Number.isFinite(item.amount) || item.amount < 0) {
-      throw new Error('शुल्क शीर्षक र मान्य रकम आवश्यक छन्।');
-    }
-    return { ...item, title: item.title.trim() };
-  });
-  const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
-  if (!Number.isFinite(subtotal)) throw new Error('शुल्कको जम्मा रकम मान्य छैन।');
-
-  const content = receipt.resourceContent ?? asRecord(receipt.bill.content);
-  if (!content) throw new Error('BillResource content is unavailable.');
-  const { receiptPdf: _staleReceiptPdf, ...contentWithoutReceiptPdf } = content;
-  void _staleReceiptPdf;
-  const vehicle = asRecord(content.vehicle);
-  if (!vehicle) throw new Error('BillResource मा सवारी विवरण उपलब्ध छैन।');
-  const discount = number(content.discount, 0);
-  const vatRatePct = number(content.vatRatePct, 0);
-  const vatBillingEntityIds = Array.isArray(content.vatBillingEntityIds)
-    ? content.vatBillingEntityIds.filter((id): id is string => typeof id === 'string')
-    : [];
-  const vat = calculateConfiguredVat({
-    items,
-    subtotal,
-    discount,
-    enabled: vatRatePct > 0,
-    rate: vatRatePct,
-    billingEntityIds: vatBillingEntityIds,
-  });
-  const correctedAt = new Date().toISOString();
-  await updateReceiptResource(receipt, stripLegacyFiscalYearKeys({
-    ...contentWithoutReceiptPdf,
-    vehicle,
-    billingDate,
-    periodStart,
-    periodEnd,
-    paymentMethod,
-    items,
-    subtotal,
-    vatAmount: vat.vatAmount,
-    vatRatePct: vat.vatRatePct,
-    vatBillingEntityIds: vat.billingEntityIds,
-    total: Math.max(0, subtotal - discount + vat.vatAmount),
-    note: correction.note.trim(),
-    auditHistory: [
-      ...auditHistory(content),
-      { action: 'CORRECTED', reason: normalizedReason, at: correctedAt },
-    ],
-  }, receipt.bill.content.fiscalYear));
+  return {
+    success: response?.success ?? true,
+    billId: response?.billId ?? receipt.id,
+    archivedBillId: response?.archivedBillId ?? null,
+    changedFields: Array.isArray(response?.changedFields)
+      ? response.changedFields
+      : Object.keys(payload),
+    bill: response?.bill,
+    archivedBill: response?.archivedBill,
+  };
 }
+
+export const repairReceipt = correctReceipt;
 
 type FiscalYearLookup = {
   legacyFiscalYearIdMap: Map<string, string>;

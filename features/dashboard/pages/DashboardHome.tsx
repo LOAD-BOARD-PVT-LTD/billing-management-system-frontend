@@ -255,24 +255,35 @@ export function DashboardHome() {
         && membersQuery.memberResources.length === 0
       ));
 
-  const isRefreshing = overviewQuery.isFetching || statsQuery.isLoading || receiptsQuery.isLoading || membersQuery.isLoading;
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+  const isRefreshing = isManualRefreshing
+    || overviewQuery.isFetching
+    || statsQuery.isFetching
+    || receiptsQuery.isFetching
+    || membersQuery.isFetching;
 
-  const handleRefreshAll = () => {
-    if (isProjectedApiEnabled && overviewQuery.data) {
-      void Promise.allSettled([
-        overviewQuery.refetch(),
+  const handleRefreshAll = async () => {
+    if (isRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      if (isProjectedApiEnabled && overviewQuery.data) {
+        await Promise.allSettled([
+          overviewQuery.refetch(),
+          reloadFiscalYears(),
+        ]);
+        return;
+      }
+      await Promise.allSettled([
+        statsQuery.reload(),
+        receiptsQuery.reload(),
+        membersQuery.reload(),
+        blacklistQuery.reload(),
+        vehiclesQuery.reload(),
         reloadFiscalYears(),
       ]);
-      return;
+    } finally {
+      setIsManualRefreshing(false);
     }
-    void Promise.allSettled([
-      statsQuery.reload(),
-      receiptsQuery.reload(),
-      membersQuery.reload(),
-      blacklistQuery.reload(),
-      vehiclesQuery.reload(),
-      reloadFiscalYears(),
-    ]);
   };
 
   return (
@@ -321,7 +332,7 @@ export function DashboardHome() {
               variant="outline"
               size="sm"
               className="h-9 gap-2 bg-card"
-              onClick={handleRefreshAll}
+              onClick={() => void handleRefreshAll()}
               disabled={isRefreshing}
             >
               <RefreshCw className={`size-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />

@@ -40,15 +40,35 @@ function collectUniqueOptions(
   return Array.from(optionByKey.values()).sort((left, right) => left.localeCompare(right, 'ne'));
 }
 
+export interface ReceiptServerFilterOptions {
+  branches?: readonly string[];
+  users?: readonly string[];
+}
+
+export function formatReceiptBranchOptionLabel(
+  branchName: string,
+  branches: readonly (Pick<BranchRecord, 'name'> & { status?: BranchRecord['status'] })[] = [],
+): string {
+  const targetKey = normalizeOptionKey(branchName);
+  const isInactive = Boolean(
+    targetKey && branches.some((branch) => normalizeOptionKey(branch.name) === targetKey && branch.status === 'INACTIVE'),
+  );
+  return isInactive ? `${branchName} (निष्क्रिय)` : branchName;
+}
+
 export function buildReceiptFilterOptions(
   records: readonly Pick<ReceiptRecord, 'branchName' | 'userName'>[],
   systemBranches: readonly (Pick<BranchRecord, 'name'> & { id?: string })[] = [],
   systemUsers: readonly (Pick<UserRecord, 'name' | 'email'> & { branchId?: string | null; branchName?: string | null })[] = [],
   selectedBranch = 'all',
+  serverFilterOptions?: ReceiptServerFilterOptions,
 ): { branches: string[]; users: string[] } {
   const branches = collectUniqueOptions(
     systemBranches.map((branch) => branch.name),
-    records.map((record) => record.branchName),
+    [
+      ...(serverFilterOptions?.branches ?? []),
+      ...records.map((record) => record.branchName),
+    ],
   );
 
   const isBranchScoped = Boolean(selectedBranch && selectedBranch !== 'all');
@@ -62,6 +82,9 @@ export function buildReceiptFilterOptions(
       : [],
   );
 
+  const serverUsers = (serverFilterOptions?.users ?? []).filter(isDisplayableOption);
+  const serverUserKeySet = new Set(serverUsers.map(normalizeOptionKey));
+
   const primaryUserLabels: string[] = [];
   const aliasedEmailKeys = new Set<string>();
 
@@ -71,14 +94,30 @@ export function buildReceiptFilterOptions(
     const primary = displayName || email;
     if (!isDisplayableOption(primary)) continue;
 
-    if (displayName && email && normalizeOptionKey(email) !== normalizeOptionKey(displayName)) {
-      aliasedEmailKeys.add(normalizeOptionKey(email));
+    const emailKey = email ? normalizeOptionKey(email) : '';
+    const displayKey = displayName ? normalizeOptionKey(displayName) : '';
+    const emailInServerUsers = Boolean(emailKey && serverUserKeySet.has(emailKey));
+    const displayInServerUsers = Boolean(displayKey && serverUserKeySet.has(displayKey));
+
+    if (
+      displayName
+      && email
+      && emailKey !== displayKey
+      && !emailInServerUsers
+    ) {
+      aliasedEmailKeys.add(emailKey);
     }
 
     if (isBranchScoped) {
       const matchesBranchName = Boolean(user.branchName && normalizeOptionKey(user.branchName) === branchKey);
       const matchesBranchId = Boolean(user.branchId && matchingBranchIds.has(user.branchId.trim()));
       if (!matchesBranchName && !matchesBranchId) continue;
+    }
+
+    // When backend filterOptions lists the email (e.g. "nabina@gmail.com") and not the
+    // display name ("nabina"), avoid emitting the unmatched display name as a dead filter.
+    if (serverUsers.length > 0 && emailInServerUsers && !displayInServerUsers) {
+      continue;
     }
 
     primaryUserLabels.push(primary);
@@ -89,12 +128,54 @@ export function buildReceiptFilterOptions(
     : records;
 
   const users = collectUniqueOptions(
-    primaryUserLabels,
-    scopedRecords.map((record) => record.userName),
+    [
+      ...(isBranchScoped ? [] : serverUsers),
+      ...primaryUserLabels,
+    ],
+    [
+      ...(isBranchScoped ? serverUsers.filter((candidate) => (
+        scopedRecords.some((record) => normalizeOptionKey(record.userName) === normalizeOptionKey(candidate))
+        || systemUsers.some((user) => {
+          const matchesBranchName = Boolean(user.branchName && normalizeOptionKey(user.branchName) === branchKey);
+          const matchesBranchId = Boolean(user.branchId && matchingBranchIds.has(user.branchId.trim()));
+          if (!matchesBranchName && !matchesBranchId) return false;
+          const key = normalizeOptionKey(candidate);
+          return normalizeOptionKey(user.email) === key || normalizeOptionKey(user.name) === key;
+        })
+      )) : []),
+      ...scopedRecords.map((record) => record.userName),
+    ],
     aliasedEmailKeys,
   );
 
   return { branches, users };
+}
+
+export function resolveReceiptApiUserFilter(
+  selectedUser: string,
+  systemUsers: readonly Pick<UserRecord, 'name' | 'email'>[] = [],
+  serverUsers: readonly string[] = [],
+): string | undefined {
+  const trimmed = selectedUser.trim();
+  if (!trimmed || trimmed === 'all') return undefined;
+
+  const targetKey = normalizeOptionKey(trimmed);
+  const directServerMatch = serverUsers.find((entry) => normalizeOptionKey(entry) === targetKey);
+  if (directServerMatch) return directServerMatch.trim();
+
+  const matchedUser = systemUsers.find((user) => (
+    normalizeOptionKey(user.name) === targetKey
+    || normalizeOptionKey(user.email) === targetKey
+  ));
+  if (matchedUser) {
+    const emailKey = normalizeOptionKey(matchedUser.email);
+    const serverEmailMatch = emailKey
+      ? serverUsers.find((entry) => normalizeOptionKey(entry) === emailKey)
+      : undefined;
+    if (serverEmailMatch) return serverEmailMatch.trim();
+  }
+
+  return trimmed;
 }
 
 export function matchesReceiptBranchFilter(

@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { endpoints } from '@/lib/api/endpoints';
 import { extractStreamRows, parseStreamedPayload } from '@/lib/api/stream-resource';
 import { parseBillResource } from '@/features/receipts/api/bill-resource.api';
-import { createReceiptPdfBytes } from '@/features/receipts/services/receipt-pdf-generator';
+import { buildReceiptPdfFilename, createReceiptPdfBytes } from '@/features/receipts/services/receipt-pdf-generator';
 import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 
 export const runtime = 'nodejs';
@@ -309,7 +309,7 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
       loadAsset: (assetPath, name) => loadServerAsset(request.url, assetPath, name),
     });
 
-    const safeFilename = `receipt-${receipt.receiptNumber.replace(/[^\w.-]+/gu, '-')}.pdf`;
+    const safeFilename = buildReceiptPdfFilename(receipt.receiptNumber);
     const disposition = download ? 'attachment' : 'inline';
     const responseBody = new Uint8Array(pdfBytes.length);
     responseBody.set(pdfBytes);

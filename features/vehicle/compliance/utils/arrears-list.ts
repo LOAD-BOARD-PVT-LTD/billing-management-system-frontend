@@ -36,7 +36,8 @@ interface ArrearsListOptions {
   view: ArrearsView;
   vehicles: MemberVehicleDetails[];
   receipts: ReceiptRecord[];
-  paidExpiredRuleId: string;
+  paidExpiredFeeHeadId?: string;
+  paidExpiredRuleId?: string;
   monthlyFiscalYear: string;
   monthlyFeeHeadId?: string;
   monthlyRuleId?: string;
@@ -172,10 +173,14 @@ export function getArrearsListRows(options: ArrearsListOptions): ArrearsListRow[
   }
 
   if (view === 'paidExpired') {
-    const targetRuleId = options.paidExpiredRuleId.trim();
-    if (!targetRuleId) return [];
+    const targetFeeHeadId = options.paidExpiredFeeHeadId?.trim() ?? '';
+    const legacyRuleId = options.paidExpiredRuleId?.trim() ?? '';
+    if (!targetFeeHeadId && !legacyRuleId) return [];
     return latestByVehicle(membershipReceipts.filter((receipt) => (
-      receipt.bill.content.items.some((item) => String(item.ruleId ?? '').trim() === targetRuleId)
+      receipt.bill.content.items.some((item) => (
+        (targetFeeHeadId && String(item.feeHeadId ?? '').trim() === targetFeeHeadId)
+        || (legacyRuleId && String(item.ruleId ?? '').trim() === legacyRuleId)
+      ))
     )))
       .filter((receipt) => isExpired(receipt.bill.content.periodEnd || receipt.validUntil))
       .map(toRow);

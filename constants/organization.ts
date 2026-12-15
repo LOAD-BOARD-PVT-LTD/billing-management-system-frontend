@@ -1,6 +1,7 @@
 export interface OrganizationBranch {
   name: string;
   phoneNumbers: readonly string[];
+  registrationNumber?: string;
 }
 
 export interface OrganizationConfig {

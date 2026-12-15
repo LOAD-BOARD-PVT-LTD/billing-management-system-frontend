@@ -15,16 +15,17 @@ import {
   BILL_FOOTER_LABELS,
   getBillFooterDetails,
 } from '@/shared/document-generation/utils/bill-footer';
-import { billTemplateStyles } from '@/shared/document-generation/templates/pdf/billing/bill.styles';
-import { createReceiptPdfBlob } from '@/features/receipts/services/receipt-document.service';
 import {
   BOX_BORDER_THICKNESS,
+  HEADER_RULE_THICKNESS,
   SIGNATURE_LINE_THICKNESS,
+  SUBHEADER_RULE_THICKNESS,
   createReceiptPdfBytes,
   formatReceiptFiscalYear,
   getReceiptConstantContacts,
 } from '@/features/receipts/services/receipt-pdf-generator';
 import { resolveOrganizationBranch } from '@/features/receipts/utils/resolve-organization-branch';
+import { createReceiptPdfBlob } from '@/features/receipts/services/receipt-document.service';
 import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 import { fontasyFromUnicode } from '@/utils/fontasy-himali/fromUnicode';
 import type { BillResourceContent, SavedBill } from '@/features/billing/model/bill.types';
@@ -136,27 +137,13 @@ describe('5. PDF and Document Output', () => {
     });
   });
 
-  describe('Bill Template Styles & Layout Constraints', () => {
-    test('preserves design requirement: no horizontal separators between fee rows', () => {
-      assert.ok(
-        (billTemplateStyles.includes('.document-fee-head-row td') &&
-        billTemplateStyles.includes('border-top:0; border-bottom:0;')) ||
-        billTemplateStyles.includes('border-top:0;') ||
-        billTemplateStyles.includes('border-top:none;'),
-      );
-    });
-
-    test('preserves design requirement: visible bottom border on last fee row', () => {
-      assert.ok(billTemplateStyles.includes('.document-fee-head-row-last td'));
-      assert.ok(billTemplateStyles.includes('border-bottom:1.5px solid #222;'));
-    });
-
-    test('preserves total row bold style, bolder outline borders, and thin signature line', () => {
-      assert.ok(billTemplateStyles.includes('.document-total-row td { font-weight:700; }'));
-      assert.ok(billTemplateStyles.includes('.document-items th, .document-items td { height:29px; border:1.5px solid #222;'));
-      assert.ok(billTemplateStyles.includes('.document-signature-line { width:125px; border-top:1px solid #555;'));
-      assert.ok(billTemplateStyles.includes('.document-party-label { flex-shrink:0; white-space:nowrap; }'));
-      assert.ok(billTemplateStyles.includes('overflow-wrap:anywhere;'));
+  describe('Single-Source-of-Truth Receipt PDF Layout Constraints', () => {
+    test('uses bolder structural rules/borders than signature lines and removes duplicate legacy templates/renderers', () => {
+      assert.ok(HEADER_RULE_THICKNESS > SIGNATURE_LINE_THICKNESS);
+      assert.ok(SUBHEADER_RULE_THICKNESS > SIGNATURE_LINE_THICKNESS);
+      assert.ok(BOX_BORDER_THICKNESS > SIGNATURE_LINE_THICKNESS);
+      assert.equal(fs.existsSync(path.resolve(process.cwd(), 'shared/document-generation/templates')), false);
+      assert.equal(fs.existsSync(path.resolve(process.cwd(), 'shared/document-generation/renderers')), false);
     });
   });
 
@@ -408,10 +395,6 @@ describe('5. PDF and Document Output', () => {
 
       const receiptDetailsSource = readWorkspaceFile('features', 'receipts', 'components', 'ReceiptDetails.tsx');
       assert.ok(receiptDetailsSource.includes('break-words [overflow-wrap:anywhere]'));
-
-      const billTemplateSource = readWorkspaceFile('shared', 'document-generation', 'templates', 'pdf', 'billing', 'bill.template.tsx');
-      assert.ok(billTemplateSource.includes('document-party-label'));
-      assert.ok(billTemplateSource.includes('document-party-value'));
     });
 
     test('falls back to stored branch name/phone when branches list misses historical branch and handles empty branch phone', async () => {
@@ -480,11 +463,6 @@ describe('5. PDF and Document Output', () => {
       assert.ok(generatorSource.includes('const leftLabelOffset = Math.max('));
       assert.ok(generatorSource.includes('measureLabeledDetailHeight(leftEntry, leftWidth - 20, 10, fonts, leftLabelOffset)'));
       assert.ok(generatorSource.includes('drawLabeledDetail(page, leftEntry, MARGIN + 10, detailTop, leftWidth - 20, 10, fonts, layout.leftLabelOffset)'));
-
-      const billTemplateSource = readWorkspaceFile('shared', 'document-generation', 'templates', 'pdf', 'billing', 'bill.template.tsx');
-      assert.ok(billTemplateSource.includes('toNepaliDigits(content.fiscalYearName || content.fiscalYear'));
-      const billStylesSource = readWorkspaceFile('shared', 'document-generation', 'templates', 'pdf', 'billing', 'bill.styles.ts');
-      assert.ok(billStylesSource.includes('.document-parties .document-party-label { min-width:86px; }'));
 
       const fontBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/fonts/Fontasy_Himali_TT.ttf'));
       const logoBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/narayani-logo.jpeg'));

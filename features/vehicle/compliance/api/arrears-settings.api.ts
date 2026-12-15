@@ -12,7 +12,8 @@ import {
 export interface ArrearsRuleSettings {
   paidExpired: {
     enabled: boolean;
-    billingRuleId: string;
+    feeHeadId?: string;
+    billingRuleId?: string;
   };
   monthlyPaid: {
     enabled: boolean;
@@ -28,7 +29,7 @@ export interface ArrearsRuleSettingsDocument {
 }
 
 export const DEFAULT_ARREARS_RULE_SETTINGS: ArrearsRuleSettings = {
-  paidExpired: { enabled: false, billingRuleId: '' },
+  paidExpired: { enabled: false, feeHeadId: '' },
   monthlyPaid: { enabled: false, fiscalYear: '', feeHeadId: '' },
 };
 
@@ -44,7 +45,9 @@ function parseLegacySettings(value: JsonRecord): ArrearsRuleSettings | null {
       : null;
   if (!paidExpired || !monthlyPaid
     || typeof paidExpired.enabled !== 'boolean'
-    || typeof paidExpired.billingRuleId !== 'string'
+    || (paidExpired.feeHeadId === undefined && typeof paidExpired.billingRuleId !== 'string')
+    || (paidExpired.feeHeadId !== undefined && typeof paidExpired.feeHeadId !== 'string')
+    || (paidExpired.billingRuleId !== undefined && typeof paidExpired.billingRuleId !== 'string')
     || typeof monthlyPaid.enabled !== 'boolean'
     || monthlyFiscalYear === null
     || (monthlyPaid.feeHeadId === undefined && typeof monthlyPaid.billingRuleId !== 'string')
@@ -55,7 +58,8 @@ function parseLegacySettings(value: JsonRecord): ArrearsRuleSettings | null {
   return {
     paidExpired: {
       enabled: paidExpired.enabled,
-      billingRuleId: paidExpired.billingRuleId,
+      feeHeadId: typeof paidExpired.feeHeadId === 'string' ? paidExpired.feeHeadId : '',
+      ...(typeof paidExpired.billingRuleId === 'string' ? { billingRuleId: paidExpired.billingRuleId } : {}),
     },
     monthlyPaid: {
       enabled: monthlyPaid.enabled,
@@ -96,8 +100,8 @@ export async function saveArrearsRuleSettings(
   current: ArrearsRuleSettingsDocument,
   sanghBranch?: string,
 ): Promise<ArrearsRuleSettingsDocument> {
-  if (settings.paidExpired.enabled && !settings.paidExpired.billingRuleId) {
-    throw new Error('तिरेको तर म्याद सकिएको सूचीका लागि बिलिङ नियम छान्नुहोस्।');
+  if (settings.paidExpired.enabled && !settings.paidExpired.feeHeadId && !settings.paidExpired.billingRuleId) {
+    throw new Error('तिरेको तर म्याद सकिएको सूचीका लागि शुल्क शीर्षक छान्नुहोस्।');
   }
   if (settings.monthlyPaid.enabled && (
     !settings.monthlyPaid.fiscalYear

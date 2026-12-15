@@ -189,12 +189,56 @@ export function canMutateReceiptInBranch(
 }
 
 /**
+ * Returns whether the receipt was created by the given user (used to restrict standard `User` mutations
+ * so a user cannot edit, cancel, or delete receipts created by other users or admins).
+ */
+export function isReceiptCreatedByUser(
+  receipt: ReceiptRecord,
+  user: Pick<User, 'id' | 'userId' | 'name' | 'email'> | null | undefined,
+): boolean {
+  if (!user) return false;
+  const userIds = new Set(
+    [user.id, user.userId].map(normalizeToken).filter(Boolean),
+  );
+  const userEmail = normalizeToken(user.email);
+  const userName = normalizeToken(user.name);
+  const userIdentifiers = new Set([userEmail, userName].filter(Boolean));
+
+  const createdBy = receipt.bill?.content?.createdBy;
+  const creatorId = normalizeToken(createdBy?.id);
+  const creatorUsername = normalizeToken(createdBy?.username);
+  const creatorName = normalizeToken(createdBy?.name);
+  const fallbackUserName = normalizeToken(
+    receipt.userName && receipt.userName !== '—' ? receipt.userName : '',
+  );
+
+  if (creatorUsername && userEmail) {
+    if (creatorUsername === userEmail) return true;
+    if (creatorId && userIds.size > 0) return userIds.has(creatorId) && creatorUsername === userEmail;
+    return false;
+  }
+  if (creatorId && userIds.size > 0) {
+    return userIds.has(creatorId);
+  }
+  if (creatorUsername) {
+    return userIdentifiers.has(creatorUsername);
+  }
+  if (creatorName) {
+    return userIdentifiers.has(creatorName);
+  }
+  if (fallbackUserName) {
+    return userIdentifiers.has(fallbackUserName);
+  }
+  return false;
+}
+
+/**
  * Resolves effective read, update, void/cancel, and delete access for a specific receipt.
  */
 export function resolveReceiptActionPermissions(params: {
   receipt: ReceiptRecord;
   permissions: NormalizedPermissions | null | undefined;
-  user: Pick<User, 'role' | 'branchId' | 'branchIds' | 'branchName'> | null | undefined;
+  user: Pick<User, 'id' | 'userId' | 'name' | 'email' | 'role' | 'branchId' | 'branchIds' | 'branchName'> | null | undefined;
   branches?: readonly BranchLookupEntry[];
 }): ReceiptActionAccess {
   const { receipt, permissions, user, branches = [] } = params;
@@ -202,6 +246,11 @@ export function resolveReceiptActionPermissions(params: {
   const inActionBranch = canMutateReceiptInBranch(receipt, permissions, user, branches);
 
   if (!canRead || !inActionBranch) {
+    return { canRead, canUpdate: false, canVoid: false, canDelete: false, inActionBranch };
+  }
+
+  const role = user?.role ?? permissions?.role;
+  if (isStandardUserRole(role) && !isReceiptCreatedByUser(receipt, user)) {
     return { canRead, canUpdate: false, canVoid: false, canDelete: false, inActionBranch };
   }
 

@@ -4,7 +4,7 @@ import type { SavedBill } from '@/features/billing/model/bill.types';
 import { toNepaliDigits } from '@/utils/numbers';
 import { fontasyFromUnicode } from '@/utils/fontasy-himali/fromUnicode';
 import { formatAmountInNepaliWords, formatDocumentCount, formatDocumentCurrency } from '@/shared/document-generation/utils/format-currency';
-import { DEFAULT_COMPANY_BRANDING } from '@/shared/document-generation/components/CompanyBranding';
+import { DEFAULT_COMPANY_BRANDING } from '@/shared/document-generation/utils/resolve-bill-branding';
 import type { CompanyBrandingOptions } from '@/shared/document-generation/types/document.types';
 import { organizationConfig, type OrganizationBranch } from '@/constants/organization';
 import { formatDocumentNepaliDate, formatDocumentTime } from '@/shared/document-generation/utils/format-date';
@@ -23,6 +23,11 @@ export const SUBHEADER_RULE_THICKNESS = 1.25;
 export const BOX_BORDER_THICKNESS = 1.15;
 export const SIGNATURE_LINE_THICKNESS = 0.7;
 const DEVANAGARI_CHAR = /[\u0900-\u097F\u200C\u200D]/u;
+
+export function buildReceiptPdfFilename(receiptNumber: string): string {
+  const sanitized = receiptNumber.trim().replace(/[^\w.-]+/gu, '-').replace(/^-+|-+$/gu, '');
+  return `receipt-${sanitized || 'bill'}.pdf`;
+}
 
 function sanitizeLatinForWinAnsi(text: string): string {
   return text
@@ -551,7 +556,7 @@ function drawReceipt(
 
   drawCenteredText(page, brand.name, centerX, 22, 19, fonts, true);
   drawCenteredText(page, brand.officeAddress, centerX, 46, 11, fonts, true);
-  drawCenteredText(page, branchName ? `शाखा कार्यालय: ${branchName}` : '', centerX, 62, 9.5, fonts);
+  drawCenteredText(page, branchName ? `(क्षेत्रीय तथा शाखा कार्यालयहरू: चितवन, बीरगंज, काठमाडौं, पथलैया)` : '', centerX, 62, 9.5, fonts);
   drawCenteredText(page, brand.organizationPurpose, centerX, 78, 11, fonts);
   drawCenteredText(page, 'नगदी रसिद', centerX, 96, 14, fonts, true);
   drawRule(page, 120, LINE_COLOR, HEADER_RULE_THICKNESS);

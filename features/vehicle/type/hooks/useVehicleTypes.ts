@@ -46,6 +46,7 @@ export function useVehicleTypes(options?: { enabled?: boolean }) {
   return {
     records,
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
     isSaving: createMutation.isPending || updateMutation.isPending,
     loadError: query.error instanceof Error ? query.error.message : null,
     error: query.error instanceof Error

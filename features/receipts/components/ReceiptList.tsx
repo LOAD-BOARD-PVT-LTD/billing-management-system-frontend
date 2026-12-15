@@ -19,12 +19,17 @@ import { ReceiptColumnMenu } from '@/features/receipts/components/ReceiptColumnM
 import { ReceiptFilters } from '@/features/receipts/components/ReceiptFilters';
 import { ReceiptHeader } from '@/features/receipts/components/ReceiptHeader';
 import { ReceiptTable } from '@/features/receipts/components/ReceiptTable';
-import { useBillDetailPrefetch, useBillsList } from '@/features/receipts/hooks/use-bills-list';
+import { useBillDetailPrefetch, useBillsFilterOptions, useBillsList } from '@/features/receipts/hooks/use-bills-list';
 import { useReceiptColumns } from '@/features/receipts/hooks/use-receipt-columns';
 import { useReceiptFilters } from '@/features/receipts/hooks/use-receipt-filters';
-import { filterReceiptRecords } from '@/features/receipts/utils/receipt-search';
+import { resolveReceiptApiUserFilter } from '@/features/receipts/utils/receipt-filter-options';
+import {
+	compareReceiptsLatestFirst,
+	filterReceiptRecords,
+	matchesReceiptSearch,
+	normalizeReceiptApiSearchQuery,
+} from '@/features/receipts/utils/receipt-search';
 import type { ReceiptRecord, ReceiptSortDirection } from '@/features/receipts/model/receipt';
-import type { ReceiptColumnId } from '@/features/receipts/utils/receipt-table-columns';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
@@ -37,6 +42,7 @@ import {
   searchReceiptsByField,
   type ReceiptCorrection,
 } from '@/features/receipts/api/bill-resource.api';
+import { fetchAllBillsList } from '@/features/receipts/api/bills-list.api';
 import {
   canViewReceiptByScope,
   resolveLockedReceiptBranchName,
@@ -53,12 +59,12 @@ import { useFiscalYearManagement } from '@/features/settings/hooks/useFiscalYear
 import { useReceiptCancelWindow } from '@/features/settings/hooks/useReceiptCancelWindow';
 import { getReceiptOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 import { createReceiptsExportTemplate } from '@/features/receipts/utils/receipt-export';
-import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useUrlQueryState } from '@/hooks/use-url-query-state';
 import { memberKeys } from '@/lib/query/member-keys';
 import { dashboardKeys, reportsKeys } from '@/lib/query/query-keys';
 import { exportReportExcel } from '@/shared/report-export';
 import { getReceiptBillIdSortValue } from '@/lib/receipts/receipt-bill-sort';
+import { getNepaliFiscalYear } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
 
 function sortValue(receipt: ReceiptRecord, column: string): string | number {
@@ -85,15 +91,6 @@ function sortValue(receipt: ReceiptRecord, column: string): string | number {
 	}
 }
 
-function downloadCsv(
-	rows: ReceiptRecord[],
-	columns: ReceiptColumnId[],
-	fiscalYear: string,
-	organizationName: string,
-) {
-	exportReportExcel(createReceiptsExportTemplate(columns, fiscalYear, organizationName), rows);
-}
-
 export function ReceiptList() {
 	const { user } = useAuth();
 	const { organization } = useOrganization();
@@ -101,31 +98,44 @@ export function ReceiptList() {
 	const { sanghBranch, tenantId } = useTenantContext();
 	const { permissions, isLoading: permissionsLoading, isReady: permissionsReady } = usePermissions();
 	const queryClient = useQueryClient();
+	const { fiscalYears: managedFiscalYears, reload: reloadFiscalYears } = useFiscalYearManagement();
+	const defaultManagedFiscalYear = managedFiscalYears.find((year) => year.isDefault)
+		?? managedFiscalYears.find((year) => year.status === 'ACTIVE');
+	const defaultFiscalYear = (
+		bootstrap?.fiscalYears?.currentFiscalYear?.trim()
+		|| defaultManagedFiscalYear?.code?.trim()
+		|| defaultManagedFiscalYear?.name?.trim()
+		|| defaultManagedFiscalYear?.id?.trim()
+		|| getNepaliFiscalYear(new Date())
+	);
 	const { state: queryState, setQueryValues } = useUrlQueryState({
 		page: '1',
 		pageSize: String(DEFAULT_PAGE_SIZE),
-		fiscalYear: 'all',
-		sortBy: 'receiptNumber',
-		sortDir: 'desc',
+		fiscalYear: '',
+		sortBy: '',
+		sortDir: '',
 		search: '',
 	});
-	const fiscalYear = queryState.fiscalYear || 'all';
+	const fiscalYear = queryState.fiscalYear || defaultFiscalYear;
 	const setFiscalYear = (value: string) => setQueryValues({ fiscalYear: value, page: '1' });
 	const page = Math.max(1, Number.parseInt(queryState.page, 10) || 1);
 	const setPage = (value: number) => setQueryValues({ page: String(Math.max(1, value)) });
 	const pageSize = Math.max(1, Number.parseInt(queryState.pageSize, 10) || DEFAULT_PAGE_SIZE);
 	const setPageSize = (value: number) => setQueryValues({ pageSize: String(Math.max(1, value)), page: '1' });
-	const sortColumn = queryState.sortBy || 'receiptNumber';
-	const sortDirection: ReceiptSortDirection = queryState.sortDir === 'asc'
-		? 'asc'
-		: queryState.sortDir === 'desc'
-			? 'desc'
-			: null;
+	const sortColumn = queryState.sortBy || '';
+	const sortDirection: ReceiptSortDirection = sortColumn
+		? (queryState.sortDir === 'asc'
+			? 'asc'
+			: queryState.sortDir === 'desc'
+				? 'desc'
+				: null)
+		: null;
 
 	const [copyCount, setCopyCount] = useState(1);
-	const { fiscalYears: managedFiscalYears } = useFiscalYearManagement();
-	const { records: branches } = useBranches();
-	const { records: users } = useUsers();
+	const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+	const [isExportingExcel, setIsExportingExcel] = useState(false);
+	const { records: branches, reload: reloadBranches } = useBranches();
+	const { records: users, reload: reloadUsers } = useUsers();
 	const { showBranchFilter, showUserFilter } = useFilterVisibility();
 	const canReadReceipts = evaluatePermission(permissions, { resource: 'BillResource', action: 'READ' });
 	const allowedBranches = useMemo(
@@ -143,28 +153,65 @@ export function ReceiptList() {
 	const { visibleColumns, applyColumns } = useReceiptColumns();
 	const { prefetchBill, ensureFullReceipt } = useBillDetailPrefetch();
 
-	const { filters, updateFilter, flushSearch, clearFilters, filteredRecords: baseFilteredRecords, isFiltered } = useReceiptFilters([], fiscalYear, users);
-	const debouncedSearch = useDebouncedValue(filters.search, 300);
+	const { filters, updateFilter, flushSearch: flushHookSearch, clearFilters, filteredRecords: baseFilteredRecords, isFiltered } = useReceiptFilters([], fiscalYear, users);
+	const [debouncedSearch, setDebouncedSearch] = useState(queryState.search);
 	const syncedUrlSearchRef = useRef(queryState.search);
 
 	useEffect(() => {
 		if (queryState.search !== syncedUrlSearchRef.current) {
 			syncedUrlSearchRef.current = queryState.search;
 			updateFilter('search', queryState.search);
+			setDebouncedSearch(queryState.search);
 		}
 	}, [queryState.search, updateFilter]);
 
 	useEffect(() => {
+		if (filters.search === debouncedSearch) return;
+		const timeout = window.setTimeout(() => {
+			setDebouncedSearch(filters.search);
+		}, filters.search.trim() ? 250 : 0);
+		return () => window.clearTimeout(timeout);
+	}, [debouncedSearch, filters.search]);
+
+	useEffect(() => {
+		if (filters.search !== debouncedSearch) return;
 		const trimmed = debouncedSearch.trim();
 		if (trimmed !== syncedUrlSearchRef.current) {
 			syncedUrlSearchRef.current = trimmed;
 			setQueryValues({ search: trimmed, page: '1' });
 		}
-	}, [debouncedSearch, setQueryValues]);
+	}, [debouncedSearch, filters.search, setQueryValues]);
 
+	const commitSearch = () => {
+		flushHookSearch();
+		setDebouncedSearch(filters.search);
+		const trimmed = filters.search.trim();
+		if (trimmed !== syncedUrlSearchRef.current) {
+			syncedUrlSearchRef.current = trimmed;
+			setQueryValues({ search: trimmed, page: '1' });
+		}
+	};
+
+	const filterOptionsQuery = useBillsFilterOptions(
+		fiscalYear !== 'all' ? fiscalYear : undefined,
+		isProjectedApiEnabled && canReadReceipts,
+	);
+	const serverUsers = useMemo(
+		() => filterOptionsQuery.data?.filterOptions.users ?? [],
+		[filterOptionsQuery.data?.filterOptions.users],
+	);
+	const resolvedApiUser = useMemo(
+		() => resolveReceiptApiUserFilter(filters.user, users, serverUsers),
+		[filters.user, serverUsers, users],
+	);
+	const activeBranchFilter = lockedBranchName ?? (filters.branch !== 'all' ? filters.branch : undefined);
+	const normalizedApiSearch = useMemo(
+		() => normalizeReceiptApiSearchQuery(debouncedSearch),
+		[debouncedSearch],
+	);
 	const includeFilterOptions = !(
 		page > 1
-		|| Boolean(debouncedSearch.trim())
+		|| Boolean(normalizedApiSearch)
 		|| filters.branch !== 'all'
 		|| filters.user !== 'all'
 		|| filters.status !== 'all'
@@ -175,9 +222,9 @@ export function ReceiptList() {
 		page,
 		pageSize,
 		fiscalYear: fiscalYear !== 'all' ? fiscalYear : undefined,
-		search: debouncedSearch.trim() || undefined,
-		branch: lockedBranchName ?? (filters.branch !== 'all' ? filters.branch : undefined),
-		user: filters.user !== 'all' ? filters.user : undefined,
+		search: normalizedApiSearch || undefined,
+		branch: activeBranchFilter,
+		user: resolvedApiUser,
 		status: filters.status !== 'all' ? filters.status : undefined,
 		dateFrom: filters.dateFrom || undefined,
 		dateTo: filters.dateTo || undefined,
@@ -188,6 +235,60 @@ export function ReceiptList() {
 
 	const projectedBillsPage = isProjectedApiEnabled ? (billsListQuery.data ?? null) : null;
 	const useProjectedList = Boolean(isProjectedApiEnabled && projectedBillsPage);
+	const rawProjectedRows = useMemo(
+		() => projectedBillsPage?.rows ?? [],
+		[projectedBillsPage],
+	);
+	const projectedSearchNeedsFallback = Boolean(
+		useProjectedList
+		&& normalizedApiSearch
+		&& billsListQuery.isFetched
+		&& !billsListQuery.isFetching
+		&& (
+			rawProjectedRows.length === 0
+			|| rawProjectedRows.some((row) => !matchesReceiptSearch(row, debouncedSearch))
+		),
+	);
+	const searchFallbackQuery = useQuery<ReceiptRecord[]>({
+		queryKey: receiptsKeys.projectedList({
+			scope: 'searchFallback',
+			fiscalYear: fiscalYear !== 'all' ? fiscalYear : 'all',
+			branch: activeBranchFilter ?? 'all',
+			user: resolvedApiUser ?? 'all',
+			status: filters.status !== 'all' ? filters.status : 'all',
+			dateFrom: filters.dateFrom || '',
+			dateTo: filters.dateTo || '',
+		}),
+		queryFn: ({ signal }) => fetchAllBillsList({
+			fiscalYear: fiscalYear !== 'all' ? fiscalYear : undefined,
+			branch: activeBranchFilter,
+			user: resolvedApiUser,
+			status: filters.status !== 'all' ? filters.status : undefined,
+			dateFrom: filters.dateFrom || undefined,
+			dateTo: filters.dateTo || undefined,
+		}, signal),
+		enabled: projectedSearchNeedsFallback,
+	});
+	const useSearchFallback = Boolean(projectedSearchNeedsFallback && searchFallbackQuery.data);
+	const activeServerFilterOptions = filterOptionsQuery.data?.filterOptions ?? projectedBillsPage?.filterOptions;
+	const serverBranches = useMemo(() => {
+		const rawBranches = activeServerFilterOptions?.branches ?? [];
+		if (lockedBranchName) {
+			return rawBranches.filter((name) => name.trim().toLowerCase() === lockedBranchName.trim().toLowerCase());
+		}
+		if (!showBranchFilter && branches.length > 0 && allowedBranches.length < branches.length) {
+			const allowedNames = new Set(allowedBranches.map((branch) => branch.name.trim().toLowerCase()));
+			return rawBranches.filter((name) => allowedNames.has(name.trim().toLowerCase()));
+		}
+		return rawBranches;
+	}, [activeServerFilterOptions?.branches, allowedBranches, branches.length, lockedBranchName, showBranchFilter]);
+	const resolvedServerFilterOptions = useMemo(
+		() => ({
+			branches: serverBranches,
+			users: activeServerFilterOptions?.users ?? serverUsers,
+		}),
+		[activeServerFilterOptions?.users, serverBranches, serverUsers],
+	);
 	const shouldRunLegacyReceipts = canReadReceipts && (!isProjectedApiEnabled || (!billsListQuery.isLoading && !billsListQuery.data));
 
 	const { records: streamRecords, isLoading: legacyLoading, isFetching: legacyFetching, error: legacyError, reload: legacyReload } = useReceipts({
@@ -213,15 +314,24 @@ export function ReceiptList() {
 	}, [projectedBillsPage, quickSearchQuery.data, streamRecords, useProjectedList]);
 	const fiscalYears = useMemo(
 		() => Array.from(new Set([
+			defaultFiscalYear,
+			...(activeServerFilterOptions?.fiscalYears ?? []),
 			...(bootstrap?.fiscalYears?.selectableYears ?? []),
 			...records.map((receipt) => receipt.fiscalYear).filter(Boolean),
 			...managedFiscalYears.map((year) => year.name || year.id).filter(Boolean),
-		])),
-		[bootstrap?.fiscalYears?.selectableYears, managedFiscalYears, records],
+		].filter(Boolean))),
+		[activeServerFilterOptions?.fiscalYears, bootstrap?.fiscalYears?.selectableYears, defaultFiscalYear, managedFiscalYears, records],
 	);
 	const activeFilteredRecords = useMemo(() => {
 		let candidateRows: ReceiptRecord[];
-		if (useProjectedList && projectedBillsPage) {
+		if (useSearchFallback) {
+			candidateRows = filterReceiptRecords({
+				records: searchFallbackQuery.data ?? [],
+				filters: { ...filters, search: debouncedSearch },
+				fiscalYear,
+				systemUsers: users,
+			});
+		} else if (useProjectedList && projectedBillsPage) {
 			candidateRows = projectedBillsPage.rows;
 		} else if (streamRecords.length > 0) {
 			candidateRows = legacyFilteredRecords;
@@ -246,22 +356,28 @@ export function ReceiptList() {
 		permissions,
 		projectedBillsPage,
 		quickSearchQuery.data,
+		searchFallbackQuery.data,
 		streamRecords.length,
 		useProjectedList,
+		useSearchFallback,
 		users,
 	]);
 	const error = useProjectedList
 		? (billsListQuery.error instanceof Error ? billsListQuery.error.message : null)
 		: legacyError;
 	const reload = useProjectedList ? () => billsListQuery.refetch() : legacyReload;
-	const tableLoading = billsListQuery.isFetching || legacyFetching || quickSearchQuery.isFetching;
+	const tableLoading = billsListQuery.isFetching || searchFallbackQuery.isFetching || legacyFetching || quickSearchQuery.isFetching;
+	const isRefreshing = isManualRefreshing || billsListQuery.isFetching || searchFallbackQuery.isFetching || filterOptionsQuery.isFetching || legacyFetching;
 
 	const deferredFilteredRecords = useDeferredValue(activeFilteredRecords);
+	const resolvedFilteredRecords = useProjectedList ? activeFilteredRecords : deferredFilteredRecords;
 	const sortedRecords = useMemo(() => {
-		if (useProjectedList) return deferredFilteredRecords;
-		if (!sortDirection) return deferredFilteredRecords;
+		if (!sortColumn || !sortDirection) {
+			return [...resolvedFilteredRecords].sort(compareReceiptsLatestFirst);
+		}
+		if (useProjectedList && !useSearchFallback) return resolvedFilteredRecords;
 		const direction = sortDirection === 'asc' ? 1 : -1;
-		return [...deferredFilteredRecords].sort((first, second) => {
+		return [...resolvedFilteredRecords].sort((first, second) => {
 			if (sortColumn === 'receiptNumber') {
 				const left = getReceiptBillIdSortValue(first.bill.id, first.receiptNumber);
 				const right = getReceiptBillIdSortValue(second.bill.id, second.receiptNumber);
@@ -274,11 +390,11 @@ export function ReceiptList() {
 			const right = sortValue(second, sortColumn);
 			return (typeof left === 'number' && typeof right === 'number' ? left - right : String(left).localeCompare(String(right), 'ne')) * direction;
 		});
-	}, [deferredFilteredRecords, sortColumn, sortDirection, useProjectedList]);
-	const totalRecordsCount = useProjectedList && projectedBillsPage ? projectedBillsPage.total : sortedRecords.length;
+	}, [resolvedFilteredRecords, sortColumn, sortDirection, useProjectedList, useSearchFallback]);
+	const totalRecordsCount = useProjectedList && !useSearchFallback && projectedBillsPage ? projectedBillsPage.total : sortedRecords.length;
 	const pageCount = Math.max(1, Math.ceil(totalRecordsCount / pageSize));
 	const currentPage = Math.min(page, pageCount);
-	const pageRecords = useProjectedList
+	const pageRecords = useProjectedList && !useSearchFallback
 		? sortedRecords
 		: sortedRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 	const updateReceiptFilter = <K extends keyof typeof filters>(key: K, value: (typeof filters)[K]) => {
@@ -302,7 +418,7 @@ export function ReceiptList() {
 	};
 	const handleSort = (column: string, direction: ReceiptSortDirection) => {
 		setQueryValues({
-			sortBy: column,
+			sortBy: direction ? column : '',
 			sortDir: direction ?? '',
 			page: '1',
 		});
@@ -361,7 +477,11 @@ export function ReceiptList() {
 				branches,
 			});
 			if (!access.canVoid) {
-				throw new Error('तपाईंलाई यो शाखाको रसिद रद्द गर्ने अनुमति छैन।');
+				throw new Error(
+					access.inActionBranch
+						? 'तपाईंले अन्य प्रयोगकर्ताले बनाएको वा अनुमति नभएको रसिद रद्द गर्न मिल्दैन।'
+						: 'तपाईंलाई यो शाखाको रसिद रद्द गर्ने अनुमति छैन।',
+				);
 			}
 			if (!canCancel(fullReceipt)) {
 				throw new Error(cancelUnavailableReason(fullReceipt) ?? 'रसिद रद्द गर्ने समय सीमा सकिएको छ।');
@@ -378,7 +498,7 @@ export function ReceiptList() {
 			throw cause;
 		}
 	};
-	const correctReceiptRecord = async (receipt: ReceiptRecord, correction: ReceiptCorrection, reason: string) => {
+	const correctReceiptRecord = async (receipt: ReceiptRecord, correction: ReceiptCorrection) => {
 		try {
 			const fullReceipt = await ensureFullReceipt(receipt);
 			const access = resolveReceiptActionPermissions({
@@ -388,10 +508,26 @@ export function ReceiptList() {
 				branches,
 			});
 			if (!access.canUpdate) {
-				throw new Error('तपाईंलाई यो शाखाको रसिद सुधार गर्ने अनुमति छैन।');
+				throw new Error(
+					access.inActionBranch
+						? 'तपाईंले अन्य प्रयोगकर्ताले बनाएको वा अनुमति नभएको रसिद सुधार गर्न मिल्दैन।'
+						: 'तपाईंलाई यो शाखाको रसिद सुधार गर्ने अनुमति छैन।',
+				);
 			}
-			await correctReceipt(fullReceipt, correction, reason);
-			toast({ title: 'रसिद सुधार भयो', description: `${fullReceipt.receiptNumber} सुधार गरिएको छ।` });
+			const result = await correctReceipt(fullReceipt, correction);
+			const fieldLabels: Record<string, string> = {
+				paymentMethod: 'भुक्तानी प्रकार',
+				billingDate: 'भुक्तानी मिति',
+				periodEnd: 'सम्म मिति',
+				items: 'शुल्क शीर्षक रकम',
+			};
+			const changedSummary = result.changedFields
+				.map((field) => fieldLabels[field] ?? field)
+				.join(', ');
+			toast({
+				title: 'रसिद सुधार भयो',
+				description: `${fullReceipt.receiptNumber} सुधार गरिएको छ${changedSummary ? ` (${changedSummary})` : ''}${result.archivedBillId ? ` · अभिलेख नं. ${result.archivedBillId}` : ''}।`,
+			});
 			await Promise.all([reload(), invalidateRelatedQueries()]);
 		} catch (cause) {
 			toast({
@@ -412,7 +548,11 @@ export function ReceiptList() {
 				branches,
 			});
 			if (!access.canDelete) {
-				throw new Error('तपाईंलाई यो शाखाको रसिद हटाउने अनुमति छैन।');
+				throw new Error(
+					access.inActionBranch
+						? 'तपाईंले अन्य प्रयोगकर्ताले बनाएको वा अनुमति नभएको रसिद हटाउन मिल्दैन।'
+						: 'तपाईंलाई यो शाखाको रसिद हटाउने अनुमति छैन।',
+				);
 			}
 			await deleteReceipt(fullReceipt, reason);
 			toast({ title: 'रसिद हटाइयो', description: `${fullReceipt.receiptNumber} हटाइएको छ।` });
@@ -442,6 +582,103 @@ export function ReceiptList() {
 		return 'रद्द गर्ने समय सीमा सकिएको छ';
 	};
 
+	const handleRefresh = async () => {
+		if (isRefreshing) return;
+		setIsManualRefreshing(true);
+		try {
+			const tasks: Array<Promise<unknown>> = [
+				reloadBranches(),
+				reloadUsers(),
+				reloadFiscalYears(),
+			];
+			if (useProjectedList || isProjectedApiEnabled) {
+				tasks.push(billsListQuery.refetch(), filterOptionsQuery.refetch());
+			} else {
+				tasks.push(legacyReload());
+			}
+			await Promise.allSettled(tasks);
+		} finally {
+			setIsManualRefreshing(false);
+		}
+	};
+
+	const handleExportExcel = async () => {
+		if (isExportingExcel) return;
+		setIsExportingExcel(true);
+		try {
+			const activeSearch = filters.search.trim();
+			const activeApiSearch = normalizeReceiptApiSearchQuery(activeSearch);
+			const activeBranch = lockedBranchName ?? (filters.branch !== 'all' ? filters.branch : undefined);
+			let exportRows: ReceiptRecord[];
+
+			if (useProjectedList) {
+				let allRows = await fetchAllBillsList({
+					fiscalYear: fiscalYear !== 'all' ? fiscalYear : undefined,
+					search: activeApiSearch || undefined,
+					branch: activeBranch,
+					user: resolvedApiUser,
+					status: filters.status !== 'all' ? filters.status : undefined,
+					dateFrom: filters.dateFrom || undefined,
+					dateTo: filters.dateTo || undefined,
+					sortBy: sortColumn || undefined,
+					sortDir: sortDirection ?? undefined,
+				});
+				if (
+					activeApiSearch
+					&& (allRows.length === 0 || allRows.some((row) => !matchesReceiptSearch(row, activeSearch)))
+				) {
+					const unfilteredRows = await fetchAllBillsList({
+						fiscalYear: fiscalYear !== 'all' ? fiscalYear : undefined,
+						branch: activeBranch,
+						user: resolvedApiUser,
+						status: filters.status !== 'all' ? filters.status : undefined,
+						dateFrom: filters.dateFrom || undefined,
+						dateTo: filters.dateTo || undefined,
+					});
+					allRows = filterReceiptRecords({
+						records: unfilteredRows,
+						filters: { ...filters, search: activeSearch },
+						fiscalYear,
+						systemUsers: users,
+					});
+				}
+				exportRows = allRows.filter((receipt) => canViewReceiptByScope(receipt, permissions, branches));
+				if (!sortDirection) {
+					exportRows = [...exportRows].sort(compareReceiptsLatestFirst);
+				}
+			} else {
+				exportRows = activeSearch !== debouncedSearch.trim()
+					? filterReceiptRecords({
+							records: streamRecords,
+							filters: { ...filters, search: activeSearch },
+							fiscalYear,
+							systemUsers: users,
+						}).filter((receipt) => canViewReceiptByScope(receipt, permissions, branches))
+					: sortedRecords;
+			}
+
+			exportReportExcel(
+				createReceiptsExportTemplate(visibleColumns, fiscalYear, organization.nameNepali, {
+					branch: activeBranch,
+					user: filters.user !== 'all' ? filters.user : undefined,
+					status: filters.status !== 'all' ? filters.status : undefined,
+					dateFrom: filters.dateFrom || undefined,
+					dateTo: filters.dateTo || undefined,
+					search: activeSearch || undefined,
+				}),
+				exportRows,
+			);
+		} catch (cause) {
+			toast({
+				title: 'Excel निर्यात गर्न सकिएन',
+				description: cause instanceof Error ? cause.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+				variant: 'destructive',
+			});
+		} finally {
+			setIsExportingExcel(false);
+		}
+	};
+
 	if (permissionsReady && !permissionsLoading && !canReadReceipts) {
 		return <ForbiddenState reason="तपाईंलाई रसिद हेर्ने अनुमति छैन।" />;
 	}
@@ -451,10 +688,13 @@ export function ReceiptList() {
 			<ReceiptHeader
 				fiscalYear={fiscalYear}
 				fiscalYears={fiscalYears}
-				onFiscalYearChange={(value) => { setFiscalYear(value); setPage(1); }}
+				onFiscalYearChange={setFiscalYear}
 				copyCount={copyCount}
 				onCopyCountChange={setCopyCount}
-				onExport={() => downloadCsv(sortedRecords, visibleColumns, fiscalYear, organization.nameNepali)}
+				onExport={() => void handleExportExcel()}
+				isExporting={isExportingExcel}
+				onRefresh={() => void handleRefresh()}
+				isRefreshing={isRefreshing}
 				columnsMenu={<ReceiptColumnMenu visibleColumns={visibleColumns} onApply={applyColumns} />}
 				resultCount={totalRecordsCount}
 			/>
@@ -470,12 +710,13 @@ export function ReceiptList() {
 				records={records}
 				branches={allowedBranches}
 				users={users}
+				serverFilterOptions={resolvedServerFilterOptions}
 				filters={filters}
 				showBranchFilter={showBranchFilter}
 				showUserFilter={showUserFilter}
 				onUpdate={updateReceiptFilter}
-				onSearchCommit={flushSearch}
-				onClear={() => { clearFilters(); setQueryValues({ search: '', page: '1' }); }}
+				onSearchCommit={commitSearch}
+				onClear={() => { clearFilters(); setDebouncedSearch(''); syncedUrlSearchRef.current = ''; setQueryValues({ search: '', page: '1' }); }}
 				isFiltered={isFiltered}
 			/>
 
@@ -497,6 +738,8 @@ export function ReceiptList() {
 					onCancel={cancelReceiptRecord}
 					onCorrect={correctReceiptRecord}
 					onDelete={deleteReceiptRecord}
+					onLoadReceipt={ensureFullReceipt}
+					paymentMethodOptions={activeServerFilterOptions?.paymentMethods}
 					resolveActionAccess={(receipt) => resolveReceiptActionPermissions({
 						receipt,
 						permissions,
@@ -513,10 +756,7 @@ export function ReceiptList() {
 					pageSize={pageSize}
 					total={totalRecordsCount}
 					onPageChange={setPage}
-					onPageSizeChange={(size) => {
-						setPageSize(size);
-						setPage(1);
-					}}
+					onPageSizeChange={setPageSize}
 					labels={{ ariaLabel: 'रसिद सूची पृष्ठहरू' }}
 					className="mt-3"
 				/>

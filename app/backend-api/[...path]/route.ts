@@ -126,6 +126,7 @@ const FORWARDED_REQUEST_HEADERS = [
   'if-none-match',
   'if-modified-since',
   'x-file-name',
+  'x-sangh-branch',
   'x-tenant-id',
   'x-branch-id',
 ] as const;

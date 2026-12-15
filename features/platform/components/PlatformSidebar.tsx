@@ -191,7 +191,10 @@ export function PlatformSidebar({
               <ul className="space-y-0.5">
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                  const active = item.href === '/platform/organizations'
+                    ? pathname === '/platform/organizations'
+                      || (pathname.startsWith('/platform/organizations/') && !pathname.startsWith('/platform/organizations/onboard'))
+                    : pathname === item.href || pathname.startsWith(`${item.href}/`);
                   return (
                     <li key={item.href}>
                       <Link

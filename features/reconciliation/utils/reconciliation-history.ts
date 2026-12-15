@@ -36,8 +36,10 @@ export function getRelatedMembershipBills(
 			const billVehicleNumber = normalizeVehicleKey(
 				receipt.bill.content.vehicle.vehicleNumber || receipt.vehicleNumber,
 			);
+			const currentVehicleNumber = normalizeVehicleKey(text(receipt.currentVehicleNumber));
 			return (billVehicleId && vehicleIds.has(billVehicleId))
-				|| (billVehicleNumber && vehicleNumbers.has(billVehicleNumber));
+				|| (billVehicleNumber && vehicleNumbers.has(billVehicleNumber))
+				|| (currentVehicleNumber && vehicleNumbers.has(currentVehicleNumber));
 		})
 		.sort((left, right) => {
 			const leftDate = Date.parse(left.bill.createdAt);
@@ -59,7 +61,9 @@ export function hasVehicleBillingHistory(
 		const billVehicleNumber = normalizeVehicleKey(
 			receipt.bill.content.vehicle.vehicleNumber || receipt.vehicleNumber,
 		);
+		const currentVehicleNumber = normalizeVehicleKey(text(receipt.currentVehicleNumber));
 		return (billVehicleId && normalizedIds.has(billVehicleId))
-			|| (billVehicleNumber && normalizedNumbers.has(billVehicleNumber));
+			|| (billVehicleNumber && normalizedNumbers.has(billVehicleNumber))
+			|| (currentVehicleNumber && normalizedNumbers.has(currentVehicleNumber));
 	});
 }

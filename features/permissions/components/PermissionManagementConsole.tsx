@@ -79,6 +79,7 @@ export function PermissionManagementConsole() {
     catalog,
     policies,
     isLoading,
+    isFetching,
     isMutating,
     error,
     reload,
@@ -87,6 +88,32 @@ export function PermissionManagementConsole() {
     seedDefaults,
     repairAccess,
   } = usePermissionResources(tenantFilter.trim() || undefined);
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+  const isRefreshing = isManualRefreshing || isFetching;
+
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      const results = await reload();
+      const firstError = results.find((result) => result.error)?.error;
+      if (firstError) {
+        toast({
+          title: 'अनुमति विवरण रिफ्रेस गर्न सकिएन',
+          description: firstError instanceof Error ? firstError.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+          variant: 'destructive',
+        });
+      }
+    } catch (cause) {
+      toast({
+        title: 'अनुमति विवरण रिफ्रेस गर्न सकिएन',
+        description: cause instanceof Error ? cause.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsManualRefreshing(false);
+    }
+  };
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [draft, setDraft] = useState<PolicyDraft | null>(null);
@@ -230,8 +257,8 @@ export function PermissionManagementConsole() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={() => void reload()} disabled={isLoading || isMutating} className="gap-1.5">
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          <Button type="button" variant="outline" size="sm" onClick={() => void handleRefresh()} disabled={isRefreshing || isMutating} className="gap-1.5">
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
             रिफ्रेस
           </Button>
           <Button type="button" variant="outline" size="sm" onClick={() => void handleSeedDefaults()} disabled={isMutating} className="gap-1.5">

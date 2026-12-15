@@ -19,7 +19,9 @@ import {
   createMahasangReportTemplate,
   createMemberTransactionReportTemplate,
   createVehicleCategoryReportTemplate,
+  formatFeeHeadWiseRemark,
 } from '@/features/reports/templates/report-templates';
+import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 import { buildMahasangRows } from '@/features/reports/utils/summary-reports';
 import { buildMemberTransactionProfile } from '@/features/reports/utils/member-transaction-report';
 import { createReceiptsExportTemplate } from '@/features/receipts/utils/receipt-export';
@@ -204,6 +206,47 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     assert.ok(excelText.includes('mergeCells'), 'Excel should include merged cells for header groups');
     assert.equal(template.header?.subtitle, 'शाखा: Main Branch');
     assert.equal(template.header?.leftMeta, 'कार्यालय: Main Branch, हेटौंडा -४, पारिजातपथ');
+  });
+
+  it('exports Amdani क्र.सं. (serial) and अवधी (महिना) strictly as integers in both PDF and Excel', async () => {
+    const receipt = makeReceipt('501');
+    receipt.bill.content.billingMonths = 2.6;
+    const rows = buildAmdaniExportRows([receipt]);
+    assert.equal(rows[0]?.billingMonths, 3);
+
+    const template = createAmdaniReportTemplate({
+      header: {
+        organizationName: 'नारायणी यातायात व्यवसायी संघ',
+        branchName: 'Main Branch',
+        officeAddress: 'Main Branch, हेटौंडा -४, पारिजातपथ',
+        reportTitle: 'दैनिक आम्दानी',
+        reportDateRange: '२०८३/०८/०७ - २०८३/०८/०७',
+        reportDateLine: '२०८३/०८/०७ देखि २०८३/०८/०७ सम्म',
+      },
+      filename: 'amdani-integer-columns',
+      includeHeader: true,
+    });
+
+    const serialColumn = template.columns.find((col) => col.id === 'serial');
+    const monthsColumn = template.columns.find((col) => col.id === 'billingMonths');
+    assert.equal(serialColumn?.excelNumFmt, 'integer');
+    assert.equal(monthsColumn?.excelNumFmt, 'integer');
+    assert.equal(serialColumn?.pdfValue(rows[0], 0), '०००१');
+    assert.equal(serialColumn?.excelValue?.(rows[0], 0), 1);
+
+    const fractionalRow = { ...rows[0], billingMonths: 2.6 };
+    assert.equal(monthsColumn?.pdfValue(fractionalRow, 0), '३');
+    assert.equal(monthsColumn?.excelValue?.(fractionalRow, 0), 3);
+
+    const pdfBytes = await generateReportPdfBytes(template, [fractionalRow], { loadAsset: loadLocalAsset });
+    assert.equal(String.fromCharCode(...pdfBytes.slice(0, 5)), '%PDF-');
+
+    const excelBytes = generateReportExcelBytes(template, [fractionalRow]);
+    const excelText = new TextDecoder().decode(excelBytes);
+    assert.ok(excelText.includes('numFmtId="1"'), 'Styles XML must define integer format numFmtId="1"');
+    assert.match(excelText, /<c r="A\d+" t="n" s="14"><v>1<\/v><\/c>/u);
+    assert.match(excelText, /<c r="L\d+" t="n" s="14"><v>3<\/v><\/c>/u);
+    assert.match(excelText, /<c r="I\d+" t="n" s="7"><v>2200<\/v><\/c>/u);
   });
 
   it('works generically with any custom report template', async () => {
@@ -391,7 +434,9 @@ describe('Centralized generic report PDF & Excel export engine', () => {
 
     // 5. Receipts, Members, Vehicle Blacklist templates
     const receiptsTemplate = createReceiptsExportTemplate(['receiptNumber', 'vehicleNumber', 'customer', 'totalAmount'], '2083/84');
-    assert.ok(new TextDecoder().decode(generateReportExcelBytes(receiptsTemplate, [receipt])).includes('BA PRA-06-001-KA-0033'));
+    const receiptsExcelXml = new TextDecoder().decode(generateReportExcelBytes(receiptsTemplate, [receipt]));
+    assert.ok(receiptsExcelXml.includes('BA PRA-06-001-KA'));
+    assert.ok(receiptsExcelXml.includes('0033'));
 
     const membersTemplate = createMembersExportTemplate();
     assert.ok(membersTemplate.columns.length === 15);
@@ -434,13 +479,13 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     assert.ok(totalsRowMatch, `Expected totals row at row ${totalsRowNum}`);
     const totalsRowXml = totalsRowMatch[0];
 
-    assert.ok(excelXml.includes(`<mergeCell ref="A${totalsRowNum}:G${totalsRowNum}"/>`), 'Leading columns A:G should merge for total label');
+    assert.ok(excelXml.includes(`<mergeCell ref="A${totalsRowNum}:H${totalsRowNum}"/>`), 'Leading columns A:H should merge for total label');
     assert.ok(totalsRowXml.includes(`<c r="A${totalsRowNum}" t="inlineStr" s="11"><is><t xml:space="preserve">जम्मा (२ वटा)</t></is></c>`));
-    assert.ok(totalsRowXml.includes(`<c r="H${totalsRowNum}" t="n" s="12"><v>312386.74</v></c>`), 'Membership total must sit directly under column H');
-    assert.ok(totalsRowXml.includes(`<c r="I${totalsRowNum}" t="n" s="12"><v>1130</v></c>`), 'Other total must sit directly under column I');
-    assert.ok(totalsRowXml.includes(`<c r="J${totalsRowNum}" t="n" s="12"><v>313516.74</v></c>`), 'Grand total must sit directly under column J');
+    assert.ok(totalsRowXml.includes(`<c r="I${totalsRowNum}" t="n" s="12"><v>312386.74</v></c>`), 'Membership total must sit directly under column I');
+    assert.ok(totalsRowXml.includes(`<c r="J${totalsRowNum}" t="n" s="12"><v>1130</v></c>`), 'Other total must sit directly under column J');
+    assert.ok(totalsRowXml.includes(`<c r="K${totalsRowNum}" t="n" s="12"><v>313516.74</v></c>`), 'Grand total must sit directly under column K');
 
-    for (const colLetter of ['K', 'L', 'M', 'N', 'O']) {
+    for (const colLetter of ['L', 'M', 'N', 'O', 'P']) {
       assert.ok(
         totalsRowXml.includes(`<c r="${colLetter}${totalsRowNum}" s="8"/>`),
         `Trailing column ${colLetter} in totals row should be an empty bordered cell`,
@@ -448,12 +493,21 @@ describe('Centralized generic report PDF & Excel export engine', () => {
       assert.ok(!excelXml.includes(`${colLetter}${totalsRowNum}:`), `No merge should span into ${colLetter}`);
     }
 
-    const minWidths: Record<number, number> = { 8: 13, 9: 11, 10: 13 };
+    const minWidths: Record<number, number> = { 9: 13, 10: 11, 11: 13 };
     for (const [colIndexStr, expectedMinWidth] of Object.entries(minWidths)) {
       const colIndex = Number(colIndexStr);
       const colMatch = excelXml.match(new RegExp(`<col min="${colIndex}" max="${colIndex}" width="(\\d+)" customWidth="1"/>`));
       assert.ok(colMatch && Number(colMatch[1]) >= expectedMinWidth, `Amount column ${colIndex} width should fit formatted totals without ###`);
     }
+
+    assert.equal(template.columns[3]?.id, 'vehicleType');
+    assert.equal(template.columns[3]?.label, 'सवारी प्रकार');
+    assert.equal(Boolean(template.columns[3]?.pdfHidden), false);
+    assert.equal(template.columns.find((col) => col.id === 'remarks')?.label, 'कैफियत');
+    assert.equal(Boolean(template.columns.find((col) => col.id === 'phone')?.pdfHidden), false);
+    assert.ok(excelXml.includes('सवारी प्रकार'), 'Excel must include सवारी प्रकार column');
+    assert.ok(excelXml.includes('धनीको फोन'), 'Excel must include धनीको फोन column');
+    assert.ok(excelXml.includes('कैफियत'), 'Excel must use कैफियत label instead of विवरण');
 
     const pdfBytes = await generateReportPdfBytes(template, rows, { loadAsset: loadLocalAsset });
     assert.equal(String.fromCharCode(...pdfBytes.slice(0, 5)), '%PDF-');
@@ -674,8 +728,10 @@ describe('Centralized generic report PDF & Excel export engine', () => {
 
     assert.equal(template.pdfLayout?.rowBorders, 'vertical-only');
     assert.equal(template.columns.find((col) => col.id === 'finalDigits')?.pdfHidden, true);
-    assert.equal(template.columns.find((col) => col.id === 'phone')?.pdfHidden, true);
-    assert.equal(template.columns.length, 15);
+    assert.equal(Boolean(template.columns.find((col) => col.id === 'phone')?.pdfHidden), false);
+    assert.equal(Boolean(template.columns.find((col) => col.id === 'vehicleType')?.pdfHidden), false);
+    assert.equal(template.columns.find((col) => col.id === 'remarks')?.label, 'कैफियत');
+    assert.equal(template.columns.length, 16);
 
     const rows25 = buildAmdaniExportRows(receipts);
     const pdf25 = await generateReportPdfBytes(template, rows25, { loadAsset: loadLocalAsset });
@@ -797,5 +853,75 @@ describe('Centralized generic report PDF & Excel export engine', () => {
       periodEnd: '2026-12-10',
     };
     assert.equal(vehicleCatFinalDigits?.pdfValue(vehicleCatRow, 0), '5699');
+  });
+
+  it('Sirsak Anusar orders all fee heads 1,2,3,4... at bottom, excludes phone from owner, and renders branch + tippani in कैफियत', async () => {
+    const receiptWithNote = makeReceipt('10', { branchName: 'Main Branch' });
+    receiptWithNote.bill.content.note = 'टिप्पणी विवरण';
+    receiptWithNote.bill.content.vehicle.phone = '9812345678';
+
+    const receiptBranchOnly = makeReceipt('11', { branchName: 'Birgunj Branch' });
+    receiptBranchOnly.bill.content.note = '';
+
+    assert.equal(formatFeeHeadWiseRemark(receiptWithNote), 'Main Branch - टिप्पणी विवरण');
+    assert.equal(formatFeeHeadWiseRemark(receiptBranchOnly), 'Birgunj Branch');
+
+    const allFeeHeads = [
+      { id: 'fh-a', code: '74', displayOrder: 1, fiscalYear: '2083/84', name: 'सदस्यता शुल्क', status: 'ACTIVE' as const },
+      { id: 'fh-b', code: '82', displayOrder: 2, fiscalYear: '2083/84', name: 'विलम्ब शुल्क', status: 'ACTIVE' as const },
+      { id: 'fh-c', code: '99', displayOrder: 3, fiscalYear: '2083/84', name: 'विपद कोष', status: 'ACTIVE' as const },
+      { id: 'fh-d', code: '105', displayOrder: 4, fiscalYear: '2083/84', name: 'प्रवेश सहयोग', status: 'ACTIVE' as const },
+    ];
+    const template = createFeeHeadWiseReportTemplate({
+      header: {
+        organizationName: 'नारायणी यातायात व्यवसायी संघ',
+        branchName: 'Main Branch',
+        officeAddress: 'हेटौंडा',
+        reportTitle: 'शीर्षक अनुसार रिपोर्ट',
+        reportDateRange: '२०८३/०८/२४',
+        reportDateLine: '२०८३/०८/२४',
+      },
+      visibleFeeHeads: [allFeeHeads[1]],
+      allFeeHeads,
+      legendTitle: '2083/84 का सबै शुल्क शीर्षक',
+    });
+
+    assert.equal(template.columns.find((col) => col.id === 'fh-fh-b')?.label, '२. विलम्ब शुल्क');
+    assert.deepEqual(template.footerLegend?.items, [
+      '१. सदस्यता शुल्क',
+      '२. विलम्ब शुल्क',
+      '३. विपद कोष',
+      '४. प्रवेश सहयोग',
+    ]);
+
+    const rows = [
+      { receipt: receiptWithNote, rowNumber: 1, amounts: { 'fh-b': 500 }, operatorName: '' },
+      { receipt: receiptBranchOnly, rowNumber: 2, amounts: { 'fh-b': 300 }, operatorName: '' },
+    ];
+    const ownerCol = template.columns.find((col) => col.id === 'owner');
+    const noteCol = template.columns.find((col) => col.id === 'note');
+    const ownerLines = ownerCol?.pdfValue(rows[0], 0);
+    assert.equal(JSON.stringify(ownerLines).includes('9812345678'), false);
+    assert.equal(noteCol?.pdfValue(rows[0], 0), 'Main Branch - टिप्पणी विवरण');
+    assert.equal(noteCol?.pdfValue(rows[1], 1), 'Birgunj Branch');
+
+    const excelText = new TextDecoder().decode(generateReportExcelBytes(template, rows));
+    assert.ok(excelText.includes('2083/84 का सबै शुल्क शीर्षक'));
+    assert.ok(excelText.includes('१. सदस्यता शुल्क'));
+    assert.ok(excelText.includes('४. प्रवेश सहयोग'));
+    assert.ok(excelText.includes('Main Branch - टिप्पणी विवरण'));
+
+    const pdfBytes = await generateReportPdfBytes(template, rows, { loadAsset: loadLocalAsset });
+    assert.equal(String.fromCharCode(...pdfBytes.slice(0, 5)), '%PDF-');
+  });
+
+  it('Mahasangh report aligns numeric columns center/right and constrains long owner text wrapping', () => {
+    const mahasangSource = readWorkspaceFile('features', 'reports', 'components', 'MahasangReportPage.tsx');
+    assert.ok(mahasangSource.includes('max-w-52 space-y-0.5 [overflow-wrap:anywhere]'));
+    assert.ok(mahasangSource.includes("headerClassName: 'min-w-28 text-right'"));
+    assert.ok(mahasangSource.includes("headerClassName: 'min-w-24 text-center'"));
+
+    const dataTableSource = readWorkspaceFile('features', 'reports', 'components', 'ReportDataTable.tsx');
+    assert.ok(dataTableSource.includes("headerClassName: 'w-14 text-center'"));
   });
 });

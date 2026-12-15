@@ -13,6 +13,7 @@ export interface ReportExportHeader {
   leftMeta?: string;
   rightMeta?: string;
   continuationLine?: string;
+  metaAlign?: 'left' | 'center';
   metaPairs?: ReportHeaderMetaPair[];
 }
 
@@ -20,6 +21,12 @@ export interface ReportSummaryBox {
   label: string;
   value?: string;
   widthWeight?: number;
+}
+
+export interface ReportFooterLegend {
+  title: string;
+  items: string[];
+  columns?: number;
 }
 
 export interface ReportTotalsCell {
@@ -41,6 +48,7 @@ export interface ReportExportColumn<TRow> {
   width: number;
   align?: ReportCellAlign;
   pdfHidden?: boolean;
+  excelNumFmt?: 'currency' | 'integer';
   pdfValue: (row: TRow, index: number) => string | string[];
   excelValue?: (row: TRow, index: number) => string | number;
 }
@@ -74,6 +82,7 @@ export interface ReportExportTemplate<TRow> {
   columns: ReportExportColumn<TRow>[];
   totalsRow?: (rows: TRow[]) => ReportColumnTotalsRow | null;
   summaryFooter?: (rows: TRow[]) => ReportSummaryBox[];
+  footerLegend?: ReportFooterLegend;
   pdfLayout?: ReportPdfLayoutOptions;
   emptyMessage?: string;
 }

@@ -9,9 +9,9 @@ import {
 } from '@/features/billing-rules/api/billingRuleResource';
 import { billingRulesApi } from '@/features/billing-rules/api/billingRulesApi';
 import { apiClient } from '@/lib/api/client';
-import type { BillingRuleConfig } from '@/features/billing-rules/model/types';
+import type { BillingRule, BillingRuleConfig } from '@/features/billing-rules/model/types';
 import { assertUniqueFeeHeadNames, findDuplicateFeeHead } from '@/features/billing-rules/utils/fee-head-name-validation';
-import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
+import { appendNewRuleFeeHeadsToDisplayOrder, sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
 import { billingRuleSchema, findCrossScopeFeeHeadRule, findDuplicateRule, validateBillingRuleConfig, validateBillingRuleRecord } from '@/features/billing-rules/schemas/billingRuleSchema';
 import { validateLinkedFeeRules } from '@/features/settings/api/linked-fee-rules.api';
 import {
@@ -1597,6 +1597,75 @@ describe('1. Billing Rule Configuration', () => {
         }),
       );
       assert.equal(typeof detailsHtml, 'string');
+    });
+
+    test('places newly added Common and Vehicle Type rule fee heads at the last displayOrder while preserving configured FeeHeadManager order', () => {
+      const feeHeads = [
+        { id: 'fh-1', name: 'सदस्यता शुल्क', fiscalYear: '2083/84', status: 'ACTIVE' as const, displayOrder: 1 },
+        { id: 'fh-unruled-common', name: 'नयाँ सामान्य शुल्क', fiscalYear: '2083/84', status: 'ACTIVE' as const, displayOrder: 2 },
+        { id: 'fh-2', name: 'विलम्ब शुल्क', fiscalYear: '2083/84', status: 'ACTIVE' as const, displayOrder: 3 },
+        { id: 'fh-unruled-vehicle', name: 'नयाँ सवारी शुल्क', fiscalYear: '2083/84', status: 'ACTIVE' as const },
+      ];
+      const baseRuleFields = {
+        fiscalYear: '2083/84',
+        billingEntityId: 'be-1',
+        frequency: 'ONE_TIME' as const,
+        period: null,
+        validity: 'SAME_DAY' as const,
+        status: 'ACTIVE' as const,
+      };
+      const previousRules: BillingRule[] = [
+        { ...baseRuleFields, id: 'r-1', feeHeadId: 'fh-1', scope: 'COMMON', vehicleCategoryId: null, amount: 1000 },
+        { ...baseRuleFields, id: 'r-2', feeHeadId: 'fh-2', scope: 'VEHICLE_TYPE', vehicleCategoryId: 'vc-1', amount: 500 },
+      ];
+
+      // Adding a new COMMON rule moves fh-unruled-common after existing rules (displayOrder 4)
+      const rulesWithCommon: BillingRule[] = [
+        ...previousRules,
+        { ...baseRuleFields, id: 'r-3', feeHeadId: 'fh-unruled-common', scope: 'COMMON', vehicleCategoryId: null, amount: 250 },
+      ];
+      const afterCommonAdd = appendNewRuleFeeHeadsToDisplayOrder(
+        feeHeads,
+        previousRules,
+        rulesWithCommon,
+      );
+      assert.deepEqual(
+        sortFeeHeadsByDisplayOrder(afterCommonAdd).map((fh) => fh.id),
+        ['fh-1', 'fh-2', 'fh-unruled-common', 'fh-unruled-vehicle'],
+      );
+      assert.equal(afterCommonAdd.find((fh) => fh.id === 'fh-unruled-common')?.displayOrder, 4);
+
+      // Next, adding a new VEHICLE_TYPE rule places fh-unruled-vehicle last (displayOrder 5)
+      const allRules: BillingRule[] = [
+        ...rulesWithCommon,
+        { ...baseRuleFields, id: 'r-4', feeHeadId: 'fh-unruled-vehicle', scope: 'VEHICLE_TYPE', vehicleCategoryId: 'vc-1', amount: 300 },
+      ];
+      const afterVehicleAdd = appendNewRuleFeeHeadsToDisplayOrder(
+        afterCommonAdd,
+        rulesWithCommon,
+        allRules,
+      );
+      assert.deepEqual(
+        sortFeeHeadsByDisplayOrder(afterVehicleAdd).map((fh) => fh.id),
+        ['fh-1', 'fh-2', 'fh-unruled-common', 'fh-unruled-vehicle'],
+      );
+      assert.equal(afterVehicleAdd.find((fh) => fh.id === 'fh-unruled-vehicle')?.displayOrder, 5);
+
+      // Once reordered in FeeHeadManager, subsequent rule edits preserve the custom displayOrder
+      const reorderedInManager = afterVehicleAdd.map((fh) => (
+        fh.id === 'fh-unruled-common' ? { ...fh, displayOrder: 1 } :
+        fh.id === 'fh-1' ? { ...fh, displayOrder: 2 } :
+        fh
+      ));
+      const preserved = appendNewRuleFeeHeadsToDisplayOrder(
+        reorderedInManager,
+        allRules,
+        allRules.map((rule) => (rule.id === 'r-3' ? { ...rule, amount: 400 } : rule)),
+      );
+      assert.deepEqual(
+        sortFeeHeadsByDisplayOrder(preserved).map((fh) => fh.id),
+        ['fh-unruled-common', 'fh-1', 'fh-2', 'fh-unruled-vehicle'],
+      );
     });
   });
 });

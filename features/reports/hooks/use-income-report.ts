@@ -12,6 +12,7 @@ export function useIncomeReport(options?: { enabled?: boolean }) {
     rows,
     receipts: receipts.records,
     isLoading: receipts.isLoading,
+    isFetching: receipts.isFetching,
     error: receipts.error,
     reload: receipts.reload,
   };

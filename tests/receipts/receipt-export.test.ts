@@ -7,11 +7,20 @@ import { AuthProvider } from '@/contexts/auth-context';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { normalizeBillsListPayload } from '@/features/receipts/api/bills-list.api';
 import { ReceiptTable } from '@/features/receipts/components/ReceiptTable';
-import { RECEIPT_EXPORT_HEADERS, buildReceiptExportCsv, receiptExportValue } from '@/features/receipts/utils/receipt-export';
+import {
+  RECEIPT_EXPORT_HEADERS,
+  buildReceiptExportCsv,
+  createReceiptsExportTemplate,
+  normalizeReceiptExcelColumns,
+  receiptExportValue,
+  splitReceiptVehicleNumber,
+} from '@/features/receipts/utils/receipt-export';
 import { formatReceiptDate } from '@/features/receipts/utils/receipt-date';
 import { DEFAULT_RECEIPT_COLUMNS, type ReceiptColumnId } from '@/features/receipts/utils/receipt-table-columns';
+import { generateReportExcelBytes } from '@/shared/report-export';
 import { assertContainsText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
 import { convertADtoBS } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
+import { toNepaliDigits } from '@/utils/numbers';
 
 function makeReceipt(overrides: Partial<ReceiptRecord> = {}): ReceiptRecord {
   return {
@@ -174,9 +183,13 @@ test('receipts table and export include सदस्य नं., सदस्य
   assertContainsText(html, 'सदस्यता प्रकार');
   assertContainsText(html, 'आर्थिक वर्ष');
   assertContainsText(html, '36059');
+  const englishPaymentDate = formatReceiptDate(projected?.rows[0]?.billingDate ?? '');
+  const nepaliPaymentDate = toNepaliDigits(englishPaymentDate);
   assertContainsText(html, 'सदस्यता बिल');
   assertContainsText(html, 'सामान्य बिल');
   assertContainsText(html, '२०८३/८४');
+  assertContainsText(html, nepaliPaymentDate);
+  assert.equal(html.includes(englishPaymentDate), false);
 });
 
 test('receipts data table shows the shared application loading spinner', () => {
@@ -199,4 +212,87 @@ test('receipts data table shows the shared application loading spinner', () => {
 
   assertContainsText(html, 'रसिदहरू लोड हुँदैछन्...');
   assertContainsText(html, 'aria-busy="true"');
+});
+
+test('receipts Excel template renders centered header, side-by-side vehicle prefix and finalDigits, integer serials, ASCII receipt numbers, Nepali status labels, totalsRow, and multiline row heights cleanly', () => {
+  assert.deepEqual(splitReceiptVehicleNumber('NA-6-KHA-5859'), { prefix: 'NA-6-KHA', finalDigits: '5859' });
+  assert.deepEqual(splitReceiptVehicleNumber('Ko Pra-90-99-PHA-78'), { prefix: 'Ko Pra-90-99-PHA', finalDigits: '78' });
+  assert.deepEqual(
+    normalizeReceiptExcelColumns(['receiptNumber', 'vehicleNumber', 'customer', 'totalAmount', 'finalDigits']),
+    ['receiptNumber', 'vehicleNumber', 'finalDigits', 'customer', 'totalAmount'],
+  );
+
+  const cancelled = makeReceipt({ id: '1', receiptNumber: 'MAIN.23', vehicleNumber: 'NA-6-KHA-5859', status: 'CANCELLED', totalAmount: 1250 });
+  const paid = makeReceipt({
+    id: '2',
+    receiptNumber: 'T01.405',
+    vehicleNumber: 'Province-4-01-001-KHA-0021',
+    status: 'PAID',
+    totalAmount: 2500,
+    customerName: 'Long\u0007 Owner\u000B Name',
+  });
+  paid.bill.content.vehicle.operatorName = 'Another Long Operator';
+
+  const reorderedInputColumns: ReceiptColumnId[] = [
+    'receiptNumber',
+    'memberNumber',
+    'vehicleNumber',
+    'customer',
+    'fiscalYear',
+    'paymentDate',
+    'validUntil',
+    'paymentMethod',
+    'status',
+    'totalAmount',
+    'finalDigits',
+  ];
+  const template = createReceiptsExportTemplate(
+    reorderedInputColumns,
+    '2083/84',
+    'नारायणी यातायात व्यवसायी संघ',
+    { branch: 'Loadboard sthaniya', status: 'PAID', search: 'Province' },
+  );
+
+  // finalDigits is placed immediately next to vehicleNumber.
+  const vehicleIdx = template.columns.findIndex((col) => col.id === 'vehicleNumber');
+  assert.equal(template.columns[vehicleIdx + 1]?.id, 'finalDigits');
+
+  const excelXml = new TextDecoder().decode(generateReportExcelBytes(template, [cancelled, paid]));
+
+  const sheetStart = excelXml.indexOf('<worksheet');
+  const sheetEnd = excelXml.indexOf('</worksheet>');
+  assert.ok(sheetStart > -1 && sheetEnd > sheetStart);
+  const sheetXml = excelXml.slice(sheetStart, sheetEnd + '</worksheet>'.length);
+
+  // Serial numbers use centered integer style s="14" (numFmtId="1"), never decimal s="7".
+  assert.match(sheetXml, /<c r="A\d+" t="n" s="14"><v>1<\/v><\/c>/u);
+  assert.match(sheetXml, /<c r="A\d+" t="n" s="14"><v>2<\/v><\/c>/u);
+  assert.equal(/<c r="A\d+" t="n" s="7">/u.test(sheetXml), false);
+
+  // Vehicle column stores prefix only (without final digits) while adjacent finalDigits column stores final digits.
+  assert.ok(sheetXml.includes('<t xml:space="preserve">NA-6-KHA</t>'));
+  assert.ok(sheetXml.includes('<t xml:space="preserve">5859</t>'));
+  assert.equal(sheetXml.includes('NA-6-KHA-5859'), false);
+  assert.ok(sheetXml.includes('<t xml:space="preserve">Province-4-01-001-KHA</t>'));
+  assert.ok(sheetXml.includes('<t xml:space="preserve">0021</t>'));
+  assert.equal(sheetXml.includes('Province-4-01-001-KHA-0021'), false);
+
+  // Receipt numbers keep ASCII digits in Excel, status shows Nepali labels, and illegal control chars are stripped.
+  assert.ok(sheetXml.includes('MAIN.23'));
+  assert.ok(sheetXml.includes('T01.405'));
+  assert.ok(sheetXml.includes('रद्द'));
+  assert.ok(sheetXml.includes('भुक्तानी'));
+  assert.ok(sheetXml.includes('Long Owner Name'));
+  assert.equal(/[\u0007\u000B]/u.test(sheetXml), false);
+
+  // Totals row aligns numeric total under totalAmount column with bold currency style s="12".
+  assert.ok(sheetXml.includes('<v>2500</v>'));
+  assert.match(sheetXml, /<c r="[A-Z]+\d+" t="n" s="12"><v>2500<\/v><\/c>/u);
+
+  // Centered meta header uses style s="16".
+  assert.equal(sheetXml.split('आर्थिक वर्ष: २०८३/८४').length - 1, 1);
+  assert.match(sheetXml, /s="16"><is><t xml:space="preserve">आर्थिक वर्ष: २०८३\/८४<\/t>/u);
+  assert.ok(sheetXml.includes('शाखा: Loadboard sthaniya'));
+  assert.ok(sheetXml.includes('स्थिति: भुक्तानी'));
+  assert.ok(sheetXml.includes('customHeight="1"'));
 });
