@@ -7,9 +7,8 @@ export async function invalidateVehicleReconciliationCaches(queryClient: QueryCl
     queryKey: [...billingKeys.all, 'tqms-vehicle-search'],
   });
   await Promise.all([
-    queryClient.invalidateQueries({ queryKey: billingKeys.all }),
-    queryClient.invalidateQueries({ queryKey: memberKeys.all }),
-    queryClient.invalidateQueries({ queryKey: vehicleResourceKeys.all }),
-    queryClient.invalidateQueries({ queryKey: vehicleHistoryKeys.all }),
+    queryClient.invalidateQueries({ queryKey: memberKeys.all, refetchType: 'active' }),
+    queryClient.invalidateQueries({ queryKey: vehicleResourceKeys.all, refetchType: 'active' }),
+    queryClient.invalidateQueries({ queryKey: vehicleHistoryKeys.all, refetchType: 'active' }),
   ]);
 }

@@ -30,6 +30,7 @@ export type VehicleReconciliationViewProps = {
 	receiptsError: string | null;
 	isSubmitting: boolean;
 	canConfirmNumberChange?: boolean;
+	conflictMessage?: string | null;
 	onCancel: () => void;
 	onConfirm: (option: ReconciliationOption | null, ownerChangeType: OwnerChangeType | null, reason: string) => Promise<void> | void;
 };
@@ -44,6 +45,7 @@ export function VehicleReconciliationView({
 	receiptsError,
 	isSubmitting,
 	canConfirmNumberChange = true,
+	conflictMessage = null,
 	onCancel,
 	onConfirm,
 }: VehicleReconciliationViewProps) {
@@ -115,6 +117,14 @@ export function VehicleReconciliationView({
 				isSubmitting={isSubmitting}
 				onCancel={onCancel}
 			/>
+			{conflictMessage ? (
+				<p
+					role="alert"
+					className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-950"
+				>
+					{conflictMessage}
+				</p>
+			) : null}
 			<VehicleReconciliationWarning />
 			{showHistory || showHistoryStatus ? (
 				<ReconciliationMemberHistory

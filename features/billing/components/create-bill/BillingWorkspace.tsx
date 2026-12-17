@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/auth-context';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useOrganization } from '@/contexts/organization-context';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
@@ -21,6 +22,7 @@ import {
   createVehicleResource,
   ensureVehicleResourceId,
   findVehicleResource,
+  type VehicleManagementTag,
   type VehicleResourceDocument,
 } from '@/features/billing/api/vehicle-resource.api';
 import {
@@ -31,9 +33,12 @@ import {
 import { VehicleOwnerSelectDialog } from '@/features/billing/components/create-bill/VehicleOwnerSelectDialog';
 import {
   VehicleReconciliationView,
+  mapEvaluateResponseToLookupResult,
+  ReconciliationConflictError,
   useVehicleReconciliation,
   type ReconciliationFieldDiff,
   type ReconciliationOption,
+  type ReconciliationV2LookupMetadata,
   type OwnerChangeType,
 } from '@/features/reconciliation';
 import { invalidateVehicleReconciliationCaches } from '@/features/reconciliation/utils/reconciliation-cache';
@@ -54,6 +59,8 @@ import {
   canonicalizeVehicleNumber,
   findSimilarPhysicalVehicleCandidates,
   linkPhysicalVehicleIdentity,
+  linkVehicleIdentityV2,
+  markVehicleDistinctV2,
   matchesBlacklistRecord,
   SamePhysicalVehicleDialog,
   type SimilarPhysicalVehicleCandidate,
@@ -72,6 +79,7 @@ import { bikramSambatToGregorian, parseBikramSambatDate } from '@/utils/nepali-c
 export function BillingWorkspace() {
   const queryClient = useQueryClient();
   const { user: authUser } = useAuth();
+  const { isVehicleReconciliationV2Enabled } = useBootstrapContext();
   const { organization } = useOrganization();
   const canConfirmNumberChange = useCan('VehicleResource', 'CONFIRM_NUMBER_CHANGE');
   useVehicleTypes();
@@ -141,6 +149,8 @@ export function BillingWorkspace() {
     billingResource: VehicleResourceDocument;
     diffs: ReconciliationFieldDiff[];
     receipts: ReceiptRecord[];
+    v2?: ReconciliationV2LookupMetadata;
+    conflictMessage?: string | null;
   } | null>(null);
   const [ownerSelectDialog, setOwnerSelectDialog] = useState<{
     mode: 'initial' | 'change';
@@ -154,7 +164,11 @@ export function BillingWorkspace() {
   } | null>(null);
   const [isLinkingSimilarVehicle, setIsLinkingSimilarVehicle] = useState(false);
   const [similarVehicleError, setSimilarVehicleError] = useState<string | null>(null);
-  const { applyDecision, isApplying: isSubmittingReconciliation } = useVehicleReconciliation();
+  const {
+    reconcileLookup,
+    applyDecision,
+    isApplying: isSubmittingReconciliation,
+  } = useVehicleReconciliation();
   const buildVehicleIdentityKey = useCallback(
     (vehicle: Pick<BillingVehicle, 'tqmsVehicleId' | 'vehicleNumber'>) => (
       `${vehicle.tqmsVehicleId.trim().toLocaleLowerCase()}|${canonicalizeVehicleNumber(vehicle.vehicleNumber)}`
@@ -311,7 +325,10 @@ export function BillingWorkspace() {
     setOwnerSelectDialog(null);
   }, [getSelectedOwnerIndex]);
 
-  const handleSelectVehicle = useCallback((vehicle: BillingVehicle) => {
+  const handleSelectVehicle = useCallback((
+    vehicle: BillingVehicle,
+    v2Meta?: ReconciliationV2LookupMetadata,
+  ) => {
     setSelectedVehicle(vehicle);
     setBillingMonths(
       Number.isInteger(vehicle.billingMonths) && vehicle.billingMonths >= 1 && vehicle.billingMonths <= 12
@@ -327,16 +344,30 @@ export function BillingWorkspace() {
     setDiscount(0);
     setSimilarVehicleError(null);
 
+    const identityKey = buildVehicleIdentityKey(vehicle);
+    if (v2Meta?.blacklist?.isBlacklisted) {
+      setLinkedBlacklistedKeys((current) => {
+        if (current.has(identityKey)) return current;
+        return new Set(current).add(identityKey);
+      });
+    }
+
     const exactBlacklistMatch = (
-      linkedBlacklistedKeys.has(buildVehicleIdentityKey(vehicle))
+      Boolean(v2Meta?.blacklist?.isBlacklisted)
+      || linkedBlacklistedKeys.has(identityKey)
       || Boolean(matchesBlacklistRecord(vehicle, blacklistedVehicles))
     );
     if (!exactBlacklistMatch) {
-      const candidates = findSimilarPhysicalVehicleCandidates({
-        tqmsVehicle: vehicle,
-        blacklistRecords: blacklistedVehicles,
-        verifiedDistinctKeys,
-      });
+      const v2Candidates = (v2Meta?.similarCandidates ?? []).filter(
+        (candidate) => !verifiedDistinctKeys.has(buildVerifiedDistinctKey(vehicle, candidate.key)),
+      );
+      const candidates = v2Candidates.length > 0
+        ? v2Candidates
+        : findSimilarPhysicalVehicleCandidates({
+            tqmsVehicle: vehicle,
+            blacklistRecords: blacklistedVehicles,
+            verifiedDistinctKeys,
+          });
       if (candidates.length > 0) {
         setOwnerSelectDialog(null);
         setSimilarVehicleState({ tqmsVehicle: vehicle, candidate: candidates[0] });
@@ -425,7 +456,7 @@ export function BillingWorkspace() {
     };
   };
 
-  const handleSmsPhoneChange = useCallback((phone: string) => {
+  const handleSmsPhoneChange = useCallback((phone: string, nextVersion?: number | null) => {
     const nextPhone = phone.trim();
     setSelectedVehicle((current) => {
       if (!current) return current;
@@ -439,12 +470,36 @@ export function BillingWorkspace() {
       return {
         ...current,
         smsPhone: nextPhone,
+        ...(nextVersion !== undefined && nextVersion !== null ? { vehicleResourceVersion: nextVersion } : {}),
         resourceContent: {
           ...current.resourceContent,
           metadata: buildSmsPhoneMetadata(existingMeta, nextPhone, current.phone),
         },
       };
     });
+  }, []);
+
+  const handleManagementTagsChange = useCallback((
+    nextTags: VehicleManagementTag[],
+    nextVersion?: number | null,
+  ) => {
+    setSelectedVehicle((current) => (
+      current
+        ? {
+            ...current,
+            managementTags: [...nextTags],
+            ...(nextVersion !== undefined && nextVersion !== null ? { vehicleResourceVersion: nextVersion } : {}),
+          }
+        : current
+    ));
+  }, []);
+
+  const handleVehicleVersionSync = useCallback((nextVersion: number) => {
+    setSelectedVehicle((current) => (
+      current && current.vehicleResourceVersion !== nextVersion
+        ? { ...current, vehicleResourceVersion: nextVersion }
+        : current
+    ));
   }, []);
 
   const handleReloadBills = useCallback(() => {
@@ -693,18 +748,70 @@ export function BillingWorkspace() {
         tqmsVehicle: reconciliationData.tqmsVehicle,
         billingResource: reconciliationData.billingResource,
         diffs: reconciliationData.diffs,
+        useV2: isVehicleReconciliationV2Enabled,
+        expectedVersion: reconciliationData.v2?.version ?? null,
+        tqmsFingerprint: reconciliationData.v2?.tqmsFingerprint ?? null,
       });
 
-      await invalidateVehicleReconciliationCaches(queryClient);
       setSelectedVehicle(updatedVehicle);
       setReconciliationData(null);
       triggerOwnerSafeguardIfNeeded(updatedVehicle);
+      void invalidateVehicleReconciliationCaches(queryClient);
 
       toast({
         title: 'सवारी विवरण मेलमिलाप सम्पन्न',
         description: `${updatedVehicle.vehicleNumber} को बिलिङ अगाडि बढाइयो।`,
       });
     } catch (err) {
+      if (err instanceof ReconciliationConflictError) {
+        if (err.latestEvaluation) {
+          const refreshed = mapEvaluateResponseToLookupResult(
+            err.latestEvaluation,
+            reconciliationData.tqmsVehicle,
+          );
+          if (refreshed.type === 'RECONCILIATION_REQUIRED') {
+            setReconciliationData({
+              billingVehicle: refreshed.billingVehicle,
+              tqmsVehicle: refreshed.tqmsVehicle,
+              billingResource: refreshed.billingResource,
+              diffs: refreshed.diffs,
+              receipts: reconciliationData.receipts,
+              v2: refreshed.v2,
+              conflictMessage: err.message,
+            });
+          } else if (refreshed.type === 'MATCHED') {
+            setSelectedVehicle(refreshed.billingVehicle);
+            setReconciliationData(null);
+          }
+        } else {
+          const refreshed = await reconcileLookup(reconciliationData.tqmsVehicle.vehicleNumber, {
+            useV2: true,
+            fallbackSmsPhone: reconciliationData.tqmsVehicle.smsPhone,
+          }).catch(() => null);
+          if (refreshed?.type === 'RECONCILIATION_REQUIRED') {
+            setReconciliationData({
+              billingVehicle: refreshed.billingVehicle,
+              tqmsVehicle: refreshed.tqmsVehicle,
+              billingResource: refreshed.billingResource,
+              diffs: refreshed.diffs,
+              receipts: reconciliationData.receipts,
+              v2: refreshed.v2,
+              conflictMessage: err.message,
+            });
+          } else {
+            setReconciliationData((current) => (
+              current ? { ...current, conflictMessage: err.message } : current
+            ));
+          }
+        }
+        toast({
+          title: 'संस्करण विवाद (Version Conflict)',
+          description: err.message,
+          variant: 'destructive',
+        });
+        return;
+      }
+
       const msg = err instanceof Error ? err.message : 'निर्णय सुरक्षित गर्न सकिएन।';
       toast({
         title: 'सवारी विवरण अपडेट असफल',
@@ -716,6 +823,7 @@ export function BillingWorkspace() {
   };
 
   if (reconciliationData) {
+    const canConfirmNumber = reconciliationData.v2?.canConfirmNumberChange ?? canConfirmNumberChange;
     return (
       <VehicleReconciliationView
         billingVehicle={reconciliationData.billingVehicle}
@@ -726,7 +834,8 @@ export function BillingWorkspace() {
         isLoadingReceipts={false}
         receiptsError={null}
         isSubmitting={isSubmittingReconciliation}
-        canConfirmNumberChange={canConfirmNumberChange}
+        canConfirmNumberChange={canConfirmNumber}
+        conflictMessage={reconciliationData.conflictMessage}
         onCancel={() => setReconciliationData(null)}
         onConfirm={handleReconciliationConfirm}
       />
@@ -773,18 +882,29 @@ export function BillingWorkspace() {
             setIsLinkingSimilarVehicle(true);
             setSimilarVehicleError(null);
             try {
-              const existingResource = await findVehicleResource(
-                candidate.vehicleId,
-                candidate.vehicleNumber,
-              );
-              if (existingResource) {
-                await linkPhysicalVehicleIdentity({
+              if (isVehicleReconciliationV2Enabled && candidate.resourceId) {
+                await linkVehicleIdentityV2({
+                  useV2: true,
+                  existingVehicleResourceId: candidate.resourceId,
                   tqmsVehicle: targetVehicle,
-                  existingResource,
                   performedBy,
                   reason: candidate.reasons.join(', '),
                 });
-                await invalidateVehicleReconciliationCaches(queryClient);
+                void invalidateVehicleReconciliationCaches(queryClient);
+              } else {
+                const existingResource = await findVehicleResource(
+                  candidate.vehicleId,
+                  candidate.vehicleNumber,
+                );
+                if (existingResource) {
+                  await linkPhysicalVehicleIdentity({
+                    tqmsVehicle: targetVehicle,
+                    existingResource,
+                    performedBy,
+                    reason: candidate.reasons.join(', '),
+                  });
+                  void invalidateVehicleReconciliationCaches(queryClient);
+                }
               }
               if (candidate.isBlacklisted) {
                 setLinkedBlacklistedKeys((current) => (
@@ -812,6 +932,14 @@ export function BillingWorkspace() {
             setVerifiedDistinctKeys((current) => (
               new Set(current).add(buildVerifiedDistinctKey(targetVehicle, candidate.key))
             ));
+            if (isVehicleReconciliationV2Enabled && (candidate.resourceId || candidate.vehicleId)) {
+              void markVehicleDistinctV2({
+                useV2: true,
+                sourceVehicleResourceId: candidate.resourceId || candidate.vehicleId,
+                tqmsVehicleId: targetVehicle.tqmsVehicleId,
+                vehicleNumber: targetVehicle.vehicleNumber,
+              }).catch(() => undefined);
+            }
             setSimilarVehicleError(null);
             setSimilarVehicleState(null);
             triggerOwnerSafeguardIfNeeded(targetVehicle);
@@ -866,6 +994,8 @@ export function BillingWorkspace() {
           onSelectVehicle={handleSelectVehicle}
           onClearSelection={handleClearVehicleSelection}
           onSmsPhoneChange={handleSmsPhoneChange}
+          onManagementTagsChange={handleManagementTagsChange}
+          onVehicleVersionSync={handleVehicleVersionSync}
           onVehicleResourceStatusChange={handleVehicleResourceStatusChange}
           onOpenOwnerSelect={selectedVehicle && requiresDhaniOwnerSelection(
             selectedVehicle.resourceContent?.Owners ?? selectedVehicle.resourceContent?.owners,

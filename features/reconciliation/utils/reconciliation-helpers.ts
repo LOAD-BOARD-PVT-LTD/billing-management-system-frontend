@@ -812,6 +812,7 @@ export async function reconcileVehicleLookup(
 		const fallbackResource = await findVehicleResource(
 			tqmsVehicle.tqmsVehicleId,
 			tqmsVehicle.vehicleNumber,
+			{ allowFullScan: false },
 		).catch(() => null);
 		if (fallbackResource) {
 			usedFallbackResource = true;

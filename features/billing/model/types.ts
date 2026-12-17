@@ -2,6 +2,9 @@ export type BillingVehicle = {
 	id: string;
 	vehicleResourceId?: string;
 	cacheId?: string;
+	vehicleUid?: string;
+	vehicleResourceVersion?: number;
+	managementTags?: string[];
 	tqmsVehicleId: string;
 	tqmsVehicleTypeId: string;
 	vehicleCategoryId?: string;

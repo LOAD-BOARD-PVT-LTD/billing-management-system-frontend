@@ -125,7 +125,7 @@ export function useVehicleReceipts(vehicle: VehicleReceiptTarget | null | undefi
         ] as const
       : receiptsKeys.byVehicle(targetNumber, targetId);
 
-    return queryClient.fetchQuery({
+    const recordsResult = await queryClient.fetchQuery({
       queryKey,
       queryFn: ({ signal }) => fetchReceiptsByVehicle(targetNumber, targetId, {
         signal,
@@ -134,6 +134,10 @@ export function useVehicleReceipts(vehicle: VehicleReceiptTarget | null | undefi
       }),
       staleTime: 0,
     });
+    if (hasAlternates && (targetNumber || targetId)) {
+      queryClient.setQueryData(receiptsKeys.byVehicle(targetNumber, targetId), recordsResult);
+    }
+    return recordsResult;
   }, [queryClient, vehicleId, vehicleNumber]);
 
   return {

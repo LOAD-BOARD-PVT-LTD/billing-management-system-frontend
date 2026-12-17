@@ -17,7 +17,12 @@
 
 # next.js
 /.next/
+/.open-next/
 /out/
+
+
+# cloudflare / wrangler
+/.wrangler/
 
 
 # production

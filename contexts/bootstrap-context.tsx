@@ -27,6 +27,7 @@ export interface BootstrapContextValue {
   bootstrap: BootstrapPayload | null;
   isLoading: boolean;
   isProjectedApiEnabled: boolean;
+  isVehicleReconciliationV2Enabled: boolean;
   refetch: () => Promise<unknown>;
 }
 
@@ -34,6 +35,7 @@ const DEFAULT_BOOTSTRAP_CONTEXT: BootstrapContextValue = {
   bootstrap: null,
   isLoading: false,
   isProjectedApiEnabled: process.env.NEXT_PUBLIC_ENABLE_PROJECTED_API === 'true',
+  isVehicleReconciliationV2Enabled: false,
   refetch: async () => null,
 };
 
@@ -106,15 +108,17 @@ export function BootstrapProvider({ children }: { children: ReactNode }) {
 
   const isLoading = enabled && query.isLoading;
   const isProjectedApiEnabled = Boolean(bootstrap) || process.env.NEXT_PUBLIC_ENABLE_PROJECTED_API === 'true';
+  const isVehicleReconciliationV2Enabled = Boolean(bootstrap?.capabilities?.vehicleReconciliationV2);
 
   const value = useMemo<BootstrapContextValue>(
     () => ({
       bootstrap,
       isLoading,
       isProjectedApiEnabled,
+      isVehicleReconciliationV2Enabled,
       refetch: query.refetch,
     }),
-    [bootstrap, isLoading, isProjectedApiEnabled, query.refetch],
+    [bootstrap, isLoading, isProjectedApiEnabled, isVehicleReconciliationV2Enabled, query.refetch],
   );
 
   return (

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { searchTqmsVehicleMatches } from '../../vehicle/tqms/api/tqms-vehicle-search.api';
 import { billingKeys } from '@/lib/query/query-keys';
 
@@ -23,14 +23,14 @@ export function useTqmsVehicleSearch(query: string, enabled = true) {
 		queryKey: billingKeys.tqmsVehicleSearch(debouncedQuery),
 		queryFn: ({ signal }) => searchTqmsVehicleMatches(debouncedQuery, signal),
 		enabled: debouncedQuery.length >= MIN_QUERY_LENGTH && canSearch && !isDebouncing,
+		placeholderData: keepPreviousData,
 	});
-	const matches = canSearch && !isDebouncing && !searchQuery.isFetching
-		? searchQuery.data ?? []
-		: [];
+	const matches = canSearch ? (searchQuery.data ?? []) : [];
 
 	return {
 		matches,
 		vehicles: matches.map((match) => match.tqmsVehicle),
+		dataUpdatedAt: searchQuery.dataUpdatedAt,
 		isLoading: isDebouncing || searchQuery.isFetching,
 		error: searchQuery.error instanceof Error ? searchQuery.error.message : null,
 	};

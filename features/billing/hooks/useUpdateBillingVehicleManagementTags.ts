@@ -1,20 +1,23 @@
 'use client';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import {
 	updateVehicleManagementTags,
 	type VehicleManagementTag,
 } from '@/features/billing/api/vehicle-resource.api';
 import type { BillingVehicle } from '@/features/billing/model/types';
-import { billingKeys } from '@/lib/query/query-keys';
+import { billingKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
 
 export function useUpdateBillingVehicleManagementTags() {
 	const queryClient = useQueryClient();
+	const { isVehicleReconciliationV2Enabled } = useBootstrapContext();
 	const mutation = useMutation({
 		mutationFn: ({ vehicle, tags }: { vehicle: BillingVehicle; tags: VehicleManagementTag[] }) =>
-			updateVehicleManagementTags(vehicle, tags),
+			updateVehicleManagementTags(vehicle, tags, { usePatchApi: isVehicleReconciliationV2Enabled }),
 		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: billingKeys.all });
+			queryClient.removeQueries({ queryKey: [...billingKeys.all, 'tqms-vehicle-search'] });
+			void queryClient.invalidateQueries({ queryKey: vehicleResourceKeys.all, refetchType: 'active' });
 		},
 	});
 

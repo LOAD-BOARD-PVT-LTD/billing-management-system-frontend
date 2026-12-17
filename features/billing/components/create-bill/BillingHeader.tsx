@@ -24,8 +24,10 @@ import { getOptionalTqmsUrl } from '@/lib/config/tqms';
 import { searchTqmsVehicleMatches } from '@/features/vehicle/tqms/api/tqms-vehicle-search.api';
 import { useTqmsVehicleSearch } from '@/features/billing/hooks/useTqmsVehicleSearch';
 import { useUpdateBillingVehiclePhone } from '@/features/billing/hooks/useUpdateBillingVehiclePhone';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import {
-	readVehicleManagementTags,
+	normalizeSingleManagementTag,
+	readVehicleManagementTagsState,
 	toggleSingleManagementTag,
 	VEHICLE_MANAGEMENT_TAGS,
 	type VehicleManagementTag,
@@ -35,6 +37,7 @@ import { useUpdateBillingVehicleManagementTags } from '@/features/billing/hooks/
 import {
 	useVehicleReconciliation,
 	type ReconciliationFieldDiff,
+	type ReconciliationV2LookupMetadata,
 } from '@/features/reconciliation';
 import { VehiclePhoneUpdateDialog } from './VehiclePhoneUpdateDialog';
 import { requiresDhaniOwnerSelection } from '@/features/billing/utils/resolve-tqms-vehicle-owners';
@@ -50,9 +53,11 @@ const MANAGEMENT_TAG_LABELS: Record<VehicleManagementTag, string> = {
 
 type BillingHeaderProps = {
 	selectedVehicle: BillingVehicle | null;
-	onSelectVehicle: (vehicle: BillingVehicle) => void;
+	onSelectVehicle: (vehicle: BillingVehicle, v2Meta?: ReconciliationV2LookupMetadata) => void;
 	onClearSelection: () => void;
-	onSmsPhoneChange: (phone: string) => void;
+	onSmsPhoneChange: (phone: string, nextVersion?: number | null) => void;
+	onManagementTagsChange?: (tags: VehicleManagementTag[], nextVersion?: number | null) => void;
+	onVehicleVersionSync?: (nextVersion: number) => void;
 	onVehicleResourceStatusChange: (vehicleId: string | null) => void;
 	onOpenOwnerSelect?: () => void;
 	loadReceipts: (
@@ -65,6 +70,7 @@ type BillingHeaderProps = {
 		billingResource: VehicleResourceDocument;
 		diffs: ReconciliationFieldDiff[];
 		receipts: ReceiptRecord[];
+		v2?: ReconciliationV2LookupMetadata;
 	}) => void;
 };
 
@@ -73,6 +79,8 @@ export const BillingHeader = memo(function BillingHeader({
 	onSelectVehicle,
 	onClearSelection,
 	onSmsPhoneChange,
+	onManagementTagsChange,
+	onVehicleVersionSync,
 	onVehicleResourceStatusChange,
 	onOpenOwnerSelect,
 	loadReceipts,
@@ -95,6 +103,7 @@ export const BillingHeader = memo(function BillingHeader({
 	const [managementTagsError, setManagementTagsError] = useState<string | null>(null);
 	const [managementTagsRetry, setManagementTagsRetry] = useState(0);
 	const { toast } = useToast();
+	const { isVehicleReconciliationV2Enabled } = useBootstrapContext();
 	const { updatePhone, isSaving: isUpdatingPhone } = useUpdateBillingVehiclePhone();
 	const {
 		updateManagementTags,
@@ -102,7 +111,7 @@ export const BillingHeader = memo(function BillingHeader({
 	} = useUpdateBillingVehicleManagementTags();
 	const { reconcileLookup, isReconciling } = useVehicleReconciliation();
 
-	const { matches, isLoading, error } = useTqmsVehicleSearch(
+	const { matches, isLoading, error, dataUpdatedAt } = useTqmsVehicleSearch(
 		query,
 		isOpen,
 	);
@@ -118,12 +127,25 @@ export const BillingHeader = memo(function BillingHeader({
 			};
 		}
 
+		if (managementTagsRetry === 0 && Array.isArray(selectedVehicle.managementTags)) {
+			setManagementTags(normalizeSingleManagementTag(selectedVehicle.managementTags));
+			setManagementTagsError(null);
+			setIsLoadingManagementTags(false);
+			return () => {
+				isCurrent = false;
+			};
+		}
+
 		setManagementTags([]);
 		setIsLoadingManagementTags(true);
 		setManagementTagsError(null);
-		void readVehicleManagementTags(selectedVehicle, { forceNetwork: managementTagsRetry > 0 })
-			.then((tags) => {
-				if (isCurrent) setManagementTags(tags);
+		void readVehicleManagementTagsState(selectedVehicle, { forceNetwork: managementTagsRetry > 0 })
+			.then((state) => {
+				if (!isCurrent) return;
+				setManagementTags(state.managementTags);
+				if (state.version !== undefined && state.version !== null) {
+					onVehicleVersionSync?.(state.version);
+				}
 			})
 			.catch((cause: unknown) => {
 				if (isCurrent) {
@@ -139,15 +161,16 @@ export const BillingHeader = memo(function BillingHeader({
 		return () => {
 			isCurrent = false;
 		};
-	}, [selectedVehicle, managementTagsRetry]);
+	}, [selectedVehicle, managementTagsRetry, onVehicleVersionSync]);
 
 	const handleManagementTagSelect = async (tag: VehicleManagementTag) => {
 		if (!selectedVehicle) return;
 		const nextTags = toggleSingleManagementTag(managementTags, tag);
 		setManagementTagsError(null);
 		try {
-			await updateManagementTags(selectedVehicle, nextTags);
+			const result = await updateManagementTags(selectedVehicle, nextTags);
 			setManagementTags(nextTags);
+			onManagementTagsChange?.(nextTags, result?.version ?? null);
 		} catch (cause) {
 			const message = cause instanceof Error ? cause.message : 'कृपया पुनः प्रयास गर्नुहोस्।';
 			setManagementTagsError(message);
@@ -164,30 +187,40 @@ export const BillingHeader = memo(function BillingHeader({
 		setIsOpen(false);
 
 		try {
-			let resolvedMatch = searchMatch;
-			const searchMatches = await searchTqmsVehicleMatches(vehicle.vehicleNumber);
-			const normalizedTarget = vehicle.vehicleNumber.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
-			const normalizedVehicleId = vehicle.tqmsVehicleId?.trim().toLocaleLowerCase() ?? '';
-			const matchingPlateCandidates = searchMatches.filter((candidate) => (
-				candidate.tqmsVehicle.vehicleNumber.trim().replace(/\s+/gu, ' ').toLocaleLowerCase() === normalizedTarget
-			));
-			const freshMatch = (
-				(normalizedVehicleId
-					? matchingPlateCandidates.find(
-						(candidate) => candidate.tqmsVehicle.tqmsVehicleId.trim().toLocaleLowerCase() === normalizedVehicleId,
-					)
-					: undefined)
-				?? (normalizedVehicleId
-					? searchMatches.find(
-						(candidate) => candidate.tqmsVehicle.tqmsVehicleId.trim().toLocaleLowerCase() === normalizedVehicleId,
-					)
-					: undefined)
-				?? matchingPlateCandidates[0]
-				?? searchMatches[0]
+			const hasFreshPreloadedMatch = Boolean(
+				searchMatch
+				&& dataUpdatedAt > 0
+				&& Date.now() - dataUpdatedAt < 30_000,
 			);
-			if (freshMatch) {
-				resolvedMatch = freshMatch;
-			} else if (!resolvedMatch) {
+			let resolvedMatch = searchMatch;
+			if (!hasFreshPreloadedMatch) {
+				const searchMatches = await searchTqmsVehicleMatches(vehicle.vehicleNumber);
+				const normalizedTarget = vehicle.vehicleNumber.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+				const normalizedVehicleId = vehicle.tqmsVehicleId?.trim().toLocaleLowerCase() ?? '';
+				const matchingPlateCandidates = searchMatches.filter((candidate) => (
+					candidate.tqmsVehicle.vehicleNumber.trim().replace(/\s+/gu, ' ').toLocaleLowerCase() === normalizedTarget
+				));
+				const freshMatch = (
+					(normalizedVehicleId
+						? matchingPlateCandidates.find(
+							(candidate) => candidate.tqmsVehicle.tqmsVehicleId.trim().toLocaleLowerCase() === normalizedVehicleId,
+						)
+						: undefined)
+					?? (normalizedVehicleId
+						? searchMatches.find(
+							(candidate) => candidate.tqmsVehicle.tqmsVehicleId.trim().toLocaleLowerCase() === normalizedVehicleId,
+						)
+						: undefined)
+					?? matchingPlateCandidates[0]
+					?? searchMatches[0]
+				);
+				if (freshMatch) {
+					resolvedMatch = freshMatch;
+				} else if (!resolvedMatch) {
+					throw new Error(`सवारी नम्बर "${vehicle.vehicleNumber.trim()}" TQMS मा फेला परेन।`);
+				}
+			}
+			if (!resolvedMatch) {
 				throw new Error(`सवारी नम्बर "${vehicle.vehicleNumber.trim()}" TQMS मा फेला परेन।`);
 			}
 
@@ -201,20 +234,35 @@ export const BillingHeader = memo(function BillingHeader({
 						vehicleId: resolvedMatch.cacheVehicle.tqmsVehicleId,
 					}
 				: undefined;
-			const billingHistory = await loadReceipts(resolvedVehicle, alternateTarget);
+			const snapshotFetchedAt = hasFreshPreloadedMatch && dataUpdatedAt > 0
+				? new Date(dataUpdatedAt).toISOString()
+				: new Date().toISOString();
+
+			const billingHistory = isVehicleReconciliationV2Enabled
+				? []
+				: await loadReceipts(resolvedVehicle, alternateTarget);
 			const result = await reconcileLookup(resolvedVehicle.vehicleNumber, {
 				preloadedMatch: resolvedMatch,
 				fallbackSmsPhone: resolvedVehicle.smsPhone,
-				receipts: billingHistory,
-				loadFallbackReceipts: (tqms, billing) => loadReceipts(tqms, {
-					vehicleNumber: billing.vehicleNumber,
-					vehicleId: billing.tqmsVehicleId,
-				}),
+				...(isVehicleReconciliationV2Enabled
+					? {
+							useV2: true,
+							tqmsSnapshotFetchedAt: snapshotFetchedAt,
+						}
+					: {
+							receipts: billingHistory,
+							loadFallbackReceipts: (tqms, billing) => loadReceipts(tqms, {
+								vehicleNumber: billing.vehicleNumber,
+								vehicleId: billing.tqmsVehicleId,
+							}),
+						}),
 			});
 
 			if (result.type === 'RESOURCE_MISSING') {
 				onVehicleResourceStatusChange(result.tqmsVehicle.tqmsVehicleId);
-				if (result.tqmsVehicle.id !== selectedVehicle?.id) onSelectVehicle(result.tqmsVehicle);
+				if (result.tqmsVehicle.id !== selectedVehicle?.id) {
+					onSelectVehicle(result.tqmsVehicle, result.v2);
+				}
 				toast({
 					title: 'सवारी प्रोफाइल पुनःस्थापना आवश्यक',
 					description: result.hasBillingHistory
@@ -227,20 +275,26 @@ export const BillingHeader = memo(function BillingHeader({
 			if (result.type === 'MATCHED') {
 				onVehicleResourceStatusChange(null);
 				const vehicleToSelect = result.billingVehicle;
-				if (vehicleToSelect && (result.cacheUpdated || vehicleToSelect.id !== selectedVehicle?.id)) {
-					onSelectVehicle(vehicleToSelect);
+				if (vehicleToSelect && (result.cacheUpdated || vehicleToSelect.id !== selectedVehicle?.id || result.v2)) {
+					onSelectVehicle(vehicleToSelect, result.v2);
 				}
 				return;
 			}
 
 			if (result.type === 'RECONCILIATION_REQUIRED') {
 				onVehicleResourceStatusChange(null);
+				const loadedReceipts = result.receipts ?? (
+					isVehicleReconciliationV2Enabled
+						? await loadReceipts(resolvedVehicle, alternateTarget).catch(() => [])
+						: billingHistory
+				);
 				onReconciliationRequired?.({
 					billingVehicle: result.billingVehicle,
 					tqmsVehicle: result.tqmsVehicle,
 					billingResource: result.billingResource,
 					diffs: result.diffs,
-					receipts: result.receipts ?? billingHistory,
+					receipts: loadedReceipts,
+					...(result.v2 ? { v2: result.v2 } : {}),
 				});
 			}
 		} catch (error) {
@@ -274,8 +328,8 @@ export const BillingHeader = memo(function BillingHeader({
 
 	const handlePhoneUpdate = async (input: VehiclePhoneUpdateInput) => {
 		if (!selectedVehicle) return;
-		await updatePhone(selectedVehicle, input);
-		onSmsPhoneChange(input.phone);
+		const result = await updatePhone(selectedVehicle, input);
+		onSmsPhoneChange(input.phone, result?.version ?? null);
 		setPhoneDialogOpen(false);
 		toast({
 			title: 'SMS नम्बर परिवर्तन भयो',

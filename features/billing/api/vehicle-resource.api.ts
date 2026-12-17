@@ -1,5 +1,6 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { isApiError } from '@/lib/api/errors';
 import { fetchAllResourceRows } from '@/lib/api/stream-resource';
 import type { BillingVehicle } from '@/features/billing/model/types';
 import type { VehiclePhoneUpdateInput } from '@/features/billing/schemas/vehicle-phone-update.schema';
@@ -207,6 +208,7 @@ export async function readVehicleResource(
 	vehicleId: string,
 	vehicleNumber: string,
 	vehicleResourceId?: string,
+	options?: { allowFullScan?: boolean },
 ): Promise<VehicleResourceDocument> {
 	const requestedVehicleId = vehicleId.trim();
 	const query = vehicleNumber.trim();
@@ -294,7 +296,7 @@ export async function readVehicleResource(
 			matches = resolveCandidates(idMatches, numberMatches);
 		}
 
-		if (matches.length === 0) {
+		if (matches.length === 0 && options?.allowFullScan !== false) {
 			const normalizedQuery = normalizeVehicleNumber(query);
 			const resources = await fetchAllResourceRows(endpoints.resources.vehicle);
 			idMatches = requestedVehicleId
@@ -344,9 +346,10 @@ export async function readVehicleResource(
 export async function findVehicleResource(
 	vehicleId: string,
 	vehicleNumber: string,
+	options?: { allowFullScan?: boolean },
 ): Promise<VehicleResourceDocument | null> {
 	try {
-		return await readVehicleResource(vehicleId, vehicleNumber);
+		return await readVehicleResource(vehicleId, vehicleNumber, undefined, options);
 	} catch (error) {
 		if (
 			error instanceof Error &&
@@ -502,10 +505,46 @@ export async function readActiveVehicleSmsPhone(
 	).phone;
 }
 
+function isPatchUnsupportedError(error: unknown): boolean {
+	if (isApiError(error)) {
+		return (
+			error.status === 405
+			|| error.status === 501
+			|| (error.status === 404 && !/VEHICLE_NOT_FOUND/iu.test(`${error.code ?? ''} ${error.detail ?? ''} ${error.message}`))
+		);
+	}
+	return error instanceof Error
+		&& /Request failed \((?:405|501)\)/iu.test(error.message);
+}
+
+function extractVersionFromPatchResponse(payload: unknown): number | null {
+	const root = asRecord(unwrapResource(payload)) ?? asRecord(payload);
+	if (!root) return null;
+	const rawVersion = root.version ?? asRecord(root.data)?.version;
+	return typeof rawVersion === 'number' && Number.isFinite(rawVersion) ? rawVersion : null;
+}
+
 export async function updateVehicleSmsPhone(
 	vehicle: BillingVehicle,
 	input: VehiclePhoneUpdateInput,
-): Promise<void> {
+	options?: { usePatchApi?: boolean },
+): Promise<{ version?: number | null }> {
+	const directResourceId = vehicle.vehicleResourceId?.trim() || vehicle.cacheId?.trim() || '';
+	if (options?.usePatchApi && directResourceId) {
+		try {
+			const response = await apiClient.patch<unknown>(
+				endpoints.vehicles.patchSmsPhone(directResourceId),
+				{
+					phone: input.phone,
+					...(vehicle.vehicleResourceVersion ? { expectedVersion: vehicle.vehicleResourceVersion } : {}),
+				},
+			);
+			return { version: extractVersionFromPatchResponse(response) };
+		} catch (error) {
+			if (!isPatchUnsupportedError(error)) throw error;
+		}
+	}
+
 	const resource = await readVehicleResource(
 		vehicle.tqmsVehicleId,
 		vehicle.vehicleNumber,
@@ -528,6 +567,7 @@ export async function updateVehicleSmsPhone(
 		},
 		resource.externalContent,
 	);
+	return {};
 }
 
 function getVehicleMetadata(resource: VehicleResourceDocument): Record<string, unknown> {
@@ -632,10 +672,49 @@ export async function readVehicleManagementTags(
 	return tags.managementTags;
 }
 
+export async function readVehicleManagementTagsState(
+	vehicle: BillingVehicle,
+	options?: { forceNetwork?: boolean },
+): Promise<{ managementTags: VehicleManagementTag[]; version?: number | null }> {
+	if (!options?.forceNetwork) {
+		const tags = await readVehicleManagementTags(vehicle, options);
+		return { managementTags: tags, version: vehicle.vehicleResourceVersion ?? null };
+	}
+	const resource = await readVehicleResource(
+		vehicle.tqmsVehicleId,
+		vehicle.vehicleNumber,
+		vehicle.vehicleResourceId || vehicle.cacheId,
+	);
+	const rawVersion = resource.resource.version ?? resource.innerContent.version;
+	const version = typeof rawVersion === 'number' && Number.isFinite(rawVersion) ? rawVersion : null;
+	return {
+		managementTags: extractEditableVehicleTags(getMetadataTags(getVehicleMetadata(resource))).managementTags,
+		version,
+	};
+}
+
 export async function updateVehicleManagementTags(
 	vehicle: BillingVehicle,
 	managementTags: VehicleManagementTag[],
-): Promise<void> {
+	options?: { usePatchApi?: boolean },
+): Promise<{ version?: number | null }> {
+	const normalizedManagement = normalizeSingleManagementTag(managementTags);
+	const directResourceId = vehicle.vehicleResourceId?.trim() || vehicle.cacheId?.trim() || '';
+	if (options?.usePatchApi && directResourceId) {
+		try {
+			const response = await apiClient.patch<unknown>(
+				endpoints.vehicles.patchTags(directResourceId),
+				{
+					managementTag: normalizedManagement[0] ?? null,
+					...(vehicle.vehicleResourceVersion ? { expectedVersion: vehicle.vehicleResourceVersion } : {}),
+				},
+			);
+			return { version: extractVersionFromPatchResponse(response) };
+		} catch (error) {
+			if (!isPatchUnsupportedError(error)) throw error;
+		}
+	}
+
 	const resource = await readVehicleResource(
 		vehicle.tqmsVehicleId,
 		vehicle.vehicleNumber,
@@ -646,7 +725,7 @@ export async function updateVehicleManagementTags(
 	const managedTagSet = new Set<string>(VEHICLE_MANAGEMENT_TAGS);
 	const nextTags = [
 		...currentTags.filter((tag) => !managedTagSet.has(tag.toLowerCase())),
-		...normalizeSingleManagementTag(managementTags),
+		...normalizedManagement,
 	];
 	await updateVehicleResource(
 		resource,
@@ -659,6 +738,7 @@ export async function updateVehicleManagementTags(
 		},
 		resource.externalContent,
 	);
+	return {};
 }
 
 export async function updateVehicleDisplacement(

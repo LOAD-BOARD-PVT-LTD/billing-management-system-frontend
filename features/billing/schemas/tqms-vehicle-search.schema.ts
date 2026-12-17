@@ -35,6 +35,9 @@ export type TqmsVehicleSearchMatch = {
 	cacheVehicle: BillingVehicle | null;
 	cacheRecord: JsonRecord | null;
 	cacheId: string | null;
+	vehicleUid?: string | null;
+	version?: number | null;
+	reconciliationHint?: string | null;
 	isInTqms?: boolean;
 	hasValidBill?: boolean;
 	validBillResourceId?: string | null;
@@ -282,11 +285,22 @@ export function parseTqmsVehicleSearchMatches(
 			? idMatches
 			: caches.filter(({ vehicle }) => normalizedIdentity(vehicle.vehicleNumber) === tqmsNumber);
 		const cache = selectLatestCacheEntry(numberMatches);
+		const matchedVehicleUid = text(tqmsVehicle.resourceContent?.matchedVehicleUid)
+			|| (cache ? text(cache.record.vehicleUid) : '')
+			|| null;
+		const versionRaw = cache ? Number(cache.record.version) : Number.NaN;
+		const version = Number.isFinite(versionRaw) && versionRaw > 0 ? versionRaw : null;
+		const reconciliationHint = text(tqmsVehicle.resourceContent?.reconciliationHint)
+			|| (cache ? text(cache.record.reconciliationHint) : '')
+			|| null;
 		return {
 			tqmsVehicle,
 			cacheVehicle: cache?.vehicle ?? null,
 			cacheRecord: cache?.record ?? null,
 			cacheId: cache?.cacheId ?? null,
+			vehicleUid: matchedVehicleUid,
+			version,
+			reconciliationHint,
 			isInTqms: true,
 		};
 	});

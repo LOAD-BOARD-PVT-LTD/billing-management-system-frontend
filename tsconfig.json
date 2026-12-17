@@ -32,6 +32,7 @@
   ],
   "exclude": [
     "node_modules",
+    ".open-next",
     // Exclude legacy receipt helpers that are not imported by the app.
     "lib/receipts/owner-name.ts",
     "lib/receipts/period-selection.ts",

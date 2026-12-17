@@ -17,6 +17,13 @@ export {
 } from './utils/link-physical-vehicle';
 
 export {
+  linkVehicleIdentityV2,
+  markVehicleDistinctV2,
+  type LinkVehicleIdentityV2Input,
+  type MarkVehicleDistinctV2Input,
+} from './api/vehicle-identity.api';
+
+export {
   SamePhysicalVehicleDialog,
   type SamePhysicalVehicleDialogProps,
 } from './components/SamePhysicalVehicleDialog';

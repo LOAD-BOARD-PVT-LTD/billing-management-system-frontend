@@ -10,9 +10,20 @@ import type {
 	OwnerChangeType,
 } from '../types/reconciliation.types';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
+import {
+	commitVehicleReconciliation,
+	evaluateVehicleReconciliation,
+	isReconciliationV2UnsupportedError,
+} from '../api/reconciliation-v2.api';
+import {
+	buildVehicleResourceDocumentFromEvaluation,
+	ReconciliationConflictError,
+	type EvaluateReconciliationResponse,
+} from '../schemas/reconciliation-v2.schema';
 import { reconcileVehicleLookup } from '../utils/reconciliation-helpers';
 import { invalidateVehicleReconciliationCaches } from '../utils/reconciliation-cache';
 import {
+	buildReconciliationAttemptKey,
 	executeReconciliationDecision,
 	type ReconciliationAttemptCheckpoint,
 } from '../utils/reconciliation-decision';
@@ -26,6 +37,8 @@ export type ReconcileLookupOptions = {
 		tqmsVehicle: BillingVehicle,
 		billingVehicle: BillingVehicle,
 	) => Promise<ReceiptRecord[]>;
+	useV2?: boolean;
+	tqmsSnapshotFetchedAt?: string;
 };
 
 export type ApplyDecisionOptions = {
@@ -37,7 +50,94 @@ export type ApplyDecisionOptions = {
 	tqmsVehicle: BillingVehicle;
 	billingResource: VehicleResourceDocument;
 	diffs: ReconciliationFieldDiff[];
+	useV2?: boolean;
+	expectedVersion?: number | null;
+	tqmsFingerprint?: string | null;
 };
+
+function generateIdempotencyKey(): string {
+	if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+		return crypto.randomUUID();
+	}
+	return `rec-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+export function mapEvaluateResponseToLookupResult(
+	evaluation: EvaluateReconciliationResponse,
+	fallbackTqmsVehicle?: BillingVehicle | null,
+): ReconciliationLookupResult {
+	const tqmsVehicle = evaluation.tqmsVehicle ?? fallbackTqmsVehicle;
+	if (!tqmsVehicle) {
+		throw new Error('TQMS सवारी विवरण उपलब्ध छैन।');
+	}
+
+	const v2Meta = {
+		status: evaluation.status,
+		vehicleUid: evaluation.vehicleUid,
+		version: evaluation.version,
+		tqmsFingerprint: evaluation.tqmsFingerprint,
+		canConfirmNumberChange: evaluation.permissions.canConfirmNumberChange,
+		blacklist: evaluation.blacklist,
+		similarCandidates: evaluation.similarCandidates,
+		routePermit: evaluation.routePermit,
+	};
+
+	if (evaluation.status === 'NEW_VEHICLE' && !evaluation.vehicleResourceId) {
+		return {
+			type: 'RESOURCE_MISSING',
+			tqmsVehicle: {
+				...tqmsVehicle,
+				...(evaluation.vehicleUid ? { vehicleUid: evaluation.vehicleUid } : {}),
+				...(evaluation.version !== null ? { vehicleResourceVersion: evaluation.version } : {}),
+			},
+			hasBillingHistory: evaluation.hasBillingHistory,
+			v2: v2Meta,
+		};
+	}
+
+	const baseBillingVehicle = evaluation.billingVehicle ?? tqmsVehicle;
+	const resolvedBillingVehicle: BillingVehicle = evaluation.status === 'NEW_VEHICLE'
+		? {
+			...tqmsVehicle,
+			id: evaluation.vehicleResourceId || baseBillingVehicle.id,
+			vehicleResourceId: evaluation.vehicleResourceId || baseBillingVehicle.vehicleResourceId,
+			cacheId: baseBillingVehicle.cacheId || evaluation.vehicleResourceId || undefined,
+			...(evaluation.vehicleUid ? { vehicleUid: evaluation.vehicleUid } : {}),
+			...(evaluation.version !== null ? { vehicleResourceVersion: evaluation.version } : {}),
+			smsPhone: baseBillingVehicle.smsPhone || tqmsVehicle.smsPhone,
+			...(baseBillingVehicle.managementTags ? { managementTags: baseBillingVehicle.managementTags } : {}),
+		}
+		: {
+			...baseBillingVehicle,
+			...(evaluation.vehicleResourceId && !baseBillingVehicle.vehicleResourceId
+				? { vehicleResourceId: evaluation.vehicleResourceId }
+				: {}),
+			...(evaluation.vehicleUid ? { vehicleUid: evaluation.vehicleUid } : {}),
+			...(evaluation.version !== null ? { vehicleResourceVersion: evaluation.version } : {}),
+		};
+
+	const billingResource = buildVehicleResourceDocumentFromEvaluation(evaluation, resolvedBillingVehicle);
+
+	if (evaluation.status === 'RECONCILIATION_REQUIRED') {
+		return {
+			type: 'RECONCILIATION_REQUIRED',
+			billingVehicle: resolvedBillingVehicle,
+			tqmsVehicle,
+			billingResource,
+			diffs: evaluation.diffs,
+			v2: v2Meta,
+		};
+	}
+
+	return {
+		type: 'MATCHED',
+		billingVehicle: resolvedBillingVehicle,
+		tqmsVehicle,
+		billingResource,
+		diffs: evaluation.diffs,
+		v2: v2Meta,
+	};
+}
 
 export function useVehicleReconciliation() {
 	const queryClient = useQueryClient();
@@ -45,6 +145,7 @@ export function useVehicleReconciliation() {
 	const [isApplying, setIsApplying] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const checkpointsRef = useRef<Map<string, ReconciliationAttemptCheckpoint>>(new Map());
+	const idempotencyKeysRef = useRef<Map<string, string>>(new Map());
 	const isApplyingRef = useRef(false);
 
 	const reconcileLookup = useCallback(
@@ -55,9 +156,33 @@ export function useVehicleReconciliation() {
 			setIsReconciling(true);
 			setError(null);
 			try {
+				if (options?.useV2) {
+					try {
+						const evaluation = await evaluateVehicleReconciliation(
+							{
+								vehicleNumber,
+								tqmsVehicleId: options.preloadedMatch?.tqmsVehicle.tqmsVehicleId,
+								tqmsSnapshot: options.preloadedMatch?.tqmsVehicle.resourceContent,
+								tqmsSnapshotFetchedAt: options.tqmsSnapshotFetchedAt,
+								fallbackTqmsVehicle: options.preloadedMatch?.tqmsVehicle,
+								fallbackSmsPhone: options.fallbackSmsPhone,
+								includeReceipts: true,
+								includeSimilarCandidates: true,
+								includeRouteDetails: false,
+							},
+							options.signal,
+						);
+						return mapEvaluateResponseToLookupResult(evaluation, options.preloadedMatch?.tqmsVehicle);
+					} catch (v2Error) {
+						if (!isReconciliationV2UnsupportedError(v2Error)) {
+							throw v2Error;
+						}
+					}
+				}
+
 				const result = await reconcileVehicleLookup(vehicleNumber, options);
 				if (result.type === 'MATCHED' && result.cacheUpdated) {
-					await invalidateVehicleReconciliationCaches(queryClient);
+					void invalidateVehicleReconciliationCaches(queryClient);
 				}
 				return result;
 			} catch (err) {
@@ -81,6 +206,65 @@ export function useVehicleReconciliation() {
 			setError(null);
 
 			try {
+				const canCommitV2 = Boolean(
+					options.useV2
+					&& options.billingResource.id.trim()
+					&& options.expectedVersion !== undefined
+					&& options.expectedVersion !== null
+					&& options.tqmsFingerprint?.trim(),
+				);
+				if (canCommitV2) {
+					const attemptKey = buildReconciliationAttemptKey({
+						option: options.option,
+						ownerChangeType: options.ownerChangeType,
+						reason: options.reason,
+						performedBy: options.performedBy,
+						billingVehicle: options.billingVehicle,
+						tqmsVehicle: options.tqmsVehicle,
+						billingResource: options.billingResource,
+						diffs: options.diffs,
+					});
+					const existingKey = idempotencyKeysRef.current.get(attemptKey);
+					const idempotencyKey = existingKey ?? generateIdempotencyKey();
+					idempotencyKeysRef.current.set(attemptKey, idempotencyKey);
+
+					const decision: 'KEEP_BILLING' | 'UPDATE_TQMS' = options.option === 'UPDATE_TQMS'
+						? 'UPDATE_TQMS'
+						: 'KEEP_BILLING';
+					try {
+						const committed = await commitVehicleReconciliation({
+							vehicleResourceId: options.billingResource.id,
+							expectedVersion: options.expectedVersion as number,
+							tqmsFingerprint: options.tqmsFingerprint as string,
+							decision,
+							ownerChangeType: options.ownerChangeType ?? null,
+							reason: options.reason,
+							tqmsSnapshot: options.tqmsVehicle.resourceContent ?? {},
+							idempotencyKey,
+							fallbackVehicle: decision === 'UPDATE_TQMS' ? options.tqmsVehicle : options.billingVehicle,
+						});
+						idempotencyKeysRef.current.delete(attemptKey);
+						const resolvedVehicle = committed.billingVehicle
+							?? (decision === 'UPDATE_TQMS' ? options.tqmsVehicle : options.billingVehicle);
+						return {
+							...resolvedVehicle,
+							vehicleResourceId: committed.vehicleResourceId || options.billingResource.id,
+							cacheId: options.billingVehicle.cacheId || committed.vehicleResourceId || options.billingResource.id,
+							...(committed.vehicleUid ? { vehicleUid: committed.vehicleUid } : {}),
+							...(committed.version !== null ? { vehicleResourceVersion: committed.version } : {}),
+							smsPhone: resolvedVehicle.smsPhone || options.billingVehicle.smsPhone || options.tqmsVehicle.smsPhone,
+						};
+					} catch (v2Error) {
+						if (v2Error instanceof ReconciliationConflictError) {
+							idempotencyKeysRef.current.delete(attemptKey);
+							throw v2Error;
+						}
+						if (!isReconciliationV2UnsupportedError(v2Error)) {
+							throw v2Error;
+						}
+					}
+				}
+
 				return await executeReconciliationDecision(options, checkpointsRef.current);
 			} catch (err) {
 				const msg = err instanceof Error ? err.message : 'निर्णय सुरक्षित गर्न सकिएन।';

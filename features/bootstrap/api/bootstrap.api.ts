@@ -18,6 +18,10 @@ export interface BootstrapFiscalYears {
   archivedYears: string[];
 }
 
+export interface BootstrapCapabilities {
+  vehicleReconciliationV2: boolean;
+}
+
 export interface BootstrapPayload {
   user: JsonRecord | null;
   permissions: NormalizedPermissions | null;
@@ -28,6 +32,7 @@ export interface BootstrapPayload {
   hasBillingEntities: boolean;
   fiscalYears: BootstrapFiscalYears | null;
   settingsResolved: JsonRecord | null;
+  capabilities?: BootstrapCapabilities;
 }
 
 function readText(record: JsonRecord | null, keys: readonly string[]): string {
@@ -198,6 +203,10 @@ export function normalizeBootstrapPayload(
 
   const fiscalYears = normalizeBootstrapFiscalYears(data.fiscalYears ?? data.fiscal_years);
   const settingsResolved = asRecord(parseJsonIfString(data.settingsResolved ?? data.settings_resolved));
+  const rawCapabilities = asRecord(parseJsonIfString(data.capabilities));
+  const capabilities: BootstrapCapabilities = {
+    vehicleReconciliationV2: readBooleanFlag(rawCapabilities, ['vehicleReconciliationV2', 'vehicle_reconciliation_v2']),
+  };
 
   return {
     user: bootstrapUser,
@@ -209,6 +218,7 @@ export function normalizeBootstrapPayload(
     hasBillingEntities,
     fiscalYears,
     settingsResolved,
+    capabilities,
   };
 }
 
