@@ -11,6 +11,7 @@ import {
 } from '@/features/administration/users/components/UserForm';
 import {
   buildPolicyInputFromAccessDraft,
+  buildUserOverrideInputFromAccessDraft,
   extractUserAccessPermissionsDraft,
 } from '@/features/administration/users/components/UserPermissionConfigPanel';
 import { userUpdateSchema, parseUser } from '@/features/administration/users/schemas/user.schema';
@@ -450,5 +451,143 @@ describe('User form validation, role normalization, and modal popup', () => {
     assert.ok(fullRepairPayload.requireAudit.includes('BillResource:DELETE'));
     assert.deepEqual(fullRepairPayload.allow.MemberResource, ['READ', 'UPDATE']);
     assert.deepEqual(fullRepairPayload.allow.VehicleResource, ['READ', 'BLACKLIST']);
+  });
+
+  it('builds per-user override payloads, defaults branch users to यो शाखा, and renders per-user reset/extra modules UI', () => {
+    const baselineUserPolicy = {
+      id: '24',
+      schemaVersion: '1.0',
+      tenantId: 'loadboard-sthaniya',
+      role: 'User',
+      status: 'ACTIVE' as const,
+      branchIds: [],
+      allow: {
+        BillResource: ['CREATE'],
+        MemberResource: ['READ', 'UPDATE', 'CREATE'],
+        ReportResource: ['READ'],
+      },
+      deny: {
+        BillResource: ['READ', 'DELETE'],
+      },
+      requireAudit: [],
+    };
+
+    const baselineDraft = extractUserAccessPermissionsDraft(baselineUserPolicy, '3');
+    assert.equal(baselineDraft.invoiceRepair.read, false);
+    // Branch User with empty role branchIds defaults to OWN_BRANCH ('branch'), NOT 'organization'
+    assert.equal(baselineDraft.invoiceRepair.scope, 'branch');
+    assert.equal(baselineDraft.invoiceRepair.branchId, '3');
+
+    // Enabling Read (Own Branch) + Report Export creates a surgical user override
+    const ownBranchOverride = buildUserOverrideInputFromAccessDraft(
+      baselineUserPolicy,
+      null,
+      {
+        ...baselineDraft,
+        dirty: true,
+        invoiceRepair: {
+          ...baselineDraft.invoiceRepair,
+          read: true,
+          scope: 'branch',
+          branchId: '3',
+        },
+        extraActions: {
+          ...(baselineDraft.extraActions ?? {}),
+          'ReportResource:EXPORT': true,
+          'MemberResource:UPDATE': false,
+        },
+      },
+      { assignedBranchId: '3' },
+    );
+
+    assert.equal(ownBranchOverride.branchScope, 'OWN_BRANCH');
+    assert.deepEqual(ownBranchOverride.branchIds, [3]);
+    assert.deepEqual(ownBranchOverride.allow.BillResource, ['READ']);
+    assert.deepEqual(ownBranchOverride.allow.ReportResource, ['EXPORT']);
+    assert.deepEqual(ownBranchOverride.deny.MemberResource, ['UPDATE']);
+    assert.equal(ownBranchOverride.deny.BillResource, undefined);
+
+    // Selecting organization scope emits ALL_BRANCHES + ['*']
+    const orgScopeOverride = buildUserOverrideInputFromAccessDraft(
+      baselineUserPolicy,
+      null,
+      {
+        ...baselineDraft,
+        dirty: true,
+        invoiceRepair: {
+          ...baselineDraft.invoiceRepair,
+          read: true,
+          scope: 'organization',
+          branchId: '3',
+        },
+      },
+      { assignedBranchId: '3' },
+    );
+    assert.equal(orgScopeOverride.branchScope, 'ALL_BRANCHES');
+    assert.deepEqual(orgScopeOverride.branchIds, ['*']);
+
+    // Per-user UI shows custom badge, reset button, and extra module controls
+    const perUserHtml = renderComponentHtml(
+      createElement(UserForm, {
+        user: {
+          id: '2',
+          name: 'Branch Staff',
+          email: 'test@gmail.com',
+          role: 'User',
+          status: 'Active',
+          branchId: '3',
+        },
+        defaultTab: 'access',
+        isSaving: false,
+        branches: sampleBranches,
+        isLoadingBranches: false,
+        branchesError: null,
+        tenantId: 'loadboard-sthaniya',
+        userPermissionResolution: {
+          tenantId: 'loadboard-sthaniya',
+          userId: '2',
+          role: 'User',
+          assignedBranchId: '3',
+          hasUserOverride: true,
+          rolePolicy: baselineUserPolicy,
+          userOverride: {
+            schemaVersion: '1.0',
+            tenantId: 'loadboard-sthaniya',
+            userId: '2',
+            role: 'User',
+            status: 'ACTIVE',
+            branchScope: 'OWN_BRANCH',
+            branchIds: ['3'],
+            allow: { BillResource: ['READ'] },
+            deny: {},
+            requireAudit: [],
+          },
+          effectivePolicy: {
+            schemaVersion: '1.0',
+            scopeType: 'EFFECTIVE',
+            tenantId: 'loadboard-sthaniya',
+            userId: '2',
+            role: 'User',
+            status: 'ACTIVE',
+            assignedBranchId: '3',
+            branchScope: 'OWN_BRANCH',
+            branchIds: ['3'],
+            hasUserOverride: true,
+            allow: { BillResource: ['CREATE', 'READ'] },
+            deny: { BillResource: ['DELETE'] },
+            requireAudit: [],
+          },
+        },
+        onResetPermissions: async () => {},
+        onSubmit: async () => {},
+        onUpdate: async () => {},
+        onCancel: () => {},
+      }),
+    );
+
+    assertContainsText(perUserHtml, 'व्यक्तिगत अनुमति');
+    assertContainsText(perUserHtml, 'भूमिकाको डिफल्टमा फर्काउनुहोस्');
+    assertContainsText(perUserHtml, 'अतिरिक्त मोड्युल पहुँच');
+    assertContainsText(perUserHtml, 'रिपोर्ट पहुँच');
   });
 });

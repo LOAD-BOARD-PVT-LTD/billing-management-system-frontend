@@ -3,18 +3,16 @@
 import { useCallback, useMemo } from 'react';
 
 import { usePermissions } from '@/features/permissions/hooks/usePermissions';
-import { filterAllowedBranches } from '@/features/permissions/utils/permission-helpers';
+import {
+  filterAllowedBranches,
+  isOrgWideBranchScope,
+} from '@/features/permissions/utils/permission-helpers';
 
 export function useBranchAccess() {
   const { permissions, isLoading, hasBranchAccess } = usePermissions();
 
   const isAllBranches = useMemo(
-    () => (
-      !isLoading
-      && permissions.loaded
-      && permissions.status === 'ACTIVE'
-      && (permissions.branchIds.length === 0 || permissions.branchIds.includes('*'))
-    ),
+    () => !isLoading && isOrgWideBranchScope(permissions),
     [isLoading, permissions],
   );
 

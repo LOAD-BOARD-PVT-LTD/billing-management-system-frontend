@@ -41,6 +41,22 @@ function matchesResourceAndAction(
   return matchesAction(resourceActions, action);
 }
 
+export function isOrgWideBranchScope(
+  permissions: NormalizedPermissions | null | undefined,
+): boolean {
+  if (!permissions || !permissions.loaded || permissions.status !== 'ACTIVE') {
+    return false;
+  }
+  if (permissions.branchScope === 'ALL_BRANCHES' || permissions.branchIds.includes('*')) {
+    return true;
+  }
+  if (permissions.branchScope === 'OWN_BRANCH' || permissions.branchScope === 'SPECIFIC_BRANCHES') {
+    return false;
+  }
+  const normalizedRole = permissions.role?.trim().toLowerCase().replace(/[\s_-]+/gu, '') ?? '';
+  return (normalizedRole === 'admin' || normalizedRole === 'superadmin') && permissions.branchIds.length === 0;
+}
+
 export function hasBranchAccess(
   permissions: NormalizedPermissions | null | undefined,
   branchId: string | number | null | undefined,
@@ -48,11 +64,14 @@ export function hasBranchAccess(
   if (!permissions || !permissions.loaded || permissions.status !== 'ACTIVE') {
     return false;
   }
-  if (permissions.branchIds.length === 0 || permissions.branchIds.includes('*')) {
+  if (isOrgWideBranchScope(permissions)) {
     return true;
   }
   if (branchId === undefined || branchId === null || String(branchId).trim() === '') {
     return true;
+  }
+  if (permissions.branchIds.length === 0) {
+    return false;
   }
   const target = String(branchId).trim().toLowerCase();
   return permissions.branchIds.some((allowed) => allowed.trim().toLowerCase() === target);
@@ -65,8 +84,11 @@ export function filterAllowedBranches<T extends { id?: string | number; name?: s
   if (!permissions || !permissions.loaded || permissions.status !== 'ACTIVE') {
     return [];
   }
-  if (permissions.branchIds.length === 0 || permissions.branchIds.includes('*')) {
+  if (isOrgWideBranchScope(permissions)) {
     return [...branches];
+  }
+  if (permissions.branchIds.length === 0) {
+    return [];
   }
   const allowedSet = new Set(permissions.branchIds.map((id) => id.trim().toLowerCase()));
   return branches.filter((branch) => {

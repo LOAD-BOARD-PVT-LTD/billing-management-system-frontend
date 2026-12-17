@@ -1,4 +1,5 @@
 export type {
+  BranchAccessScope,
   KnownPermissionResourceName,
   NormalizedPermissions,
   PermissionAction,
@@ -9,17 +10,24 @@ export type {
   PermissionMap,
   PermissionRequirement,
   PermissionResourceName,
+  PermissionScopeType,
   PermissionStatus,
   RolePermissionPolicy,
   RoutePermissionRule,
+  UserPermissionOverride,
+  UserPermissionResolution,
 } from '@/features/permissions/types/permission.types';
 export {
+  branchAccessScopeSchema,
   legacyAccessResponseSchema,
   permissionCheckRequestSchema,
   permissionCheckResponseSchema,
+  permissionScopeTypeSchema,
   rolePermissionPolicyInputSchema,
   rolePermissionPolicySchema,
   seedDefaultPoliciesRequestSchema,
+  userPermissionOverrideInputSchema,
+  type UserPermissionOverrideInput,
 } from '@/features/permissions/schemas/permission.schema';
 export {
   createDenyAllPermissions,
@@ -28,6 +36,7 @@ export {
   normalizePermissionMap,
   normalizePermissionsResponse,
   normalizeRolePolicy,
+  normalizeUserPermissionResolution,
 } from '@/features/permissions/utils/normalize-permissions';
 export {
   canAll,
@@ -35,6 +44,7 @@ export {
   evaluatePermission,
   filterAllowedBranches,
   hasBranchAccess,
+  isOrgWideBranchScope,
   requiresAudit,
 } from '@/features/permissions/utils/permission-helpers';
 export {
@@ -48,10 +58,13 @@ export {
   fetchMyPermissions,
   fetchPermissionCatalog,
   getRolePolicy,
+  getUserPermissions,
   listRolePolicies,
   repairAccessControl,
+  resetUserPermissions,
   seedDefaultRolePolicies,
   updateRolePolicy,
+  upsertUserPermissions,
 } from '@/features/permissions/api/permission-resource.api';
 export { PermissionsProvider } from '@/contexts/permissions-context';
 export { usePermissions } from '@/features/permissions/hooks/usePermissions';
@@ -65,6 +78,7 @@ export {
 export {
   usePermissionResources,
   useRolePermissionPolicy,
+  useUserPermissionPolicy,
 } from '@/features/permissions/hooks/usePermissionResources';
 export { Can } from '@/features/permissions/components/Can';
 export { ForbiddenState } from '@/features/permissions/components/ForbiddenState';

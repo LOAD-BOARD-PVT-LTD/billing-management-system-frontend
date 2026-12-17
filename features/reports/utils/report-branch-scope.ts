@@ -65,7 +65,10 @@ function createScope(
     matchesReceipt: (receipt) => {
       if (!ready) return false;
       if (!isAssignedBranchUser) return true;
-      if (!hasReceiptScopeAccess(receipt, permissions, branches)) return false;
+      const scopedPermissions = permissions && !permissions.assignedBranchId && branchId
+        ? { ...permissions, assignedBranchId: branchId }
+        : permissions;
+      if (!hasReceiptScopeAccess(receipt, scopedPermissions, branches)) return false;
       return tokensIntersect(resolveReceiptBranchTokens(receipt, branches), assignedTokens);
     },
     matchesBranch: (candidateBranchId, candidateBranchName) => {
@@ -161,4 +164,41 @@ export function resolveReportBranchScope(params: {
     permissions,
     branches,
   );
+}
+
+export interface IncomeReportBranchBehavior {
+  showBranchFilter: boolean;
+  effectiveFilterBranch: string;
+  apiBranch: string | undefined;
+  headerBranch: string;
+  includeAllBranches: boolean;
+}
+
+/**
+ * Computes branch visibility and effective API/UI scope for the Income Report page.
+ */
+export function resolveIncomeReportBranchBehavior(params: {
+  branchScope: Pick<ReportBranchScope, 'isAssignedBranchUser' | 'branchId' | 'branchName'>;
+  canShowCrossBranchFilter: boolean;
+  selectedBranchFilter: string;
+}): IncomeReportBranchBehavior {
+  const { branchScope, canShowCrossBranchFilter, selectedBranchFilter } = params;
+  if (branchScope.isAssignedBranchUser) {
+    const assignedBranch = branchScope.branchName?.trim() || branchScope.branchId?.trim() || undefined;
+    return {
+      showBranchFilter: false,
+      effectiveFilterBranch: 'all',
+      apiBranch: assignedBranch,
+      headerBranch: branchScope.branchName?.trim() ?? '',
+      includeAllBranches: false,
+    };
+  }
+
+  return {
+    showBranchFilter: canShowCrossBranchFilter,
+    effectiveFilterBranch: selectedBranchFilter,
+    apiBranch: selectedBranchFilter !== 'all' ? selectedBranchFilter : undefined,
+    headerBranch: selectedBranchFilter === 'all' ? '' : selectedBranchFilter,
+    includeAllBranches: true,
+  };
 }

@@ -19,10 +19,15 @@ import {
   type VehicleCategoryReportColumnId,
 } from '@/features/reports/utils/vehicle-category-report-columns';
 import { matchReportRow } from '@/features/reports/utils/report-search';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
+import { useCan } from '@/features/permissions';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
 import { useReportBranchScope } from '@/features/reports/hooks/useReportBranchScope';
+import { useServerVehicleCategoryReport } from '@/features/reports/hooks/useServerReports';
+import type { ServerReportQueryParams } from '@/features/reports/api/reports-v1.api';
+import { normalizeServerVehicleCategoryRows } from '@/features/reports/utils/server-report-rows';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
@@ -261,12 +266,40 @@ function getRowTotals(rows: VehicleIncomeRow[]) {
 }
 
 export function VehicleCategoryReportPage() {
+  const { isProjectedApiEnabled } = useBootstrapContext();
+  const canReadReceipts = useCan('BillResource', 'READ');
   const branchScope = useReportBranchScope();
   const billingRules = useBillingRules();
-  const receiptsQuery = useReceipts({ enabled: branchScope.status === 'ready' });
-  const vehicleTypeQuery = useVehicleTypes();
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
   const reportFilters = useMemo(() => ({ ...filters, branch: 'all' }), [filters]);
+  const validDateRange = hasValidIncomeReportDateRange(filters);
+  const serverQueryParams: ServerReportQueryParams = useMemo(() => ({
+    page: 1,
+    pageSize: 500,
+    fiscalYear: filters.fiscalYear !== 'all' ? filters.fiscalYear : undefined,
+    branch: branchScope.isAssignedBranchUser
+      ? (branchScope.branchName || branchScope.branchId || undefined)
+      : undefined,
+    feeHead: filters.feeHead !== 'all' ? filters.feeHead : undefined,
+    dateFrom: filters.dateFrom || undefined,
+    dateTo: filters.dateTo || undefined,
+  }), [branchScope.branchId, branchScope.branchName, branchScope.isAssignedBranchUser, filters]);
+  const serverQuery = useServerVehicleCategoryReport(
+    serverQueryParams,
+    isProjectedApiEnabled && validDateRange && branchScope.status === 'ready',
+  );
+  const canUseServerRows = Boolean(
+    isProjectedApiEnabled
+    && branchScope.status === 'ready'
+    && serverQuery.data
+    && !serverQuery.isError,
+  );
+  const shouldRunLegacy = !isProjectedApiEnabled
+    || (!serverQuery.isLoading && (!serverQuery.data || serverQuery.isError));
+  const receiptsQuery = useReceipts({
+    enabled: shouldRunLegacy && canReadReceipts && branchScope.status === 'ready',
+  });
+  const vehicleTypeQuery = useVehicleTypes();
   const { toast } = useToast();
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [vehicleTypeFilter, setVehicleTypeFilter] = useState('all');
@@ -286,7 +319,6 @@ export function VehicleCategoryReportPage() {
     filters.dateTo,
     branchScope.isAssignedBranchUser ? branchScope.branchName ?? '' : '',
   );
-  const validDateRange = hasValidIncomeReportDateRange(filters);
 
   const scopedReceipts = useMemo(
     () => receiptsQuery.records.filter((receipt) => branchScope.matchesReceipt(receipt)),
@@ -314,21 +346,38 @@ export function VehicleCategoryReportPage() {
       .sort((first, second) => first.localeCompare(second, 'ne')),
     [categoryFilter, vehicleTypeQuery.records],
   );
-  const reportRows = useMemo(
-    () => makeRows(scopedReceipts, vehicleTypeQuery.records),
-    [scopedReceipts, vehicleTypeQuery.records],
+  const serverRows = useMemo(() => {
+    if (!canUseServerRows) return [];
+    const fallbackBranch = branchScope.isAssignedBranchUser ? branchScope.branchName ?? '' : '';
+    return normalizeServerVehicleCategoryRows(serverQuery.data?.rows ?? [], fallbackBranch)
+      .filter((row) => (!row.branchId && !row.branchName) || branchScope.matchesBranch(row.branchId, row.branchName));
+  }, [branchScope, canUseServerRows, serverQuery.data?.rows]);
+  const legacyRows = useMemo(
+    () => (canUseServerRows ? [] : makeRows(scopedReceipts, vehicleTypeQuery.records)),
+    [canUseServerRows, scopedReceipts, vehicleTypeQuery.records],
   );
-  const allFilteredRows = useMemo(() => reportRows.filter((row) => {
-    const receipt = row.receipt;
-    const date = receipt.billingDate;
-    return validDateRange
-      && (reportFilters.fiscalYear === 'all' || receipt.fiscalYear === reportFilters.fiscalYear)
-      && (reportFilters.feeHead === 'all' || receipt.bill.content.items.some((item) => item.feeHeadId === reportFilters.feeHead || item.title === reportFilters.feeHead))
-      && (categoryFilter === 'all' || row.category === categoryFilter)
-      && (vehicleTypeFilter === 'all' || row.vehicleType === vehicleTypeFilter)
-      && (!reportFilters.dateFrom || date >= reportFilters.dateFrom)
-      && (!reportFilters.dateTo || date <= reportFilters.dateTo);
-  }), [categoryFilter, reportFilters.dateFrom, reportFilters.dateTo, reportFilters.feeHead, reportFilters.fiscalYear, reportRows, validDateRange, vehicleTypeFilter]);
+  const allFilteredRows = useMemo(() => {
+    if (!validDateRange) return [];
+    if (canUseServerRows) {
+      return serverRows.filter((row) => {
+        const date = row.receipt.billingDate;
+        return (categoryFilter === 'all' || row.category === categoryFilter)
+          && (vehicleTypeFilter === 'all' || row.vehicleType === vehicleTypeFilter)
+          && (!reportFilters.dateFrom || !date || date >= reportFilters.dateFrom)
+          && (!reportFilters.dateTo || !date || date <= reportFilters.dateTo);
+      });
+    }
+    return legacyRows.filter((row) => {
+      const receipt = row.receipt;
+      const date = receipt.billingDate;
+      return (reportFilters.fiscalYear === 'all' || receipt.fiscalYear === reportFilters.fiscalYear)
+        && (reportFilters.feeHead === 'all' || receipt.bill.content.items.some((item) => item.feeHeadId === reportFilters.feeHead || item.title === reportFilters.feeHead))
+        && (categoryFilter === 'all' || row.category === categoryFilter)
+        && (vehicleTypeFilter === 'all' || row.vehicleType === vehicleTypeFilter)
+        && (!reportFilters.dateFrom || date >= reportFilters.dateFrom)
+        && (!reportFilters.dateTo || date <= reportFilters.dateTo);
+    });
+  }, [canUseServerRows, categoryFilter, legacyRows, reportFilters.dateFrom, reportFilters.dateTo, reportFilters.feeHead, reportFilters.fiscalYear, serverRows, validDateRange, vehicleTypeFilter]);
 
   const { searchedRows, exactMatchRowIds } = useMemo(() => {
     if (!tableSearch.trim()) {
@@ -380,9 +429,15 @@ export function VehicleCategoryReportPage() {
   );
   const pageTotals = useMemo(() => getRowTotals(pageRows), [pageRows]);
   const filteredTotals = useMemo(() => getRowTotals(searchedRows), [searchedRows]);
-  const error = branchScope.message || receiptsQuery.error || vehicleTypeQuery.loadError;
+  const serverErrorMessage = serverQuery.error instanceof Error ? serverQuery.error.message : null;
+  const error = branchScope.message
+    || (canUseServerRows ? null : (canReadReceipts ? (receiptsQuery.error || serverErrorMessage) : serverErrorMessage))
+    || vehicleTypeQuery.loadError;
   const isLoading = branchScope.isLoading
-    || (receiptsQuery.isLoading && receiptsQuery.records.length === 0)
+    || (canUseServerRows
+      ? (serverQuery.isLoading && !serverQuery.data)
+      : ((isProjectedApiEnabled && serverQuery.isLoading)
+        || (shouldRunLegacy && canReadReceipts && receiptsQuery.isLoading && receiptsQuery.records.length === 0)))
     || vehicleTypeQuery.isLoading;
 
   const updateReportFilter = (key: keyof IncomeReportFilters, value: string) => {
@@ -445,7 +500,9 @@ export function VehicleCategoryReportPage() {
   };
 
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
-  const isRefreshing = isManualRefreshing || receiptsQuery.isFetching || vehicleTypeQuery.isFetching;
+  const isRefreshing = isManualRefreshing
+    || (canUseServerRows ? serverQuery.isFetching : (serverQuery.isFetching || receiptsQuery.isFetching))
+    || vehicleTypeQuery.isFetching;
 
   const refreshReportData = async (resetToFirstPage = false) => {
     if (isRefreshing) return;
@@ -454,7 +511,10 @@ export function VehicleCategoryReportPage() {
     }
     setIsManualRefreshing(true);
     try {
-      await receiptsQuery.reload();
+      await Promise.allSettled([
+        isProjectedApiEnabled ? serverQuery.refetch() : Promise.resolve(),
+        shouldRunLegacy && canReadReceipts ? receiptsQuery.reload() : Promise.resolve(),
+      ]);
       await vehicleTypeQuery.reload().catch((cause: unknown) => {
         toast({
           title: resetToFirstPage ? 'रिपोर्ट ताजा गर्न सकिएन' : 'सवारी वर्ग विवरण लोड गर्न सकिएन',

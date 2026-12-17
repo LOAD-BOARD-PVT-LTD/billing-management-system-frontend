@@ -12,6 +12,7 @@ import type { BranchRecord } from '@/features/administration/branches/types/bran
 import type {
   PermissionCatalogResource,
   RolePermissionPolicy,
+  UserPermissionResolution,
 } from '@/features/permissions/types/permission.types';
 import { Role } from '@/types/auth';
 import { userFormSchema, userUpdateSchema } from '../schemas/user.schema';
@@ -23,6 +24,7 @@ import type {
 } from '../types/user.types';
 import {
   buildPolicyInputFromAccessDraft,
+  buildUserOverrideInputFromAccessDraft,
   extractUserAccessPermissionsDraft,
   findRolePermissionPolicy,
   UserPermissionConfigPanel,
@@ -95,11 +97,14 @@ export function UserForm({
   branchesError,
   tenantId = 'default',
   permissionPolicies = EMPTY_POLICIES,
+  userPermissionResolution = null,
   isLoadingPermissions = false,
+  isResettingPermissions = false,
   permissionsError = null,
   canManagePermissions = true,
   defaultTab = 'profile',
   onRoleChange,
+  onResetPermissions,
   onSubmit,
   onUpdate,
   onCancel,
@@ -112,11 +117,14 @@ export function UserForm({
   tenantId?: string;
   permissionCatalog?: readonly PermissionCatalogResource[];
   permissionPolicies?: readonly RolePermissionPolicy[];
+  userPermissionResolution?: UserPermissionResolution | null;
   isLoadingPermissions?: boolean;
+  isResettingPermissions?: boolean;
   permissionsError?: string | null;
   canManagePermissions?: boolean;
   defaultTab?: UserFormTab;
   onRoleChange?: (role: string) => void;
+  onResetPermissions?: () => Promise<void> | void;
   onSubmit: (fields: UserFields, permissionUpdate?: UserPermissionPolicyUpdate) => Promise<void>;
   onUpdate?: (fields: UserUpdateFields, permissionUpdate?: UserPermissionPolicyUpdate) => Promise<void>;
   onCancel: () => void;
@@ -137,13 +145,16 @@ export function UserForm({
     branch.status === 'ACTIVE' || String(branch.id) === String(user?.branchId ?? '')
   ));
 
-  const roleOptions = useMemo(
-    () => [
+  const roleOptions = useMemo(() => {
+    const base = [
       { value: Role.Admin as string, label: t('roles.admin') },
       { value: Role.User as string, label: t('roles.operator') },
-    ],
-    [],
-  );
+    ];
+    if (form.role && !base.some((option) => option.value === form.role)) {
+      return [...base, { value: form.role, label: form.role }];
+    }
+    return base;
+  }, [form.role]);
 
   const selectedRoleLabel = useMemo(
     () => roleOptions.find((option) => option.value === form.role)?.label ?? form.role,
@@ -155,13 +166,29 @@ export function UserForm({
     [form.role, permissionPolicies, tenantId],
   );
 
+  const baselinePolicyForUser = useMemo(
+    () => userPermissionResolution?.rolePolicy ?? activeExistingPolicy,
+    [activeExistingPolicy, userPermissionResolution?.rolePolicy],
+  );
+
+  const effectivePolicyForUser = useMemo(() => {
+    const sameRoleSelected = !userPermissionResolution
+      || userPermissionResolution.role.trim().toLowerCase() === form.role.trim().toLowerCase();
+    if (sameRoleSelected && userPermissionResolution?.effectivePolicy) {
+      return userPermissionResolution.effectivePolicy;
+    }
+    return baselinePolicyForUser;
+  }, [baselinePolicyForUser, form.role, userPermissionResolution]);
+
+  const resolvedFallbackBranchId = form.branchId || userPermissionResolution?.assignedBranchId || '';
+
   const accessDraft = useMemo(
     () => (
       accessDraftOverride && accessDraftOverride.role === form.role
         ? accessDraftOverride.draft
-        : extractUserAccessPermissionsDraft(activeExistingPolicy, form.branchId)
+        : extractUserAccessPermissionsDraft(effectivePolicyForUser, resolvedFallbackBranchId)
     ),
-    [accessDraftOverride, activeExistingPolicy, form.branchId, form.role],
+    [accessDraftOverride, effectivePolicyForUser, form.role, resolvedFallbackBranchId],
   );
 
   const activeAccessCount =
@@ -184,11 +211,19 @@ export function UserForm({
     if (!canManagePermissions || !accessDraft.dirty) return undefined;
     return {
       policyId: accessDraft.policyId ?? activeExistingPolicy?.id,
-      input: buildPolicyInputFromAccessDraft(activeExistingPolicy, accessDraft, {
+      input: buildPolicyInputFromAccessDraft(baselinePolicyForUser, accessDraft, {
         tenantId,
         role: form.role,
-        fallbackBranchId: form.branchId,
+        fallbackBranchId: resolvedFallbackBranchId,
       }),
+      userOverrideInput: buildUserOverrideInputFromAccessDraft(
+        baselinePolicyForUser,
+        userPermissionResolution?.userOverride ?? null,
+        accessDraft,
+        {
+          assignedBranchId: resolvedFallbackBranchId,
+        },
+      ),
     };
   };
 
@@ -415,9 +450,18 @@ export function UserForm({
               tenantId={tenantId}
               selectedRole={form.role}
               selectedRoleLabel={selectedRoleLabel}
-              fallbackBranchId={form.branchId}
+              fallbackBranchId={resolvedFallbackBranchId}
               branches={availableBranches}
-              existingPolicy={activeExistingPolicy}
+              existingPolicy={effectivePolicyForUser}
+              targetUser={user ? { id: user.id, name: user.name, email: user.email } : undefined}
+              hasUserOverride={userPermissionResolution?.hasUserOverride}
+              isResettingPermissions={isResettingPermissions}
+              onResetToRoleDefault={onResetPermissions
+                ? () => {
+                    setAccessDraftOverride(null);
+                    void onResetPermissions();
+                  }
+                : undefined}
               isLoadingPermissions={isLoadingPermissions}
               permissionsError={permissionsError}
               canManagePermissions={canManagePermissions}

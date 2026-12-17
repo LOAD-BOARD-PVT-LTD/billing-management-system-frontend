@@ -703,9 +703,13 @@ export async function executeGlobalSearch(
   query: string,
   {
     signal,
+    canReadReceipts = true,
+    canAccessPage,
   }: {
     queryClient?: QueryClient;
     signal?: AbortSignal;
+    canReadReceipts?: boolean;
+    canAccessPage?: (href: string) => boolean;
   },
 ): Promise<GlobalSearchResults> {
   const trimmed = query.trim();
@@ -733,7 +737,7 @@ export async function executeGlobalSearch(
   ] = await Promise.allSettled([
     searchBackendMembers(backendQuery, signal),
     billingRulesApi.list().then((doc) => filterBillingRulesForSearch(doc.config, trimmed)),
-    searchBackendReceiptsTargeted(backendQuery, signal),
+    canReadReceipts ? searchBackendReceiptsTargeted(backendQuery, signal) : Promise.resolve([]),
     fetchVehicleOwnersList({
       search: backendQuery,
       page: 1,
@@ -756,13 +760,18 @@ export async function executeGlobalSearch(
       : new Error('Search failed');
   }
 
+  const matchedPages = searchQuickNavigationPages(trimmed);
+  const filteredPages = canAccessPage
+    ? matchedPages.filter((page) => canAccessPage(page.href))
+    : matchedPages;
+
   return {
     members: membersResult.status === 'fulfilled' ? membersResult.value : [],
     billingRules: rulesResult.status === 'fulfilled' ? rulesResult.value : [],
-    receipts: receiptsResult.status === 'fulfilled' ? receiptsResult.value : [],
+    receipts: canReadReceipts && receiptsResult.status === 'fulfilled' ? receiptsResult.value : [],
     owners: ownersResult.status === 'fulfilled' ? ownersResult.value : [],
     branches: branchesResult.status === 'fulfilled' ? branchesResult.value : [],
     vehicleTypes: vehicleTypesResult.status === 'fulfilled' ? vehicleTypesResult.value : [],
-    pages: searchQuickNavigationPages(trimmed),
+    pages: filteredPages,
   };
 }

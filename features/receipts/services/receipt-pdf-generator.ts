@@ -3,7 +3,7 @@ import { degrees, PDFDocument, rgb, StandardFonts, type PDFFont, type PDFImage, 
 import type { SavedBill } from '@/features/billing/model/bill.types';
 import { toNepaliDigits } from '@/utils/numbers';
 import { fontasyFromUnicode } from '@/utils/fontasy-himali/fromUnicode';
-import { formatAmountInNepaliWords, formatDocumentCount, formatDocumentCurrency } from '@/shared/document-generation/utils/format-currency';
+import { formatAmountInNepaliWords, formatDocumentCurrency, formatReceiptSerialNumber } from '@/shared/document-generation/utils/format-currency';
 import { DEFAULT_COMPANY_BRANDING } from '@/shared/document-generation/utils/resolve-bill-branding';
 import type { CompanyBrandingOptions } from '@/shared/document-generation/types/document.types';
 import { organizationConfig, type OrganizationBranch } from '@/constants/organization';
@@ -16,12 +16,13 @@ import { resolveOrganizationBranch } from '@/features/receipts/utils/resolve-org
 const PAGE_WIDTH = 841.89;
 const PAGE_HEIGHT = 595.28;
 const MARGIN = 32;
-const BODY_COLOR = rgb(0.08, 0.08, 0.08);
-const LINE_COLOR = rgb(0.12, 0.12, 0.12);
-export const HEADER_RULE_THICKNESS = 1.5;
-export const SUBHEADER_RULE_THICKNESS = 1.25;
-export const BOX_BORDER_THICKNESS = 1.15;
-export const SIGNATURE_LINE_THICKNESS = 0.7;
+const BODY_COLOR = rgb(0.04, 0.04, 0.04);
+const LINE_COLOR = rgb(0.08, 0.08, 0.08);
+export const HEADER_RULE_THICKNESS = 1.8;
+export const SUBHEADER_RULE_THICKNESS = 1.5;
+export const BOX_BORDER_THICKNESS = 1.4;
+export const SIGNATURE_LINE_THICKNESS = 0.75;
+const SUMMARY_BOX_GAP = 8;
 const DEVANAGARI_CHAR = /[\u0900-\u097F\u200C\u200D]/u;
 
 export function buildReceiptPdfFilename(receiptNumber: string): string {
@@ -155,14 +156,24 @@ function drawLineText(
   color = BODY_COLOR,
 ): void {
   let cursorX = x;
+  const y = page.getHeight() - top - size;
   for (const segment of segments(text, fonts, bold)) {
     page.drawText(segment.text, {
       x: cursorX,
-      y: page.getHeight() - top - size,
+      y,
       size,
       font: segment.font,
       color,
     });
+    if (bold && segment.font === fonts.nepali) {
+      page.drawText(segment.text, {
+        x: cursorX + 0.25,
+        y,
+        size,
+        font: segment.font,
+        color,
+      });
+    }
     cursorX += segment.font.widthOfTextAtSize(segment.text, size);
   }
 }
@@ -300,7 +311,7 @@ function drawTableRow(
       });
     }
     const value = values[index];
-    if (value) drawCellText(page, value.text, x, top, width, height, header ? 10 : 9.5, fonts, value.align, header || value.bold);
+    if (value) drawCellText(page, value.text, x, top, width, height, header ? 10.5 : 10, fonts, value.align, header || value.bold);
     x += width;
   });
   if (verticalBordersOnly) {
@@ -385,6 +396,74 @@ function drawLabeledDetail(
 export function formatReceiptFiscalYear(fiscalYearName?: string, fiscalYear?: string): string {
   const raw = (fiscalYearName || fiscalYear || '').trim();
   return raw ? toNepaliDigits(raw) : '';
+}
+
+export function formatReceiptBillNumber(receiptNumber: string, branchCode?: string): string {
+  const trimmed = receiptNumber.trim();
+  if (!trimmed) return '';
+  const dotIndex = trimmed.lastIndexOf('.');
+  if (dotIndex !== -1) {
+    const prefix = trimmed.slice(0, dotIndex).trim();
+    const suffix = trimmed.slice(dotIndex + 1).trim();
+    return prefix ? `${prefix}.${toNepaliDigits(suffix)}` : toNepaliDigits(suffix);
+  }
+  const normalizedBranchCode = branchCode?.trim().replace(/\.+$/u, '');
+  if (normalizedBranchCode) {
+    return `${normalizedBranchCode}.${toNepaliDigits(trimmed)}`;
+  }
+  return trimmed.replace(/\d+$/u, (digits) => toNepaliDigits(digits));
+}
+
+const PAYMENT_METHOD_NEPALI_MAP: Record<string, string> = {
+  cash: 'नगद',
+  'cash payment': 'नगद',
+  नगद: 'नगद',
+  bank: 'बैंक',
+  'bank transfer': 'बैंक',
+  बैंक: 'बैंक',
+  cheque: 'चेक',
+  check: 'चेक',
+  चेक: 'चेक',
+  esewa: 'ई-सेवा',
+  'e-sewa': 'ई-सेवा',
+  'ई-सेवा': 'ई-सेवा',
+  इसेवा: 'ई-सेवा',
+  khalti: 'खल्ती',
+  खल्ती: 'खल्ती',
+  fonepay: 'फोनपे',
+  फोनपे: 'फोनपे',
+  connectips: 'कनेक्ट आईपीएस',
+  'connect ips': 'कनेक्ट आईपीएस',
+  online: 'अनलाइन',
+  अनलाइन: 'अनलाइन',
+  qr: 'क्यूआर',
+  क्यूआर: 'क्यूआर',
+};
+
+export function formatReceiptPaymentMethod(paymentMethod?: string | null): string {
+  const trimmed = (paymentMethod ?? '').trim();
+  if (!trimmed) return 'नगद';
+  const mapped = PAYMENT_METHOD_NEPALI_MAP[trimmed.toLocaleLowerCase()];
+  return mapped ?? trimmed;
+}
+
+const COMMON_ENGLISH_REMARK_NEPALI_MAP: Record<string, string> = {
+  cash: 'नगद',
+  paid: 'भुक्तानी',
+  membership: 'सदस्यता',
+  renewal: 'नवीकरण',
+  'membership renewal': 'सदस्यता नवीकरण',
+  none: '—',
+  na: '—',
+  'n/a': '—',
+  '-': '—',
+};
+
+export function formatReceiptRemarks(note?: string | null): string {
+  const trimmed = (note ?? '').trim();
+  if (!trimmed) return '—';
+  const mapped = COMMON_ENGLISH_REMARK_NEPALI_MAP[trimmed.toLocaleLowerCase()];
+  return mapped ?? trimmed;
 }
 
 export function getReceiptConstantContacts(): readonly OrganizationBranch[] {
@@ -475,14 +554,38 @@ function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
     + itemRows.reduce((sum, height) => sum + height, 0)
     + (bill.content.discount > 0 ? 23 : 0)
     + totalRowHeight;
-  const noteText = `कैफियत: ${bill.content.note || bill.content.paymentMethod || '—'}`;
+  const amountWordsText = `अक्षरेपी: ${formatAmountInNepaliWords(bill.content.total)} ।`;
+  const remarksLabelText = `कैफियत: ${formatReceiptRemarks(bill.content.note)}`;
+  const paymentMethodText = `भुक्तानी प्रकार: ${formatReceiptPaymentMethod(bill.content.paymentMethod)}`;
+  const paymentColWidth = Math.max(150, textWidth(paymentMethodText, 10, fonts, true) + 20);
+  const remarksLeftWidth = Math.max(180, innerWidth - paymentColWidth);
   const remarkRows = [
-    `अक्षरमा: ${formatAmountInNepaliWords(bill.content.total)}`,
-    noteText,
-  ].map((text) => Math.max(18, wrapText(text, innerWidth - 12, 9.5, fonts).length * 13 + 4));
-  const remarksEnd = tableEnd + remarkRows.reduce((sum, height) => sum + height, 0);
+    Math.max(20, wrapText(amountWordsText, innerWidth - 12, 10, fonts, true).length * 14 + 6),
+    Math.max(
+      20,
+      wrapText(remarksLabelText, remarksLeftWidth - 12, 10, fonts).length * 14 + 6,
+      wrapText(paymentMethodText, paymentColWidth - 12, 10, fonts, true).length * 14 + 6,
+    ),
+  ];
+  const remarksEnd = tableEnd + SUMMARY_BOX_GAP + remarkRows.reduce((sum, height) => sum + height, 0);
   const signatureTop = Math.max(remarksEnd + 70, PAGE_HEIGHT - 145);
-  return { widths, detailRows, leftLabelOffset, tableTop, itemRows, totalRowHeight, remarkRows, signatureTop, pageHeight: Math.max(PAGE_HEIGHT, signatureTop + 74) };
+  return {
+    widths,
+    detailRows,
+    leftLabelOffset,
+    tableTop,
+    tableEnd,
+    itemRows,
+    totalRowHeight,
+    remarkRows,
+    amountWordsText,
+    remarksLabelText,
+    paymentMethodText,
+    remarksLeftWidth,
+    paymentColWidth,
+    signatureTop,
+    pageHeight: Math.max(PAGE_HEIGHT, signatureTop + 74),
+  };
 }
 
 function drawReceiptFooter(
@@ -493,29 +596,32 @@ function drawReceiptFooter(
   viewedAt: string,
 ): void {
   const centerX = PAGE_WIDTH / 2;
-  const signatureWidth = 92;
-  const rightSignatureX = PAGE_WIDTH - MARGIN - signatureWidth;
+  const sideInset = 10;
+  const signatureWidth = 96;
+  const leftSignatureX = MARGIN + sideInset;
+  const rightEdge = PAGE_WIDTH - MARGIN - sideInset;
+  const rightSignatureX = rightEdge - signatureWidth;
   const signatureLineY = page.getHeight() - signatureTop + 3;
   const detailsTop = signatureTop + 18;
   const details = getBillFooterDetails(bill.content, viewedAt);
 
   page.drawLine({
-    start: { x: MARGIN + 10, y: signatureLineY },
-    end: { x: MARGIN + 10 + signatureWidth, y: signatureLineY },
+    start: { x: leftSignatureX, y: signatureLineY },
+    end: { x: leftSignatureX + signatureWidth, y: signatureLineY },
     thickness: SIGNATURE_LINE_THICKNESS,
     color: LINE_COLOR,
   });
   page.drawLine({
     start: { x: rightSignatureX, y: signatureLineY },
-    end: { x: rightSignatureX + signatureWidth, y: signatureLineY },
+    end: { x: rightEdge, y: signatureLineY },
     thickness: SIGNATURE_LINE_THICKNESS,
     color: LINE_COLOR,
   });
-  drawLineText(page, BILL_FOOTER_LABELS.payerSignature, MARGIN + 10, signatureTop, 10, fonts, true);
-  drawRightText(page, BILL_FOOTER_LABELS.receiverSignature, PAGE_WIDTH - MARGIN - 10, signatureTop, 10, fonts, true);
-  drawLineText(page, details.date, MARGIN + 10, detailsTop, 8.5, fonts);
+  drawLineText(page, BILL_FOOTER_LABELS.payerSignature, leftSignatureX, signatureTop, 10, fonts, true);
+  drawRightText(page, BILL_FOOTER_LABELS.receiverSignature, rightEdge, signatureTop, 10, fonts, true);
+  drawLineText(page, details.date, leftSignatureX, detailsTop, 9, fonts);
   drawCenteredText(page, details.time, centerX, detailsTop, 9, fonts);
-  drawRightText(page, details.issuedBy, PAGE_WIDTH - MARGIN - 10, detailsTop, 8.5, fonts);
+  drawRightText(page, details.issuedBy, rightEdge, detailsTop, 9, fonts);
 }
 
 function drawReceipt(
@@ -562,13 +668,17 @@ function drawReceipt(
   drawRule(page, 120, LINE_COLOR, HEADER_RULE_THICKNESS);
 
   const receiptRowTop = 126;
-  const receiptLabel = `बिल नं. ${bill.receiptNumber} (${branchName || '—'})`;
-  const receiptDate = `मिति ${formatDocumentNepaliDate(content.billingDate)} (${formatDocumentTime(bill.createdAt)})`;
-  drawLineText(page, receiptLabel, MARGIN + 8, receiptRowTop, 10, fonts, true);
+  const formattedBillNumber = formatReceiptBillNumber(bill.receiptNumber, content.branch.BranchCode);
+  const receiptLabel = `बिल नं. ${formattedBillNumber} (${branchName || '—'})`;
+  const formattedTime = formatDocumentTime(bill.createdAt);
+  const receiptDate = formattedTime
+    ? `मिति ${formatDocumentNepaliDate(content.billingDate)} (${formattedTime})`
+    : `मिति ${formatDocumentNepaliDate(content.billingDate)}`;
+  drawLineText(page, receiptLabel, MARGIN + 8, receiptRowTop, 10.5, fonts, true);
   if (brand.panNumber) {
-    drawCenteredText(page, `पान नं. ${toNepaliDigits(brand.panNumber)}`, centerX, receiptRowTop, 9.5, fonts, true);
+    drawCenteredText(page, `पान नं. ${toNepaliDigits(brand.panNumber)}`, centerX, receiptRowTop, 10, fonts, true);
   }
-  drawRightText(page, receiptDate, PAGE_WIDTH - MARGIN - 8, receiptRowTop, 9.5, fonts);
+  drawRightText(page, receiptDate, PAGE_WIDTH - MARGIN - 8, receiptRowTop, 10, fonts, true);
   drawRule(page, 147, LINE_COLOR, SUBHEADER_RULE_THICKNESS);
 
   let detailTop = 157;
@@ -590,7 +700,7 @@ function drawReceipt(
   content.items.forEach((item, index) => {
     const rowHeight = layout.itemRows[index];
     top = drawTableRow(page, top, rowHeight, layout.widths, [
-      { text: formatDocumentCount(index + 1), align: 'center' },
+      { text: formatReceiptSerialNumber(index + 1), align: 'center' },
       { text: formatReceiptItemLabel(item) },
       { text: formatDocumentCurrency(item.amount), align: 'right' },
       { text: formatDocumentCurrency(item.amount), align: 'right' },
@@ -615,23 +725,42 @@ function drawReceipt(
     { text: showCopyLabel ? `प्रतिलिपि ${toNepaliDigits(String(copyNumber))}` : '', align: 'center', bold: copyCount > 1 },
   ], fonts);
 
-  const remarks = [
-    `अक्षरमा: ${formatAmountInNepaliWords(content.total)}`,
-    `कैफियत: ${content.note || content.paymentMethod || '—'}`,
-  ];
-  remarks.forEach((text, index) => {
-    const height = layout.remarkRows[index];
-    page.drawRectangle({
-      x: MARGIN,
-      y: page.getHeight() - top - height,
-      width: innerWidth,
-      height,
-      borderColor: LINE_COLOR,
-      borderWidth: BOX_BORDER_THICKNESS,
-    });
-    drawCellText(page, text, MARGIN, top, innerWidth, height, 9.5, fonts);
-    top += height;
+  top += SUMMARY_BOX_GAP;
+
+  const amountWordsHeight = layout.remarkRows[0];
+  page.drawRectangle({
+    x: MARGIN,
+    y: page.getHeight() - top - amountWordsHeight,
+    width: innerWidth,
+    height: amountWordsHeight,
+    borderColor: LINE_COLOR,
+    borderWidth: BOX_BORDER_THICKNESS,
   });
+  drawCellText(page, layout.amountWordsText, MARGIN, top, innerWidth, amountWordsHeight, 10, fonts, 'left', true);
+  top += amountWordsHeight;
+
+  const secondRowHeight = layout.remarkRows[1];
+  page.drawRectangle({
+    x: MARGIN,
+    y: page.getHeight() - top - secondRowHeight,
+    width: innerWidth,
+    height: secondRowHeight,
+    borderColor: LINE_COLOR,
+    borderWidth: BOX_BORDER_THICKNESS,
+  });
+  drawCellText(page, layout.remarksLabelText, MARGIN, top, layout.remarksLeftWidth, secondRowHeight, 10, fonts, 'left', false);
+  drawCellText(
+    page,
+    layout.paymentMethodText,
+    MARGIN + layout.remarksLeftWidth,
+    top,
+    layout.paymentColWidth,
+    secondRowHeight,
+    10,
+    fonts,
+    'right',
+    true,
+  );
 
   drawReceiptFooter(page, bill, fonts, layout.signatureTop, viewedAt);
   if (voided) {

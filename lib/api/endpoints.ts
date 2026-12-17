@@ -149,6 +149,7 @@ export const endpoints = {
   permissions: {
     catalog: 'permissions/catalog',
     me: 'permissions/me',
+    byUser: (userId: ResourceId) => `permissions/users/${encodeURIComponent(String(userId))}`,
     list: (tenantId?: string) => `permissions${buildQueryString({ tenant_id: tenantId })}`,
     create: 'permissions',
     byTenantRole: (tenantId: string, role: string) => (

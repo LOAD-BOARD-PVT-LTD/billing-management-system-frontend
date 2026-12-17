@@ -5,6 +5,7 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { FilePreviewList } from '@/shared/files';
 import { formatCurrency, toNepaliDigits } from '@/utils/numbers';
 import { getReceiptOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
+import { formatReceiptPaymentMethod, formatReceiptRemarks } from '@/features/receipts/services/receipt-pdf-generator';
 
 export function ReceiptDetails({ receipt, open, onOpenChange }: { receipt: ReceiptRecord | null; open: boolean; onOpenChange: (open: boolean) => void }) {
 	if (!receipt) return null;
@@ -32,7 +33,7 @@ export function ReceiptDetails({ receipt, open, onOpenChange }: { receipt: Recei
 		['संस्था', receipt.organizationName],
 		['भुक्तानी मिति', receipt.paymentDate],
 		['म्याद समाप्ति', receipt.validUntil],
-		['भुक्तानी विधि', receipt.paymentMethod],
+		['भुक्तानी प्रकार', formatReceiptPaymentMethod(receipt.paymentMethod)],
 		['शाखा', receipt.branchName],
 		['प्रयोगकर्ता', receipt.userName],
 		['स्थिति', receipt.status === 'PAID' ? 'भुक्तानी' : receipt.status === 'CANCELLED' ? 'रद्द' : 'बाँकी'],
@@ -68,7 +69,7 @@ export function ReceiptDetails({ receipt, open, onOpenChange }: { receipt: Recei
 						</ul>
 					</div>
 				) : null}
-				<div className="rounded-md bg-muted/40 p-3"><p className="text-xs font-medium">कैफियत</p><p className="mt-1 text-xs text-muted-foreground">{receipt.bill.content.note || 'कैफियत छैन।'}</p></div>
+				<div className="rounded-md bg-muted/40 p-3"><p className="text-xs font-medium">कैफियत</p><p className="mt-1 text-xs text-muted-foreground">{receipt.bill.content.note?.trim() ? formatReceiptRemarks(receipt.bill.content.note) : 'कैफियत छैन।'}</p></div>
 				{receipt.bill.content.receiptPdf ? (
 					<FilePreviewList
 						files={[receipt.bill.content.receiptPdf]}

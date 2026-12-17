@@ -25,6 +25,7 @@ import {
 } from '@/lib/search/global-search.service';
 import { useOrganization } from '@/contexts/organization-context';
 import { useTranslations } from '@/utils/translations';
+import { canAccessRoute, usePermissions } from '@/features/permissions';
 import { globalSearchKeys } from '@/lib/query/query-keys';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -119,6 +120,8 @@ export function GlobalSearch() {
   const queryClient = useQueryClient();
   const { organization } = useOrganization();
   const { currencySymbol } = organization;
+  const { permissions, can } = usePermissions();
+  const canReadReceipts = can('BillResource', 'READ');
   const [open, setOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -128,7 +131,6 @@ export function GlobalSearch() {
 
   useEffect(() => {
     if (trimmedSearch.length < MIN_QUERY_LENGTH) {
-      setDebouncedSearch('');
       return;
     }
     const timer = window.setTimeout(() => {
@@ -139,9 +141,14 @@ export function GlobalSearch() {
 
   const activeDebouncedSearch = trimmedSearch.length >= MIN_QUERY_LENGTH ? debouncedSearch : '';
   const searchQuery = useQuery({
-    queryKey: globalSearchKeys.search(activeDebouncedSearch),
+    queryKey: [...globalSearchKeys.search(activeDebouncedSearch), canReadReceipts ? 'bills-yes' : 'bills-no'],
     enabled: open && activeDebouncedSearch.length >= MIN_QUERY_LENGTH,
-    queryFn: ({ signal }) => executeGlobalSearch(activeDebouncedSearch, { queryClient, signal }),
+    queryFn: ({ signal }) => executeGlobalSearch(activeDebouncedSearch, {
+      queryClient,
+      signal,
+      canReadReceipts,
+      canAccessPage: (href) => canAccessRoute(href, permissions),
+    }),
   });
   const results = searchQuery.data ?? INITIAL_RESULTS;
   const isLoading = searchQuery.isFetching;
@@ -289,7 +296,7 @@ export function GlobalSearch() {
             </CommandGroup>
           ) : null}
 
-          {results.receipts.length ? (
+          {canReadReceipts && results.receipts.length ? (
             <CommandGroup heading={t('globalSearch.receiptsGroup')}>
               {results.receipts.map((receipt) => {
                 const secondaryLine = [

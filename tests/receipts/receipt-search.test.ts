@@ -6,8 +6,10 @@ import {
   buildReceiptSearchIndex,
   compareReceiptsLatestFirst,
   filterReceiptRecords,
+  hasEffectiveReceiptSearchQuery,
   matchesReceiptSearch,
   normalizeReceiptApiSearchQuery,
+  shouldRunProjectedSearchFallback,
 } from '@/features/receipts/utils/receipt-search';
 import { createTestReceipt } from '@/tests/helpers/fixtures';
 
@@ -283,5 +285,72 @@ describe('Receipt search and general filtering', () => {
     assert.equal(matchesReceiptSearch(newestT02, 'T02.५४९'), true);
     assert.equal(matchesReceiptSearch(newerLodbod, 'Yuijan Operator'), true);
     assert.equal(matchesReceiptSearch(olderMain, 'MAIN.301'), true);
+  });
+
+  it('strips fiscal-year affixes from API queries, supports multi-owner names, rejects punctuation-only queries, and triggers multi-word fallback', () => {
+    const [nepaliReceipt, englishReceipt] = buildSampleReceipts();
+
+    // 1. Fiscal-year prefix & parenthesized suffix normalization without affecting ONL-000389 or vehicle numbers
+    assert.equal(normalizeReceiptApiSearchQuery('२०८३/८४-CIT.१०१'), 'CIT.101');
+    assert.equal(normalizeReceiptApiSearchQuery('2083/2084 - CIT.101'), 'CIT.101');
+    assert.equal(normalizeReceiptApiSearchQuery('CIT.101 (२०८३/८४)'), 'CIT.101');
+    assert.equal(normalizeReceiptApiSearchQuery('ONL-000389'), 'ONL-000389');
+    assert.equal(normalizeReceiptApiSearchQuery('BA-12-JHA-1122'), 'BA-12-JHA-1122');
+
+    // Client-side match on FY-prefixed receipt number & multi-word non-contiguous owner names
+    assert.equal(matchesReceiptSearch(nepaliReceipt, '२०८३/८४-CIT.१०१'), true);
+    assert.equal(matchesReceiptSearch(nepaliReceipt, 'राम थापा'), true);
+    assert.equal(matchesReceiptSearch(nepaliReceipt, 'थापा राम'), true);
+    assert.equal(matchesReceiptSearch(nepaliReceipt, 'हरि बहादुर'), true);
+
+    // 2. Projected summary row with additional ownerNames array (without resourceContent)
+    const multiOwnerSummary = createTestReceipt('777', {
+      receiptNumber: 'T02.777',
+      customerName: 'Primary Owner',
+      ownerNames: ['Primary Owner', 'Secondary Partner Shrestha'],
+    });
+    assert.equal(matchesReceiptSearch(multiOwnerSummary, 'Secondary Partner'), true);
+    assert.equal(matchesReceiptSearch(multiOwnerSummary, 'Shrestha'), true);
+
+    // 3. Punctuation-only queries must NOT match everything
+    assert.equal(hasEffectiveReceiptSearchQuery(','), false);
+    assert.equal(hasEffectiveReceiptSearchQuery('---'), false);
+    assert.equal(hasEffectiveReceiptSearchQuery('CIT.101'), true);
+    assert.equal(matchesReceiptSearch(nepaliReceipt, ','), false);
+    assert.equal(matchesReceiptSearch(nepaliReceipt, '---'), false);
+
+    // 4. Fallback triggers on multi-word queries even when backend returns literal-only partial rows
+    assert.equal(
+      shouldRunProjectedSearchFallback({
+        query: 'राम थापा',
+        apiSearch: 'राम थापा',
+        rows: [nepaliReceipt],
+      }),
+      true,
+    );
+    assert.equal(
+      shouldRunProjectedSearchFallback({
+        query: 'CIT.१०१',
+        apiSearch: 'CIT.101',
+        rows: [nepaliReceipt],
+      }),
+      false,
+    );
+    assert.equal(
+      shouldRunProjectedSearchFallback({
+        query: 'Sita',
+        apiSearch: 'Sita',
+        rows: [],
+      }),
+      true,
+    );
+    assert.equal(
+      shouldRunProjectedSearchFallback({
+        query: ',',
+        apiSearch: '',
+        rows: [englishReceipt],
+      }),
+      false,
+    );
   });
 });

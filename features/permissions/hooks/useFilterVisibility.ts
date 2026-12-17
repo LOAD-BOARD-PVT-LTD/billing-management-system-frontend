@@ -2,7 +2,10 @@
 
 import { usePermissions } from '@/features/permissions/hooks/usePermissions';
 import type { NormalizedPermissions } from '@/features/permissions/types/permission.types';
-import { evaluatePermission } from '@/features/permissions/utils/permission-helpers';
+import {
+  evaluatePermission,
+  isOrgWideBranchScope,
+} from '@/features/permissions/utils/permission-helpers';
 
 export interface FilterVisibility {
   showBranchFilter: boolean;
@@ -20,24 +23,12 @@ export function resolveFilterVisibility(
     return { showBranchFilter: false, showUserFilter: false };
   }
 
-  const canReadBranches = evaluatePermission(permissions, {
-    resource: 'BranchResource',
-    action: 'READ',
-  });
-  const hasOrganizationBranchScope =
-    permissions.source !== 'none'
-    && permissions.branchIds.length === 0
-    && (
-      evaluatePermission(permissions, { resource: 'BillResource', action: 'READ' })
-      || evaluatePermission(permissions, { resource: 'ReportResource', action: 'READ' })
-    );
   const hasMultiBranchScope =
-    permissions.branchIds.includes('*')
-    || permissions.branchIds.length > 1
-    || hasOrganizationBranchScope;
+    isOrgWideBranchScope(permissions)
+    || permissions.branchIds.filter((id) => id !== '*').length > 1;
 
   return {
-    showBranchFilter: canReadBranches || hasMultiBranchScope,
+    showBranchFilter: hasMultiBranchScope,
     showUserFilter: evaluatePermission(permissions, {
       resource: 'UserResource',
       action: 'READ',

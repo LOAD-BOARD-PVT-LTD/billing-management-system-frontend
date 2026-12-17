@@ -42,8 +42,12 @@ export function stripReceiptSearchLabels(query: string): string {
   return query.replace(UI_PREFIX_LABELS_RE, ' ');
 }
 
+export function hasEffectiveReceiptSearchQuery(query: string): boolean {
+  return toCompactSearchForm(normalizeReceiptSearchText(stripReceiptSearchLabels(query))).length > 0;
+}
+
 /**
- * Normalizes a user search query (strips UI owner labels and converts Nepali digits to ASCII)
+ * Normalizes a user search query (strips UI owner labels, fiscal-year affixes, and Nepali digits)
  * before sending it to backend search APIs.
  */
 export function normalizeReceiptApiSearchQuery(query: string): string {
@@ -51,6 +55,9 @@ export function normalizeReceiptApiSearchQuery(query: string): string {
     .normalize('NFKC')
     .replace(ZERO_WIDTH_CHARS_RE, '')
     .replace(/\s+/gu, ' ')
+    .trim()
+    .replace(/^\d{4}\/\d{2,4}\s*[-–—]\s*(?=[A-Za-z0-9])/u, '')
+    .replace(/\s*\(\s*\d{4}\/\d{2,4}\s*\)$/u, '')
     .trim();
 }
 
@@ -152,6 +159,9 @@ export function extractReceiptSearchFields(receipt: ReceiptRecord): string[] {
   push(receipt.id);
   if (receipt.receiptNumber) {
     push(formatReceiptNumberWithFiscalYear(receipt.receiptNumber, receipt.fiscalYear));
+    if (receipt.fiscalYear) {
+      push(`${receipt.fiscalYear}-${receipt.receiptNumber}`);
+    }
   }
 
   push(receipt.vehicleNumber);
@@ -160,6 +170,11 @@ export function extractReceiptSearchFields(receipt: ReceiptRecord): string[] {
   push(vehicle?.route);
 
   push(receipt.customerName);
+  if (Array.isArray(receipt.ownerNames)) {
+    for (const owner of receipt.ownerNames) {
+      push(owner);
+    }
+  }
   push(vehicle?.ownerName);
   push(vehicle?.operatorName);
   push(customer?.name);
@@ -244,13 +259,15 @@ function fieldMatchesToken(
 }
 
 export function matchesReceiptSearchIndex(index: ReceiptSearchIndex, query: string): boolean {
+  if (!query.trim()) return true;
   const cleaned = normalizeReceiptSearchText(stripReceiptSearchLabels(query));
   if (!cleaned) return true;
 
   const fullSpaced = toSpacedSearchForm(cleaned);
   const fullCompact = toCompactSearchForm(cleaned);
+  if (!fullCompact) return false;
 
-  if (fullCompact && index.fields.some((field) => field.compact.includes(fullCompact))) {
+  if (index.fields.some((field) => field.compact.includes(fullCompact))) {
     return true;
   }
   if (fullSpaced && index.fields.some((field) => field.spaced.includes(fullSpaced))) {
@@ -262,7 +279,7 @@ export function matchesReceiptSearchIndex(index: ReceiptSearchIndex, query: stri
     .map((token) => token.replace(/^[,;|]+|[,;|]+$/gu, ''))
     .filter(Boolean);
 
-  if (!rawTokens.length) return true;
+  if (!rawTokens.length) return false;
 
   const wordTokens = rawTokens.filter((token) => toCompactSearchForm(token).length > 0);
   const effectiveTokens = wordTokens.length > 0 ? wordTokens : rawTokens;
@@ -274,6 +291,29 @@ export function matchesReceiptSearchIndex(index: ReceiptSearchIndex, query: stri
       fieldMatchesToken(field, token, tokenSpaced, tokenCompact),
     );
   });
+}
+
+export function shouldRunProjectedSearchFallback(params: {
+  query: string;
+  apiSearch: string;
+  rows: readonly ReceiptRecord[];
+}): boolean {
+  const { query, apiSearch, rows } = params;
+  if (!apiSearch || !hasEffectiveReceiptSearchQuery(query)) {
+    return false;
+  }
+  if (rows.length === 0) {
+    return true;
+  }
+  if (rows.some((row) => !matchesReceiptSearch(row, query))) {
+    return true;
+  }
+  const wordTokenCount = apiSearch
+    .trim()
+    .split(/\s+/u)
+    .filter((token) => toCompactSearchForm(token).length > 0)
+    .length;
+  return wordTokenCount >= 2;
 }
 
 export function matchesReceiptSearch(receipt: ReceiptRecord, query: string): boolean {

@@ -1,5 +1,5 @@
 import type { BillResourceContent } from '@/features/billing/model/bill.types';
-import { formatDocumentEnglishTimestamp, formatDocumentTime } from './format-date';
+import { formatDocumentNepaliTimestampDate, formatDocumentTime } from './format-date';
 
 export const BILL_FOOTER_LABELS = {
   payerSignature: 'बुझाउनेको सही',
@@ -11,7 +11,7 @@ export function getBillFooterDetails(
   viewedAt: string,
 ) {
   return {
-    date: formatDocumentEnglishTimestamp(viewedAt),
+    date: formatDocumentNepaliTimestampDate(viewedAt),
     time: formatDocumentTime(viewedAt),
     issuedBy: content.createdBy?.name
       || content.createdBy?.username

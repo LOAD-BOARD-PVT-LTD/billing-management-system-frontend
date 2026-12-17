@@ -67,6 +67,9 @@ export const permissionsKeys = {
   me: (userId?: string, tenantId?: string, role?: string) => (
     [...permissionsKeys.all, 'me', userId ?? 'anonymous', tenantId ?? 'default', role ?? 'none'] as const
   ),
+  byUser: (userId?: string | number) => (
+    [...permissionsKeys.all, 'user', userId ? String(userId) : 'none'] as const
+  ),
   catalog: () => [...permissionsKeys.all, 'catalog'] as const,
   policies: (tenantId?: string) => [...permissionsKeys.all, 'policies', tenantId ?? 'all'] as const,
   byTenantRole: (tenantId?: string, role?: string) => (

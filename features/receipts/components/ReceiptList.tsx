@@ -26,8 +26,10 @@ import { resolveReceiptApiUserFilter } from '@/features/receipts/utils/receipt-f
 import {
 	compareReceiptsLatestFirst,
 	filterReceiptRecords,
-	matchesReceiptSearch,
+	hasEffectiveReceiptSearchQuery,
 	normalizeReceiptApiSearchQuery,
+	shouldRunProjectedSearchFallback,
+	stripReceiptSearchLabels,
 } from '@/features/receipts/utils/receipt-search';
 import type { ReceiptRecord, ReceiptSortDirection } from '@/features/receipts/model/receipt';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
@@ -64,6 +66,7 @@ import { memberKeys } from '@/lib/query/member-keys';
 import { dashboardKeys, reportsKeys } from '@/lib/query/query-keys';
 import { exportReportExcel } from '@/shared/report-export';
 import { getReceiptBillIdSortValue } from '@/lib/receipts/receipt-bill-sort';
+import { toNepaliDigits } from '@/utils/numbers';
 import { getNepaliFiscalYear } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
 
@@ -137,14 +140,22 @@ export function ReceiptList() {
 	const { records: branches, reload: reloadBranches } = useBranches();
 	const { records: users, reload: reloadUsers } = useUsers();
 	const { showBranchFilter, showUserFilter } = useFilterVisibility();
-	const canReadReceipts = evaluatePermission(permissions, { resource: 'BillResource', action: 'READ' });
+	const canReadReceipts = !permissionsLoading && evaluatePermission(permissions, { resource: 'BillResource', action: 'READ' });
 	const allowedBranches = useMemo(
 		() => filterAllowedBranches(branches, permissions),
 		[branches, permissions],
 	);
+	const rawBootstrapBranchId = bootstrap?.user?.branchId;
+	const fallbackAssignedBranchId = (
+		permissions.assignedBranchId
+		?? user?.branchId
+		?? (typeof rawBootstrapBranchId === 'string' || typeof rawBootstrapBranchId === 'number'
+			? String(rawBootstrapBranchId)
+			: undefined)
+	);
 	const lockedBranchName = useMemo(
-		() => resolveLockedReceiptBranchName(permissions, branches),
-		[branches, permissions],
+		() => resolveLockedReceiptBranchName(permissions, branches, fallbackAssignedBranchId),
+		[branches, fallbackAssignedBranchId, permissions],
 	);
 	const { downloadReceipt: downloadReceiptFile } = useDownloadReceipt();
 	const { policy: cancelWindow, error: cancelWindowError } = useReceiptCancelWindow();
@@ -205,9 +216,11 @@ export function ReceiptList() {
 		[filters.user, serverUsers, users],
 	);
 	const activeBranchFilter = lockedBranchName ?? (filters.branch !== 'all' ? filters.branch : undefined);
+	const hasPunctuationOnlySearch = Boolean(stripReceiptSearchLabels(debouncedSearch).trim())
+		&& !hasEffectiveReceiptSearchQuery(debouncedSearch);
 	const normalizedApiSearch = useMemo(
-		() => normalizeReceiptApiSearchQuery(debouncedSearch),
-		[debouncedSearch],
+		() => (hasPunctuationOnlySearch ? '' : normalizeReceiptApiSearchQuery(debouncedSearch)),
+		[debouncedSearch, hasPunctuationOnlySearch],
 	);
 	const includeFilterOptions = !(
 		page > 1
@@ -231,7 +244,7 @@ export function ReceiptList() {
 		sortBy: sortColumn || undefined,
 		sortDir: sortDirection ?? undefined,
 		...(includeFilterOptions ? {} : { includeFilterOptions: false }),
-	}, isProjectedApiEnabled && canReadReceipts);
+	}, isProjectedApiEnabled && canReadReceipts && !hasPunctuationOnlySearch);
 
 	const projectedBillsPage = isProjectedApiEnabled ? (billsListQuery.data ?? null) : null;
 	const useProjectedList = Boolean(isProjectedApiEnabled && projectedBillsPage);
@@ -241,13 +254,15 @@ export function ReceiptList() {
 	);
 	const projectedSearchNeedsFallback = Boolean(
 		useProjectedList
+		&& !hasPunctuationOnlySearch
 		&& normalizedApiSearch
 		&& billsListQuery.isFetched
 		&& !billsListQuery.isFetching
-		&& (
-			rawProjectedRows.length === 0
-			|| rawProjectedRows.some((row) => !matchesReceiptSearch(row, debouncedSearch))
-		),
+		&& shouldRunProjectedSearchFallback({
+			query: debouncedSearch,
+			apiSearch: normalizedApiSearch,
+			rows: rawProjectedRows,
+		}),
 	);
 	const searchFallbackQuery = useQuery<ReceiptRecord[]>({
 		queryKey: receiptsKeys.projectedList({
@@ -289,7 +304,9 @@ export function ReceiptList() {
 		}),
 		[activeServerFilterOptions?.users, serverBranches, serverUsers],
 	);
-	const shouldRunLegacyReceipts = canReadReceipts && (!isProjectedApiEnabled || (!billsListQuery.isLoading && !billsListQuery.data));
+	const shouldRunLegacyReceipts = canReadReceipts
+		&& !hasPunctuationOnlySearch
+		&& (!isProjectedApiEnabled || (!billsListQuery.isLoading && !billsListQuery.data));
 
 	const { records: streamRecords, isLoading: legacyLoading, isFetching: legacyFetching, error: legacyError, reload: legacyReload } = useReceipts({
 		fiscalYear: fiscalYear !== 'all' ? fiscalYear : undefined,
@@ -323,6 +340,9 @@ export function ReceiptList() {
 		[activeServerFilterOptions?.fiscalYears, bootstrap?.fiscalYears?.selectableYears, defaultFiscalYear, managedFiscalYears, records],
 	);
 	const activeFilteredRecords = useMemo(() => {
+		if (hasPunctuationOnlySearch) {
+			return [];
+		}
 		let candidateRows: ReceiptRecord[];
 		if (useSearchFallback) {
 			candidateRows = filterReceiptRecords({
@@ -352,6 +372,7 @@ export function ReceiptList() {
 		debouncedSearch,
 		filters,
 		fiscalYear,
+		hasPunctuationOnlySearch,
 		legacyFilteredRecords,
 		permissions,
 		projectedBillsPage,
@@ -391,7 +412,11 @@ export function ReceiptList() {
 			return (typeof left === 'number' && typeof right === 'number' ? left - right : String(left).localeCompare(String(right), 'ne')) * direction;
 		});
 	}, [resolvedFilteredRecords, sortColumn, sortDirection, useProjectedList, useSearchFallback]);
-	const totalRecordsCount = useProjectedList && !useSearchFallback && projectedBillsPage ? projectedBillsPage.total : sortedRecords.length;
+	const totalRecordsCount = hasPunctuationOnlySearch
+		? 0
+		: useProjectedList && !useSearchFallback && projectedBillsPage
+			? projectedBillsPage.total
+			: sortedRecords.length;
 	const pageCount = Math.max(1, Math.ceil(totalRecordsCount / pageSize));
 	const currentPage = Math.min(page, pageCount);
 	const pageRecords = useProjectedList && !useSearchFallback
@@ -607,11 +632,15 @@ export function ReceiptList() {
 		setIsExportingExcel(true);
 		try {
 			const activeSearch = filters.search.trim();
-			const activeApiSearch = normalizeReceiptApiSearchQuery(activeSearch);
+			const activeHasPunctuationOnly = Boolean(stripReceiptSearchLabels(activeSearch).trim())
+				&& !hasEffectiveReceiptSearchQuery(activeSearch);
+			const activeApiSearch = activeHasPunctuationOnly ? '' : normalizeReceiptApiSearchQuery(activeSearch);
 			const activeBranch = lockedBranchName ?? (filters.branch !== 'all' ? filters.branch : undefined);
 			let exportRows: ReceiptRecord[];
 
-			if (useProjectedList) {
+			if (activeHasPunctuationOnly) {
+				exportRows = [];
+			} else if (useProjectedList) {
 				let allRows = await fetchAllBillsList({
 					fiscalYear: fiscalYear !== 'all' ? fiscalYear : undefined,
 					search: activeApiSearch || undefined,
@@ -625,7 +654,11 @@ export function ReceiptList() {
 				});
 				if (
 					activeApiSearch
-					&& (allRows.length === 0 || allRows.some((row) => !matchesReceiptSearch(row, activeSearch)))
+					&& shouldRunProjectedSearchFallback({
+						query: activeSearch,
+						apiSearch: activeApiSearch,
+						rows: allRows,
+					})
 				) {
 					const unfilteredRows = await fetchAllBillsList({
 						fiscalYear: fiscalYear !== 'all' ? fiscalYear : undefined,
@@ -725,6 +758,26 @@ export function ReceiptList() {
 					<p className="text-xs text-muted-foreground" aria-live="polite">{totalRecordsCount} रसिद</p>
 					<p className="text-[10px] text-muted-foreground">देखाइएका स्तम्भ: {visibleColumns.length}</p>
 				</div>
+				{fiscalYear !== 'all' && Boolean(debouncedSearch.trim()) && !hasPunctuationOnlySearch && !tableLoading && totalRecordsCount === 0 && (
+					<div
+						role="status"
+						aria-live="polite"
+						className="mb-3 flex flex-col gap-2 rounded-md border border-amber-300/70 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100"
+					>
+						<span>
+							आर्थिक वर्ष <strong>{toNepaliDigits(fiscalYear)}</strong> मा &ldquo;{debouncedSearch.trim()}&rdquo; सँग मिल्ने रसिद भेटिएन।
+						</span>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							onClick={() => setFiscalYear('all')}
+							className="h-7 shrink-0 bg-background text-xs"
+						>
+							सबै आर्थिक वर्षमा खोज्नुहोस्
+						</Button>
+					</div>
+				)}
 				<ReceiptTable
 					rows={pageRecords}
 					visibleColumns={visibleColumns}

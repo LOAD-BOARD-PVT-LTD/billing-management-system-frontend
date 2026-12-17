@@ -14,6 +14,7 @@ export interface ReceiptRecord {
   currentVehicleNumber?: string;
   finalDigits: string;
   customerName: string;
+  ownerNames?: string[];
   organizationName: string;
   billingDate: string;
   paymentDate: string;

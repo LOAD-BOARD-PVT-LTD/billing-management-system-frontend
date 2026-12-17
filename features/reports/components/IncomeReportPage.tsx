@@ -9,6 +9,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
+import { useCan } from '@/features/permissions';
 import { useFilterVisibility } from '@/features/permissions/hooks/useFilterVisibility';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
 import { IncomeReportColumnMenu } from '@/features/reports/components/IncomeReportColumnMenu';
@@ -20,6 +21,7 @@ import { useIncomeReportColumns } from '@/features/reports/hooks/use-income-repo
 import { useIncomeReport } from '@/features/reports/hooks/use-income-report';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
+import { resolveIncomeReportBranchBehavior } from '@/features/reports/utils/report-branch-scope';
 import { useReportBranchScope } from '@/features/reports/hooks/useReportBranchScope';
 import { useReportFilterOptions, useServerIncomeReport } from '@/features/reports/hooks/useServerReports';
 import {
@@ -176,18 +178,28 @@ export function IncomeReportPage() {
   const branchesQuery = useBranches();
   const usersQuery = useUsers();
   const { showBranchFilter } = useFilterVisibility();
+  const canReadReceipts = useCan('BillResource', 'READ');
   const branchScope = useReportBranchScope();
   const billingRules = useBillingRules();
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
+  const branchBehavior = useMemo(
+    () => resolveIncomeReportBranchBehavior({
+      branchScope,
+      canShowCrossBranchFilter: showBranchFilter,
+      selectedBranchFilter: filters.branch,
+    }),
+    [branchScope, filters.branch, showBranchFilter],
+  );
   const reportFilters = useMemo(() => ({
     ...filters,
+    branch: branchBehavior.effectiveFilterBranch,
     user: 'all',
-  }), [filters]);
+  }), [branchBehavior.effectiveFilterBranch, filters]);
   const header = useReportHeaderDetails(
     'दैनिक आम्दानी',
     filters.dateFrom,
     filters.dateTo,
-    filters.branch === 'all' ? '' : filters.branch,
+    branchBehavior.headerBranch,
   );
   const { visibleColumns, applyColumns } = useIncomeReportColumns();
   const { toast } = useToast();
@@ -217,14 +229,14 @@ export function IncomeReportPage() {
     page,
     pageSize,
     fiscalYear: filters.fiscalYear !== 'all' ? filters.fiscalYear : undefined,
-    branch: filters.branch !== 'all' ? filters.branch : undefined,
+    branch: branchBehavior.apiBranch,
     billType: filters.billType !== 'all' ? filters.billType : undefined,
     feeHead: filters.feeHead !== 'all' ? filters.feeHead : undefined,
     dateFrom: filters.dateFrom || undefined,
     dateTo: filters.dateTo || undefined,
     dateBasis: filters.dateBasis,
     search: debouncedSearch || undefined,
-  }), [debouncedSearch, filters, page, pageSize]);
+  }), [branchBehavior.apiBranch, debouncedSearch, filters, page, pageSize]);
 
   const filterOptionsQuery = useReportFilterOptions(isProjectedApiEnabled);
   const serverQuery = useServerIncomeReport(
@@ -232,13 +244,20 @@ export function IncomeReportPage() {
     isProjectedApiEnabled && validDateRange && branchScope.status === 'ready',
   );
 
-  const serverIncomeRows = useMemo(
+  const normalizedServerIncomeRows = useMemo(
     () => (serverQuery.data?.rows ?? [])
       .map((entry, idx) => normalizeServerIncomeRow(entry, idx))
-      .filter((entry): entry is IncomeReportRow => entry !== null)
-      .filter((entry) => matchesSelectedBranch(entry, filters.branch)),
-    [filters.branch, serverQuery.data?.rows],
+      .filter((entry): entry is IncomeReportRow => entry !== null),
+    [serverQuery.data?.rows],
   );
+  const serverIncomeRows = useMemo(
+    () => normalizedServerIncomeRows
+      .filter((entry) => branchScope.matchesBranch(entry.branchId, entry.branchName))
+      .filter((entry) => branchScope.isAssignedBranchUser || matchesSelectedBranch(entry, filters.branch)),
+    [branchScope, filters.branch, normalizedServerIncomeRows],
+  );
+  const hasScopedOutServerRows = branchScope.isAssignedBranchUser
+    && normalizedServerIncomeRows.length > serverIncomeRows.length;
   const canUseServerRows = Boolean(
     isProjectedApiEnabled
     && branchScope.status === 'ready'
@@ -246,7 +265,8 @@ export function IncomeReportPage() {
     && !serverQuery.isError
     && (serverQuery.data.rows.length === 0 || serverIncomeRows.length > 0),
   );
-  const needsPhoneHydration = canUseServerRows
+  const needsPhoneHydration = canReadReceipts
+    && canUseServerRows
     && serverIncomeRows.some((row) => !row.customerPhone);
   const billsPhoneQuery = useBillsList({
     page: 1,
@@ -271,13 +291,27 @@ export function IncomeReportPage() {
     isFetching: legacyFetching,
     error: legacyError,
     reload: legacyReload,
-  } = useIncomeReport({ enabled: shouldRunLegacy && branchScope.status === 'ready' });
+  } = useIncomeReport({ enabled: shouldRunLegacy && canReadReceipts && branchScope.status === 'ready' });
 
+  const scopedReceipts = useMemo(
+    () => receipts.filter((receipt) => branchScope.matchesReceipt(receipt)),
+    [branchScope, receipts],
+  );
+  const scopedReceiptIds = useMemo(
+    () => new Set(scopedReceipts.map((receipt) => receipt.id)),
+    [scopedReceipts],
+  );
+  const scopedLegacyRows = useMemo(
+    () => (branchScope.isAssignedBranchUser
+      ? rows.filter((row) => scopedReceiptIds.has(row.receiptId))
+      : rows),
+    [branchScope.isAssignedBranchUser, rows, scopedReceiptIds],
+  );
   const filteredRows = useMemo(
     () => (shouldRunLegacy
-      ? filterIncomeReportRows(rows, reportFilters, usersQuery.records)
+      ? filterIncomeReportRows(scopedLegacyRows, reportFilters, usersQuery.records)
       : []),
-    [reportFilters, rows, shouldRunLegacy, usersQuery.records],
+    [reportFilters, scopedLegacyRows, shouldRunLegacy, usersQuery.records],
   );
   const receiptRows = useMemo(() => {
     const uniqueByReceipt = new Map<string, IncomeReportRow>();
@@ -344,7 +378,9 @@ export function IncomeReportPage() {
   }, [sortedRows, tableSearch]);
 
   const totalRowsCount = canUseServerRows && serverQuery.data
-    ? (tableSearch.trim() && searchedRows.length < sortedRows.length ? searchedRows.length : serverQuery.data.total)
+    ? (hasScopedOutServerRows || (tableSearch.trim() && searchedRows.length < sortedRows.length)
+      ? searchedRows.length
+      : serverQuery.data.total)
     : searchedRows.length;
   const pageCount = Math.max(1, Math.ceil(totalRowsCount / pageSize));
   const currentPage = Math.min(page, pageCount);
@@ -356,32 +392,36 @@ export function IncomeReportPage() {
   }, [canUseServerRows, searchedRows, currentPage, pageSize]);
 
   const { fiscalYears, branches, users, feeHeads } = useMemo(() => {
+    const resolvedBranches = branchScope.isAssignedBranchUser
+      ? (branchScope.branchName ? [branchScope.branchName] : [])
+      : (canUseServerRows && filterOptionsQuery.data && filterOptionsQuery.data.branches.length > 0
+          ? filterOptionsQuery.data.branches
+          : buildReportBranchOptions({
+              receipts: scopedReceipts,
+              systemBranches: branchesQuery.records,
+              authUser,
+              systemUsers: usersQuery.records,
+              includeAllBranches: branchBehavior.includeAllBranches,
+            }));
+
     if (canUseServerRows && filterOptionsQuery.data) {
       return {
         fiscalYears: filterOptionsQuery.data.fiscalYears.length > 0
           ? filterOptionsQuery.data.fiscalYears
-          : buildReportFiscalYearOptions({ fiscalYears: billingRules.config.fiscalYears, receipts }),
-        branches: filterOptionsQuery.data.branches.length > 0
-          ? filterOptionsQuery.data.branches
-          : buildReportBranchOptions({
-              receipts,
-              systemBranches: branchesQuery.records,
-              authUser,
-              systemUsers: usersQuery.records,
-              includeAllBranches: branchScope.isAssignedBranchUser,
-            }),
+          : buildReportFiscalYearOptions({ fiscalYears: billingRules.config.fiscalYears, receipts: scopedReceipts }),
+        branches: resolvedBranches,
         users: buildReportUserOptions({
-          receipts,
+          receipts: scopedReceipts,
           systemUsers: usersQuery.records,
           systemBranches: branchesQuery.records,
-          selectedBranch: filters.branch,
+          selectedBranch: reportFilters.branch,
         }),
         feeHeads: filterOptionsQuery.data.feeHeads.length > 0
           ? filterOptionsQuery.data.feeHeads.map((name) => ({ value: name, label: name }))
           : buildReportFeeHeadOptions({
               billingRuleFeeHeads: billingRules.config.feeHeads,
               fiscalYears: billingRules.config.fiscalYears,
-              receipts,
+              receipts: scopedReceipts,
               selectedFiscalYear: filters.fiscalYear,
             }),
       };
@@ -389,39 +429,35 @@ export function IncomeReportPage() {
     return {
       fiscalYears: buildReportFiscalYearOptions({
         fiscalYears: billingRules.config.fiscalYears,
-        receipts,
+        receipts: scopedReceipts,
       }),
-      branches: buildReportBranchOptions({
-        receipts,
-        systemBranches: branchesQuery.records,
-        authUser,
-        systemUsers: usersQuery.records,
-        includeAllBranches: branchScope.isAssignedBranchUser,
-      }),
+      branches: resolvedBranches,
       users: buildReportUserOptions({
-        receipts,
+        receipts: scopedReceipts,
         systemUsers: usersQuery.records,
         systemBranches: branchesQuery.records,
-        selectedBranch: filters.branch,
+        selectedBranch: reportFilters.branch,
       }),
       feeHeads: buildReportFeeHeadOptions({
         billingRuleFeeHeads: billingRules.config.feeHeads,
         fiscalYears: billingRules.config.fiscalYears,
-        receipts,
+        receipts: scopedReceipts,
         selectedFiscalYear: filters.fiscalYear,
       }),
     };
   }, [
     authUser,
-    branchScope.isAssignedBranchUser,
     billingRules.config.feeHeads,
     billingRules.config.fiscalYears,
+    branchBehavior.includeAllBranches,
+    branchScope.branchName,
+    branchScope.isAssignedBranchUser,
     branchesQuery.records,
     canUseServerRows,
     filterOptionsQuery.data,
-    filters.branch,
     filters.fiscalYear,
-    receipts,
+    reportFilters.branch,
+    scopedReceipts,
     usersQuery.records,
   ]);
 
@@ -457,11 +493,12 @@ export function IncomeReportPage() {
             (await fetchAllServerReportRows(fetchServerIncomeReport, serverQueryParams))
               .map((entry, index) => normalizeServerIncomeRow(entry, index))
               .filter((entry): entry is IncomeReportRow => entry !== null)
-              .filter((entry) => matchesSelectedBranch(entry, filters.branch)),
+              .filter((entry) => branchScope.matchesBranch(entry.branchId, entry.branchName))
+              .filter((entry) => branchScope.isAssignedBranchUser || matchesSelectedBranch(entry, filters.branch)),
             billsPhoneQuery.data?.rows,
           ),
         )
-      : buildAmdaniExportRows(receipts, sortedRows.map((row) => row.receiptId));
+      : buildAmdaniExportRows(scopedReceipts, sortedRows.map((row) => row.receiptId));
     return {
       rows: exportRows,
       template: createAmdaniReportTemplate({
@@ -545,7 +582,7 @@ export function IncomeReportPage() {
         users={users}
         feeHeads={feeHeads}
         isFiltered={isFiltered}
-        showBranchFilter={showBranchFilter || branchScope.isAssignedBranchUser}
+        showBranchFilter={branchBehavior.showBranchFilter}
         showUserFilter={false}
         onUpdate={updateReportFilter}
         onClear={() => { clearFilters(); setTableSearch(''); setPage(1); }}

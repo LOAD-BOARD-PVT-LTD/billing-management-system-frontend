@@ -24,7 +24,9 @@ import {
   useCan,
   usePermissionResources,
   useRolePermissionPolicy,
+  useUserPermissionPolicy,
 } from '@/features/permissions';
+import { isApiError } from '@/lib/api/errors';
 import { Role } from '@/types/auth';
 import {
   enrichUsersWithLoginLogs,
@@ -109,6 +111,8 @@ export function UsersPage() {
     error: permissionPoliciesError,
     createPolicy,
     updatePolicy,
+    upsertUserPermissions,
+    resetUserPermissions,
   } = usePermissionResources(tenantId);
   const {
     records: branches,
@@ -147,6 +151,10 @@ export function UsersPage() {
 
   const isFormViewOpen = createOpen || editingUser !== null;
   const activeRolePolicyQuery = useRolePermissionPolicy(tenantId, activeFormRole, isFormViewOpen);
+  const activeUserPermissionQuery = useUserPermissionPolicy(
+    editingUser?.id,
+    Boolean(editingUser?.id) && isFormViewOpen,
+  );
 
   const mergedPermissionPolicies = useMemo(() => {
     const fetchedRolePolicy = activeRolePolicyQuery.data;
@@ -272,8 +280,28 @@ export function UsersPage() {
     }
   };
 
-  const persistPermissionUpdate = async (permissionUpdate?: UserPermissionPolicyUpdate) => {
+  const persistPermissionUpdate = async (
+    permissionUpdate?: UserPermissionPolicyUpdate,
+    targetUserId?: string,
+  ) => {
     if (!permissionUpdate) return false;
+    if (targetUserId && permissionUpdate.userOverrideInput) {
+      try {
+        await upsertUserPermissions({
+          userId: targetUserId,
+          input: permissionUpdate.userOverrideInput,
+        });
+        return true;
+      } catch (error) {
+        const isUnsupportedEndpoint = (
+          (isApiError(error) && (error.status === 404 || error.status === 405 || error.status === 501))
+          || (error instanceof Error && /Request failed \((?:404|405|501)\)/iu.test(error.message))
+        );
+        if (!isUnsupportedEndpoint) {
+          throw error;
+        }
+      }
+    }
     if (permissionUpdate.policyId) {
       await updatePolicy({ id: permissionUpdate.policyId, input: permissionUpdate.input });
       return true;
@@ -288,13 +316,13 @@ export function UsersPage() {
   };
 
   const handleCreate = async (fields: UserFields, permissionUpdate?: UserPermissionPolicyUpdate) => {
-    await create(fields);
-    const updatedPolicy = await persistPermissionUpdate(permissionUpdate);
+    const createdUser = await create(fields);
+    const updatedPolicy = await persistPermissionUpdate(permissionUpdate, createdUser?.id);
     setCreateOpen(false);
     toast({
       title: t('users.toast.createdTitle'),
       description: updatedPolicy
-        ? `${fields.email} · पहुँच अनुमति अद्यावधिक भयो`
+        ? `${fields.email} · व्यक्तिगत पहुँच अनुमति अद्यावधिक भयो`
         : fields.email,
     });
   };
@@ -304,13 +332,22 @@ export function UsersPage() {
   ) => {
     if (!editingUser) throw new Error(t('users.updateFailed'));
     await update(editingUser.id, fields);
-    const updatedPolicy = await persistPermissionUpdate(permissionUpdate);
+    const updatedPolicy = await persistPermissionUpdate(permissionUpdate, editingUser.id);
     setEditingUser(null);
     toast({
       title: t('users.toast.updatedTitle'),
       description: updatedPolicy
-        ? `${fields.email} · पहुँच अनुमति अद्यावधिक भयो`
+        ? `${fields.email} · व्यक्तिगत पहुँच अनुमति अद्यावधिक भयो`
         : fields.email,
+    });
+  };
+  const handleResetUserPermissions = async () => {
+    if (!editingUser) return;
+    await resetUserPermissions(editingUser.id);
+    await activeUserPermissionQuery.refetch();
+    toast({
+      title: 'व्यक्तिगत पहुँच हटाइयो',
+      description: `${editingUser.email} · भूमिकाको डिफल्ट अनुमति लागू भयो`,
     });
   };
   const openCreateForm = () => {
@@ -366,9 +403,17 @@ export function UsersPage() {
     }
   };
 
-  const isLoadingPermissions = isLoadingPermissionPolicies || (isFormViewOpen && activeRolePolicyQuery.isLoading);
+  const isLoadingPermissions = (
+    isLoadingPermissionPolicies
+    || (isFormViewOpen && activeRolePolicyQuery.isLoading)
+    || (Boolean(editingUser?.id) && isFormViewOpen && activeUserPermissionQuery.isLoading)
+  );
   const permissionsError = permissionPoliciesError ?? (
-    activeRolePolicyQuery.error instanceof Error ? activeRolePolicyQuery.error.message : null
+    activeUserPermissionQuery.error instanceof Error
+      ? activeUserPermissionQuery.error.message
+      : activeRolePolicyQuery.error instanceof Error
+        ? activeRolePolicyQuery.error.message
+        : null
   );
 
   const isSavingForm = isCreating || isUpdating || isMutatingPermissions;
@@ -408,10 +453,13 @@ export function UsersPage() {
               tenantId={tenantId}
               permissionCatalog={permissionCatalog.resources}
               permissionPolicies={mergedPermissionPolicies}
+              userPermissionResolution={editingUser ? (activeUserPermissionQuery.data ?? null) : null}
               isLoadingPermissions={isLoadingPermissions}
+              isResettingPermissions={isMutatingPermissions}
               permissionsError={permissionsError}
               canManagePermissions={canManagePermissions}
               onRoleChange={(nextRole) => setActiveFormRole(nextRole)}
+              onResetPermissions={editingUser ? handleResetUserPermissions : undefined}
               onSubmit={handleCreate}
               onUpdate={handleUpdate}
               onCancel={closeForm}

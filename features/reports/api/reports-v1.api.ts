@@ -43,6 +43,7 @@ export interface ServerReportPage<TRow = JsonRecord> {
   pageSize: number;
   summary: JsonRecord | null;
   columns: string[];
+  raw?: JsonRecord | null;
 }
 
 export interface ServerMemberTransactionVehicleMatch {
@@ -151,7 +152,7 @@ export function normalizeServerReportPage<TRow = JsonRecord>(
   );
   const columns = readStringList(data, ['columns', 'feeHeadColumns', 'fee_head_columns']);
 
-  return { rows, total, page, pageSize, summary, columns };
+  return { rows, total, page, pageSize, summary, columns, raw: data ?? root ?? null };
 }
 
 function normalizeVehicleMatches(payload: unknown): ServerMemberTransactionVehicleMatch[] {

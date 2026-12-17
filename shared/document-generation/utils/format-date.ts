@@ -23,6 +23,18 @@ export function formatDocumentNepaliDate(value: string): string {
   }
 }
 
+export function formatDocumentNepaliTimestampDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const adIso = new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    timeZone: 'Asia/Kathmandu',
+  }).format(date);
+  return formatDocumentNepaliDate(adIso);
+}
+
 export function formatDocumentEnglishTimestamp(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
@@ -38,10 +50,13 @@ export function formatDocumentEnglishTimestamp(value: string): string {
 export function formatDocumentTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('ne-NP', {
+  const time24h = new Intl.DateTimeFormat('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
+    hour12: false,
+    hourCycle: 'h23',
     timeZone: 'Asia/Kathmandu',
   }).format(date);
+  return toNepaliDigits(time24h);
 }

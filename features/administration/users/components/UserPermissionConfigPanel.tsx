@@ -1,17 +1,23 @@
 'use client';
 
-import { CarFront, Info, ShieldCheck, Wrench } from 'lucide-react';
+import { CarFront, Info, Layers3, RotateCcw, ShieldCheck, Wrench } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
-import type { RolePermissionPolicyInput } from '@/features/permissions/schemas/permission.schema';
 import type {
+  RolePermissionPolicyInput,
+  UserPermissionOverrideInput,
+} from '@/features/permissions/schemas/permission.schema';
+import type {
+  BranchAccessScope,
   PermissionCatalogResource,
   PermissionMap,
   RolePermissionPolicy,
+  UserPermissionOverride,
 } from '@/features/permissions/types/permission.types';
 
 export const INVOICE_REPAIR_READ_ACTIONS = ['READ'] as const;
@@ -47,6 +53,57 @@ export const DEFAULT_USER_PERMISSION_CATALOG: PermissionCatalogResource[] = [
   { resource: 'AuditTrailResource', actions: ['READ'] },
 ];
 
+export const EXTRA_PERMISSION_MODULES: ReadonlyArray<{
+  id: string;
+  title: string;
+  description: string;
+  items: ReadonlyArray<{
+    key: string;
+    resource: string;
+    action: string;
+    label: string;
+  }>;
+}> = [
+  {
+    id: 'reports',
+    title: 'रिपोर्ट पहुँच',
+    description: 'आम्दानी, महासंघ र सदस्यता कारोबार रिपोर्ट हेर्ने तथा निर्यात गर्ने अधिकार',
+    items: [
+      { key: 'ReportResource:READ', resource: 'ReportResource', action: 'READ', label: 'रिपोर्ट हेर्ने' },
+      { key: 'ReportResource:EXPORT', resource: 'ReportResource', action: 'EXPORT', label: 'Excel / PDF निर्यात' },
+    ],
+  },
+  {
+    id: 'members',
+    title: 'सदस्य व्यवस्थापन',
+    description: 'सदस्य दर्ता, विवरण सुधार र कालोसूची व्यवस्थापन अधिकार',
+    items: [
+      { key: 'MemberResource:CREATE', resource: 'MemberResource', action: 'CREATE', label: 'नयाँ सदस्य थप्ने' },
+      { key: 'MemberResource:UPDATE', resource: 'MemberResource', action: 'UPDATE', label: 'सदस्य विवरण सुधार' },
+      { key: 'MemberResource:BLACKLIST', resource: 'MemberResource', action: 'BLACKLIST', label: 'कालोसूची व्यवस्थापन' },
+    ],
+  },
+  {
+    id: 'vehicles',
+    title: 'सवारी व्यवस्थापन',
+    description: 'सवारी दर्ता, विवरण सुधार र विस्थापित व्यवस्थापन अधिकार',
+    items: [
+      { key: 'VehicleResource:CREATE', resource: 'VehicleResource', action: 'CREATE', label: 'नयाँ सवारी थप्ने' },
+      { key: 'VehicleResource:UPDATE', resource: 'VehicleResource', action: 'UPDATE', label: 'सवारी विवरण सुधार' },
+      { key: 'VehicleResource:DISPLACE', resource: 'VehicleResource', action: 'DISPLACE', label: 'विस्थापित व्यवस्थापन' },
+    ],
+  },
+  {
+    id: 'billingRules',
+    title: 'बिलिङ नियम',
+    description: 'बिलिङ नियम र शुल्क शीर्षक हेर्ने तथा परिमार्जन गर्ने अधिकार',
+    items: [
+      { key: 'BillingRuleResource:READ', resource: 'BillingRuleResource', action: 'READ', label: 'नियम हेर्ने' },
+      { key: 'BillingRuleResource:UPDATE', resource: 'BillingRuleResource', action: 'UPDATE', label: 'नियम सुधार' },
+    ],
+  },
+];
+
 export type InvoiceRepairScope = 'branch' | 'organization';
 
 export type UserAccessPermissionsDraft = {
@@ -65,6 +122,7 @@ export type UserAccessPermissionsDraft = {
   vehicleChange: {
     confirmNumberChange: boolean;
   };
+  extraActions?: Record<string, boolean>;
 };
 
 function clonePermissionMap(map: PermissionMap | undefined): PermissionMap {
@@ -191,6 +249,12 @@ export function extractUserAccessPermissionsDraft(
   const voidAllowed = read && isPolicyActionAllowed(existingPolicy, 'BillResource', INVOICE_REPAIR_VOID_ACTIONS);
   const deleteAllowed = read && isPolicyActionAllowed(existingPolicy, 'BillResource', INVOICE_REPAIR_DELETE_ACTIONS);
   const confirmNumberChange = isPolicyActionAllowed(existingPolicy, 'VehicleResource', [VEHICLE_CHANGE_ACTION]);
+  const extraActions: Record<string, boolean> = {};
+  for (const mod of EXTRA_PERMISSION_MODULES) {
+    for (const item of mod.items) {
+      extraActions[item.key] = isPolicyActionAllowed(existingPolicy, item.resource, [item.action]);
+    }
+  }
 
   let scope: InvoiceRepairScope = 'branch';
   let branchId = trimmedFallbackBranch;
@@ -198,16 +262,23 @@ export function extractUserAccessPermissionsDraft(
 
   if (existingPolicy) {
     const branchIds = existingPolicy.branchIds.map((id) => id.trim()).filter(Boolean);
-    if (branchIds.length === 0 || branchIds.includes('*')) {
+    const isAdminPolicy = existingPolicy.role.trim().toLowerCase() === 'admin';
+    const isExplicitOrgScope = existingPolicy.branchScope === 'ALL_BRANCHES' || branchIds.includes('*');
+    const isLegacyAdminOrgScope = existingPolicy.branchScope === undefined && branchIds.length === 0 && isAdminPolicy;
+
+    if (isExplicitOrgScope || isLegacyAdminOrgScope) {
       scope = 'organization';
-      branchId = trimmedFallbackBranch;
+      branchId = existingPolicy.assignedBranchId || trimmedFallbackBranch;
     } else if (branchIds.length === 1) {
       scope = 'branch';
-      branchId = branchIds[0] ?? trimmedFallbackBranch;
-    } else {
+      branchId = branchIds[0] ?? (existingPolicy.assignedBranchId || trimmedFallbackBranch);
+    } else if (branchIds.length > 1) {
       scope = 'branch';
       branchId = branchIds[0] || trimmedFallbackBranch;
       preservedMultiBranchIds = [...branchIds];
+    } else {
+      scope = 'branch';
+      branchId = existingPolicy.assignedBranchId || trimmedFallbackBranch;
     }
   }
 
@@ -227,6 +298,7 @@ export function extractUserAccessPermissionsDraft(
     vehicleChange: {
       confirmNumberChange,
     },
+    extraActions,
   };
 }
 
@@ -308,6 +380,127 @@ export function buildPolicyInputFromAccessDraft(
     tenantId: context.tenantId.trim() || 'default',
     role: context.role.trim(),
     status: 'ACTIVE',
+    branchIds,
+    allow,
+    deny,
+    requireAudit,
+  };
+}
+
+export function buildUserOverrideInputFromAccessDraft(
+  baselinePolicy: RolePermissionPolicy | null,
+  existingOverride: UserPermissionOverride | null,
+  draft: UserAccessPermissionsDraft,
+  context: {
+    assignedBranchId: string;
+  },
+): Required<UserPermissionOverrideInput> {
+  let allow = clonePermissionMap(existingOverride?.allow);
+  let deny = clonePermissionMap(existingOverride?.deny);
+  let requireAudit = existingOverride ? [...existingOverride.requireAudit] : [];
+
+  const applyControlledActionGroup = (
+    resource: string,
+    actions: readonly string[],
+    desiredEnabled: boolean,
+    auditEntries: readonly string[] = [],
+  ) => {
+    const baselineAllowed = isPolicyActionAllowed(baselinePolicy, resource, actions);
+    if (desiredEnabled) {
+      allow = updateMapActions(allow, resource, actions, 'add');
+      deny = updateMapActions(deny, resource, actions, 'remove');
+      if (auditEntries.length > 0) {
+        requireAudit = updateAuditEntries(requireAudit, auditEntries, 'add');
+      }
+      return;
+    }
+    allow = updateMapActions(allow, resource, actions, 'remove');
+    if (baselineAllowed) {
+      deny = updateMapActions(deny, resource, actions, 'add');
+    } else {
+      deny = updateMapActions(deny, resource, actions, 'remove');
+    }
+    if (auditEntries.length > 0) {
+      requireAudit = updateAuditEntries(requireAudit, auditEntries, 'remove');
+    }
+  };
+
+  const effectiveRead = draft.invoiceRepair.read;
+  const effectiveUpdate = effectiveRead && draft.invoiceRepair.update;
+  const effectiveVoid = effectiveRead && draft.invoiceRepair.void;
+  const effectiveDelete = effectiveRead && draft.invoiceRepair.delete;
+
+  applyControlledActionGroup('BillResource', INVOICE_REPAIR_READ_ACTIONS, effectiveRead);
+  applyControlledActionGroup(
+    'BillResource',
+    INVOICE_REPAIR_UPDATE_ACTIONS,
+    effectiveUpdate,
+    INVOICE_REPAIR_AUDIT_ENTRIES.update,
+  );
+  applyControlledActionGroup(
+    'BillResource',
+    INVOICE_REPAIR_VOID_ACTIONS,
+    effectiveVoid,
+    INVOICE_REPAIR_AUDIT_ENTRIES.void,
+  );
+  applyControlledActionGroup(
+    'BillResource',
+    INVOICE_REPAIR_DELETE_ACTIONS,
+    effectiveDelete,
+    INVOICE_REPAIR_AUDIT_ENTRIES.delete,
+  );
+  applyControlledActionGroup(
+    'VehicleResource',
+    [VEHICLE_CHANGE_ACTION],
+    draft.vehicleChange.confirmNumberChange,
+    [VEHICLE_CHANGE_AUDIT_ENTRY],
+  );
+
+  if (draft.extraActions) {
+    for (const mod of EXTRA_PERMISSION_MODULES) {
+      for (const item of mod.items) {
+        if (!(item.key in draft.extraActions)) continue;
+        const desired = Boolean(draft.extraActions[item.key]);
+        const baselineAllowed = isPolicyActionAllowed(baselinePolicy, item.resource, [item.action]);
+        if (desired && !baselineAllowed) {
+          allow = updateMapActions(allow, item.resource, [item.action], 'add');
+          deny = updateMapActions(deny, item.resource, [item.action], 'remove');
+        } else if (!desired && baselineAllowed) {
+          allow = updateMapActions(allow, item.resource, [item.action], 'remove');
+          deny = updateMapActions(deny, item.resource, [item.action], 'add');
+        } else {
+          allow = updateMapActions(allow, item.resource, [item.action], 'remove');
+          deny = updateMapActions(deny, item.resource, [item.action], 'remove');
+        }
+      }
+    }
+  }
+
+  const assignedBranch = context.assignedBranchId.trim();
+  const resolvedBranch = draft.invoiceRepair.branchId.trim() || assignedBranch;
+  let branchScope: BranchAccessScope = 'OWN_BRANCH';
+  let branchIds: Array<string | number> = assignedBranch ? [serializeBranchId(assignedBranch)] : [];
+
+  if (effectiveRead) {
+    if (draft.invoiceRepair.scope === 'organization') {
+      branchScope = 'ALL_BRANCHES';
+      branchIds = ['*'];
+    } else if (draft.invoiceRepair.preservedMultiBranchIds.length > 1) {
+      branchScope = 'SPECIFIC_BRANCHES';
+      branchIds = draft.invoiceRepair.preservedMultiBranchIds.map(serializeBranchId);
+    } else if (resolvedBranch && assignedBranch && resolvedBranch !== assignedBranch) {
+      branchScope = 'SPECIFIC_BRANCHES';
+      branchIds = [serializeBranchId(resolvedBranch)];
+    } else {
+      branchScope = 'OWN_BRANCH';
+      branchIds = resolvedBranch ? [serializeBranchId(resolvedBranch)] : [];
+    }
+  }
+
+  return {
+    schemaVersion: '1.0',
+    status: 'ACTIVE',
+    branchScope,
     branchIds,
     allow,
     deny,
@@ -408,6 +601,10 @@ export interface UserPermissionConfigPanelProps {
   fallbackBranchId: string;
   branches: readonly BranchRecord[];
   existingPolicy: RolePermissionPolicy | null;
+  targetUser?: { id?: string; name?: string; email?: string };
+  hasUserOverride?: boolean;
+  isResettingPermissions?: boolean;
+  onResetToRoleDefault?: () => void;
   isLoadingPermissions?: boolean;
   permissionsError?: string | null;
   canManagePermissions?: boolean;
@@ -421,6 +618,10 @@ export function UserPermissionConfigPanel({
   fallbackBranchId,
   branches,
   existingPolicy,
+  targetUser,
+  hasUserOverride,
+  isResettingPermissions = false,
+  onResetToRoleDefault,
   isLoadingPermissions = false,
   permissionsError = null,
   canManagePermissions = true,
@@ -480,6 +681,19 @@ export function UserPermissionConfigPanel({
     });
   };
 
+  const handleExtraActionToggle = (key: string, checked: boolean) => {
+    onChangeDraft({
+      ...draft,
+      dirty: true,
+      extraActions: {
+        ...(draft.extraActions ?? {}),
+        [key]: checked,
+      },
+    });
+  };
+
+  const isPerUserMode = hasUserOverride !== undefined || Boolean(targetUser?.id);
+
   const enabledRepairLabels = REPAIR_ACTION_META
     .filter((option) => invoiceRepair[option.key])
     .map((option) => option.shortLabel);
@@ -516,7 +730,9 @@ export function UserPermissionConfigPanel({
             </h2>
           </div>
           <p className="text-xs text-muted-foreground">
-            चयन गरिएको भूमिकाको रसिद सुधार र सवारी नम्बर परिवर्तन अधिकार यहाँबाट व्यवस्थित गर्नुहोस् (यो नीति यही संस्थाका समान भूमिकाका प्रयोगकर्तामा लागू हुन्छ)।
+            {isPerUserMode
+              ? 'यो प्रयोगकर्ताको व्यक्तिगत पहुँच अनुमति यहाँबाट व्यवस्थित गर्नुहोस् (परिवर्तन यही प्रयोगकर्तामा मात्र लागू हुन्छ)।'
+              : 'चयन गरिएको भूमिकाको रसिद सुधार र सवारी नम्बर परिवर्तन अधिकार यहाँबाट व्यवस्थित गर्नुहोस्।'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -528,9 +744,27 @@ export function UserPermissionConfigPanel({
               {selectedBranch.name}
             </Badge>
           ) : null}
+          {isPerUserMode ? (
+            <Badge variant={hasUserOverride ? 'default' : 'outline'} className="text-[11px]">
+              {hasUserOverride ? 'व्यक्तिगत अनुमति' : 'भूमिकाको डिफल्ट'}
+            </Badge>
+          ) : null}
           <Badge variant={existingPolicy ? 'secondary' : 'outline'} className="text-[11px]">
             {policyStatusLabel}
           </Badge>
+          {hasUserOverride && canManagePermissions && onResetToRoleDefault ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isResettingPermissions || isLoadingPermissions}
+              onClick={onResetToRoleDefault}
+              className="h-7 gap-1 px-2 text-[11px]"
+            >
+              <RotateCcw className="size-3" aria-hidden="true" />
+              भूमिकाको डिफल्टमा फर्काउनुहोस्
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -767,6 +1001,58 @@ export function UserPermissionConfigPanel({
                 ? 'यो प्रयोगकर्ताले सवारी नम्बर परिवर्तन पुष्टि गर्न पाउनेछ।'
                 : 'यो अधिकार यस प्रयोगकर्ताका लागि बन्द रहनेछ।'}
             </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Card 3: अतिरिक्त मोड्युल पहुँच */}
+      <div className="rounded-xl border border-border/80 bg-card p-4 shadow-xs sm:p-5">
+        <div className="flex items-start gap-3">
+          <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <Layers3 className="size-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0 flex-1 space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">अतिरिक्त मोड्युल पहुँच</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                यस प्रयोगकर्ताका लागि रिपोर्ट, सदस्य, सवारी र बिलिङ नियमसम्बन्धी थप अधिकार दिनुहोस् वा सीमित गर्नुहोस्।
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {EXTRA_PERMISSION_MODULES.map((mod) => (
+                <div key={mod.id} className="space-y-2 rounded-lg border border-border/80 bg-muted/15 p-3">
+                  <div>
+                    <p className="text-xs font-semibold text-foreground">{mod.title}</p>
+                    <p className="text-[11px] text-muted-foreground">{mod.description}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {mod.items.map((item) => {
+                      const checked = Boolean(draft.extraActions?.[item.key]);
+                      const inputId = `access-extra-${item.key.replace(/[^a-zA-Z0-9_-]/gu, '-')}`;
+                      return (
+                        <label
+                          key={item.key}
+                          htmlFor={inputId}
+                          className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
+                            checked
+                              ? 'border-primary/40 bg-primary/5 font-medium text-foreground'
+                              : 'border-border/80 bg-background text-muted-foreground hover:bg-muted/30'
+                          } ${!canManagePermissions ? 'cursor-not-allowed opacity-70' : ''}`}
+                        >
+                          <Checkbox
+                            id={inputId}
+                            checked={checked}
+                            disabled={!canManagePermissions}
+                            onCheckedChange={(value) => handleExtraActionToggle(item.key, value === true)}
+                          />
+                          <span>{item.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>

@@ -1,4 +1,7 @@
-import type { RolePermissionPolicyInput } from '@/features/permissions/schemas/permission.schema';
+import type {
+  RolePermissionPolicyInput,
+  UserPermissionOverrideInput,
+} from '@/features/permissions/schemas/permission.schema';
 import type { UserRole } from '@/types/auth';
 
 export type UserRecord = {
@@ -28,6 +31,7 @@ export type UserUpdateFields = Omit<UserFields, 'password'> & {
 export type UserPermissionPolicyUpdate = {
   policyId?: string;
   input: RolePermissionPolicyInput;
+  userOverrideInput?: UserPermissionOverrideInput;
 };
 
 export type { UserRole };

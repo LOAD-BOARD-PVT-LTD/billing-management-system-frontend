@@ -4,7 +4,11 @@ import type {
   PermissionAction,
 } from '@/features/permissions/types/permission.types';
 import { isStandardUserRole } from '@/features/permissions/utils/normalize-permissions';
-import { canAny, evaluatePermission } from '@/features/permissions/utils/permission-helpers';
+import {
+  canAny,
+  evaluatePermission,
+  isOrgWideBranchScope,
+} from '@/features/permissions/utils/permission-helpers';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import type { User } from '@/types/auth';
 
@@ -106,14 +110,20 @@ export function hasReceiptScopeAccess(
   if (!permissions || !permissions.loaded || permissions.status !== 'ACTIVE') {
     return false;
   }
-  if (permissions.branchIds.length === 0 || permissions.branchIds.includes('*')) {
+  if (isOrgWideBranchScope(permissions)) {
     return true;
+  }
+  const effectiveBranchIds = permissions.branchIds.length > 0
+    ? permissions.branchIds
+    : (permissions.assignedBranchId ? [permissions.assignedBranchId] : []);
+  if (effectiveBranchIds.length === 0) {
+    return false;
   }
   const receiptTokens = resolveReceiptBranchTokens(receipt, branches);
   if (receiptTokens.size === 0) {
     return false;
   }
-  return permissions.branchIds.some((allowed) => receiptTokens.has(normalizeToken(allowed)));
+  return effectiveBranchIds.some((allowed) => receiptTokens.has(normalizeToken(allowed)));
 }
 
 /**
@@ -136,14 +146,24 @@ export function canViewReceiptByScope(
 export function resolveLockedReceiptBranchName(
   permissions: NormalizedPermissions | null | undefined,
   branches: readonly BranchLookupEntry[] = [],
+  fallbackBranchId?: string | null,
 ): string | undefined {
   if (!permissions || !permissions.loaded || permissions.status !== 'ACTIVE') {
     return undefined;
   }
-  if (permissions.branchIds.length !== 1 || permissions.branchIds.includes('*')) {
+  if (isOrgWideBranchScope(permissions)) {
     return undefined;
   }
-  const singleBranchToken = permissions.branchIds[0]?.trim();
+  const fallbackId = typeof fallbackBranchId === 'string' ? fallbackBranchId.trim() : '';
+  const effectiveIds = permissions.branchIds.length > 0
+    ? permissions.branchIds
+    : (permissions.assignedBranchId
+      ? [permissions.assignedBranchId]
+      : (fallbackId ? [fallbackId] : []));
+  if (effectiveIds.length !== 1 || effectiveIds.includes('*')) {
+    return undefined;
+  }
+  const singleBranchToken = effectiveIds[0]?.trim();
   if (!singleBranchToken) return undefined;
 
   const target = normalizeToken(singleBranchToken);

@@ -32,10 +32,53 @@ export function useServerIncomeReport(params: ServerReportQueryParams = {}, enab
   });
 }
 
+async function fetchAllPaginatedServerReport(
+  fetchPage: (params?: ServerReportQueryParams, signal?: AbortSignal) => Promise<ReturnType<typeof fetchServerFeeHeadReport> extends Promise<infer T> ? T : never>,
+  params: ServerReportQueryParams,
+  signal?: AbortSignal,
+) {
+  const firstPage = await fetchPage(params, signal);
+  if (firstPage.rows.length === 0) {
+    return firstPage;
+  }
+  const allRows: typeof firstPage.rows = [];
+  const seenRowIds = new Set<string>();
+  for (const row of firstPage.rows) {
+    const rowId = extractServerReportRowId(row);
+    if (rowId !== null) {
+      if (seenRowIds.has(rowId)) continue;
+      seenRowIds.add(rowId);
+    }
+    allRows.push(row);
+  }
+  if (allRows.length >= firstPage.total) {
+    return { ...firstPage, rows: allRows };
+  }
+  const basePage = params.page ?? 1;
+  const pageSize = params.pageSize ?? firstPage.pageSize;
+  for (let offset = 1; offset < 100 && allRows.length < firstPage.total; offset += 1) {
+    const targetPage = basePage + offset;
+    const nextPage = await fetchPage({ ...params, page: targetPage, pageSize }, signal);
+    if (nextPage.rows.length === 0 || nextPage.page < targetPage) break;
+    let addedCount = 0;
+    for (const row of nextPage.rows) {
+      const rowId = extractServerReportRowId(row);
+      if (rowId !== null) {
+        if (seenRowIds.has(rowId)) continue;
+        seenRowIds.add(rowId);
+      }
+      allRows.push(row);
+      addedCount += 1;
+    }
+    if (addedCount === 0) break;
+  }
+  return { ...firstPage, rows: allRows };
+}
+
 export function useServerFeeHeadReport(params: ServerReportQueryParams = {}, enabled = true) {
   return useQuery({
     queryKey: reportsKeys.feeHeadWise(params),
-    queryFn: ({ signal }) => fetchServerFeeHeadReport(params, signal),
+    queryFn: ({ signal }) => fetchAllPaginatedServerReport(fetchServerFeeHeadReport, params, signal),
     enabled,
     placeholderData: keepPreviousData,
   });
@@ -44,7 +87,7 @@ export function useServerFeeHeadReport(params: ServerReportQueryParams = {}, ena
 export function useServerVehicleCategoryReport(params: ServerReportQueryParams = {}, enabled = true) {
   return useQuery({
     queryKey: reportsKeys.vehicleCategory(params),
-    queryFn: ({ signal }) => fetchServerVehicleCategoryReport(params, signal),
+    queryFn: ({ signal }) => fetchAllPaginatedServerReport(fetchServerVehicleCategoryReport, params, signal),
     enabled,
     placeholderData: keepPreviousData,
   });
@@ -53,44 +96,7 @@ export function useServerVehicleCategoryReport(params: ServerReportQueryParams =
 export function useServerMahasangReport(params: ServerReportQueryParams = {}, enabled = true) {
   return useQuery({
     queryKey: reportsKeys.mahasang(params),
-    queryFn: async ({ signal }) => {
-      const firstPage = await fetchServerMahasangReport(params, signal);
-      if (firstPage.rows.length === 0) {
-        return firstPage;
-      }
-      const allRows: typeof firstPage.rows = [];
-      const seenRowIds = new Set<string>();
-      for (const row of firstPage.rows) {
-        const rowId = extractServerReportRowId(row);
-        if (rowId !== null) {
-          if (seenRowIds.has(rowId)) continue;
-          seenRowIds.add(rowId);
-        }
-        allRows.push(row);
-      }
-      if (allRows.length >= firstPage.total) {
-        return { ...firstPage, rows: allRows };
-      }
-      const basePage = params.page ?? 1;
-      const pageSize = params.pageSize ?? firstPage.pageSize;
-      for (let offset = 1; offset < 100 && allRows.length < firstPage.total; offset += 1) {
-        const targetPage = basePage + offset;
-        const nextPage = await fetchServerMahasangReport({ ...params, page: targetPage, pageSize }, signal);
-        if (nextPage.rows.length === 0 || nextPage.page < targetPage) break;
-        let addedCount = 0;
-        for (const row of nextPage.rows) {
-          const rowId = extractServerReportRowId(row);
-          if (rowId !== null) {
-            if (seenRowIds.has(rowId)) continue;
-            seenRowIds.add(rowId);
-          }
-          allRows.push(row);
-          addedCount += 1;
-        }
-        if (addedCount === 0) break;
-      }
-      return { ...firstPage, rows: allRows };
-    },
+    queryFn: ({ signal }) => fetchAllPaginatedServerReport(fetchServerMahasangReport, params, signal),
     enabled,
     placeholderData: keepPreviousData,
   });

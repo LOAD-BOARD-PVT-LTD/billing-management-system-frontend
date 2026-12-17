@@ -99,7 +99,7 @@ export function BootstrapProvider({ children }: { children: ReactNode }) {
     },
     enabled,
     retry: false,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: true,
   });
 
   const bootstrap = isAuthenticated ? (query.data ?? null) : null;

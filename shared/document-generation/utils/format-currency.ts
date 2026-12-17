@@ -51,10 +51,16 @@ export function formatAmountInNepaliWords(value: number): string {
 }
 
 export function formatDocumentCurrency(value: number): string {
-  return toNepaliDigits(new Intl.NumberFormat('en-IN', {
+  const formatted = new Intl.NumberFormat('en-IN', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(value));
+  }).format(value);
+  return toNepaliDigits(formatted.replace(/\.(\d+)$/u, '/$1'));
+}
+
+export function formatReceiptSerialNumber(serial: number): string {
+  const safe = Math.max(1, Math.floor(Number.isFinite(serial) ? serial : 1));
+  return toNepaliDigits(String(safe).padStart(2, '0'));
 }
 
 export function formatDocumentCount(value: number): string {

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
@@ -14,9 +16,11 @@ import {
   hasBranchAccess,
   normalizePermissionCatalog,
   normalizePermissionsResponse,
+  normalizeUserPermissionResolution,
   requiresAudit,
   resolveFilterVisibility,
 } from '@/features/permissions';
+import { normalizeBootstrapPayload } from '@/features/bootstrap/api/bootstrap.api';
 import { buildPermissionNav } from '@/components/common/layout/navigation/sidebar-config';
 import {
   buildPolicyInputFromAccessDraft,
@@ -139,6 +143,7 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
 
     assert.equal(canAccessRoute('/dashboard', cashier), true);
     assert.equal(canAccessRoute('/dashboard/billing-new', cashier), true);
+    assert.equal(canAccessRoute('/dashboard/receipts', cashier), true);
     assert.equal(canAccessRoute('/dashboard/income-report', cashier), true);
     assert.equal(canAccessRoute('/dashboard/users', cashier), false);
     assert.equal(canAccessRoute('/dashboard/notifications', cashier), false);
@@ -194,6 +199,7 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
 
     assert.equal(canAccessRoute('/dashboard', missingPolicyUser), true);
     assert.equal(canAccessRoute('/dashboard/billing-new', missingPolicyUser), true);
+    assert.equal(canAccessRoute('/dashboard/receipts', missingPolicyUser), false);
     assert.equal(canAccessRoute('/dashboard/income-report', missingPolicyUser), true);
     assert.equal(canAccessRoute('/dashboard/users', missingPolicyUser), false);
     assert.equal(canAccessRoute('/dashboard/settings', missingPolicyUser), false);
@@ -337,8 +343,6 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
     assert.ok(adminNav.reports.length > 0);
     assert.ok(adminNav.admin.length > 0);
 
-    const fs = require('node:fs') as typeof import('node:fs');
-    const path = require('node:path') as typeof import('node:path');
     const sidebarSource = fs.readFileSync(
       path.join(process.cwd(), 'components', 'common', 'layout', 'SidebarNav.tsx'),
       'utf8',
@@ -347,19 +351,23 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
     assert.ok(sidebarSource.includes('buildPermissionNav(t, canAny, { hideAdminSection })'));
   });
 
-  it('shows branch filter for org-wide User policy and enforces BillResource:READ deny override', () => {
+  it('shows branch filter for org-wide User policy, enforces OWN_BRANCH default, and respects EFFECTIVE bootstrap permissions', () => {
     const orgWideUser = normalizePermissionsResponse(
       {
         schemaVersion: '1.0',
+        scopeType: 'EFFECTIVE',
         tenantId: 'loadboard-sthaniya',
         role: 'User',
         status: 'ACTIVE',
-        branchIds: [],
+        assignedBranchId: '6',
+        branchScope: 'ALL_BRANCHES',
+        branchIds: ['*'],
         allow: {
           BillResource: ['CREATE', 'READ', 'UPDATE', 'VOID'],
+          BranchResource: ['READ'],
         },
       },
-      { tenantId: 'loadboard-sthaniya', role: 'User', branchIds: ['6'] },
+      { tenantId: 'loadboard-sthaniya', role: 'User', branchId: '6', branchIds: ['6'] },
     );
     assert.deepEqual(resolveFilterVisibility(orgWideUser), {
       showBranchFilter: true,
@@ -369,20 +377,117 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
     const singleBranchUser = normalizePermissionsResponse(
       {
         schemaVersion: '1.0',
+        scopeType: 'EFFECTIVE',
         tenantId: 'loadboard-sthaniya',
         role: 'User',
         status: 'ACTIVE',
+        assignedBranchId: '6',
+        branchScope: 'OWN_BRANCH',
         branchIds: ['6'],
         allow: {
           BillResource: ['CREATE', 'READ'],
+          BranchResource: ['READ'],
         },
       },
-      { tenantId: 'loadboard-sthaniya', role: 'User', branchIds: ['6'] },
+      { tenantId: 'loadboard-sthaniya', role: 'User', branchId: '6', branchIds: ['6'] },
     );
     assert.deepEqual(resolveFilterVisibility(singleBranchUser), {
       showBranchFilter: false,
       showUserFilter: false,
     });
+
+    // Authoritative EFFECTIVE bootstrap payload without BillResource:READ does NOT get overwritten by DEFAULT_USER_ALLOW
+    const bootstrapPayload = normalizeBootstrapPayload(
+      {
+        user: { id: 2, name: 'Branch User', email: 'test@gmail.com', role: 'User', tenantId: 'loadboard-sthaniya', branchId: '3' },
+        permissions: {
+          schemaVersion: '1.0',
+          scopeType: 'EFFECTIVE',
+          tenantId: 'loadboard-sthaniya',
+          userId: '2',
+          role: 'User',
+          status: 'ACTIVE',
+          assignedBranchId: '3',
+          branchScope: 'OWN_BRANCH',
+          branchIds: [],
+          hasUserOverride: false,
+          allow: { BillResource: ['CREATE'], BranchResource: ['READ'] },
+          deny: { BillResource: ['READ'] },
+          requireAudit: [],
+        },
+      },
+      { tenantId: 'loadboard-sthaniya', role: 'User' },
+    );
+    assert.ok(bootstrapPayload?.permissions);
+    assert.equal(bootstrapPayload.permissions.branchScope, 'OWN_BRANCH');
+    assert.deepEqual(bootstrapPayload.permissions.branchIds, ['3']);
+    assert.equal(canAccessRoute('/dashboard/receipts', bootstrapPayload.permissions), false);
+    assert.equal(canAccessRoute('/dashboard/billing-new', bootstrapPayload.permissions), true);
+    assert.equal(resolveFilterVisibility(bootstrapPayload.permissions).showBranchFilter, false);
+
+    // Live /permissions/catalog basicActions + domainActions + branchScopes + /permissions/users/{id} resolution
+    const v1Catalog = normalizePermissionCatalog({
+      schemaVersion: '1.0',
+      resources: [
+        {
+          resource: 'BillResource',
+          basicActions: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
+          domainActions: ['PRINT', 'REPRINT', 'REPAIR_INVOICE'],
+          internalOnly: false,
+          immutableWriteBlocked: false,
+        },
+      ],
+      branchScopes: ['INHERIT', 'OWN_BRANCH', 'SPECIFIC_BRANCHES', 'ALL_BRANCHES'],
+    });
+    assert.deepEqual(v1Catalog.resources[0]?.actions, [
+      'CREATE', 'READ', 'UPDATE', 'DELETE', 'PRINT', 'REPRINT', 'REPAIR_INVOICE',
+    ]);
+    assert.deepEqual(v1Catalog.branchScopes, ['INHERIT', 'OWN_BRANCH', 'SPECIFIC_BRANCHES', 'ALL_BRANCHES']);
+
+    const resolution = normalizeUserPermissionResolution({
+      success: true,
+      tenantId: 'loadboard-sthaniya',
+      userId: '2',
+      role: 'User',
+      assignedBranchId: '3',
+      hasUserOverride: true,
+      rolePolicy: {
+        schemaVersion: '1.0',
+        tenantId: 'loadboard-sthaniya',
+        role: 'User',
+        status: 'ACTIVE',
+        branchIds: [],
+        allow: { BillResource: ['CREATE'] },
+        deny: { BillResource: ['READ', 'DELETE'] },
+      },
+      userOverride: {
+        schemaVersion: '1.0',
+        status: 'ACTIVE',
+        branchScope: 'OWN_BRANCH',
+        branchIds: ['3'],
+        allow: { BillResource: ['READ'] },
+        deny: {},
+        requireAudit: [],
+      },
+      effectivePolicy: {
+        schemaVersion: '1.0',
+        scopeType: 'EFFECTIVE',
+        tenantId: 'loadboard-sthaniya',
+        userId: '2',
+        role: 'User',
+        status: 'ACTIVE',
+        assignedBranchId: '3',
+        branchScope: 'OWN_BRANCH',
+        branchIds: ['3'],
+        hasUserOverride: true,
+        allow: { BillResource: ['CREATE', 'READ'] },
+        deny: { BillResource: ['DELETE'] },
+        requireAudit: [],
+      },
+    });
+    assert.equal(resolution?.hasUserOverride, true);
+    assert.equal(resolution?.userOverride?.branchScope, 'OWN_BRANCH');
+    assert.deepEqual(resolution?.effectivePolicy?.allow.BillResource, ['CREATE', 'READ']);
 
     const draft = extractUserAccessPermissionsDraft(
       {
@@ -416,6 +521,7 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
     const evaluated = normalizePermissionsResponse(readOffPolicy, {
       tenantId: 'loadboard-sthaniya',
       role: 'User',
+      branchId: '6',
       branchIds: ['6'],
     });
     assert.equal(evaluatePermission(evaluated, { resource: 'BillResource', action: 'READ' }), false);

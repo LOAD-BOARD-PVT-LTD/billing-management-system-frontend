@@ -123,7 +123,7 @@ function normalizeBootstrapFiscalYears(raw: unknown): BootstrapFiscalYears | nul
 
 export function normalizeBootstrapPayload(
   payload: unknown,
-  user?: Pick<User, 'tenantId' | 'role' | 'branchIds'> | null,
+  user?: Pick<User, 'tenantId' | 'role' | 'branchId' | 'branchIds'> | null,
 ): BootstrapPayload | null {
   const parsed = asRecord(parseJsonIfString(payload));
   if (!parsed) return null;
@@ -144,9 +144,22 @@ export function normalizeBootstrapPayload(
     return null;
   }
 
+  const bootstrapUser = asRecord(parseJsonIfString(data.user));
+  const bootstrapBranchId = readText(bootstrapUser, ['branchId', 'branch_id']) || user?.branchId;
+  const bootstrapTenantId = readText(bootstrapUser, ['tenantId', 'tenant_id']) || user?.tenantId;
+  const bootstrapRole = readText(bootstrapUser, ['role']) || user?.role;
+  const normalizedUserContext = (user || bootstrapUser)
+    ? {
+        tenantId: bootstrapTenantId,
+        role: bootstrapRole ?? 'User',
+        ...(bootstrapBranchId ? { branchId: bootstrapBranchId } : {}),
+        ...(user?.branchIds ? { branchIds: user.branchIds } : {}),
+      }
+    : null;
+
   const rawPermissions = data.permissions ?? data.permissionPolicy ?? data.permissionResource;
   const permissions = rawPermissions
-    ? normalizePermissionsResponse(rawPermissions, user)
+    ? normalizePermissionsResponse(rawPermissions, normalizedUserContext)
     : null;
 
   const rawAccess = data.access;
@@ -185,7 +198,6 @@ export function normalizeBootstrapPayload(
 
   const fiscalYears = normalizeBootstrapFiscalYears(data.fiscalYears ?? data.fiscal_years);
   const settingsResolved = asRecord(parseJsonIfString(data.settingsResolved ?? data.settings_resolved));
-  const bootstrapUser = asRecord(parseJsonIfString(data.user));
 
   return {
     user: bootstrapUser,
@@ -202,7 +214,7 @@ export function normalizeBootstrapPayload(
 
 export async function fetchSessionBootstrap(
   signal?: AbortSignal,
-  user?: Pick<User, 'tenantId' | 'role' | 'branchIds'> | null,
+  user?: Pick<User, 'tenantId' | 'role' | 'branchId' | 'branchIds'> | null,
 ): Promise<BootstrapPayload | null> {
   try {
     const payload = await apiClient.get<unknown>(endpoints.bootstrap, { signal });

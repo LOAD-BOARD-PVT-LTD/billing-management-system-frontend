@@ -5,9 +5,11 @@ import {
   formatDocumentCurrency,
   formatAmountInNepaliWords,
   formatDocumentCount,
+  formatReceiptSerialNumber,
 } from '@/shared/document-generation/utils/format-currency';
 import {
   formatDocumentNepaliDate,
+  formatDocumentNepaliTimestampDate,
   formatDocumentTime,
   formatDocumentEnglishTimestamp,
 } from '@/shared/document-generation/utils/format-date';
@@ -21,7 +23,10 @@ import {
   SIGNATURE_LINE_THICKNESS,
   SUBHEADER_RULE_THICKNESS,
   createReceiptPdfBytes,
+  formatReceiptBillNumber,
   formatReceiptFiscalYear,
+  formatReceiptPaymentMethod,
+  formatReceiptRemarks,
   getReceiptConstantContacts,
 } from '@/features/receipts/services/receipt-pdf-generator';
 import { resolveOrganizationBranch } from '@/features/receipts/utils/resolve-organization-branch';
@@ -54,10 +59,33 @@ describe('5. PDF and Document Output', () => {
   });
 
   describe('Document Currency & Words Formatting', () => {
-    test('formats numeric currency amounts with Nepali comma separation', () => {
-      assert.equal(formatDocumentCurrency(1500), '१,५००.००');
-      assert.equal(formatDocumentCurrency(1234567.5), '१२,३४,५६७.५०');
-      assert.equal(formatDocumentCurrency(0), '०.००');
+    test('formats numeric currency amounts with Nepali comma separation and slash decimal separator', () => {
+      assert.equal(formatDocumentCurrency(1500), '१,५००/००');
+      assert.equal(formatDocumentCurrency(20), '२०/००');
+      assert.equal(formatDocumentCurrency(1234567.5), '१२,३४,५६७/५०');
+      assert.equal(formatDocumentCurrency(0), '०/००');
+    });
+
+    test('formats serial numbers zero-padded from ०१ and bill numbers with Nepali numerals after branch code', () => {
+      assert.equal(formatReceiptSerialNumber(1), '०१');
+      assert.equal(formatReceiptSerialNumber(2), '०२');
+      assert.equal(formatReceiptSerialNumber(10), '१०');
+
+      assert.equal(formatReceiptBillNumber('MAIN.689', 'MAIN'), 'MAIN.६८९');
+      assert.equal(formatReceiptBillNumber('LB-01.472', 'LB-01'), 'LB-01.४७२');
+      assert.equal(formatReceiptBillNumber('472', 'MAIN'), 'MAIN.४७२');
+      assert.equal(formatReceiptBillNumber('ONL-000389'), 'ONL-०००३८९');
+    });
+
+    test('formats payment method and remarks in Nepali cleanly', () => {
+      assert.equal(formatReceiptPaymentMethod('Cash'), 'नगद');
+      assert.equal(formatReceiptPaymentMethod('नगद'), 'नगद');
+      assert.equal(formatReceiptPaymentMethod('Bank'), 'बैंक');
+      assert.equal(formatReceiptPaymentMethod(''), 'नगद');
+
+      assert.equal(formatReceiptRemarks(''), '—');
+      assert.equal(formatReceiptRemarks('Cash'), 'नगद');
+      assert.equal(formatReceiptRemarks('वार्षिक शुल्क'), 'वार्षिक शुल्क');
     });
 
     test('formats amounts in Nepali words correctly', () => {
@@ -80,14 +108,19 @@ describe('5. PDF and Document Output', () => {
       assert.equal(formatDocumentNepaliDate(''), '');
     });
 
-    test('formats English timestamp and time safely', () => {
-      const iso = '2026-10-31T10:30:00.000Z';
+    test('formats Nepali print timestamp date and 24-hour Nepali time without AM/PM', () => {
+      const iso = '2026-10-31T10:30:45.000Z';
       const englishDate = formatDocumentEnglishTimestamp(iso);
       assert.ok(englishDate.length > 0);
       assert.ok(!englishDate.includes('NaN'));
 
+      const nepaliPrintDate = formatDocumentNepaliTimestampDate(iso);
+      assert.match(nepaliPrintDate, /^[०-९]{4}\/[०-९]{2}\/[०-९]{2}$/u);
+
       const timeStr = formatDocumentTime(iso);
-      assert.ok(timeStr.length > 0);
+      // 10:30:45 UTC = 16:15:45 Asia/Kathmandu
+      assert.equal(timeStr, '१६:१५:४५');
+      assert.equal(/AM|PM|पूर्वाह्न|अपराह्न/iu.test(timeStr), false);
     });
   });
 
@@ -106,13 +139,15 @@ describe('5. PDF and Document Output', () => {
       assert.equal(BILL_FOOTER_LABELS.receiverSignature, 'बुझिलिनेको सही');
     });
 
-    test('resolves issuer name according to fallback hierarchy: name -> username -> contactPerson -> branch -> dash', () => {
+    test('resolves issuer name and Nepali BS footer date cleanly', () => {
       // 1. With creator name
       const withName = getBillFooterDetails({
         createdBy: { id: 'U1', name: 'Ram Accountant', username: 'ram' },
         branch: dummyBranch,
-      }, '2026-10-31T00:00:00Z');
+      }, '2026-10-31T10:30:45Z');
       assert.equal(withName.issuedBy, 'Ram Accountant');
+      assert.match(withName.date, /^[०-९]{4}\/[०-९]{2}\/[०-९]{2}$/u);
+      assert.equal(withName.time, '१६:१५:४५');
 
       // 2. Fallback to username
       const withUsername = getBillFooterDetails({
@@ -463,6 +498,10 @@ describe('5. PDF and Document Output', () => {
       assert.ok(generatorSource.includes('const leftLabelOffset = Math.max('));
       assert.ok(generatorSource.includes('measureLabeledDetailHeight(leftEntry, leftWidth - 20, 10, fonts, leftLabelOffset)'));
       assert.ok(generatorSource.includes('drawLabeledDetail(page, leftEntry, MARGIN + 10, detailTop, leftWidth - 20, 10, fonts, layout.leftLabelOffset)'));
+      assert.ok(generatorSource.includes('अक्षरेपी: ${formatAmountInNepaliWords(bill.content.total)} ।'));
+      assert.ok(generatorSource.includes('भुक्तानी प्रकार: ${formatReceiptPaymentMethod(bill.content.paymentMethod)}'));
+      assert.ok(generatorSource.includes('formatReceiptSerialNumber(index + 1)'));
+      assert.ok(generatorSource.includes('drawRightText(page, BILL_FOOTER_LABELS.receiverSignature, rightEdge'));
 
       const fontBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/fonts/Fontasy_Himali_TT.ttf'));
       const logoBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/narayani-logo.jpeg'));

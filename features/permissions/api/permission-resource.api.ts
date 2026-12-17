@@ -1,5 +1,5 @@
 import { apiClient } from '@/lib/api/client';
-import { endpoints } from '@/lib/api/endpoints';
+import { endpoints, type ResourceId } from '@/lib/api/endpoints';
 import { isNotFoundError } from '@/lib/api/errors';
 import { asRecord, parseJsonIfString, unwrapResourceRows } from '@/lib/api/resource-utils';
 import {
@@ -7,8 +7,10 @@ import {
   permissionCheckResponseSchema,
   rolePermissionPolicyInputSchema,
   seedDefaultPoliciesRequestSchema,
+  userPermissionOverrideInputSchema,
   type RolePermissionPolicyInput,
   type SeedDefaultPoliciesInput,
+  type UserPermissionOverrideInput,
 } from '@/features/permissions/schemas/permission.schema';
 import type {
   NormalizedPermissions,
@@ -16,6 +18,7 @@ import type {
   PermissionCheckRequest,
   PermissionCheckResponse,
   RolePermissionPolicy,
+  UserPermissionResolution,
 } from '@/features/permissions/types/permission.types';
 import {
   createDefaultUserPermissions,
@@ -23,6 +26,7 @@ import {
   normalizePermissionCatalog,
   normalizePermissionsResponse,
   normalizeRolePolicy,
+  normalizeUserPermissionResolution,
 } from '@/features/permissions/utils/normalize-permissions';
 import type { User } from '@/types/auth';
 
@@ -35,7 +39,7 @@ function clearInFlightPermissionReads(): void {
 }
 
 async function requestMyPermissions(
-  user?: Pick<User, 'tenantId' | 'role' | 'branchIds'> | null,
+  user?: Pick<User, 'tenantId' | 'role' | 'branchId' | 'branchIds'> | null,
 ): Promise<NormalizedPermissions> {
   try {
     const response = await apiClient.get<unknown>(endpoints.permissions.me);
@@ -57,9 +61,9 @@ async function requestMyPermissions(
 }
 
 export async function fetchMyPermissions(
-  user?: Pick<User, 'tenantId' | 'role' | 'branchIds'> | null,
+  user?: Pick<User, 'tenantId' | 'role' | 'branchId' | 'branchIds'> | null,
 ): Promise<NormalizedPermissions> {
-  const key = `${user?.tenantId ?? ''}:${user?.role ?? ''}:${(user?.branchIds ?? []).join(',')}`;
+  const key = `${user?.tenantId ?? ''}:${user?.role ?? ''}:${user?.branchId ?? ''}:${(user?.branchIds ?? []).join(',')}`;
   const existing = inFlightMyPermissions.get(key);
   if (existing) {
     return existing;
@@ -180,4 +184,45 @@ export async function repairAccessControl(): Promise<unknown> {
   const response = await apiClient.post<unknown>(endpoints.permissions.repair, {});
   clearInFlightPermissionReads();
   return response;
+}
+
+export async function getUserPermissions(
+  userId: ResourceId,
+): Promise<UserPermissionResolution | null> {
+  try {
+    const response = await apiClient.get<unknown>(endpoints.permissions.byUser(userId));
+    return normalizeUserPermissionResolution(response);
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export async function upsertUserPermissions(
+  userId: ResourceId,
+  input: UserPermissionOverrideInput,
+): Promise<UserPermissionResolution | null> {
+  clearInFlightPermissionReads();
+  const payload = userPermissionOverrideInputSchema.parse(input);
+  const response = await apiClient.put<unknown>(endpoints.permissions.byUser(userId), payload);
+  clearInFlightPermissionReads();
+  return normalizeUserPermissionResolution(response);
+}
+
+export async function resetUserPermissions(
+  userId: ResourceId,
+): Promise<UserPermissionResolution | null> {
+  clearInFlightPermissionReads();
+  try {
+    const response = await apiClient.delete<unknown>(endpoints.permissions.byUser(userId));
+    clearInFlightPermissionReads();
+    return normalizeUserPermissionResolution(response);
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      return null;
+    }
+    throw error;
+  }
 }

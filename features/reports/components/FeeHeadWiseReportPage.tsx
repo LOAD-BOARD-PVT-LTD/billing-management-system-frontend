@@ -11,9 +11,17 @@ import { ReportSearchBar } from '@/features/reports/components/ReportSearchBar';
 import { ReportHighlightText } from '@/features/reports/components/ReportSearchHighlight';
 import { matchReportRow } from '@/features/reports/utils/report-search';
 import { useFeeHeadWiseReportColumns } from '@/features/reports/hooks/use-fee-head-report-columns';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
+import { useCan } from '@/features/permissions';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
 import { useReportBranchScope } from '@/features/reports/hooks/useReportBranchScope';
+import { useServerFeeHeadReport } from '@/features/reports/hooks/useServerReports';
+import type { ServerReportQueryParams } from '@/features/reports/api/reports-v1.api';
+import {
+  extractServerConfiguredFeeHeads,
+  normalizeServerFeeHeadRows,
+} from '@/features/reports/utils/server-report-rows';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
 import type { FeeHead, FiscalYear } from '@/features/billing-rules/model/types';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
@@ -111,8 +119,9 @@ function FeeHeadList({ feeHeads, allFeeHeads }: { feeHeads: FeeHead[]; allFeeHea
 }
 
 export function FeeHeadWiseReportPage() {
+  const { isProjectedApiEnabled } = useBootstrapContext();
+  const canReadReceipts = useCan('BillResource', 'READ');
   const branchScope = useReportBranchScope();
-  const receiptsQuery = useReceipts({ enabled: branchScope.status === 'ready' });
   const billingRules = useBillingRules();
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
   const reportFilters = useMemo(() => ({
@@ -121,6 +130,34 @@ export function FeeHeadWiseReportPage() {
     user: 'all',
     feeHead: 'all',
   }), [filters]);
+  const validDateRange = hasValidIncomeReportDateRange(filters);
+  const serverQueryParams: ServerReportQueryParams = useMemo(() => ({
+    page: 1,
+    pageSize: 500,
+    fiscalYear: filters.fiscalYear !== 'all' ? filters.fiscalYear : undefined,
+    branch: branchScope.isAssignedBranchUser
+      ? (branchScope.branchName || branchScope.branchId || undefined)
+      : undefined,
+    billType: filters.billType !== 'all' ? filters.billType : undefined,
+    dateFrom: filters.dateFrom || undefined,
+    dateTo: filters.dateTo || undefined,
+    dateBasis: filters.dateBasis,
+  }), [branchScope.branchId, branchScope.branchName, branchScope.isAssignedBranchUser, filters]);
+  const serverQuery = useServerFeeHeadReport(
+    serverQueryParams,
+    isProjectedApiEnabled && validDateRange && branchScope.status === 'ready',
+  );
+  const canUseServerRows = Boolean(
+    isProjectedApiEnabled
+    && branchScope.status === 'ready'
+    && serverQuery.data
+    && !serverQuery.isError,
+  );
+  const shouldRunLegacy = !isProjectedApiEnabled
+    || (!serverQuery.isLoading && (!serverQuery.data || serverQuery.isError));
+  const receiptsQuery = useReceipts({
+    enabled: shouldRunLegacy && canReadReceipts && branchScope.status === 'ready',
+  });
   const header = useReportHeaderDetails(
     'शीर्षक अनुसार रिपोर्ट',
     filters.dateFrom,
@@ -142,7 +179,6 @@ export function FeeHeadWiseReportPage() {
   const showFeeHeadAmounts = visibleColumnSet.has('feeHeadAmounts');
   const showTotal = visibleColumnSet.has('total');
   const showNote = visibleColumnSet.has('note');
-  const validDateRange = hasValidIncomeReportDateRange(filters);
 
   const scopedReceipts = useMemo(
     () => receiptsQuery.records.filter((receipt) => branchScope.matchesReceipt(receipt)),
@@ -155,7 +191,7 @@ export function FeeHeadWiseReportPage() {
   }), [billingRules.config.fiscalYears, scopedReceipts]);
 
   const selectedFiscalYear = resolveFiscalYear(billingRules.config.fiscalYears, filters.fiscalYear);
-  const configuredFeeHeads = useMemo(() => {
+  const legacyConfiguredFeeHeads = useMemo(() => {
     const filtered = billingRules.config.feeHeads
       .filter((feeHead) => !selectedFiscalYear || feeHead.fiscalYear === selectedFiscalYear.id);
     return filtered
@@ -172,6 +208,14 @@ export function FeeHeadWiseReportPage() {
       })
       .map((entry) => entry.feeHead);
   }, [billingRules.config.feeHeads, selectedFiscalYear]);
+  const configuredFeeHeads = useMemo(() => {
+    if (!canUseServerRows) return legacyConfiguredFeeHeads;
+    return extractServerConfiguredFeeHeads(
+      serverQuery.data,
+      legacyConfiguredFeeHeads,
+      selectedFiscalYear?.id ?? filters.fiscalYear,
+    );
+  }, [canUseServerRows, filters.fiscalYear, legacyConfiguredFeeHeads, selectedFiscalYear?.id, serverQuery.data]);
   const feeHeadOrderById = useMemo(
     () => new Map(configuredFeeHeads.map((feeHead, index) => [feeHead.id, index + 1])),
     [configuredFeeHeads],
@@ -193,7 +237,25 @@ export function FeeHeadWiseReportPage() {
         || second.receiptNumber.localeCompare(first.receiptNumber, 'ne'));
   }, [rawRows, reportFilters, scopedReceipts, selectedFiscalYear, validDateRange]);
 
-  const allRows = useMemo(() => makeReportRows(filteredReceipts, configuredFeeHeads), [filteredReceipts, configuredFeeHeads]);
+  const serverRows = useMemo(() => {
+    if (!canUseServerRows || !validDateRange) return [];
+    const fallbackBranch = branchScope.isAssignedBranchUser ? branchScope.branchName ?? '' : '';
+    return normalizeServerFeeHeadRows(serverQuery.data?.rows ?? [], fallbackBranch)
+      .filter((row) => (!row.branchId && !row.branchName) || branchScope.matchesBranch(row.branchId, row.branchName))
+      .sort((first, second) => second.receipt.billingDate.localeCompare(first.receipt.billingDate)
+        || second.receipt.receiptNumber.localeCompare(first.receipt.receiptNumber, 'ne'))
+      .map((row, index) => ({
+        receipt: row.receipt,
+        rowNumber: index + 1,
+        amounts: row.amounts,
+      }));
+  }, [branchScope, canUseServerRows, serverQuery.data?.rows, validDateRange]);
+
+  const legacyRows = useMemo(
+    () => (canUseServerRows ? [] : makeReportRows(filteredReceipts, configuredFeeHeads)),
+    [canUseServerRows, configuredFeeHeads, filteredReceipts],
+  );
+  const allRows = canUseServerRows ? serverRows : legacyRows;
   const { searchedRows, exactMatchRowIds } = useMemo(() => {
     if (!tableSearch.trim()) {
       return { searchedRows: allRows, exactMatchRowIds: new Set<string>() };
@@ -280,19 +342,31 @@ export function FeeHeadWiseReportPage() {
   };
 
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
-  const isRefreshing = isManualRefreshing || receiptsQuery.isFetching || billingRules.isFetching;
+  const isRefreshing = isManualRefreshing
+    || (canUseServerRows ? serverQuery.isFetching : (serverQuery.isFetching || receiptsQuery.isFetching))
+    || billingRules.isFetching;
   const retry = async () => {
     if (isRefreshing) return;
     setIsManualRefreshing(true);
     try {
-      await Promise.allSettled([receiptsQuery.reload(), billingRules.load()]);
+      await Promise.allSettled([
+        isProjectedApiEnabled ? serverQuery.refetch() : Promise.resolve(),
+        shouldRunLegacy && canReadReceipts ? receiptsQuery.reload() : Promise.resolve(),
+        billingRules.load(),
+      ]);
     } finally {
       setIsManualRefreshing(false);
     }
   };
-  const error = branchScope.message || receiptsQuery.error || billingRules.error;
+  const serverErrorMessage = serverQuery.error instanceof Error ? serverQuery.error.message : null;
+  const error = branchScope.message
+    || (canUseServerRows ? null : (canReadReceipts ? (receiptsQuery.error || serverErrorMessage) : serverErrorMessage))
+    || billingRules.error;
   const isLoading = branchScope.isLoading
-    || (receiptsQuery.isLoading && receiptsQuery.records.length === 0)
+    || (canUseServerRows
+      ? (serverQuery.isLoading && !serverQuery.data)
+      : ((isProjectedApiEnabled && serverQuery.isLoading)
+        || (shouldRunLegacy && canReadReceipts && receiptsQuery.isLoading && receiptsQuery.records.length === 0)))
     || billingRules.isLoading;
   const leadingColumnCount = 1
     + (showReceiptNumber ? 1 : 0)
@@ -376,7 +450,12 @@ export function FeeHeadWiseReportPage() {
         onClear={() => { clearFilters(); setTableSearch(''); setPage(1); }}
         onGenerate={() => {
           setPage(1);
-          void receiptsQuery.reload();
+          if (isProjectedApiEnabled) {
+            void serverQuery.refetch();
+          }
+          if (shouldRunLegacy && canReadReceipts) {
+            void receiptsQuery.reload();
+          }
           billingRules.load();
         }}
       />

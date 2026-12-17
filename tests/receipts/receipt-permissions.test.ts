@@ -74,14 +74,17 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
   };
   const kathmanduReceipt = makeBranchReceipt('102', '2', 'Kathmandu', '05');
 
-  it('allows org-wide viewing while restricting User mutations to their assigned branch', () => {
+  it('allows org-wide viewing when ALL_BRANCHES is explicitly granted while locking User mutations to their assigned branch', () => {
     const orgWideUserPermissions = normalizePermissionsResponse(
       {
         schemaVersion: '1.0',
+        scopeType: 'EFFECTIVE',
         tenantId: 'loadboard-sthaniya',
         role: 'User',
         status: 'ACTIVE',
-        branchIds: [],
+        assignedBranchId: '6',
+        branchScope: 'ALL_BRANCHES',
+        branchIds: ['*'],
         allow: {
           BillResource: ['CREATE', 'READ', 'UPDATE', 'CORRECT', 'REPAIR_INVOICE', 'VOID', 'CANCEL', 'DELETE'],
         },
@@ -139,6 +142,26 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
     assert.equal(resolveLockedReceiptBranchName(branchScopedPermissions, BRANCHES), 'Lalitpur');
     assert.equal(canViewReceiptByScope(lalitpurReceipt, branchScopedPermissions, BRANCHES), true);
     assert.equal(canViewReceiptByScope(kathmanduReceipt, branchScopedPermissions, BRANCHES), false);
+
+    // Empty branchIds WITHOUT ALL_BRANCHES must NEVER expose other branches for a standard User
+    const emptyBranchIdsOwnScope = normalizePermissionsResponse(
+      {
+        schemaVersion: '1.0',
+        scopeType: 'EFFECTIVE',
+        tenantId: 'loadboard-sthaniya',
+        role: 'User',
+        status: 'ACTIVE',
+        branchIds: [],
+        allow: {
+          BillResource: ['CREATE', 'READ'],
+        },
+        deny: {},
+      },
+      { ...lalitpurUser, branchIds: undefined },
+    );
+    assert.equal(resolveLockedReceiptBranchName(emptyBranchIdsOwnScope, BRANCHES), 'Lalitpur');
+    assert.equal(canViewReceiptByScope(lalitpurReceipt, emptyBranchIdsOwnScope, BRANCHES), true);
+    assert.equal(canViewReceiptByScope(kathmanduReceipt, emptyBranchIdsOwnScope, BRANCHES), false);
 
     assert.deepEqual(
       resolveReceiptActionPermissions({

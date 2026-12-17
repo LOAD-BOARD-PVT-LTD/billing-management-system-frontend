@@ -69,6 +69,24 @@ function readStringArray(value: unknown): string[] {
   ));
 }
 
+function readOwnerNames(row: JsonRecord): string[] {
+  const rawOwners = row.owners ?? row.ownerNames ?? row.vehicleOwners ?? row.secondaryOwners;
+  if (!Array.isArray(rawOwners)) return [];
+  const names = new Set<string>();
+  for (const entry of rawOwners) {
+    if (typeof entry === 'string' || typeof entry === 'number') {
+      const value = String(entry).trim();
+      if (value) names.add(value);
+      continue;
+    }
+    const ownerRecord = asRecord(entry);
+    if (!ownerRecord) continue;
+    const name = readText(ownerRecord, ['ownerName', 'OwnerName', 'name', 'Name', 'fullName']);
+    if (name) names.add(name);
+  }
+  return Array.from(names);
+}
+
 function normalizeStatus(raw: string): ReceiptStatus {
   const upper = raw.trim().toUpperCase();
   if (upper === 'CANCELLED' || upper === 'CANCELED') return 'CANCELLED';
@@ -94,6 +112,7 @@ function summaryRowToReceiptRecord(row: JsonRecord): ReceiptRecord | null {
   const memberNumber = readText(row, ['memberNumber', 'member_number'], billingType === 'GENERAL' ? '' : vehicleId);
   const vehicleNumber = readText(row, ['vehicleNumber', 'vehicle_number']);
   const customerName = readText(row, ['customerName', 'ownerName', 'dhaniName', 'customer_name'], '—');
+  const ownerNames = readOwnerNames(row);
   const operatorName = readText(row, ['operatorName', 'sanchalakName', 'operator_name']);
   const phone = readText(row, ['phone', 'customerPhone', 'customer_phone']);
   const fiscalYear = readText(row, ['fiscalYear', 'fiscal_year', 'fiscalYearName']);
@@ -135,6 +154,7 @@ function summaryRowToReceiptRecord(row: JsonRecord): ReceiptRecord | null {
     vehicleNumber,
     finalDigits,
     customerName,
+    ...(ownerNames.length > 0 ? { ownerNames } : {}),
     organizationName: readText(row, ['organizationName']),
     billingDate,
     paymentDate: billingDate,

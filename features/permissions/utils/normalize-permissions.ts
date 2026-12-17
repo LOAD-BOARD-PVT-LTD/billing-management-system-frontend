@@ -4,12 +4,15 @@ import {
   rolePermissionPolicySchema,
 } from '@/features/permissions/schemas/permission.schema';
 import type {
+  BranchAccessScope,
   NormalizedPermissions,
   PermissionCatalog,
   PermissionCatalogResource,
   PermissionMap,
   PermissionStatus,
   RolePermissionPolicy,
+  UserPermissionOverride,
+  UserPermissionResolution,
 } from '@/features/permissions/types/permission.types';
 import type { User } from '@/types/auth';
 
@@ -35,8 +38,14 @@ export function isStandardUserRole(role: string | null | undefined): boolean {
   return typeof role === 'string' && role.trim().toLocaleLowerCase() === 'user';
 }
 
+export function isAdminOrSuperAdminRole(role: string | null | undefined): boolean {
+  if (typeof role !== 'string') return false;
+  if (isSuperAdminRole(role)) return true;
+  return role.trim().toLocaleLowerCase() === 'admin';
+}
+
 export const DEFAULT_USER_ALLOW: PermissionMap = Object.freeze({
-  BillResource: ['CREATE', 'READ', 'PRINT', 'REPRINT'],
+  BillResource: ['CREATE', 'PRINT', 'REPRINT'],
   MemberResource: ['READ'],
   VehicleResource: ['READ'],
   ReportResource: ['READ', 'EXPORT'],
@@ -51,17 +60,94 @@ function mergeAllowWithDefaultUser(allow: PermissionMap): PermissionMap {
   return merged;
 }
 
+type PermissionUserContext = Pick<User, 'tenantId' | 'role' | 'branchId' | 'branchIds'>;
+
+function resolveAssignedBranchId(
+  policyBranchId: string | null | undefined,
+  user?: PermissionUserContext | null,
+): string | null {
+  const fromPolicy = typeof policyBranchId === 'string' ? policyBranchId.trim() : '';
+  if (fromPolicy) return fromPolicy;
+  const fromUser = user?.branchId !== undefined && user?.branchId !== null ? String(user.branchId).trim() : '';
+  return fromUser || null;
+}
+
+function resolveNormalizedBranchScope(params: {
+  explicitScope?: BranchAccessScope;
+  rawBranchIds: readonly string[];
+  assignedBranchId: string | null;
+  role: string | null;
+}): { branchScope: BranchAccessScope; branchIds: string[] } {
+  const { explicitScope, rawBranchIds, assignedBranchId, role } = params;
+  const normalizedIds = rawBranchIds.filter(Boolean);
+
+  if (explicitScope === 'ALL_BRANCHES' || normalizedIds.includes('*')) {
+    return {
+      branchScope: 'ALL_BRANCHES',
+      branchIds: normalizedIds.length > 0 ? [...normalizedIds] : ['*'],
+    };
+  }
+
+  if (explicitScope === 'SPECIFIC_BRANCHES') {
+    return {
+      branchScope: 'SPECIFIC_BRANCHES',
+      branchIds: normalizedIds.length > 0
+        ? [...normalizedIds]
+        : (assignedBranchId ? [assignedBranchId] : []),
+    };
+  }
+
+  if (explicitScope === 'OWN_BRANCH') {
+    return {
+      branchScope: 'OWN_BRANCH',
+      branchIds: normalizedIds.length > 0
+        ? [...normalizedIds]
+        : (assignedBranchId ? [assignedBranchId] : []),
+    };
+  }
+
+  if (normalizedIds.length > 0) {
+    const isOwnOnly = normalizedIds.length === 1 && assignedBranchId !== null && normalizedIds[0] === assignedBranchId;
+    return {
+      branchScope: isOwnOnly ? 'OWN_BRANCH' : 'SPECIFIC_BRANCHES',
+      branchIds: [...normalizedIds],
+    };
+  }
+
+  if (isAdminOrSuperAdminRole(role)) {
+    return {
+      branchScope: 'ALL_BRANCHES',
+      branchIds: [],
+    };
+  }
+
+  return {
+    branchScope: 'OWN_BRANCH',
+    branchIds: assignedBranchId ? [assignedBranchId] : [],
+  };
+}
+
 export function createDefaultUserPermissions(
-  user?: Pick<User, 'tenantId' | 'role' | 'branchIds'> | null,
+  user?: PermissionUserContext | null,
 ): NormalizedPermissions {
+  const assignedBranchId = resolveAssignedBranchId(null, user);
+  const rawBranchIds = Array.isArray(user?.branchIds) ? user.branchIds.map(String) : [];
+  const { branchScope, branchIds } = resolveNormalizedBranchScope({
+    rawBranchIds,
+    assignedBranchId,
+    role: user?.role ?? 'User',
+  });
   return {
     loaded: true,
     source: 'none',
     schemaVersion: '1.0',
     tenantId: user?.tenantId ?? null,
+    assignedBranchId,
+    branchScope,
+    hasUserOverride: false,
     role: user?.role ?? 'User',
     status: 'ACTIVE',
-    branchIds: Array.isArray(user?.branchIds) ? user.branchIds.map(String) : [],
+    branchIds,
     allow: mergeAllowWithDefaultUser({}),
     deny: {},
     requireAudit: [],
@@ -214,11 +300,23 @@ export function normalizeRolePolicy(raw: unknown): RolePermissionPolicy | null {
   const parsed = rolePermissionPolicySchema.safeParse(candidate);
   if (!parsed.success) return null;
 
+  const userId = parsed.data.userId !== undefined && parsed.data.userId !== null
+    ? String(parsed.data.userId).trim() || null
+    : undefined;
+  const assignedBranchId = parsed.data.assignedBranchId !== undefined && parsed.data.assignedBranchId !== null
+    ? String(parsed.data.assignedBranchId).trim() || null
+    : undefined;
+
   return {
     ...(parsed.data.id !== undefined ? { id: String(parsed.data.id) } : {}),
     schemaVersion: parsed.data.schemaVersion,
     tenantId: parsed.data.tenantId,
     role: parsed.data.role,
+    ...(userId !== undefined ? { userId } : {}),
+    ...(parsed.data.scopeType !== undefined ? { scopeType: parsed.data.scopeType } : {}),
+    ...(assignedBranchId !== undefined ? { assignedBranchId } : {}),
+    ...(parsed.data.branchScope !== undefined ? { branchScope: parsed.data.branchScope } : {}),
+    ...(parsed.data.hasUserOverride !== undefined ? { hasUserOverride: parsed.data.hasUserOverride } : {}),
     status: parsed.data.status,
     branchIds: normalizeBranchIdList(parsed.data.branchIds),
     allow: normalizePermissionMap(parsed.data.allow),
@@ -228,9 +326,86 @@ export function normalizeRolePolicy(raw: unknown): RolePermissionPolicy | null {
   };
 }
 
+function normalizeUserOverrideRecord(
+  raw: unknown,
+  fallbackContext: { tenantId: string; userId: string; role: string },
+): UserPermissionOverride | null {
+  const unwrapped = unwrapPermissionEnvelope(raw);
+  const record = asRecord(unwrapped);
+  if (!record) return null;
+  const role = typeof record.role === 'string' && record.role.trim()
+    ? record.role.trim()
+    : fallbackContext.role;
+  const parsed = rolePermissionPolicySchema.safeParse({
+    ...record,
+    tenantId: typeof record.tenantId === 'string' && record.tenantId.trim()
+      ? record.tenantId.trim()
+      : fallbackContext.tenantId,
+    userId: record.userId ?? fallbackContext.userId,
+    role,
+  });
+  if (!parsed.success) return null;
+  const rawUpdatedBy = record.updatedBy ?? record.updated_by;
+  return {
+    ...(parsed.data.id !== undefined ? { id: String(parsed.data.id) } : {}),
+    schemaVersion: parsed.data.schemaVersion,
+    tenantId: parsed.data.tenantId,
+    userId: String(parsed.data.userId ?? fallbackContext.userId),
+    role,
+    status: parsed.data.status,
+    branchScope: parsed.data.branchScope ?? 'OWN_BRANCH',
+    branchIds: normalizeBranchIdList(parsed.data.branchIds),
+    allow: normalizePermissionMap(parsed.data.allow),
+    deny: normalizePermissionMap(parsed.data.deny),
+    requireAudit: Array.from(new Set(parsed.data.requireAudit.map((entry) => entry.trim()).filter(Boolean))),
+    updatedAt: parsed.data.updatedAt,
+    ...(typeof rawUpdatedBy === 'string' || typeof rawUpdatedBy === 'number'
+      ? { updatedBy: rawUpdatedBy }
+      : {}),
+  };
+}
+
+export function normalizeUserPermissionResolution(raw: unknown): UserPermissionResolution | null {
+  const parsed = parseJsonIfString(raw);
+  const root = asRecord(parsed);
+  if (!root) return null;
+  const data = asRecord(parseJsonIfString(root.data ?? root.Data)) ?? root;
+
+  const userIdRaw = data.userId ?? data.user_id;
+  if (userIdRaw === undefined || userIdRaw === null || String(userIdRaw).trim() === '') {
+    return null;
+  }
+  const userId = String(userIdRaw).trim();
+  const tenantId = typeof data.tenantId === 'string' && data.tenantId.trim()
+    ? data.tenantId.trim()
+    : (typeof data.tenant_id === 'string' && data.tenant_id.trim() ? data.tenant_id.trim() : 'default');
+  const role = typeof data.role === 'string' && data.role.trim() ? data.role.trim() : 'User';
+  const rawAssignedBranch = data.assignedBranchId ?? data.assigned_branch_id;
+  const assignedBranchId = rawAssignedBranch !== undefined && rawAssignedBranch !== null && String(rawAssignedBranch).trim()
+    ? String(rawAssignedBranch).trim()
+    : null;
+
+  const rolePolicy = data.rolePolicy ? normalizeRolePolicy(data.rolePolicy) : null;
+  const userOverride = data.userOverride
+    ? normalizeUserOverrideRecord(data.userOverride, { tenantId, userId, role })
+    : null;
+  const effectivePolicy = data.effectivePolicy ? normalizeRolePolicy(data.effectivePolicy) : null;
+
+  return {
+    tenantId,
+    userId,
+    role,
+    assignedBranchId,
+    hasUserOverride: Boolean(data.hasUserOverride ?? userOverride),
+    rolePolicy,
+    userOverride,
+    effectivePolicy,
+  };
+}
+
 export function normalizePermissionsResponse(
   raw: unknown,
-  user?: Pick<User, 'tenantId' | 'role' | 'branchIds'> | null,
+  user?: PermissionUserContext | null,
 ): NormalizedPermissions {
   if (user && isSuperAdminRole(user.role)) {
     return createSuperAdminPermissions(user);
@@ -255,7 +430,15 @@ export function normalizePermissionsResponse(
     }
     const status = policy.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE';
     const resolvedRole = policy.role || user?.role || null;
-    const allow = status === 'ACTIVE' && isStandardUserRole(resolvedRole)
+    const assignedBranchId = resolveAssignedBranchId(policy.assignedBranchId, user);
+    const { branchScope, branchIds } = resolveNormalizedBranchScope({
+      explicitScope: policy.branchScope,
+      rawBranchIds: policy.branchIds,
+      assignedBranchId,
+      role: resolvedRole,
+    });
+    const isEffectiveServerPolicy = policy.scopeType === 'EFFECTIVE';
+    const allow = !isEffectiveServerPolicy && status === 'ACTIVE' && isStandardUserRole(resolvedRole)
       ? mergeAllowWithDefaultUser(policy.allow)
       : policy.allow;
     return {
@@ -263,9 +446,14 @@ export function normalizePermissionsResponse(
       source: 'v1',
       schemaVersion: policy.schemaVersion,
       tenantId: policy.tenantId || user?.tenantId || null,
+      ...(policy.userId !== undefined ? { userId: policy.userId } : {}),
+      ...(policy.scopeType !== undefined ? { scopeType: policy.scopeType } : {}),
+      assignedBranchId,
+      branchScope,
+      ...(policy.hasUserOverride !== undefined ? { hasUserOverride: policy.hasUserOverride } : {}),
       role: resolvedRole,
       status,
-      branchIds: policy.branchIds,
+      branchIds,
       allow,
       deny: policy.deny,
       requireAudit: policy.requireAudit,
@@ -282,6 +470,12 @@ export function normalizePermissionsResponse(
     }
     const status = legacy.data.status?.toUpperCase() === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE';
     const resolvedRole = legacy.data.role ?? user?.role ?? null;
+    const assignedBranchId = resolveAssignedBranchId(null, user);
+    const { branchScope, branchIds } = resolveNormalizedBranchScope({
+      rawBranchIds: normalizeBranchIdList(legacy.data.branchIds),
+      assignedBranchId,
+      role: resolvedRole,
+    });
     const parsedAllow = parseLegacyAllowedEntries(legacy.data.allowed);
     const allow = status === 'ACTIVE' && isStandardUserRole(resolvedRole)
       ? mergeAllowWithDefaultUser(parsedAllow)
@@ -291,9 +485,11 @@ export function normalizePermissionsResponse(
       source: 'legacy',
       schemaVersion: '1.0',
       tenantId: user?.tenantId ?? null,
+      assignedBranchId,
+      branchScope,
       role: resolvedRole,
       status,
-      branchIds: normalizeBranchIdList(legacy.data.branchIds),
+      branchIds,
       allow,
       deny: {},
       requireAudit: [],
@@ -308,10 +504,23 @@ export function normalizePermissionsResponse(
 
 const DEFAULT_CATALOG_ACTIONS = ['CREATE', 'READ', 'UPDATE', 'DELETE'];
 
+const VALID_BRANCH_SCOPES = new Set<BranchAccessScope>([
+  'INHERIT',
+  'OWN_BRANCH',
+  'SPECIFIC_BRANCHES',
+  'ALL_BRANCHES',
+]);
+
 export function normalizePermissionCatalog(raw: unknown): PermissionCatalog {
   const parsed = parseJsonIfString(raw);
   const rootRecord = asRecord(parsed);
-  const payload = rootRecord?.data ?? rootRecord?.catalog ?? rootRecord?.resources ?? parsed;
+  const unwrappedRoot = asRecord(rootRecord?.data) ?? rootRecord;
+  const payload = unwrappedRoot?.catalog ?? unwrappedRoot?.resources ?? parsed;
+  const rawBranchScopes = Array.isArray(unwrappedRoot?.branchScopes)
+    ? unwrappedRoot.branchScopes.filter((entry): entry is BranchAccessScope => (
+      typeof entry === 'string' && VALID_BRANCH_SCOPES.has(entry as BranchAccessScope)
+    ))
+    : undefined;
 
   if (Array.isArray(payload)) {
     const resources: PermissionCatalogResource[] = [];
@@ -320,16 +529,29 @@ export function normalizePermissionCatalog(raw: unknown): PermissionCatalog {
       if (!entry) continue;
       const resource = String(entry.resource ?? entry.name ?? '').trim();
       if (!resource) continue;
-      const rawActions = Array.isArray(entry.actions) ? entry.actions : DEFAULT_CATALOG_ACTIONS;
-      const actions = normalizeActionList(rawActions.filter((action): action is string => typeof action === 'string'));
+      const explicitActions = Array.isArray(entry.actions)
+        ? entry.actions.filter((action): action is string => typeof action === 'string')
+        : [];
+      const basicActions = Array.isArray(entry.basicActions)
+        ? entry.basicActions.filter((action): action is string => typeof action === 'string')
+        : [];
+      const domainActions = Array.isArray(entry.domainActions)
+        ? entry.domainActions.filter((action): action is string => typeof action === 'string')
+        : [];
+      const combined = [...explicitActions, ...basicActions, ...domainActions];
+      const actions = normalizeActionList(combined);
       resources.push({
         resource,
         label: typeof entry.label === 'string' ? entry.label.trim() : undefined,
         description: typeof entry.description === 'string' ? entry.description.trim() : undefined,
         actions: actions.length > 0 ? actions : DEFAULT_CATALOG_ACTIONS,
+        ...(basicActions.length > 0 ? { basicActions: normalizeActionList(basicActions) } : {}),
+        ...(domainActions.length > 0 ? { domainActions: normalizeActionList(domainActions) } : {}),
+        ...(typeof entry.internalOnly === 'boolean' ? { internalOnly: entry.internalOnly } : {}),
+        ...(typeof entry.immutableWriteBlocked === 'boolean' ? { immutableWriteBlocked: entry.immutableWriteBlocked } : {}),
       });
     }
-    return { resources };
+    return { resources, ...(rawBranchScopes?.length ? { branchScopes: rawBranchScopes } : {}) };
   }
 
   const mapRecord = asRecord(payload);
@@ -354,7 +576,7 @@ export function normalizePermissionCatalog(raw: unknown): PermissionCatalog {
         });
       }
     }
-    return { resources };
+    return { resources, ...(rawBranchScopes?.length ? { branchScopes: rawBranchScopes } : {}) };
   }
 
   return { resources: [] };
