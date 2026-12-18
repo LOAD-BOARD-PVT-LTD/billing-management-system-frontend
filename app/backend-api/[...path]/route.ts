@@ -131,6 +131,94 @@ const FORWARDED_REQUEST_HEADERS = [
   'x-branch-id',
 ] as const;
 
+function isCloudflareWorkersRuntime(): boolean {
+  return (
+    (typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers')
+    || Boolean((globalThis as Record<PropertyKey, unknown>)[Symbol.for('__cloudflare-context__')])
+  );
+}
+
+function fetchResponseHeaders(upstreamHeaders: Headers, status: number, pathSegments: string[]): Headers {
+  const headers = new Headers();
+  const contentType = (upstreamHeaders.get('content-type') ?? '').toLowerCase();
+  const streaming = (
+    contentType.includes('text/event-stream')
+    || contentType.includes('application/x-ndjson')
+    || contentType.includes('application/ndjson')
+    || isStreamingPath(pathSegments)
+  );
+  const hadContentEncoding = Boolean(upstreamHeaders.get('content-encoding'));
+
+  for (const name of ['content-type', 'content-disposition', 'cache-control', 'etag', 'last-modified', 'vary'] as const) {
+    const value = upstreamHeaders.get(name);
+    if (value) headers.set(name, value);
+  }
+  if (!streaming && status !== 204 && status !== 304 && !hadContentEncoding) {
+    const contentLength = upstreamHeaders.get('content-length');
+    if (contentLength) headers.set('content-length', contentLength);
+  }
+  if (streaming) {
+    headers.set('x-accel-buffering', 'no');
+    headers.set('cache-control', 'no-store, no-cache, must-revalidate');
+    headers.set('pragma', 'no-cache');
+  } else if (pathSegments[0] !== 'public') {
+    headers.set('cache-control', 'no-store, no-cache, must-revalidate');
+    headers.set('pragma', 'no-cache');
+  }
+  return headers;
+}
+
+async function proxyViaFetch(
+  request: NextRequest,
+  url: URL,
+  pathSegments: string[],
+  body: Buffer | undefined,
+): Promise<Response> {
+  const streamingPath = isStreamingPath(pathSegments);
+  const cfHeaders = new Headers();
+  for (const name of FORWARDED_REQUEST_HEADERS) {
+    if (name === 'accept-encoding') continue;
+    const value = request.headers.get(name);
+    if (value) cfHeaders.set(name, value);
+  }
+  const idempotencyKey = request.headers.get('idempotency-key');
+  if (idempotencyKey) cfHeaders.set('idempotency-key', idempotencyKey);
+  if (streamingPath) {
+    cfHeaders.set('accept-encoding', 'identity');
+  }
+
+  const maxAttempts = isIdempotentMethod(request.method) ? 2 : 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      const upstream = await fetch(url.toString(), {
+        method: request.method,
+        headers: cfHeaders,
+        body: body ? Uint8Array.from(body) : undefined,
+        signal: request.signal,
+        redirect: 'manual',
+      });
+      const headersOut = fetchResponseHeaders(upstream.headers, upstream.status, pathSegments);
+      if (request.method === 'HEAD' || upstream.status === 204 || upstream.status === 304) {
+        return new Response(null, { status: upstream.status, headers: headersOut });
+      }
+      return new Response(upstream.body, { status: upstream.status, headers: headersOut });
+    } catch (error) {
+      if (attempt === 0 && isIdempotentMethod(request.method) && !request.signal.aborted) {
+        continue;
+      }
+      const errObj = error as { code?: string; message?: string };
+      return NextResponse.json(
+        {
+          message: 'Could not connect to the backend API. Check its URL and network availability.',
+          code: errObj?.code ?? 'BACKEND_CONNECTION_FAILED',
+        },
+        { status: 502 },
+      );
+    }
+  }
+  return NextResponse.json({ message: 'Could not connect to the backend API.', code: 'BACKEND_CONNECTION_FAILED' }, { status: 502 });
+}
+
 async function proxyRequest(request: NextRequest, context: RouteContext): Promise<Response> {
   let url: URL;
   let pathSegments: string[];
@@ -146,6 +234,10 @@ async function proxyRequest(request: NextRequest, context: RouteContext): Promis
   const body = request.method === 'GET' || request.method === 'HEAD'
     ? undefined
     : Buffer.from(await request.arrayBuffer());
+
+  if (isCloudflareWorkersRuntime()) {
+    return proxyViaFetch(request, url, pathSegments, body);
+  }
   const headers: https.RequestOptions['headers'] = {};
   const streamingPath = isStreamingPath(pathSegments);
   for (const name of FORWARDED_REQUEST_HEADERS) {
