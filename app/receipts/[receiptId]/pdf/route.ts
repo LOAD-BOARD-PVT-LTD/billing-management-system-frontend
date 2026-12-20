@@ -24,7 +24,7 @@ const CORS_HEADERS = {
 let cachedServiceToken: { token: string; expiresAt: number } | null = null;
 
 function buildBackendUrl(endpointPath: string): URL {
-  const target = process.env.API_PROXY_TARGET?.trim();
+  const target = process.env.INTERNAL_API_TARGET?.trim() || process.env.API_PROXY_TARGET?.trim();
   if (!target) {
     throw new Error('API_PROXY_TARGET is not configured.');
   }

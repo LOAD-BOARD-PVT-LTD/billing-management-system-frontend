@@ -114,8 +114,6 @@ export function Providers({
 
 export function DashboardProviders({
   children,
-  initialUser,
-  initialBootstrap,
   dehydratedState,
 }: {
   children: ReactNode;
@@ -123,25 +121,9 @@ export function DashboardProviders({
   initialBootstrap?: BootstrapPayload | null;
   dehydratedState?: DehydratedState;
 }) {
-  if (!initialUser) {
-    return (
-      <HydrationBoundary state={dehydratedState}>
-        {children}
-      </HydrationBoundary>
-    );
-  }
-
   return (
     <HydrationBoundary state={dehydratedState}>
-      <AuthProvider initialUser={initialUser}>
-        <BootstrapProvider initialBootstrap={initialBootstrap}>
-          <PermissionsProvider>
-            <TenantProvider>
-              {children}
-            </TenantProvider>
-          </PermissionsProvider>
-        </BootstrapProvider>
-      </AuthProvider>
+      {children}
     </HydrationBoundary>
   );
 }

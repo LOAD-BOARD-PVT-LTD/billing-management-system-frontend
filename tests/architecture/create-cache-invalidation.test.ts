@@ -269,20 +269,21 @@ describe('Centralized lazy cache invalidation on resource create', () => {
     assert.deepEqual(recordedCacheModes, ['no-store', 'reload']);
   });
 
-  it('disables browser and proxy caching in backend-api proxy headers', () => {
+  it('uses ETag-friendly private revalidation in backend-api proxy headers while disabling streaming cache', () => {
     const proxySource = readWorkspaceFile('app', 'backend-api', '[...path]', 'route.ts');
     assert.ok(proxySource.includes("export const dynamic = 'force-dynamic';"));
     assert.ok(proxySource.includes("headers.set('cache-control', 'no-store, no-cache, must-revalidate')"));
+    assert.ok(proxySource.includes("headers.set('cache-control', 'private, no-cache')"));
     assert.ok(proxySource.includes("headers.set('pragma', 'no-cache')"));
     assert.ok(proxySource.includes("pathSegments[0] !== 'public'"));
   });
 
-  it('configures QueryClient defaults to staleTime 0, refetchOnMount always, and gcTime 0 in browser', () => {
+  it('configures QueryClient defaults to staleTime 15s, refetchOnMount true, and gcTime 5m in browser', () => {
     const ssrQueryClient = createQueryClient();
     const ssrDefaults = ssrQueryClient.getDefaultOptions().queries;
-    assert.equal(ssrDefaults?.staleTime, 0);
+    assert.equal(ssrDefaults?.staleTime, 15_000);
     assert.equal(ssrDefaults?.gcTime, Infinity);
-    assert.equal(ssrDefaults?.refetchOnMount, 'always');
+    assert.equal(ssrDefaults?.refetchOnMount, true);
     ssrQueryClient.clear();
 
     const originalWindow = globalThis.window;
@@ -293,9 +294,9 @@ describe('Centralized lazy cache invalidation on resource create', () => {
     try {
       const browserQueryClient = createQueryClient();
       const browserDefaults = browserQueryClient.getDefaultOptions().queries;
-      assert.equal(browserDefaults?.staleTime, 0);
-      assert.equal(browserDefaults?.gcTime, 0);
-      assert.equal(browserDefaults?.refetchOnMount, 'always');
+      assert.equal(browserDefaults?.staleTime, 15_000);
+      assert.equal(browserDefaults?.gcTime, 5 * 60_000);
+      assert.equal(browserDefaults?.refetchOnMount, true);
       browserQueryClient.clear();
     } finally {
       Object.defineProperty(globalThis, 'window', {
@@ -305,20 +306,20 @@ describe('Centralized lazy cache invalidation on resource create', () => {
     }
   });
 
-  it('prevents non-zero request caching across all frontend source roots', () => {
+  it('keeps bounded staleTime/gcTime across frontend source roots', () => {
     const roots = ['app', 'components', 'contexts', 'features', 'hooks', 'lib', 'provider'] as const;
     const files = roots.flatMap((dir) => listSourceFilesUnder(dir));
     for (const file of files) {
       const content = readWorkspaceFile(file);
       assert.equal(
-        /\bstaleTime:(?![ \t]*0(?:\b|[,}]))/u.test(content),
+        /\bstaleTime:(?![ \t]*(?:0|15_000|60_000)(?:\b|[,}]))/u.test(content),
         false,
-        `Unexpected non-zero staleTime in ${file}`,
+        `Unexpected staleTime in ${file}`,
       );
       assert.equal(
-        /\bgcTime:\s*/u.test(content) && !content.includes("typeof window === 'undefined' ? Infinity : 0"),
+        /\bgcTime:\s*/u.test(content) && !content.includes("typeof window === 'undefined' ? Infinity : 5 * 60_000"),
         false,
-        `Unexpected non-zero gcTime in ${file}`,
+        `Unexpected gcTime in ${file}`,
       );
       assert.equal(
         /refetchOnMount:\s*false/u.test(content),

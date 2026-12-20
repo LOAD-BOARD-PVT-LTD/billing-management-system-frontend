@@ -1,0 +1,44 @@
+x-frontend-common: &frontend-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+    args:
+      NEXT_PUBLIC_ENABLE_GENERAL_BILLING: ${NEXT_PUBLIC_ENABLE_GENERAL_BILLING:-true}
+      NEXT_PUBLIC_TQMS_BASE_URL: ${NEXT_PUBLIC_TQMS_BASE_URL:-https://tqms.bitspanda.com}
+      NEXT_PUBLIC_ENABLE_PROJECTED_API: ${NEXT_PUBLIC_ENABLE_PROJECTED_API:-true}
+  image: narayani-billing-frontend:latest
+  restart: unless-stopped
+  stop_grace_period: 15s
+  mem_limit: 2g
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  environment:
+    # Route SSR and server-side API proxy traffic directly over the dedicated
+    # billing-frontend-backend Docker network to the active backend alias.
+    INTERNAL_API_TARGET: ${INTERNAL_API_TARGET:-http://billing-backend:5001/api/v1}
+    API_PROXY_TARGET: ${API_PROXY_TARGET:-http://billing-backend:5001/api/v1}
+    API_PROXY_ALLOW_INTERNAL_HTTP: ${API_PROXY_ALLOW_INTERNAL_HTTP:-true}
+    NODE_ENV: production
+    PORT: "3000"
+    HOSTNAME: 0.0.0.0
+  networks:
+    - default
+    - billing_app_net
+
+services:
+  frontend_blue:
+    <<: *frontend-common
+    container_name: narayani-billing-frontend-blue
+    ports:
+      - "127.0.0.1:3001:3000"
+
+  frontend_green:
+    <<: *frontend-common
+    container_name: narayani-billing-frontend-green
+    ports:
+      - "127.0.0.1:3011:3000"
+
+networks:
+  billing_app_net:
+    external: true
+    name: ${DOCKER_FRONTEND_BACKEND_NETWORK:-billing-frontend-backend}

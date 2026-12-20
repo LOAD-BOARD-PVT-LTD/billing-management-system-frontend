@@ -165,6 +165,18 @@ export function extractReceiptSearchFields(receipt: ReceiptRecord): string[] {
   }
 
   push(receipt.vehicleNumber);
+  push(receipt.currentVehicleNumber);
+  if (receipt.currentVehicleNumber) {
+    const currentTrailing = receipt.currentVehicleNumber.match(/[0-9०-९]+$/u)?.[0];
+    if (currentTrailing) push(currentTrailing);
+  }
+  if (Array.isArray(receipt.linkedVehicleNumbers)) {
+    for (const linkedPlate of receipt.linkedVehicleNumbers) {
+      push(linkedPlate);
+      const linkedTrailing = linkedPlate.match(/[0-9०-९]+$/u)?.[0];
+      if (linkedTrailing) push(linkedTrailing);
+    }
+  }
   push(receipt.finalDigits);
   push(vehicle?.vehicleType);
   push(vehicle?.route);
@@ -293,6 +305,17 @@ export function matchesReceiptSearchIndex(index: ReceiptSearchIndex, query: stri
   });
 }
 
+function isLinkedVehicleServerResult(row: ReceiptRecord): boolean {
+  if (Array.isArray(row.linkedVehicleNumbers) && row.linkedVehicleNumbers.length > 0) {
+    return true;
+  }
+  return Boolean(
+    row.currentVehicleNumber
+    && row.currentVehicleNumber.trim()
+    && row.currentVehicleNumber.trim() !== row.vehicleNumber.trim(),
+  );
+}
+
 export function shouldRunProjectedSearchFallback(params: {
   query: string;
   apiSearch: string;
@@ -305,8 +328,11 @@ export function shouldRunProjectedSearchFallback(params: {
   if (rows.length === 0) {
     return true;
   }
-  if (rows.some((row) => !matchesReceiptSearch(row, query))) {
+  if (rows.some((row) => !matchesReceiptSearch(row, query) && !isLinkedVehicleServerResult(row))) {
     return true;
+  }
+  if (rows.some(isLinkedVehicleServerResult)) {
+    return false;
   }
   const wordTokenCount = apiSearch
     .trim()

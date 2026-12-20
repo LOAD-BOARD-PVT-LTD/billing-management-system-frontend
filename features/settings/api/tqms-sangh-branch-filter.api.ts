@@ -19,10 +19,32 @@ export const DEFAULT_TQMS_SANGH_BRANCH_FILTER: TqmsSanghBranchFilterDocument = {
 	branchName: '',
 };
 
+function normalizeBranchToken(value: string): string {
+	return value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+}
+
+export function normalizeBranchSlug(value: string): string {
+	return normalizeBranchToken(value)
+		.replace(/[\s_-]+/gu, '-')
+		.replace(/^-+|-+$/gu, '');
+}
+
 export function matchesTqmsSanghBranch(branch: string, branchName: string): boolean {
-	const selectedBranch = branchName.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+	const selectedBranch = normalizeBranchToken(branchName);
 	if (!selectedBranch) return true;
-	return branch.trim().replace(/\s+/gu, ' ').toLocaleLowerCase().includes(selectedBranch);
+	const selectedSlug = normalizeBranchSlug(branchName);
+	const normalizedBranch = normalizeBranchToken(branch);
+	if (!normalizedBranch) return false;
+	if (normalizedBranch.includes(selectedBranch)) return true;
+
+	const tokens = normalizedBranch
+		.split(/[,/;]+|\s+and\s+/iu)
+		.map((entry) => entry.trim())
+		.filter(Boolean);
+	return tokens.some((token) => (
+		token === selectedBranch
+		|| (selectedSlug !== '' && normalizeBranchSlug(token) === selectedSlug)
+	));
 }
 
 function parseLegacySetting(record: JsonRecord): TqmsSanghBranchFilterDocument | null {

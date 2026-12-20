@@ -35,15 +35,39 @@ function buildStandardHeader(header: ReportHeaderDetails) {
   };
 }
 
-export function formatFeeHeadWiseRemark(receipt: ReceiptRecord): string {
-  const branchName = receipt.branchName?.trim() || receipt.bill.content.branch?.name?.trim() || '';
-  const note = receipt.bill.content.note?.trim() || '';
-  if (branchName && note) {
-    return branchName.toLocaleLowerCase() === note.toLocaleLowerCase()
-      ? branchName
-      : `${branchName} - ${note}`;
+const EXCLUDED_FEE_HEAD_BILL_STATUSES = new Set(['CANCELLED', 'CANCELED', 'AMENDED', 'VOID']);
+
+export function isFeeHeadWiseBillExcluded(receipt: ReceiptRecord): boolean {
+  const status = String(receipt.status ?? '').trim().toUpperCase();
+  if (EXCLUDED_FEE_HEAD_BILL_STATUSES.has(status)) return true;
+  const rawBillStatus = String((receipt.bill as { status?: unknown })?.status ?? '').trim().toUpperCase();
+  if (rawBillStatus && EXCLUDED_FEE_HEAD_BILL_STATUSES.has(rawBillStatus)) return true;
+  const contentStatus = String(
+    (receipt.resourceContent as { status?: unknown } | undefined)?.status ?? '',
+  ).trim().toUpperCase();
+  return Boolean(contentStatus && EXCLUDED_FEE_HEAD_BILL_STATUSES.has(contentStatus));
+}
+
+export function getFeeHeadWiseVatExcludedTotal(receipt: ReceiptRecord): number {
+  const rawVat = Number(receipt.bill?.content?.vatAmount ?? 0);
+  const vatAmount = Number.isFinite(rawVat) && rawVat > 0 ? rawVat : 0;
+  if (vatAmount > 0) {
+    return Math.max(0, receipt.totalAmount - vatAmount);
   }
-  return branchName || note;
+  const items = receipt.bill?.content?.items ?? [];
+  if (items.length > 0) {
+    const itemsSum = items.reduce((sum, item) => sum + (Number.isFinite(item.amount) ? item.amount : 0), 0);
+    const rawDiscount = Number(receipt.bill?.content?.discount ?? 0);
+    const discount = Number.isFinite(rawDiscount) && rawDiscount > 0 ? rawDiscount : 0;
+    return Math.max(0, itemsSum - discount);
+  }
+  return Math.max(0, Number.isFinite(receipt.totalAmount) ? receipt.totalAmount : 0);
+}
+
+export function formatFeeHeadWiseRemark(receipt: ReceiptRecord): string {
+  const note = receipt.bill.content.note?.trim() || '';
+  const branchName = receipt.branchName?.trim() || receipt.bill.content.branch?.name?.trim() || '';
+  return note || branchName;
 }
 
 export interface FeeHeadWiseExportRow {
@@ -70,10 +94,9 @@ export function createFeeHeadWiseReportTemplate(options: {
     legendTitle = 'सबै शुल्क शीर्षक',
   } = options;
   const visibleColumnSet = new Set(visibleColumns ?? DEFAULT_FEE_HEAD_REPORT_COLUMNS);
-  const orderByFeeHeadId = new Map(allFeeHeads.map((feeHead, index) => [feeHead.id, index + 1]));
 
   const feeHeadColumns: ReportExportColumn<FeeHeadWiseExportRow>[] = visibleFeeHeads.map((feeHead, visibleIndex) => {
-    const num = orderByFeeHeadId.get(feeHead.id) ?? visibleIndex + 1;
+    const num = visibleIndex + 1;
     return {
       id: `fh-${feeHead.id}`,
       label: `${toNepaliDigits(num)}. ${feeHead.name}`,
@@ -154,8 +177,8 @@ export function createFeeHeadWiseReportTemplate(options: {
       label: 'जम्मा',
       width: 56,
       align: 'right',
-      pdfValue: (row) => formatReportAmount(row.receipt.totalAmount),
-      excelValue: (row) => row.receipt.totalAmount,
+      pdfValue: (row) => formatReportAmount(getFeeHeadWiseVatExcludedTotal(row.receipt)),
+      excelValue: (row) => getFeeHeadWiseVatExcludedTotal(row.receipt),
     });
   }
   if (visibleColumnSet.has('note')) {
@@ -177,9 +200,10 @@ export function createFeeHeadWiseReportTemplate(options: {
     header: buildStandardHeader(header),
     columns,
     summaryFooter: (rows) => {
-      const grandTotal = rows.reduce((sum, row) => sum + row.receipt.totalAmount, 0);
+      const activeRows = rows.filter((row) => !isFeeHeadWiseBillExcluded(row.receipt));
+      const grandTotal = activeRows.reduce((sum, row) => sum + getFeeHeadWiseVatExcludedTotal(row.receipt), 0);
       return [
-        { label: `जम्मा रसिद: ${toNepaliDigits(rows.length)} वटा` },
+        { label: `जम्मा रसिद: ${toNepaliDigits(activeRows.length)} वटा` },
         { label: 'कुल रकम', value: `रु ${formatReportAmount(grandTotal)}` },
       ];
     },

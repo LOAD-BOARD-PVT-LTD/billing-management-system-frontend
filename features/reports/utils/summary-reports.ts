@@ -171,10 +171,33 @@ export function sortMahasangReportRows(
   });
 }
 
+const EXCLUDED_MAHASANG_STATUSES = new Set(['CANCELLED', 'CANCELED', 'AMENDED', 'VOID']);
+
+function isExcludedMahasangReceipt(receipt: ReceiptRecord): boolean {
+  const status = String(receipt.status ?? '').trim().toUpperCase();
+  if (EXCLUDED_MAHASANG_STATUSES.has(status)) return true;
+  const rawBillStatus = String((receipt.bill as { status?: unknown })?.status ?? '').trim().toUpperCase();
+  return Boolean(rawBillStatus && EXCLUDED_MAHASANG_STATUSES.has(rawBillStatus));
+}
+
+function getMahasangFeeHeadAmount(receipt: ReceiptRecord, feeHead: string): number {
+  const target = feeHead.trim();
+  const targetKey = normalizeReportKey(target);
+  return receipt.bill.content.items
+    .filter((item) => item.feeHeadId === target || normalizeReportKey(item.title) === targetKey)
+    .reduce((sum, item) => sum + (Number.isFinite(item.amount) ? item.amount : 0), 0);
+}
+
 export function buildMahasangRows(
   receipts: ReceiptRecord[],
   vehicles: Pick<MemberVehicleDetails, 'vehicleId' | 'vehicleNumber' | 'previousVehicleIds' | 'previousVehicleNumbers'>[] = [],
-  options?: { dateBasis?: IncomeReportDateBasis },
+  options?: {
+    dateBasis?: IncomeReportDateBasis;
+    feeHead?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    aggregateByVehicle?: boolean;
+  },
 ): MahasangReportRow[] {
   const vehiclesById = new Map<string, typeof vehicles[number]>();
   const vehiclesByPreviousId = new Map<string, typeof vehicles[number]>();
@@ -195,44 +218,89 @@ export function buildMahasangRows(
     }
   }
 
-  const mappedRows = receipts.map((receipt) => {
-    const bill = receipt.bill.content;
-    const snapshotVehicleNumber = bill.vehicle.vehicleNumber || receipt.vehicleNumber;
-    const vehicleId = bill.vehicle.id.trim().toLocaleLowerCase();
-    const normalizedVehicleNumber = normalizeReportKey(snapshotVehicleNumber);
-    const currentVehicle = vehiclesByPreviousId.get(vehicleId)
-      ?? vehiclesByPreviousNumber.get(normalizedVehicleNumber)
-      ?? vehiclesById.get(vehicleId)
-      ?? vehiclesByNumber.get(normalizedVehicleNumber);
-    const currentVehicleNumber = currentVehicle?.vehicleNumber || snapshotVehicleNumber;
-    const previousVehicleNumber = normalizeReportKey(snapshotVehicleNumber) !== normalizeReportKey(currentVehicleNumber)
-      ? snapshotVehicleNumber
-      : currentVehicle?.previousVehicleNumbers?.at(-1) || '—';
-    const total = receipt.status === 'PAID' ? receipt.totalAmount : 0;
-    return {
-      id: receipt.id,
-      vehicleNumber: currentVehicleNumber,
-      finalDigits: resolveVehicleFinalDigits(currentVehicleNumber)
-        || resolveVehicleFinalDigits(receipt.vehicleNumber, receipt.finalDigits),
-      previousVehicleNumber,
-      vehicleType: bill.vehicle.vehicleType || '—',
-      ownerName: receipt.customerName || bill.vehicle.ownerName || '—',
-      operatorName: receipt.billingType === 'MEMBERSHIP' ? bill.vehicle.operatorName || '' : '',
-      ownerPhone: receipt.customerPhone || bill.vehicle.smsPhone || bill.vehicle.phone || '—',
-      note: bill.note || '—',
-      receiptNumber: receipt.receiptNumber,
-      membershipIncome: receipt.billingType === 'MEMBERSHIP' ? total : 0,
-      otherIncome: receipt.billingType === 'GENERAL' ? total : 0,
-      total,
-      periodMonths: bill.billingMonths,
-      paymentMethod: bill.paymentMethod || '—',
-      billingDate: bill.billingDate,
-      paymentDate: receipt.paymentDate || bill.billingDate,
-      createdAt: receipt.bill.createdAt || bill.paidAt || '',
-      periodStart: bill.periodStart,
-      periodEnd: bill.periodEnd,
-    };
-  });
+  const normalizedFeeHead = options?.feeHead && options.feeHead !== 'all' ? options.feeHead.trim() : '';
 
-  return sortMahasangReportRows(mappedRows, options?.dateBasis);
+  const mappedRows = receipts
+    .filter((receipt) => !isExcludedMahasangReceipt(receipt))
+    .map((receipt) => {
+      const bill = receipt.bill.content;
+      const snapshotVehicleNumber = bill.vehicle.vehicleNumber || receipt.vehicleNumber;
+      const vehicleId = bill.vehicle.id.trim().toLocaleLowerCase();
+      const normalizedVehicleNumber = normalizeReportKey(snapshotVehicleNumber);
+      const currentVehicle = vehiclesByPreviousId.get(vehicleId)
+        ?? vehiclesByPreviousNumber.get(normalizedVehicleNumber)
+        ?? vehiclesById.get(vehicleId)
+        ?? vehiclesByNumber.get(normalizedVehicleNumber);
+      const currentVehicleNumber = currentVehicle?.vehicleNumber || snapshotVehicleNumber;
+      const previousVehicleNumber = normalizeReportKey(snapshotVehicleNumber) !== normalizeReportKey(currentVehicleNumber)
+        ? snapshotVehicleNumber
+        : currentVehicle?.previousVehicleNumbers?.at(-1) || '—';
+      const total = receipt.status === 'PAID'
+        ? (normalizedFeeHead ? getMahasangFeeHeadAmount(receipt, normalizedFeeHead) : receipt.totalAmount)
+        : 0;
+      return {
+        id: receipt.id,
+        vehicleNumber: currentVehicleNumber,
+        finalDigits: resolveVehicleFinalDigits(currentVehicleNumber)
+          || resolveVehicleFinalDigits(receipt.vehicleNumber, receipt.finalDigits),
+        previousVehicleNumber,
+        vehicleType: bill.vehicle.vehicleType || '—',
+        ownerName: receipt.customerName || bill.vehicle.ownerName || '—',
+        operatorName: receipt.billingType === 'MEMBERSHIP' ? bill.vehicle.operatorName || '' : '',
+        ownerPhone: receipt.customerPhone || bill.vehicle.smsPhone || bill.vehicle.phone || '—',
+        note: bill.note || '—',
+        receiptNumber: receipt.receiptNumber,
+        membershipIncome: receipt.billingType === 'MEMBERSHIP' ? total : 0,
+        otherIncome: receipt.billingType === 'GENERAL' ? total : 0,
+        total,
+        periodMonths: bill.billingMonths,
+        paymentMethod: bill.paymentMethod || '—',
+        billingDate: bill.billingDate,
+        paymentDate: receipt.paymentDate || bill.billingDate,
+        createdAt: receipt.bill.createdAt || bill.paidAt || '',
+        periodStart: bill.periodStart,
+        periodEnd: bill.periodEnd,
+      };
+    });
+
+  const sortedRows = sortMahasangReportRows(mappedRows, options?.dateBasis);
+  const shouldAggregate = Boolean(options?.aggregateByVehicle || options?.dateFrom || options?.dateTo);
+  if (!shouldAggregate) {
+    return sortedRows;
+  }
+
+  const groupedByVehicle = new Map<string, MahasangReportRow>();
+  for (const row of sortedRows) {
+    const vehicleKey = normalizeReportKey(row.vehicleNumber) || row.id;
+    const existing = groupedByVehicle.get(vehicleKey);
+    if (!existing) {
+      groupedByVehicle.set(vehicleKey, { ...row });
+      continue;
+    }
+    const existingStartMs = parseChronologicalDateDayMs(existing.periodStart);
+    const nextStartMs = parseChronologicalDateDayMs(row.periodStart);
+    const existingEndMs = parseChronologicalDateDayMs(existing.periodEnd);
+    const nextEndMs = parseChronologicalDateDayMs(row.periodEnd);
+    existing.membershipIncome += row.membershipIncome;
+    existing.otherIncome += row.otherIncome;
+    existing.total += row.total;
+    existing.periodMonths += row.periodMonths;
+    if (nextStartMs !== null && (existingStartMs === null || nextStartMs < existingStartMs)) {
+      existing.periodStart = row.periodStart;
+    }
+    if (nextEndMs !== null && (existingEndMs === null || nextEndMs > existingEndMs)) {
+      existing.periodEnd = row.periodEnd;
+    }
+    if ((!existing.note || existing.note === '—') && row.note && row.note !== '—') {
+      existing.note = row.note;
+    }
+    if ((!existing.ownerPhone || existing.ownerPhone === '—') && row.ownerPhone && row.ownerPhone !== '—') {
+      existing.ownerPhone = row.ownerPhone;
+    }
+    if ((!existing.previousVehicleNumber || existing.previousVehicleNumber === '—') && row.previousVehicleNumber && row.previousVehicleNumber !== '—') {
+      existing.previousVehicleNumber = row.previousVehicleNumber;
+    }
+  }
+
+  return Array.from(groupedByVehicle.values());
 }

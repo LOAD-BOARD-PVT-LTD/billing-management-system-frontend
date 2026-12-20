@@ -5,7 +5,7 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { FilePreviewList } from '@/shared/files';
 import { formatCurrency, toNepaliDigits } from '@/utils/numbers';
 import { getReceiptOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
-import { formatReceiptPaymentMethod, formatReceiptRemarks } from '@/features/receipts/services/receipt-pdf-generator';
+import { formatReceiptPaymentMethod, formatReceiptRemarks } from '@/features/receipts/services/receipt-formatters';
 
 export function ReceiptDetails({ receipt, open, onOpenChange }: { receipt: ReceiptRecord | null; open: boolean; onOpenChange: (open: boolean) => void }) {
 	if (!receipt) return null;

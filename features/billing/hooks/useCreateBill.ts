@@ -9,6 +9,7 @@ import { createBill } from '@/features/billing/api/bill-resource.api';
 import { isBillingBranchAllowed } from '@/features/billing/utils/billing-branch-access';
 import type { CreateBillInput } from '@/features/billing/model/bill.types';
 import { archiveGeneratedBillPdf } from '@/features/receipts/services/receipt-document.service';
+import { isApiError } from '@/lib/api/errors';
 import {
   billingKeys,
   billsV1Keys,
@@ -18,6 +19,28 @@ import {
   vehicleResourceKeys,
 } from '@/lib/query/query-keys';
 import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
+
+export function formatCreateBillError(error: unknown): string | null {
+  if (!error) return null;
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const apiError = isApiError(error) ? error : null;
+  const payload = apiError?.payload;
+  const payloadCode = (
+    payload && typeof payload === 'object' && 'code' in payload && typeof (payload as { code?: unknown }).code === 'string'
+      ? (payload as { code: string }).code
+      : payload && typeof payload === 'object' && 'error_code' in payload && typeof (payload as { error_code?: unknown }).error_code === 'string'
+        ? (payload as { error_code: string }).error_code
+        : ''
+  );
+  const combined = `${apiError?.code ?? ''} ${payloadCode} ${apiError?.detail ?? ''} ${rawMessage}`.toUpperCase();
+  if (combined.includes('VEHICLE_NOT_IN_TENANT_LIST')) {
+    return 'यो सवारी हालको संघ शाखाको सूचीमा दर्ता छैन। बिल बनाउन मिल्दैन। (VEHICLE_NOT_IN_TENANT_LIST)';
+  }
+  if (combined.includes('BRANCH_UNAVAILABLE')) {
+    return 'यो सवारी वा शाखा हाल बिलिङका लागि उपलब्ध छैन। कृपया शाखा/संघ विवरण जाँच गर्नुहोस्। (BRANCH_UNAVAILABLE)';
+  }
+  return rawMessage;
+}
 
 export function useCreateBill() {
   const queryClient = useQueryClient();
@@ -61,6 +84,6 @@ export function useCreateBill() {
   return {
     create: mutation.mutateAsync,
     isSaving: mutation.isPending,
-    error: mutation.error instanceof Error ? mutation.error.message : null,
+    error: mutation.error ? formatCreateBillError(mutation.error) : null,
   };
 }

@@ -60,18 +60,34 @@ export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, 
 		vehicleNumber: {
 			id: 'vehicleNumber',
 			header: heading('सवारी साधन नम्बर', 'vehicleNumber', sortColumn, sortDirection, onSort),
-			cell: (receipt) => (
-				<div className="max-w-44 space-y-0.5">
-					<span className="block break-words font-semibold" title={receipt.vehicleNumber || 'सामान्य बिल'}>
-						{receipt.billingType === 'GENERAL' ? 'सामान्य बिल' : receipt.vehicleNumber}
-					</span>
-					{receipt.billingType === 'MEMBERSHIP' && receipt.bill.content.vehicle.route ? (
-						<span className="block break-words text-xs text-muted-foreground">
-							रुट: {receipt.bill.content.vehicle.route}
+			cell: (receipt) => {
+				const currentPlate = receipt.currentVehicleNumber?.trim();
+				const hasLinkedCurrentPlate = Boolean(
+					receipt.billingType === 'MEMBERSHIP'
+					&& currentPlate
+					&& currentPlate !== receipt.vehicleNumber.trim(),
+				);
+				return (
+					<div className="max-w-44 space-y-0.5">
+						<span className="block break-words font-semibold" title={receipt.vehicleNumber || 'सामान्य बिल'}>
+							{receipt.billingType === 'GENERAL' ? 'सामान्य बिल' : receipt.vehicleNumber}
 						</span>
-					) : null}
-				</div>
-			),
+						{hasLinkedCurrentPlate ? (
+							<span
+								className="inline-flex max-w-full items-center rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-800 break-words"
+								title={`हालको सवारी नम्बर: ${currentPlate}`}
+							>
+								हाल: {currentPlate}
+							</span>
+						) : null}
+						{receipt.billingType === 'MEMBERSHIP' && receipt.bill.content.vehicle.route ? (
+							<span className="block break-words text-xs text-muted-foreground">
+								रुट: {receipt.bill.content.vehicle.route}
+							</span>
+						) : null}
+					</div>
+				);
+			},
 			headerClassName: 'min-w-40',
 		},
 		finalDigits: {

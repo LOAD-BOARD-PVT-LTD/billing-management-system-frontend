@@ -99,7 +99,7 @@ export function normalizeServerMahasangRow(raw: unknown, index: number): Mahasan
       readServerText(rec, ['finalDigits', 'final_digits']),
     ),
     branchId: readServerText(rec, ['branchId', 'branch_id']),
-    branchName: readServerText(rec, ['branchName', 'branch']),
+    branchName: readServerText(rec, ['branchName', 'branch_name', 'branch', 'sanghBranch', 'sangh_branch']),
     previousVehicleNumber: readServerText(rec, ['previousVehicleNumber', 'oldVehicleNumber']),
     vehicleType: readServerText(rec, ['vehicleType']),
     ownerName: readServerText(rec, ['ownerName', 'customerName']),
@@ -173,7 +173,7 @@ export function MahasangReportPage() {
   }), [branchScope.branchId, branchScope.isAssignedBranchUser, filters, selectedVehicleTypes]);
 
   const waitForMahasangSettings = mahasangSettings.isLoading && selectedVehicleTypesOverride === null;
-  const filterOptionsQuery = useReportFilterOptions(isProjectedApiEnabled);
+  const filterOptionsQuery = useReportFilterOptions(isProjectedApiEnabled, 'mahasang');
   const serverQuery = useServerMahasangReport(
     serverQueryParams,
     isProjectedApiEnabled && validDateRange && branchScope.status === 'ready' && !waitForMahasangSettings,
@@ -185,7 +185,7 @@ export function MahasangReportPage() {
         (serverQuery.data?.rows ?? [])
           .map((entry, idx) => normalizeServerMahasangRow(entry, idx))
           .filter((entry): entry is MahasangReportRow => entry !== null)
-          .filter((entry) => branchScope.matchesBranch(entry.branchId, entry.branchName)),
+          .filter((entry) => (!entry.branchId && !entry.branchName) || branchScope.matchesBranch(entry.branchId, entry.branchName)),
       ),
       filters.dateBasis,
     ),
@@ -258,9 +258,11 @@ export function MahasangReportPage() {
                 ...(bootstrap?.fiscalYears?.selectableYears ?? []),
               ].filter(Boolean)))),
       branches: filterOptionsQuery.data.branches.length > 0 ? filterOptionsQuery.data.branches : legacyOptions.branches,
-      feeHeads: filterOptionsQuery.data.feeHeads.length > 0
-        ? filterOptionsQuery.data.feeHeads.map((title) => ({ value: title, label: title }))
-        : legacyOptions.feeHeads,
+      feeHeads: filterOptionsQuery.data.feeHeadOptions?.length > 0
+        ? filterOptionsQuery.data.feeHeadOptions
+        : filterOptionsQuery.data.feeHeads.length > 0
+          ? filterOptionsQuery.data.feeHeads.map((title) => ({ value: title, label: title }))
+          : legacyOptions.feeHeads,
       vehicleTypes: filterOptionsQuery.data.vehicleTypes.length > 0 ? filterOptionsQuery.data.vehicleTypes : legacyOptions.vehicleTypes,
     };
   }, [
@@ -289,9 +291,15 @@ export function MahasangReportPage() {
     () => (
       canUseServerRows
         ? serverRows
-        : buildMahasangRows(filteredReceipts, vehiclesQuery.data ?? [], { dateBasis: filters.dateBasis })
+        : buildMahasangRows(filteredReceipts, vehiclesQuery.data ?? [], {
+            dateBasis: filters.dateBasis,
+            feeHead: filters.feeHead,
+            dateFrom: filters.dateFrom,
+            dateTo: filters.dateTo,
+            aggregateByVehicle: true,
+          })
     ),
-    [canUseServerRows, filteredReceipts, filters.dateBasis, serverRows, vehiclesQuery.data],
+    [canUseServerRows, filteredReceipts, filters.dateBasis, filters.dateFrom, filters.dateTo, filters.feeHead, serverRows, vehiclesQuery.data],
   );
 
   const error = canUseServerRows
@@ -440,7 +448,7 @@ export function MahasangReportPage() {
         (await fetchAllServerReportRows(fetchServerMahasangReport, serverQueryParams))
           .map((entry, idx) => normalizeServerMahasangRow(entry, idx))
           .filter((entry): entry is MahasangReportRow => entry !== null)
-          .filter((entry) => branchScope.matchesBranch(entry.branchId, entry.branchName)),
+          .filter((entry) => (!entry.branchId && !entry.branchName) || branchScope.matchesBranch(entry.branchId, entry.branchName)),
       ),
       filters.dateBasis,
     );

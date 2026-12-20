@@ -142,7 +142,11 @@ export const globalSearchKeys = {
 
 export const reportsKeys = {
   all: ['reports'] as const,
-  filterOptions: () => [...reportsKeys.all, 'filter-options'] as const,
+  filterOptions: (reportType?: string) => (
+    reportType
+      ? [...reportsKeys.all, 'filter-options', reportType] as const
+      : [...reportsKeys.all, 'filter-options'] as const
+  ),
   income: (params?: Record<string, unknown>) => [...reportsKeys.all, 'income', params ?? {}] as const,
   feeHeadWise: (params?: Record<string, unknown>) => [...reportsKeys.all, 'fee-head-wise', params ?? {}] as const,
   vehicleCategory: (params?: Record<string, unknown>) => [...reportsKeys.all, 'vehicle-category', params ?? {}] as const,

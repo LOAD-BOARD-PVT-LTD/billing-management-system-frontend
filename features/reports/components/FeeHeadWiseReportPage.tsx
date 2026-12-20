@@ -28,7 +28,12 @@ import type { FeeHead, FiscalYear } from '@/features/billing-rules/model/types';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { mapIncomeReportRows } from '@/features/reports/services/income-report.service';
-import { createFeeHeadWiseReportTemplate, formatFeeHeadWiseRemark } from '@/features/reports/templates/report-templates';
+import {
+  createFeeHeadWiseReportTemplate,
+  formatFeeHeadWiseRemark,
+  getFeeHeadWiseVatExcludedTotal,
+  isFeeHeadWiseBillExcluded,
+} from '@/features/reports/templates/report-templates';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import { filterIncomeReportRows, hasValidIncomeReportDateRange } from '@/features/reports/utils/income-report-filters';
 import {
@@ -75,24 +80,34 @@ function getOperatorName(receipt: ReceiptRecord): string {
 
 function makeReportRows(receipts: ReceiptRecord[], feeHeads: FeeHead[]): FeeHeadReportRow[] {
   const feeHeadIds = new Set(feeHeads.map((feeHead) => feeHead.id));
-  return receipts.map((receipt, index) => {
-    const amounts: Record<string, number> = {};
-    receipt.bill.content.items.forEach((item) => {
-      if (!feeHeadIds.has(item.feeHeadId)) return;
-      amounts[item.feeHeadId] = (amounts[item.feeHeadId] ?? 0) + item.amount;
+  return receipts
+    .filter((receipt) => !isFeeHeadWiseBillExcluded(receipt))
+    .map((receipt, index) => {
+      const amounts: Record<string, number> = {};
+      receipt.bill.content.items.forEach((item) => {
+        if (!feeHeadIds.has(item.feeHeadId)) return;
+        amounts[item.feeHeadId] = (amounts[item.feeHeadId] ?? 0) + item.amount;
+      });
+      const vatExcludedTotal = getFeeHeadWiseVatExcludedTotal(receipt);
+      return {
+        receipt: vatExcludedTotal === receipt.totalAmount
+          ? receipt
+          : { ...receipt, totalAmount: vatExcludedTotal },
+        rowNumber: index + 1,
+        amounts,
+      };
     });
-    return { receipt, rowNumber: index + 1, amounts };
-  });
 }
 
 function totalsForRows(rows: FeeHeadReportRow[], feeHeads: FeeHead[]) {
   const amounts: Record<string, number> = {};
   let total = 0;
   rows.forEach(({ receipt, amounts: rowAmounts }) => {
+    if (isFeeHeadWiseBillExcluded(receipt)) return;
     feeHeads.forEach((feeHead) => {
       amounts[feeHead.id] = (amounts[feeHead.id] ?? 0) + (rowAmounts[feeHead.id] ?? 0);
     });
-    total += receipt.totalAmount;
+    total += getFeeHeadWiseVatExcludedTotal(receipt);
   });
   return { amounts, total };
 }
@@ -207,8 +222,9 @@ export function FeeHeadWiseReportPage() {
   const selectedFiscalYear = resolveFiscalYear(billingRules.config.fiscalYears, filters.fiscalYear);
   const legacyConfiguredFeeHeads = useMemo(() => {
     const filtered = billingRules.config.feeHeads
+      .filter((feeHead) => feeHead.status !== 'INACTIVE')
       .filter((feeHead) => !selectedFiscalYear || feeHead.fiscalYear === selectedFiscalYear.id);
-    return filtered
+    const sorted = filtered
       .map((feeHead, index) => ({ feeHead, index }))
       .sort((left, right) => {
         const leftOrder = left.feeHead.displayOrder;
@@ -221,6 +237,11 @@ export function FeeHeadWiseReportPage() {
         return left.index - right.index;
       })
       .map((entry) => entry.feeHead);
+    const byId = new Map<string, FeeHead>();
+    for (const feeHead of sorted) {
+      byId.set(feeHead.id, feeHead);
+    }
+    return Array.from(byId.values());
   }, [billingRules.config.feeHeads, selectedFiscalYear]);
   const configuredFeeHeads = useMemo(() => {
     if (!canUseServerRows) return legacyConfiguredFeeHeads;
@@ -230,16 +251,13 @@ export function FeeHeadWiseReportPage() {
       selectedFiscalYear?.id ?? filters.fiscalYear,
     );
   }, [canUseServerRows, filters.fiscalYear, legacyConfiguredFeeHeads, selectedFiscalYear?.id, serverQuery.data]);
-  const feeHeadOrderById = useMemo(
-    () => new Map(configuredFeeHeads.map((feeHead, index) => [feeHead.id, index + 1])),
-    [configuredFeeHeads],
-  );
   const filteredReceipts = useMemo(() => {
     if (!validDateRange) return [];
     const matchingReceiptIds = new Set(
       filterIncomeReportRows(rawRows, reportFilters).map((row) => row.receiptId),
     );
     return scopedReceipts
+      .filter((receipt) => !isFeeHeadWiseBillExcluded(receipt))
       .filter((receipt) => matchingReceiptIds.has(receipt.id))
       .filter((receipt) => (
         !selectedFiscalYear
@@ -255,6 +273,7 @@ export function FeeHeadWiseReportPage() {
     if (!canUseServerRows || !validDateRange) return [];
     const fallbackBranch = branchScope.isAssignedBranchUser ? branchScope.branchName ?? '' : '';
     return normalizeServerFeeHeadRows(serverQuery.data?.rows ?? [], fallbackBranch)
+      .filter((row) => !isFeeHeadWiseBillExcluded(row.receipt))
       .filter((row) => (!row.branchId && !row.branchName) || branchScope.matchesBranch(row.branchId, row.branchName))
       .sort((first, second) => second.receipt.billingDate.localeCompare(first.receipt.billingDate)
         || second.receipt.receiptNumber.localeCompare(first.receipt.receiptNumber, 'ne'))
@@ -527,7 +546,7 @@ export function FeeHeadWiseReportPage() {
                 {showFeeHeadAmounts ? visibleFeeHeads.map((feeHead, visibleIndex) => (
                   <TableHead key={feeHead.id} className="min-w-28 text-right">
                     <span className="block text-[10px] text-muted-foreground">
-                      {toNepaliDigits(getFeeHeadNumber((feeHeadOrderById.get(feeHead.id) ?? visibleIndex + 1) - 1))}
+                      {toNepaliDigits(getFeeHeadNumber(visibleIndex))}
                     </span>
                     {feeHead.name}
                   </TableHead>
@@ -615,7 +634,7 @@ export function FeeHeadWiseReportPage() {
                             )) : null}
                             {showTotal ? (
                               <TableCell className="text-right font-medium tabular-nums">
-                                <ReportHighlightText text={formatReportCurrency(row.receipt.totalAmount)} query={tableSearch} />
+                                <ReportHighlightText text={formatReportCurrency(getFeeHeadWiseVatExcludedTotal(row.receipt))} query={tableSearch} />
                               </TableCell>
                             ) : null}
                             {showNote ? (

@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/auth-context';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useOrganization } from '@/contexts/organization-context';
+import { useOptionalTenantContext } from '@/contexts/tenant-context';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import { getDefaultBillingEntityId } from '@/features/administration/billing-entities/utils/billing-entity-default';
@@ -71,7 +72,7 @@ import { useCan } from '@/features/permissions';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
 import { isBillingBranchAllowed } from '@/features/billing/utils/billing-branch-access';
 
-import { getBillValidationMessages } from '@/features/billing/utils/bill-validation';
+import { getBillValidationMessages, vehicleMatchesActiveTenant } from '@/features/billing/utils/bill-validation';
 import { resolveFiscalYearEndPeriodToDateBs } from '@/lib/receipts/period';
 import { bikramSambatToGregorian, parseBikramSambatDate } from '@/utils/nepali-calender-dates/nepali-date';
 
@@ -80,6 +81,8 @@ export function BillingWorkspace() {
   const { user: authUser } = useAuth();
   const { bootstrap, isLoading: bootstrapLoading, isVehicleReconciliationV2Enabled } = useBootstrapContext();
   const { organization } = useOrganization();
+  const tenant = useOptionalTenantContext();
+  const activeSanghBranch = tenant?.sanghBranch?.trim() || null;
   const canConfirmNumberChange = useCan('VehicleResource', 'CONFIRM_NUMBER_CHANGE');
   const rawBootstrapBranchId = bootstrap?.user?.branchId ?? bootstrap?.user?.branch_id;
   const bootstrapBranchId = typeof rawBootstrapBranchId === 'string' || typeof rawBootstrapBranchId === 'number'
@@ -404,6 +407,9 @@ export function BillingWorkspace() {
 
   const restoreVehicleResourceIfMissing = async (vehicle: BillingVehicle): Promise<string | undefined> => {
     if (missingVehicleResourceId !== vehicle.tqmsVehicleId) return undefined;
+    if (activeSanghBranch && !vehicleMatchesActiveTenant(vehicle, activeSanghBranch)) {
+      throw new Error(`यो सवारी हालको संघ शाखा (${activeSanghBranch}) मा दर्ता छैन। बिल बनाउन मिल्दैन।`);
+    }
     const createdId = await createVehicleResource(vehicle);
     const resolvedId = createdId
       ?? (await findVehicleResource(vehicle.tqmsVehicleId, vehicle.vehicleNumber))?.id
@@ -427,6 +433,9 @@ export function BillingWorkspace() {
   };
 
   const resolveBillingVehicleResourceId = async (vehicle: BillingVehicle): Promise<string | undefined> => {
+    if (activeSanghBranch && !vehicleMatchesActiveTenant(vehicle, activeSanghBranch)) {
+      throw new Error(`यो सवारी हालको संघ शाखा (${activeSanghBranch}) मा दर्ता छैन। बिल बनाउन मिल्दैन।`);
+    }
     const restoredId = await restoreVehicleResourceIfMissing(vehicle);
     const directId = restoredId
       || vehicle.vehicleResourceId?.trim()
@@ -574,6 +583,7 @@ export function BillingWorkspace() {
       isCheckingBlacklist: isLoadingBlacklist,
       blacklistError,
       isBlacklisted: selectedVehicleIsBlacklisted,
+      activeSanghBranch,
     });
     if (validationMessages.length > 0) {
       const validationSummary = validationMessages.join(' ');
@@ -706,6 +716,10 @@ export function BillingWorkspace() {
     if (!pendingSubmit) return;
     if (!isBillingBranchAllowed(pendingSubmit.details.branchId, assignedBranchId)) {
       setDuplicateCheckError('तपाईंलाई तोकिएको शाखाबाट मात्र बिल बनाउन मिल्छ।');
+      return;
+    }
+    if (activeSanghBranch && !vehicleMatchesActiveTenant(pendingSubmit.vehicle, activeSanghBranch)) {
+      setDuplicateCheckError(`यो सवारी हालको संघ शाखा (${activeSanghBranch}) मा दर्ता छैन। बिल बनाउन मिल्दैन।`);
       return;
     }
     if (!pendingMappedCategoryId || selectedVehicle?.id !== pendingSubmit.vehicle.id) {

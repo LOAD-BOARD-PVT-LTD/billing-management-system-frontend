@@ -25,6 +25,7 @@ import { searchTqmsVehicleMatches } from '@/features/vehicle/tqms/api/tqms-vehic
 import { useTqmsVehicleSearch } from '@/features/billing/hooks/useTqmsVehicleSearch';
 import { useUpdateBillingVehiclePhone } from '@/features/billing/hooks/useUpdateBillingVehiclePhone';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
+import { useOptionalTenantContext } from '@/contexts/tenant-context';
 import {
 	normalizeSingleManagementTag,
 	readVehicleManagementTagsState,
@@ -104,6 +105,8 @@ export const BillingHeader = memo(function BillingHeader({
 	const [managementTagsRetry, setManagementTagsRetry] = useState(0);
 	const { toast } = useToast();
 	const { isVehicleReconciliationV2Enabled } = useBootstrapContext();
+	const tenant = useOptionalTenantContext();
+	const activeSanghBranch = tenant?.sanghBranch?.trim() ?? '';
 	const { updatePhone, isSaving: isUpdatingPhone } = useUpdateBillingVehiclePhone();
 	const {
 		updateManagementTags,
@@ -194,7 +197,11 @@ export const BillingHeader = memo(function BillingHeader({
 			);
 			let resolvedMatch = searchMatch;
 			if (!hasFreshPreloadedMatch) {
-				const searchMatches = await searchTqmsVehicleMatches(vehicle.vehicleNumber);
+				const searchMatches = await searchTqmsVehicleMatches(
+					vehicle.vehicleNumber,
+					undefined,
+					activeSanghBranch ? { sanghBranch: activeSanghBranch } : undefined,
+				);
 				const normalizedTarget = vehicle.vehicleNumber.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
 				const normalizedVehicleId = vehicle.tqmsVehicleId?.trim().toLocaleLowerCase() ?? '';
 				const matchingPlateCandidates = searchMatches.filter((candidate) => (
@@ -367,20 +374,29 @@ export const BillingHeader = memo(function BillingHeader({
 					}}
 					onOpenChange={setIsOpen}
 					onSelect={(match) => void handleSelect(match.tqmsVehicle, match)}
-					renderItem={(match, isSelected) => (
-						<>
-							<span className="min-w-0">
-								<span className="block truncate font-medium">{match.tqmsVehicle.vehicleNumber}</span>
-								<span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-									{match.tqmsVehicle.vehicleType} · {match.tqmsVehicle.ownerName}
-									{match.cacheVehicle ? ' · बिलिङमा अभिलेख छ' : ''}
+					renderItem={(match, isSelected) => {
+						const previousPlate = match.previousVehicleNumber?.trim();
+						const showPreviousPlate = Boolean(
+							previousPlate
+							&& previousPlate.toLocaleLowerCase() !== match.tqmsVehicle.vehicleNumber.trim().toLocaleLowerCase(),
+						);
+						return (
+							<>
+								<span className="min-w-0">
+									<span className="block truncate font-medium">{match.tqmsVehicle.vehicleNumber}</span>
+									<span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+										{match.tqmsVehicle.vehicleType} · {match.tqmsVehicle.ownerName}
+										{match.cacheVehicle ? ' · बिलिङमा अभिलेख छ' : ''}
+										{showPreviousPlate ? ` · पुरानो: ${previousPlate}` : ''}
+										{match.reconciliationHint === 'DIFF_DETECTED' ? ' · विवरण मिलान आवश्यक' : ''}
+									</span>
 								</span>
-							</span>
-							{isSelected && (
-								<Check aria-hidden="true" className="size-4 shrink-0 text-primary" />
-							)}
-						</>
-					)}
+								{isSelected && (
+									<Check aria-hidden="true" className="size-4 shrink-0 text-primary" />
+								)}
+							</>
+						);
+					}}
 					className="min-w-0"
 					inputClassName="h-8 rounded-md border-border/70 bg-background text-sm"
 				/>

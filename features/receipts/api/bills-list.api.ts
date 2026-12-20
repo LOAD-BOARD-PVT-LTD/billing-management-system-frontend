@@ -155,6 +155,9 @@ function summaryRowToReceiptRecord(row: JsonRecord): ReceiptRecord | null {
   const vehicleId = readText(row, ['vehicleId', 'vehicle_id']);
   const memberNumber = readText(row, ['memberNumber', 'member_number'], billingType === 'GENERAL' ? '' : vehicleId);
   const vehicleNumber = readText(row, ['vehicleNumber', 'vehicle_number']);
+  const currentVehicleNumber = readText(row, ['currentVehicleNumber', 'current_vehicle_number']);
+  const linkedVehicleNumbers = readStringArray(row.linkedVehicleNumbers ?? row.linked_vehicle_numbers);
+  const vehicleUid = readText(row, ['vehicleUid', 'vehicle_uid']);
   const customerName = readText(row, ['customerName', 'ownerName', 'dhaniName', 'customer_name'], '—');
   const ownerNames = readOwnerNames(row);
   const operatorName = readText(row, ['operatorName', 'sanchalakName', 'operator_name']);
@@ -196,6 +199,9 @@ function summaryRowToReceiptRecord(row: JsonRecord): ReceiptRecord | null {
     memberNumber,
     fiscalYear,
     vehicleNumber,
+    ...(currentVehicleNumber ? { currentVehicleNumber } : {}),
+    ...(linkedVehicleNumbers.length > 0 ? { linkedVehicleNumbers } : {}),
+    ...(vehicleUid ? { vehicleUid } : {}),
     finalDigits,
     customerName,
     ...(ownerNames.length > 0 ? { ownerNames } : {}),

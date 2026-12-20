@@ -1,5 +1,64 @@
 import type { BillingLine, BillingVehicle } from '../model/types';
 import type { BillDetails } from '../model/bill.types';
+import { normalizeBranchSlug } from '@/features/settings/api/tqms-sangh-branch-filter.api';
+
+function collectVehicleBranchValues(vehicle: BillingVehicle): string[] {
+  const values: string[] = [];
+  const push = (raw: unknown) => {
+    if (typeof raw === 'string' && raw.trim()) {
+      values.push(raw.trim());
+    } else if (Array.isArray(raw)) {
+      for (const entry of raw) {
+        if (typeof entry === 'string' && entry.trim()) values.push(entry.trim());
+      }
+    }
+  };
+  push(vehicle.branch);
+  const content = vehicle.resourceContent as Record<string, unknown> | undefined;
+  if (content && typeof content === 'object') {
+    push(content.sanghBranch);
+    push(content.SanghBranch);
+    push(content.sangh_branch);
+    const ownersRaw = content.Owners ?? content.owners;
+    if (Array.isArray(ownersRaw)) {
+      for (const owner of ownersRaw) {
+        if (owner && typeof owner === 'object' && !Array.isArray(owner)) {
+          const rec = owner as Record<string, unknown>;
+          push(rec.SanghBranch);
+          push(rec.sanghBranch);
+          push(rec.sangh_branch);
+        }
+      }
+    }
+  }
+  return Array.from(new Set(values));
+}
+
+export function vehicleMatchesActiveTenant(
+  vehicle: BillingVehicle | null | undefined,
+  activeSanghBranch: string | null | undefined,
+): boolean {
+  const tenantBranch = (activeSanghBranch ?? '').trim();
+  if (!tenantBranch) return true;
+  if (!vehicle) return false;
+  const tenantSlug = normalizeBranchSlug(tenantBranch);
+  const tenantLower = tenantBranch.replace(/\s+/gu, ' ').toLocaleLowerCase();
+  const branchValues = collectVehicleBranchValues(vehicle);
+  if (branchValues.length === 0) return false;
+
+  for (const rawBranch of branchValues) {
+    const tokens = rawBranch
+      .split(/[,/;]+|\s+and\s+/iu)
+      .map((token) => token.trim())
+      .filter(Boolean);
+    for (const token of tokens) {
+      const tokenLower = token.replace(/\s+/gu, ' ').toLocaleLowerCase();
+      if (tokenLower === tenantLower) return true;
+      if (tenantSlug && normalizeBranchSlug(token) === tenantSlug) return true;
+    }
+  }
+  return false;
+}
 
 export function getBillValidationMessages(input: {
   vehicle: BillingVehicle | null;
@@ -19,6 +78,7 @@ export function getBillValidationMessages(input: {
   isCheckingBlacklist: boolean;
   blacklistError: string | null;
   isBlacklisted: boolean;
+  activeSanghBranch?: string | null;
 }): string[] {
   const {
     vehicle,
@@ -38,9 +98,13 @@ export function getBillValidationMessages(input: {
     isCheckingBlacklist,
     blacklistError,
     isBlacklisted,
+    activeSanghBranch,
   } = input;
   const messages: string[] = [];
   if (!vehicle) messages.push('पहिले सवारी छान्नुहोस्।');
+  if (vehicle && activeSanghBranch?.trim() && !vehicleMatchesActiveTenant(vehicle, activeSanghBranch)) {
+    messages.push(`यो सवारी हालको संघ शाखा (${activeSanghBranch.trim()}) मा दर्ता छैन। बिल बनाउन मिल्दैन।`);
+  }
   if (vehicle && isCheckingBlacklist) messages.push('सवारीको कालोसूची अवस्था जाँच हुँदैछ।');
   if (vehicle && blacklistError) messages.push(`कालोसूची अवस्था जाँच गर्न सकिएन: ${blacklistError}`);
   if (vehicle && isBlacklisted) messages.push('यो सवारी कालोसूचीमा छ। यसका लागि बिल बनाउन मिल्दैन।');

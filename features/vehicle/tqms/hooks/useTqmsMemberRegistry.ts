@@ -5,13 +5,17 @@ import { useCallback } from 'react';
 import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
 import { useTqmsSanghBranchFilter } from '@/features/settings/hooks/useTqmsSanghBranchFilter';
 import { useVehicleResourceList } from '@/features/vehicle/hooks/useVehicleResourceList';
-import { parseTqmsMemberRegistry } from '@/features/vehicle/tqms/api/tqms-member-registry.api';
+import {
+  isEligibleTqmsRegistryVehicle,
+  parseTqmsMemberRegistry,
+} from '@/features/vehicle/tqms/api/tqms-member-registry.api';
 
 export function useTqmsMemberRegistry(enabled = true) {
   const branchFilter = useTqmsSanghBranchFilter({ enabled });
   const selectRegistry = useCallback(
     (payload: unknown) => parseTqmsMemberRegistry(payload, branchFilter.branchName)
-      .filter((vehicle) => matchesTqmsSanghBranch(vehicle.branch, branchFilter.branchName)),
+      .filter((vehicle) => matchesTqmsSanghBranch(vehicle.branch, branchFilter.branchName))
+      .filter((vehicle) => isEligibleTqmsRegistryVehicle(vehicle, { requireActiveStatus: true })),
     [branchFilter.branchName],
   );
   const query = useVehicleResourceList(selectRegistry, {

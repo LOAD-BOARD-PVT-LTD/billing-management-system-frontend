@@ -26,6 +26,11 @@ export interface ServerReportQueryParams {
   [key: string]: string | number | boolean | readonly string[] | undefined | null;
 }
 
+export interface ServerReportFilterOptionItem {
+  value: string;
+  label: string;
+}
+
 export interface ServerReportFilterOptions {
   fiscalYears: string[];
   branches: string[];
@@ -33,6 +38,7 @@ export interface ServerReportFilterOptions {
   paymentMethods: string[];
   statuses: string[];
   feeHeads: string[];
+  feeHeadOptions: ServerReportFilterOptionItem[];
   raw: JsonRecord;
 }
 
@@ -106,9 +112,39 @@ function readString(record: JsonRecord | null, keys: readonly string[], fallback
   return fallback;
 }
 
+function readOptionList(record: JsonRecord | null, keys: readonly string[]): ServerReportFilterOptionItem[] {
+  if (!record) return [];
+  for (const key of keys) {
+    const candidate = record[key];
+    if (!Array.isArray(candidate)) continue;
+    const byValue = new Map<string, ServerReportFilterOptionItem>();
+    for (const entry of candidate) {
+      if (typeof entry === 'string') {
+        const trimmed = entry.trim();
+        if (trimmed && !byValue.has(trimmed)) {
+          byValue.set(trimmed, { value: trimmed, label: trimmed });
+        }
+        continue;
+      }
+      const nested = asRecord(entry);
+      if (!nested) continue;
+      const rawValue = nested.value ?? nested.id ?? nested.code ?? nested.name ?? nested.label ?? nested.title;
+      const rawLabel = nested.label ?? nested.name ?? nested.title ?? nested.value ?? nested.code ?? nested.id;
+      const value = typeof rawValue === 'string' || typeof rawValue === 'number' ? String(rawValue).trim() : '';
+      const label = typeof rawLabel === 'string' || typeof rawLabel === 'number' ? String(rawLabel).trim() : value;
+      if (value && !byValue.has(value)) {
+        byValue.set(value, { value, label: label || value });
+      }
+    }
+    return Array.from(byValue.values());
+  }
+  return [];
+}
+
 function normalizeFilterOptions(payload: unknown): ServerReportFilterOptions {
   const parsed = asRecord(parseJsonIfString(payload)) ?? {};
   const data = asRecord(parseJsonIfString(parsed.data ?? parsed.Data)) ?? parsed;
+  const feeHeadOptions = readOptionList(data, ['feeHeads', 'fee_heads']);
 
   return {
     fiscalYears: readStringList(data, ['fiscalYears', 'fiscal_years']),
@@ -117,6 +153,7 @@ function normalizeFilterOptions(payload: unknown): ServerReportFilterOptions {
     paymentMethods: readStringList(data, ['paymentMethods', 'payment_methods']),
     statuses: readStringList(data, ['statuses']),
     feeHeads: readStringList(data, ['feeHeads', 'fee_heads']),
+    feeHeadOptions,
     raw: data,
   };
 }
@@ -203,8 +240,15 @@ function extractFilenameFromDisposition(headerValue: string | null): string | nu
   return quotedMatch?.[1]?.trim() || null;
 }
 
-export async function fetchReportFilterOptions(signal?: AbortSignal): Promise<ServerReportFilterOptions> {
-  const payload = await apiClient.get<unknown>(endpoints.reports.filterOptions, { signal });
+export async function fetchReportFilterOptions(
+  signal?: AbortSignal,
+  options?: { reportType?: string },
+): Promise<ServerReportFilterOptions> {
+  const reportType = options?.reportType?.trim();
+  const path = reportType
+    ? `${endpoints.reports.filterOptions}?reportType=${encodeURIComponent(reportType)}`
+    : endpoints.reports.filterOptions;
+  const payload = await apiClient.get<unknown>(path, { signal });
   return normalizeFilterOptions(payload);
 }
 

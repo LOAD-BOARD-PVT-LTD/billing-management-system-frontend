@@ -16,10 +16,17 @@ const allowSelfSignedCertificates = (
 
 const sharedHttpsAgent = new https.Agent({
   keepAlive: true,
-  maxSockets: 50,
-  maxFreeSockets: 10,
+  maxSockets: 256,
+  maxFreeSockets: 64,
   timeout: 60_000,
   rejectUnauthorized: !allowSelfSignedCertificates,
+});
+
+const sharedHttpProxyAgent = new http.Agent({
+  keepAlive: true,
+  maxSockets: 256,
+  maxFreeSockets: 64,
+  timeout: 60_000,
 });
 
 export function validatePublicFilename(rawFilename: string): string | null {
@@ -48,7 +55,7 @@ export function buildBackendPublicFileUrl(
     throw new Error('Invalid file name.');
   }
 
-  const target = process.env.API_PROXY_TARGET?.trim();
+  const target = process.env.INTERNAL_API_TARGET?.trim() || process.env.API_PROXY_TARGET?.trim();
   if (!target) {
     throw new Error('API_PROXY_TARGET is not configured.');
   }
@@ -149,30 +156,91 @@ export async function proxyPublicFileRequest(
   const method = request.method === 'HEAD' ? 'HEAD' : 'GET';
 
   return new Promise<Response>((resolve) => {
+    let settled = false;
     const requester = url.protocol === 'https:' ? https.request : http.request;
     const req = requester(
       url,
       {
         method,
         headers: upstreamHeaders,
-        ...(url.protocol === 'https:' ? { agent: sharedHttpsAgent } : {}),
+        agent: url.protocol === 'https:' ? sharedHttpsAgent : sharedHttpProxyAgent,
       },
       (response) => {
-        const chunks: Buffer[] = [];
-        response.on('data', (chunk: Buffer | string) => {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        const status = response.statusCode ?? 502;
+        const headersOut = buildPublicResponseHeaders(response.headers);
+
+        if (method === 'HEAD' || status === 204 || status === 304) {
+          response.resume();
+          settled = true;
+          resolve(new Response(null, { status, headers: headersOut }));
+          return;
+        }
+
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            let closed = false;
+            const finish = () => {
+              if (closed) return;
+              closed = true;
+              try {
+                controller.close();
+              } catch {
+                // Stream already closed.
+              }
+            };
+            const fail = (err: unknown) => {
+              if (closed) return;
+              closed = true;
+              try {
+                controller.error(err);
+              } catch {
+                // Stream already errored.
+              }
+            };
+            const onAbort = () => {
+              req.destroy();
+              response.destroy();
+              finish();
+            };
+
+            if (request.signal.aborted) {
+              onAbort();
+              return;
+            }
+            request.signal.addEventListener('abort', onAbort, { once: true });
+
+            response.on('data', (chunk: Buffer | string) => {
+              if (closed) return;
+              const bytes = Buffer.isBuffer(chunk) ? new Uint8Array(chunk) : new TextEncoder().encode(chunk);
+              controller.enqueue(bytes);
+            });
+            response.on('end', () => {
+              request.signal.removeEventListener('abort', onAbort);
+              finish();
+            });
+            response.on('close', () => {
+              request.signal.removeEventListener('abort', onAbort);
+              finish();
+            });
+            response.on('error', (err) => {
+              request.signal.removeEventListener('abort', onAbort);
+              fail(err);
+            });
+          },
+          cancel() {
+            req.destroy();
+            response.destroy();
+          },
         });
-        response.on('end', () => {
-          const body = method === 'HEAD' ? null : Buffer.concat(chunks);
-          resolve(new Response(body, {
-            status: response.statusCode ?? 502,
-            headers: buildPublicResponseHeaders(response.headers),
-          }));
-        });
+
+        settled = true;
+        resolve(new Response(stream, { status, headers: headersOut }));
       },
     );
 
     req.on('error', (error: NodeJS.ErrnoException) => {
+      if (settled) return;
+      settled = true;
       resolve(NextResponse.json(
         {
           message: 'Could not retrieve file from backend storage.',

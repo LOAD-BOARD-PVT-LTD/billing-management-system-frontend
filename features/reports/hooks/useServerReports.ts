@@ -15,10 +15,14 @@ import {
 } from '@/features/reports/api/reports-v1.api';
 import { reportsKeys } from '@/lib/query/query-keys';
 
-export function useReportFilterOptions(enabled = true) {
+export function useReportFilterOptions(enabled = true, reportType?: string) {
+  const normalizedReportType = reportType?.trim() || undefined;
   return useQuery({
-    queryKey: reportsKeys.filterOptions(),
-    queryFn: ({ signal }) => fetchReportFilterOptions(signal),
+    queryKey: reportsKeys.filterOptions(normalizedReportType),
+    queryFn: ({ signal }) => fetchReportFilterOptions(
+      signal,
+      normalizedReportType ? { reportType: normalizedReportType } : undefined,
+    ),
     enabled,
   });
 }

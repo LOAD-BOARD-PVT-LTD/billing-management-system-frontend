@@ -104,6 +104,57 @@ function normalizeVehicle(value: unknown, branchName: string): TqmsRegistryVehic
   return base.vehicle;
 }
 
+const PLACEHOLDER_OWNER_NAMES = new Set([
+  '',
+  '—',
+  '-',
+  'other',
+  'others',
+  'non-registered',
+  'non registered',
+  'unregistered',
+  'unknown',
+  'n/a',
+  'na',
+  'none',
+  'अन्य',
+  'गैर दर्ता',
+  'दर्ता नभएको',
+]);
+
+const OTHERS_BRANCH_NAMES = new Set([
+  'other',
+  'others',
+  'अन्य',
+]);
+
+export function isPlaceholderOwnerName(ownerName: string | null | undefined): boolean {
+  const normalized = (ownerName ?? '').trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+  return PLACEHOLDER_OWNER_NAMES.has(normalized);
+}
+
+export function isOthersBranch(branch: string | null | undefined): boolean {
+  const raw = (branch ?? '').trim();
+  if (!raw) return false;
+  const tokens = raw
+    .split(/[,/;]+|\s+and\s+/iu)
+    .map((entry) => entry.trim().replace(/\s+/gu, ' ').toLocaleLowerCase())
+    .filter(Boolean);
+  return tokens.length > 0 && tokens.every((token) => OTHERS_BRANCH_NAMES.has(token));
+}
+
+export function isEligibleTqmsRegistryVehicle(
+  vehicle: Pick<TqmsRegistryVehicle, 'vehicleOwnerName' | 'branch' | 'status'>,
+  options: { requireActiveStatus?: boolean } = {},
+): boolean {
+  if (isPlaceholderOwnerName(vehicle.vehicleOwnerName)) return false;
+  if (isOthersBranch(vehicle.branch)) return false;
+  if (options.requireActiveStatus !== false) {
+    return vehicle.status.trim().toUpperCase() === 'ACTIVE';
+  }
+  return true;
+}
+
 export function parseTqmsMemberRegistry(payload: unknown, branchName = ''): TqmsRegistryVehicle[] {
   const rows = getVehicles(payload);
   return rows
@@ -114,5 +165,6 @@ export function parseTqmsMemberRegistry(payload: unknown, branchName = ''): Tqms
 export async function fetchTqmsMemberRegistry(signal?: AbortSignal, branchName = ''): Promise<TqmsRegistryVehicle[]> {
   const payload = await fetchRawVehicleResources(signal);
   return parseTqmsMemberRegistry(payload, branchName)
-    .filter((vehicle) => matchesTqmsSanghBranch(vehicle.branch, branchName));
+    .filter((vehicle) => matchesTqmsSanghBranch(vehicle.branch, branchName))
+    .filter((vehicle) => isEligibleTqmsRegistryVehicle(vehicle, { requireActiveStatus: false }));
 }

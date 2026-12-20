@@ -12,6 +12,8 @@ export interface ReceiptRecord {
   fiscalYear: string;
   vehicleNumber: string;
   currentVehicleNumber?: string;
+  linkedVehicleNumbers?: string[];
+  vehicleUid?: string;
   finalDigits: string;
   customerName: string;
   ownerNames?: string[];

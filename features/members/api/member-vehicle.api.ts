@@ -181,9 +181,23 @@ export function parseMemberVehicleResource(value: unknown): MemberVehicleDetails
   const mainOwner = owners.find((owner) => text(owner?.Type).toLocaleLowerCase() === 'main owner')
     ?? second
     ?? first;
-  const branchNames = Array.from(new Set(
-    owners.map((owner) => text(owner?.SanghBranch)).filter(Boolean),
-  ));
+  const topLevelBranches = [
+    content?.SanghBranch,
+    content?.sanghBranch,
+    content?.sangh_branch,
+    resource?.SanghBranch,
+    resource?.sanghBranch,
+    resource?.sangh_branch,
+  ]
+    .flatMap((entry) => (
+      Array.isArray(entry) ? entry : [entry]
+    ))
+    .map(text)
+    .filter(Boolean);
+  const ownerBranches = owners
+    .map((owner) => text(owner?.SanghBranch ?? owner?.sanghBranch ?? owner?.sangh_branch))
+    .filter(Boolean);
+  const branchNames = Array.from(new Set([...topLevelBranches, ...ownerBranches]));
   const compliance = asRecord(
     content?.Compliance
     ?? content?.compliance

@@ -864,7 +864,7 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     const receiptBranchOnly = makeReceipt('11', { branchName: 'Birgunj Branch' });
     receiptBranchOnly.bill.content.note = '';
 
-    assert.equal(formatFeeHeadWiseRemark(receiptWithNote), 'Main Branch - टिप्पणी विवरण');
+    assert.equal(formatFeeHeadWiseRemark(receiptWithNote), 'टिप्पणी विवरण');
     assert.equal(formatFeeHeadWiseRemark(receiptBranchOnly), 'Birgunj Branch');
 
     const allFeeHeads = [
@@ -887,7 +887,7 @@ describe('Centralized generic report PDF & Excel export engine', () => {
       legendTitle: '2083/84 का सबै शुल्क शीर्षक',
     });
 
-    assert.equal(template.columns.find((col) => col.id === 'fh-fh-b')?.label, '२. विलम्ब शुल्क');
+    assert.equal(template.columns.find((col) => col.id === 'fh-fh-b')?.label, '१. विलम्ब शुल्क');
     assert.deepEqual(template.footerLegend?.items, [
       '१. सदस्यता शुल्क',
       '२. विलम्ब शुल्क',
@@ -903,14 +903,14 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     const noteCol = template.columns.find((col) => col.id === 'note');
     const ownerLines = ownerCol?.pdfValue(rows[0], 0);
     assert.equal(JSON.stringify(ownerLines).includes('9812345678'), false);
-    assert.equal(noteCol?.pdfValue(rows[0], 0), 'Main Branch - टिप्पणी विवरण');
+    assert.equal(noteCol?.pdfValue(rows[0], 0), 'टिप्पणी विवरण');
     assert.equal(noteCol?.pdfValue(rows[1], 1), 'Birgunj Branch');
 
     const excelText = new TextDecoder().decode(generateReportExcelBytes(template, rows));
     assert.ok(excelText.includes('2083/84 का सबै शुल्क शीर्षक'));
     assert.ok(excelText.includes('१. सदस्यता शुल्क'));
     assert.ok(excelText.includes('४. प्रवेश सहयोग'));
-    assert.ok(excelText.includes('Main Branch - टिप्पणी विवरण'));
+    assert.ok(excelText.includes('टिप्पणी विवरण'));
 
     const pdfBytes = await generateReportPdfBytes(template, rows, { loadAsset: loadLocalAsset });
     assert.equal(String.fromCharCode(...pdfBytes.slice(0, 5)), '%PDF-');

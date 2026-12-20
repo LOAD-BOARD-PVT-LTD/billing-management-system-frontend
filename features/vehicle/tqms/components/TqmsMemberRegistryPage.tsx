@@ -13,6 +13,7 @@ import { useOrganization } from '@/contexts/organization-context';
 import {
   useVehiclesProjectedList,
 } from '@/features/vehicle/hooks/useVehiclesProjected';
+import { isEligibleTqmsRegistryVehicle } from '@/features/vehicle/tqms/api/tqms-member-registry.api';
 import { useTqmsMemberRegistry } from '@/features/vehicle/tqms/hooks/useTqmsMemberRegistry';
 import type { TqmsRegistryVehicle } from '@/features/vehicle/tqms/model/tqms-member-registry';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
@@ -125,7 +126,7 @@ export function TqmsMemberRegistryPage() {
   const indexedActiveVehicles = useMemo(
     () => (shouldRunLegacy
       ? vehicles
-          .filter((vehicle) => vehicle.status.trim().toUpperCase() === 'ACTIVE')
+          .filter((vehicle) => isEligibleTqmsRegistryVehicle(vehicle, { requireActiveStatus: true }))
           .map((vehicle) => ({
             vehicle,
             searchText: [

@@ -115,11 +115,15 @@ const DEFAULT_SSR_FETCH_TIMEOUT_MS = 6000;
 
 function isLocalHttpAllowed(url: URL): boolean {
   const isLocalHost = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
-  return url.protocol === 'http:' && (process.env.NODE_ENV === 'development' || isLocalHost);
+  return url.protocol === 'http:' && (
+    process.env.NODE_ENV === 'development'
+    || process.env.API_PROXY_ALLOW_INTERNAL_HTTP === 'true'
+    || isLocalHost
+  );
 }
 
 export function buildServerBackendUrl(path: string): URL | null {
-  const target = process.env.API_PROXY_TARGET;
+  const target = process.env.INTERNAL_API_TARGET?.trim() || process.env.API_PROXY_TARGET?.trim();
   if (!target) return null;
 
   try {
@@ -351,6 +355,34 @@ function normalizeServerFilterOptionsPayload(payload: unknown): ServerReportFilt
     return [];
   };
 
+  const readOptionList = (keys: readonly string[]): Array<{ value: string; label: string }> => {
+    for (const key of keys) {
+      const candidate = data[key];
+      if (!Array.isArray(candidate)) continue;
+      const byValue = new Map<string, { value: string; label: string }>();
+      for (const entry of candidate) {
+        if (typeof entry === 'string') {
+          const trimmed = entry.trim();
+          if (trimmed && !byValue.has(trimmed)) {
+            byValue.set(trimmed, { value: trimmed, label: trimmed });
+          }
+          continue;
+        }
+        const nested = asRecord(entry);
+        if (!nested) continue;
+        const rawValue = nested.value ?? nested.id ?? nested.code ?? nested.name ?? nested.label ?? nested.title;
+        const rawLabel = nested.label ?? nested.name ?? nested.title ?? nested.value ?? nested.code ?? nested.id;
+        const value = typeof rawValue === 'string' || typeof rawValue === 'number' ? String(rawValue).trim() : '';
+        const label = typeof rawLabel === 'string' || typeof rawLabel === 'number' ? String(rawLabel).trim() : value;
+        if (value && !byValue.has(value)) {
+          byValue.set(value, { value, label: label || value });
+        }
+      }
+      return Array.from(byValue.values());
+    }
+    return [];
+  };
+
   return {
     fiscalYears: readList(['fiscalYears', 'fiscal_years']),
     branches: readList(['branches', 'sanghBranches', 'sangh_branches']),
@@ -358,6 +390,7 @@ function normalizeServerFilterOptionsPayload(payload: unknown): ServerReportFilt
     paymentMethods: readList(['paymentMethods', 'payment_methods']),
     statuses: readList(['statuses']),
     feeHeads: readList(['feeHeads', 'fee_heads']),
+    feeHeadOptions: readOptionList(['feeHeads', 'fee_heads']),
     raw: data,
   };
 }
@@ -903,11 +936,16 @@ export async function prefetchServerBillingRules(
 async function prefetchReportFilterOptions(
   queryClient: QueryClient,
   session: ServerSessionContext,
+  reportType?: string,
 ): Promise<void> {
-  const payload = await serverFetchJson<unknown>(endpoints.reports.filterOptions, { session });
+  const normalizedReportType = reportType?.trim() || undefined;
+  const path = normalizedReportType
+    ? `${endpoints.reports.filterOptions}?reportType=${encodeURIComponent(normalizedReportType)}`
+    : endpoints.reports.filterOptions;
+  const payload = await serverFetchJson<unknown>(path, { session });
   const normalized = payload ? normalizeServerFilterOptionsPayload(payload) : null;
   if (normalized) {
-    queryClient.setQueryData(reportsKeys.filterOptions(), normalized);
+    queryClient.setQueryData(reportsKeys.filterOptions(normalizedReportType), normalized);
   }
 }
 
@@ -1067,7 +1105,7 @@ export async function prefetchServerMahasangReport(
   const defaultVehicleTypes = resolveDefaultMahasangVehicleTypes(mahasangSettings);
 
   const tasks: Promise<void>[] = [
-    prefetchReportFilterOptions(queryClient, session),
+    prefetchReportFilterOptions(queryClient, session, 'mahasang'),
   ];
 
   if (hasValidIncomeReportDateRange(filters) && branchScope.status === 'ready') {

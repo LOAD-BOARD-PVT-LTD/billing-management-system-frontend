@@ -1,6 +1,6 @@
 import type { FeeHead } from '@/features/billing-rules/model/types';
 import type { SavedBill } from '@/features/billing/model/bill.types';
-import type { ReceiptRecord } from '@/features/receipts/model/receipt';
+import type { ReceiptRecord, ReceiptStatus } from '@/features/receipts/model/receipt';
 import type { ServerReportPage } from '@/features/reports/api/reports-v1.api';
 import { formatTqmsDateToBs } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import { resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
@@ -110,6 +110,17 @@ export function extractServerConfiguredFeeHeads(
   });
 }
 
+function normalizeReceiptStatus(rawStatus: string): ReceiptStatus {
+  const upper = rawStatus.trim().toUpperCase();
+  if (upper === 'CANCELLED' || upper === 'CANCELED' || upper === 'VOID' || upper === 'AMENDED') {
+    return 'CANCELLED';
+  }
+  if (upper === 'PENDING' || upper === 'UNPAID') {
+    return 'PENDING';
+  }
+  return 'PAID';
+}
+
 export function normalizeServerFeeHeadRows(
   rawRows: readonly unknown[],
   fallbackBranchName = '',
@@ -123,8 +134,10 @@ export function normalizeServerFeeHeadRows(
     if (!receiptId && !receiptNumber) return;
 
     const branchId = readText(rec, ['branchId', 'branch_id']);
-    const explicitBranchName = readText(rec, ['branchName', 'branch', 'sanghBranch']);
+    const explicitBranchName = readText(rec, ['branchName', 'branch_name', 'branch', 'sanghBranch', 'sangh_branch']);
     const effectiveBranchName = explicitBranchName || fallbackBranchName;
+    const rawStatus = readText(rec, ['status'], 'PAID');
+    const normalizedStatus = normalizeReceiptStatus(rawStatus);
     const vehicleNumber = readText(rec, ['vehicleNumber', 'registrationNumber']);
     const currentVehicleNumber = readText(rec, ['currentVehicleNumber']);
     const vehicleType = readText(rec, ['vehicleType', 'tqmsVehicleType']);
@@ -199,12 +212,15 @@ export function normalizeServerFeeHeadRows(
       paymentDate: billingDate,
       validUntil: billingDate,
       paymentMethod: readText(rec, ['paymentMethod']),
-      status: 'PAID',
+      status: normalizedStatus,
       totalAmount,
       branchName: effectiveBranchName,
       userName: '',
       bill,
-      ...(operatorName ? { resourceContent: { vehicle: { operatorName } } } : {}),
+      resourceContent: {
+        ...(operatorName ? { vehicle: { operatorName } } : {}),
+        ...(rawStatus ? { status: rawStatus } : {}),
+      },
       printedCopyCount: 0,
     };
 

@@ -38,6 +38,8 @@ export type TqmsVehicleSearchMatch = {
 	vehicleUid?: string | null;
 	version?: number | null;
 	reconciliationHint?: string | null;
+	confirmedVehicleNumber?: string | null;
+	previousVehicleNumber?: string | null;
 	tqmsSyncedAt?: string | null;
 	isInTqms?: boolean;
 	hasValidBill?: boolean;
@@ -240,15 +242,45 @@ function mergeTqmsRowWithSnapshot(
 	snapshot: JsonRecord,
 	cacheRecord: JsonRecord | null,
 ): JsonRecord {
-	const merged: JsonRecord = {
-		...tqmsRow,
-		...snapshot,
-	};
+	const tqmsNumber = normalizedIdentity(tqmsRow.VehicleNumber ?? tqmsRow.NormalizedVehicleNumber);
+	const cacheNumber = cacheRecord
+		? normalizedIdentity(cacheRecord.VehicleNumber ?? cacheRecord.NormalizedVehicleNumber)
+		: '';
+	const snapshotNumber = normalizedIdentity(snapshot.VehicleNumber ?? snapshot.NormalizedVehicleNumber);
+	const tqmsTimestamp = getCacheTimestamp(tqmsRow);
+	const snapshotTimestamp = getCacheTimestamp(snapshot);
+	const liveTqmsHasUpdatedPlate = Boolean(
+		tqmsNumber
+		&& snapshotNumber
+		&& tqmsNumber !== snapshotNumber
+		&& (
+			(cacheNumber && snapshotNumber === cacheNumber && tqmsNumber !== cacheNumber)
+			|| (tqmsTimestamp !== null && snapshotTimestamp !== null && tqmsTimestamp > snapshotTimestamp)
+		),
+	);
 
-	const snapshotNumber = text(snapshot.VehicleNumber);
-	const snapshotNormalized = text(snapshot.NormalizedVehicleNumber);
-	if (snapshotNumber && !snapshotNormalized) {
-		merged.NormalizedVehicleNumber = snapshotNumber;
+	const merged: JsonRecord = liveTqmsHasUpdatedPlate
+		? {
+				...snapshot,
+				...tqmsRow,
+			}
+		: {
+				...tqmsRow,
+				...snapshot,
+			};
+
+	if (liveTqmsHasUpdatedPlate) {
+		const liveVehicleNumber = text(tqmsRow.VehicleNumber);
+		const liveNormalized = text(tqmsRow.NormalizedVehicleNumber);
+		if (liveVehicleNumber) merged.VehicleNumber = liveVehicleNumber;
+		if (liveNormalized) merged.NormalizedVehicleNumber = liveNormalized;
+		else if (liveVehicleNumber) merged.NormalizedVehicleNumber = liveVehicleNumber;
+	} else {
+		const snapshotPlate = text(snapshot.VehicleNumber);
+		const snapshotNormalized = text(snapshot.NormalizedVehicleNumber);
+		if (snapshotPlate && !snapshotNormalized) {
+			merged.NormalizedVehicleNumber = snapshotPlate;
+		}
 	}
 
 	for (const key of TQMS_ENRICHMENT_KEYS) {
@@ -376,6 +408,15 @@ export function parseTqmsVehicleSearchMatches(
 		const reconciliationHint = text(tqmsVehicle.resourceContent?.reconciliationHint)
 			|| (cache ? text(cache.record.reconciliationHint) : '')
 			|| null;
+		const confirmedVehicleNumber = text(raw.confirmedVehicleNumber ?? raw.confirmed_vehicle_number)
+			|| (cache ? text(cache.record.confirmedVehicleNumber ?? cache.record.confirmed_vehicle_number) : '')
+			|| (reconciliationHint === 'DIFF_DETECTED' ? tqmsVehicle.vehicleNumber : '')
+			|| null;
+		const previousVehicleNumber = text(raw.previousVehicleNumber ?? raw.previous_vehicle_number)
+			|| (cache && normalizedIdentity(cache.vehicle.vehicleNumber) !== normalizedIdentity(tqmsVehicle.vehicleNumber)
+				? cache.vehicle.vehicleNumber
+				: '')
+			|| null;
 		const tqmsSyncedAt = text(cache?.tqmsSnapshot?.syncedAt)
 			|| (cache ? text(cache.record.tqmsSyncedAt) : '')
 			|| null;
@@ -388,6 +429,8 @@ export function parseTqmsVehicleSearchMatches(
 			vehicleUid: matchedVehicleUid,
 			version,
 			reconciliationHint,
+			confirmedVehicleNumber,
+			previousVehicleNumber,
 			tqmsSyncedAt,
 			isInTqms: true,
 		};

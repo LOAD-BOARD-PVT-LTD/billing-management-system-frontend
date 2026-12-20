@@ -1,0 +1,9 @@
+.git
+.next
+node_modules
+.open-next
+*.log
+tests
+docs
+nodesource_setup.sh
+.env.local

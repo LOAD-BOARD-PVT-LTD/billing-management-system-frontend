@@ -123,6 +123,21 @@ export function filterMahasangReceipts(
   const feeHeadKey = filters.feeHead === 'all' ? '' : normalizeReportKey(filters.feeHead);
 
   return receipts.filter((receipt) => {
+    const status = String(receipt.status ?? '').trim().toUpperCase();
+    const rawBillStatus = String((receipt.bill as { status?: unknown })?.status ?? '').trim().toUpperCase();
+    if (
+      status === 'CANCELLED'
+      || status === 'CANCELED'
+      || status === 'AMENDED'
+      || status === 'VOID'
+      || rawBillStatus === 'CANCELLED'
+      || rawBillStatus === 'CANCELED'
+      || rawBillStatus === 'AMENDED'
+      || rawBillStatus === 'VOID'
+    ) {
+      return false;
+    }
+
     if (filters.fiscalYear !== 'all' && receipt.fiscalYear !== filters.fiscalYear) {
       return false;
     }

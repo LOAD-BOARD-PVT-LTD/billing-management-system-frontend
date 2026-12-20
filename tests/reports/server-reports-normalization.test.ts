@@ -65,7 +65,7 @@ describe('Server report row normalization (/reports/fee-head-wise & /reports/veh
     assert.equal(rows[0].branchName, '');
     assert.deepEqual(rows[0].amounts, { '135': 700, '161': 1000 });
     assert.equal(formatFeeHeadWiseRemark(rows[0].receipt), 'Lalitpur');
-    assert.equal(formatFeeHeadWiseRemark(rows[1].receipt), 'Lalitpur - vbnm');
+    assert.equal(formatFeeHeadWiseRemark(rows[1].receipt), 'vbnm');
   });
 
   it('normalizes vehicle-category server rows with route permit, category, and income totals', () => {

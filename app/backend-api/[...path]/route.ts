@@ -17,16 +17,16 @@ const allowSelfSignedCertificates = (
 
 const sharedProxyAgent = new https.Agent({
   keepAlive: true,
-  maxSockets: 50,
-  maxFreeSockets: 10,
+  maxSockets: 256,
+  maxFreeSockets: 64,
   timeout: 30_000,
   rejectUnauthorized: !allowSelfSignedCertificates,
 });
 
 const sharedHttpProxyAgent = new http.Agent({
   keepAlive: true,
-  maxSockets: 50,
-  maxFreeSockets: 10,
+  maxSockets: 256,
+  maxFreeSockets: 64,
   timeout: 30_000,
 });
 
@@ -45,11 +45,15 @@ function isIdempotentMethod(method: string): boolean {
 
 function isLocalHttpAllowed(url: URL): boolean {
   const isLocalHost = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
-  return url.protocol === 'http:' && (process.env.NODE_ENV === 'development' || isLocalHost);
+  return url.protocol === 'http:' && (
+    process.env.NODE_ENV === 'development'
+    || process.env.API_PROXY_ALLOW_INTERNAL_HTTP === 'true'
+    || isLocalHost
+  );
 }
 
 function backendUrl(path: string[], search: string): URL {
-  const target = process.env.API_PROXY_TARGET;
+  const target = process.env.INTERNAL_API_TARGET?.trim() || process.env.API_PROXY_TARGET?.trim();
   if (!target) throw new Error('API_PROXY_TARGET is not configured.');
 
   const url = new URL(target);
@@ -112,8 +116,7 @@ function responseHeaders(response: IncomingMessage, pathSegments: string[]): Hea
     headers.set('cache-control', 'no-store, no-cache, must-revalidate');
     headers.set('pragma', 'no-cache');
   } else if (pathSegments[0] !== 'public') {
-    headers.set('cache-control', 'no-store, no-cache, must-revalidate');
-    headers.set('pragma', 'no-cache');
+    headers.set('cache-control', 'private, no-cache');
   }
   return headers;
 }
@@ -123,6 +126,7 @@ const FORWARDED_REQUEST_HEADERS = [
   'accept-encoding',
   'authorization',
   'content-type',
+  'idempotency-key',
   'if-none-match',
   'if-modified-since',
   'x-file-name',
@@ -162,8 +166,7 @@ function fetchResponseHeaders(upstreamHeaders: Headers, status: number, pathSegm
     headers.set('cache-control', 'no-store, no-cache, must-revalidate');
     headers.set('pragma', 'no-cache');
   } else if (pathSegments[0] !== 'public') {
-    headers.set('cache-control', 'no-store, no-cache, must-revalidate');
-    headers.set('pragma', 'no-cache');
+    headers.set('cache-control', 'private, no-cache');
   }
   return headers;
 }
@@ -181,8 +184,6 @@ async function proxyViaFetch(
     const value = request.headers.get(name);
     if (value) cfHeaders.set(name, value);
   }
-  const idempotencyKey = request.headers.get('idempotency-key');
-  if (idempotencyKey) cfHeaders.set('idempotency-key', idempotencyKey);
   if (streamingPath) {
     cfHeaders.set('accept-encoding', 'identity');
   }

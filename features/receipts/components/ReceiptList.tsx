@@ -735,14 +735,22 @@ export function ReceiptList() {
 					<p className="text-xs text-muted-foreground" aria-live="polite">{totalRecordsCount} रसिद</p>
 					<p className="text-[10px] text-muted-foreground">देखाइएका स्तम्भ: {visibleColumns.length}</p>
 				</div>
-				{fiscalYear !== 'all' && Boolean(debouncedSearch.trim()) && !hasPunctuationOnlySearch && !tableLoading && totalRecordsCount === 0 && (
+				{fiscalYear !== 'all' && Boolean(debouncedSearch.trim()) && !hasPunctuationOnlySearch && !tableLoading && (
 					<div
 						role="status"
 						aria-live="polite"
-						className="mb-3 flex flex-col gap-2 rounded-md border border-amber-300/70 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100"
+						className={`mb-3 flex flex-col gap-2 rounded-md border px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between ${
+							totalRecordsCount === 0
+								? 'border-amber-300/70 bg-amber-50/70 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100'
+								: 'border-sky-200/80 bg-sky-50/60 text-sky-950 dark:border-sky-800/60 dark:bg-sky-950/30 dark:text-sky-100'
+						}`}
 					>
 						<span>
-							आर्थिक वर्ष <strong>{toNepaliDigits(fiscalYear)}</strong> मा &ldquo;{debouncedSearch.trim()}&rdquo; सँग मिल्ने रसिद भेटिएन।
+							{totalRecordsCount === 0 ? (
+								<>आर्थिक वर्ष <strong>{toNepaliDigits(fiscalYear)}</strong> मा &ldquo;{debouncedSearch.trim()}&rdquo; सँग मिल्ने रसिद भेटिएन।</>
+							) : (
+								<>खोज नतिजा आर्थिक वर्ष <strong>{toNepaliDigits(fiscalYear)}</strong> मा मात्र सीमित छ।</>
+							)}
 						</span>
 						<Button
 							type="button"

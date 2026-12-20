@@ -39,7 +39,6 @@
     "cmdk": "^1.1.1",
     "framer-motion": "^13.2.0",
     "jotai": "^3.0.1",
-    "jspdf": "^4.2.1",
     "lucide-react": "^1.42.0",
     "next": "16.3.4",
     "pdf-lib": "^1.17.1",

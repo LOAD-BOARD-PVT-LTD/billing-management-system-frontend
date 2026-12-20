@@ -64,8 +64,9 @@ export function BootstrapProvider({
       return data;
     },
     enabled,
+    staleTime: 60_000,
     retry: false,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
   });
 
   const bootstrap = isAuthenticated ? (query.data ?? initialBootstrap ?? null) : null;

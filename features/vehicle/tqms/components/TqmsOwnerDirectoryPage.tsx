@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/table';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useOrganization } from '@/contexts/organization-context';
+import { useOptionalTenantContext } from '@/contexts/tenant-context';
 import { useMemberVehicles } from '@/features/members/hooks/use-member-vehicles';
 import type { MemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
 import { useVehicleOwnersProjectedList } from '@/features/vehicle/hooks/useVehiclesProjected';
@@ -109,6 +110,7 @@ function lastSyncLabel(date: Date | null) {
 
 export function TqmsOwnerDirectoryPage() {
   const { organization } = useOrganization();
+  const tenant = useOptionalTenantContext();
   const { isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
   const { state: queryState, setQueryValues } = useUrlQueryState({
     search: '',
@@ -211,6 +213,7 @@ export function TqmsOwnerDirectoryPage() {
     ? (projectedQuery.error instanceof Error ? projectedQuery.error.message : null)
     : legacyError;
   const reload = useProjected ? () => projectedQuery.refetch() : legacyReload;
+  const activeBranchDisplay = tenant?.sanghBranch?.trim() || branchFilter || 'सबै शाखा';
   const addOwnerUrl = getOptionalTqmsUrl('/admin/vehicle/owner/new');
 
   return (
@@ -279,7 +282,7 @@ export function TqmsOwnerDirectoryPage() {
             {search.trim() ? ` · खोज नतिजा: ${toNepaliDigits(filteredOwnersCount)}` : ''}
             {' · सवारी: '}{toNepaliDigits(vehicleCount)}
           </p>
-          <p className="mt-1">स्रोत: TQMS synced VehicleResource · {branchFilter || 'सबै शाखा'} · {lastSyncLabel(lastSyncedAt)}</p>
+          <p className="mt-1">स्रोत: TQMS synced VehicleResource · {activeBranchDisplay} · {lastSyncLabel(lastSyncedAt)}</p>
         </div>
       </Card>
 
