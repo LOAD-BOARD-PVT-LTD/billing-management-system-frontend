@@ -2,8 +2,8 @@ import { cache } from 'react';
 import { cookies } from 'next/headers';
 import type { QueryClient } from '@tanstack/react-query';
 
-import { DEFAULT_PAGE_SIZE } from '@/components/data-tables/DataTablePagination';
-import { seedBootstrapCaches } from '@/contexts/bootstrap-context';
+import { DEFAULT_PAGE_SIZE } from '@/components/data-tables/pagination-constants';
+import { seedBootstrapCaches } from '@/features/bootstrap/utils/seed-bootstrap-caches';
 import { parseUserFromAccessToken } from '@/features/auth/api/auth-client';
 import { AUTH_SESSION_COOKIE_NAMES } from '@/features/auth/api/token-storage';
 import {

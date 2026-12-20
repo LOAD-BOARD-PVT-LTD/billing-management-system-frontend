@@ -10,11 +10,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {
+  DEFAULT_PAGE_SIZE,
+  DEFAULT_PAGE_SIZE_OPTIONS,
+} from '@/components/data-tables/pagination-constants';
 import { cn } from '@/utils/cn';
 import { toNepaliDigits } from '@/utils/numbers';
 
-export const DEFAULT_PAGE_SIZE = 50;
-export const DEFAULT_PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
+export { DEFAULT_PAGE_SIZE, DEFAULT_PAGE_SIZE_OPTIONS };
 
 export function getPaginationMetrics(page: number, pageSize: number, total: number) {
   const safePageSize = Math.max(1, Math.floor(pageSize) || 1);
