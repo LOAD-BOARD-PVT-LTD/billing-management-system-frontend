@@ -21,6 +21,7 @@ export type ReceiptActionAccess = {
   canUpdate: boolean;
   canVoid: boolean;
   canDelete: boolean;
+  canSendSms: boolean;
   inActionBranch: boolean;
 };
 
@@ -266,12 +267,31 @@ export function resolveReceiptActionPermissions(params: {
   const inActionBranch = canMutateReceiptInBranch(receipt, permissions, user, branches);
 
   if (!canRead || !inActionBranch) {
-    return { canRead, canUpdate: false, canVoid: false, canDelete: false, inActionBranch };
+    return {
+      canRead,
+      canUpdate: false,
+      canVoid: false,
+      canDelete: false,
+      canSendSms: false,
+      inActionBranch,
+    };
   }
+
+  const canSendSms = evaluatePermission(permissions, {
+    resource: 'SettingResource',
+    action: 'MANAGE_SMS',
+  });
 
   const role = user?.role ?? permissions?.role;
   if (isStandardUserRole(role) && !isReceiptCreatedByUser(receipt, user)) {
-    return { canRead, canUpdate: false, canVoid: false, canDelete: false, inActionBranch };
+    return {
+      canRead,
+      canUpdate: false,
+      canVoid: false,
+      canDelete: false,
+      canSendSms,
+      inActionBranch,
+    };
   }
 
   const canUpdate = canAny(
@@ -287,5 +307,5 @@ export function resolveReceiptActionPermissions(params: {
     RECEIPT_DELETE_ACTIONS.map((action) => ({ resource: 'BillResource', action })),
   );
 
-  return { canRead, canUpdate, canVoid, canDelete, inActionBranch };
+  return { canRead, canUpdate, canVoid, canDelete, canSendSms, inActionBranch };
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { FilterX, RefreshCw } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Button } from '@/components/ui/button';
@@ -9,7 +9,9 @@ import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/components/ui/use-toast';
+import { ReportExportActions } from '@/features/reports/components/ReportExportActions';
 import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
+import { REPORT_FILTER_ITEM_CLASS, REPORT_FILTER_ROW_CLASS } from '@/features/reports/components/ReportFiltersCard';
 import { ReportSearchBar } from '@/features/reports/components/ReportSearchBar';
 import { ReportHighlightText } from '@/features/reports/components/ReportSearchHighlight';
 import { VehicleCategoryReportColumnMenu } from '@/features/reports/components/VehicleCategoryReportColumnMenu';
@@ -25,7 +27,7 @@ import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules'
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
 import { useReportBranchScope } from '@/features/reports/hooks/useReportBranchScope';
-import { useServerVehicleCategoryReport } from '@/features/reports/hooks/useServerReports';
+import { useReportFilterOptions, useServerVehicleCategoryReport } from '@/features/reports/hooks/useServerReports';
 import type { ServerReportQueryParams } from '@/features/reports/api/reports-v1.api';
 import { normalizeServerVehicleCategoryRows } from '@/features/reports/utils/server-report-rows';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
@@ -164,10 +166,10 @@ function FilterSelect({
   onChange: (value: string) => void;
 }) {
   return (
-    <div className="min-w-0 space-y-1.5">
-      <label htmlFor={id} className="block text-xs font-medium leading-snug text-foreground">{label}</label>
+    <div className={REPORT_FILTER_ITEM_CLASS}>
+      <label htmlFor={id} className="block text-[11px] font-medium leading-tight text-foreground">{label}</label>
       <Select value={value || 'all'} onValueChange={onChange}>
-        <SelectTrigger id={id} className="h-9 bg-background px-2.5 py-1.5 text-xs"><SelectValue /></SelectTrigger>
+        <SelectTrigger id={id} className="h-8 bg-background px-2.5 py-1 text-xs"><SelectValue /></SelectTrigger>
         <SelectContent>
           <SelectItem value="all">सबै</SelectItem>
           {options.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
@@ -194,6 +196,7 @@ function ReportFilters({
   onVehicleTypeChange,
   onClear,
   onGenerate,
+  actions,
 }: {
   filters: IncomeReportFilters;
   fiscalYears: string[];
@@ -211,18 +214,19 @@ function ReportFilters({
   onVehicleTypeChange: (value: string) => void;
   onClear: () => void;
   onGenerate: () => void;
+  actions?: ReactNode;
 }) {
   const fiscalYearOptions = fiscalYears.map((year) => ({ value: year, label: toNepaliDigits(year) }));
   const categoryOptions = categories.map((value) => ({ value, label: value }));
   const typeOptions = vehicleTypes.map((value) => ({ value, label: value }));
   return (
-    <section aria-label="सवारी वर्गअनुसार रिपोर्ट फिल्टर" className="rounded-xl border border-border/80 bg-card p-3 shadow-sm sm:p-3.5">
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+    <section aria-label="सवारी वर्गअनुसार रिपोर्ट फिल्टर" className="rounded-xl border border-border/80 bg-card px-3 py-1.5 shadow-sm sm:px-3.5 sm:py-2">
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <h2 className="text-sm font-semibold">रिपोर्ट फिल्टर</h2>
           <p className="text-[11px] text-muted-foreground">सवारी वर्गअनुसार छानेर मासिक आम्दानी रिपोर्ट हेर्नुहोस्।</p>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {isFiltered ? (
             <Button type="button" size="sm" variant="ghost" onClick={onClear} className="h-7 gap-1 px-2 text-xs text-muted-foreground">
               <FilterX className="h-3.5 w-3.5" aria-hidden="true" /> फिल्टर हटाउनुहोस्
@@ -231,12 +235,13 @@ function ReportFilters({
           <Button type="button" size="sm" onClick={onGenerate} disabled={isRefreshing} className="h-7 gap-1.5 px-2.5 text-xs">
             <RefreshCw className={`size-3.5 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" /> रिपोर्ट तयार गर्नुहोस्
           </Button>
+          {actions}
         </div>
       </div>
-      <div className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7">
-        <div className="min-w-0 space-y-1.5">
-          <label className="block text-xs font-medium leading-snug text-foreground" htmlFor="vehicle-report-fiscal-year">वित्तीय वर्ष</label>
-          <FiscalYearSelect id="vehicle-report-fiscal-year" className="[&>label]:hidden h-9 px-2.5 py-1.5 text-xs" value={filters.fiscalYear} onChange={(value) => onUpdate('fiscalYear', value)} optionsOverride={fiscalYearOptions} includeAllOption />
+      <div className={REPORT_FILTER_ROW_CLASS}>
+        <div className={REPORT_FILTER_ITEM_CLASS}>
+          <label className="block text-[11px] font-medium leading-tight text-foreground" htmlFor="vehicle-report-fiscal-year">वित्तीय वर्ष</label>
+          <FiscalYearSelect id="vehicle-report-fiscal-year" className="[&>label]:hidden h-8 px-2.5 py-1 text-xs" value={filters.fiscalYear} onChange={(value) => onUpdate('fiscalYear', value)} optionsOverride={fiscalYearOptions} includeAllOption />
         </div>
         {showBranchFilter ? (
           <FilterSelect id="vehicle-report-branch" label="शाखा" value={filters.branch} options={branches.map((value) => ({ value, label: value }))} onChange={(value) => onUpdate('branch', value)} />
@@ -244,13 +249,13 @@ function ReportFilters({
         <FilterSelect id="vehicle-report-fee-head" label="आम्दानी शीर्षक" value={filters.feeHead} options={feeHeads} onChange={(value) => onUpdate('feeHead', value)} />
         <FilterSelect id="vehicle-report-category" label="वाहन श्रेणी" value={category} options={categoryOptions} onChange={onCategoryChange} />
         <FilterSelect id="vehicle-report-type" label="सवारी साधन प्रकार" value={vehicleType} options={typeOptions} onChange={onVehicleTypeChange} />
-        <div className="min-w-0 space-y-1.5">
-          <label htmlFor="vehicle-report-date-from" className="block text-xs font-medium leading-snug text-foreground">बाट मिति</label>
-          <NepaliDatePicker id="vehicle-report-date-from" className="h-9 px-2.5 py-1.5 text-xs" value={toDateValue(filters.dateFrom)} onChange={(date) => onUpdate('dateFrom', fromDateValue(date))} placeholder="मिति छान्नुहोस्" />
+        <div className={REPORT_FILTER_ITEM_CLASS}>
+          <label htmlFor="vehicle-report-date-from" className="block text-[11px] font-medium leading-tight text-foreground">बाट मिति</label>
+          <NepaliDatePicker id="vehicle-report-date-from" className="h-8 px-2.5 py-1 text-xs" value={toDateValue(filters.dateFrom)} onChange={(date) => onUpdate('dateFrom', fromDateValue(date))} placeholder="मिति छान्नुहोस्" />
         </div>
-        <div className="min-w-0 space-y-1.5">
-          <label htmlFor="vehicle-report-date-to" className="block text-xs font-medium leading-snug text-foreground">सम्म मिति</label>
-          <NepaliDatePicker id="vehicle-report-date-to" className="h-9 px-2.5 py-1.5 text-xs" value={toDateValue(filters.dateTo)} onChange={(date) => onUpdate('dateTo', fromDateValue(date))} placeholder="मिति छान्नुहोस्" />
+        <div className={REPORT_FILTER_ITEM_CLASS}>
+          <label htmlFor="vehicle-report-date-to" className="block text-[11px] font-medium leading-tight text-foreground">सम्म मिति</label>
+          <NepaliDatePicker id="vehicle-report-date-to" className="h-8 px-2.5 py-1 text-xs" value={toDateValue(filters.dateTo)} onChange={(date) => onUpdate('dateTo', fromDateValue(date))} placeholder="मिति छान्नुहोस्" />
         </div>
       </div>
     </section>
@@ -266,10 +271,10 @@ function getRowTotals(rows: VehicleIncomeRow[]) {
 }
 
 export function VehicleCategoryReportPage() {
-  const { isProjectedApiEnabled } = useBootstrapContext();
+  const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
   const canReadReceipts = useCan('BillResource', 'READ');
+  const canReadBillingRules = useCan('BillingRuleResource', 'READ');
   const branchScope = useReportBranchScope();
-  const billingRules = useBillingRules();
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
   const reportFilters = useMemo(() => ({ ...filters, branch: 'all' }), [filters]);
   const validDateRange = hasValidIncomeReportDateRange(filters);
@@ -284,6 +289,7 @@ export function VehicleCategoryReportPage() {
     dateFrom: filters.dateFrom || undefined,
     dateTo: filters.dateTo || undefined,
   }), [branchScope.branchId, branchScope.branchName, branchScope.isAssignedBranchUser, filters]);
+  const filterOptionsQuery = useReportFilterOptions(isProjectedApiEnabled);
   const serverQuery = useServerVehicleCategoryReport(
     serverQueryParams,
     isProjectedApiEnabled && validDateRange && branchScope.status === 'ready',
@@ -294,8 +300,11 @@ export function VehicleCategoryReportPage() {
     && serverQuery.data
     && !serverQuery.isError,
   );
-  const shouldRunLegacy = !isProjectedApiEnabled
-    || (!serverQuery.isLoading && (!serverQuery.data || serverQuery.isError));
+  const shouldRunLegacy = !bootstrapLoading && (
+    !isProjectedApiEnabled
+    || (!serverQuery.isLoading && (!serverQuery.data || serverQuery.isError))
+  );
+  const billingRules = useBillingRules({ enabled: shouldRunLegacy && canReadBillingRules });
   const receiptsQuery = useReceipts({
     enabled: shouldRunLegacy && canReadReceipts && branchScope.status === 'ready',
   });
@@ -324,16 +333,42 @@ export function VehicleCategoryReportPage() {
     () => receiptsQuery.records.filter((receipt) => branchScope.matchesReceipt(receipt)),
     [branchScope, receiptsQuery.records],
   );
-  const fiscalYears = useMemo(() => buildReportFiscalYearOptions({
-    fiscalYears: billingRules.config.fiscalYears,
-    receipts: scopedReceipts,
-  }), [billingRules.config.fiscalYears, scopedReceipts]);
-  const feeHeads = useMemo(() => buildReportFeeHeadOptions({
-    billingRuleFeeHeads: billingRules.config.feeHeads,
-    fiscalYears: billingRules.config.fiscalYears,
-    receipts: scopedReceipts,
-    selectedFiscalYear: filters.fiscalYear,
-  }), [billingRules.config.feeHeads, billingRules.config.fiscalYears, filters.fiscalYear, scopedReceipts]);
+  const fiscalYears = useMemo(() => (
+    canUseServerRows && filterOptionsQuery.data && filterOptionsQuery.data.fiscalYears.length > 0
+      ? filterOptionsQuery.data.fiscalYears
+      : buildReportFiscalYearOptions({
+          bootstrapFiscalYears: [
+            bootstrap?.fiscalYears?.currentFiscalYear ?? '',
+            ...(bootstrap?.fiscalYears?.selectableYears ?? []),
+          ],
+          fiscalYears: billingRules.config.fiscalYears,
+          receipts: scopedReceipts,
+        })
+  ), [
+    billingRules.config.fiscalYears,
+    bootstrap?.fiscalYears?.currentFiscalYear,
+    bootstrap?.fiscalYears?.selectableYears,
+    canUseServerRows,
+    filterOptionsQuery.data,
+    scopedReceipts,
+  ]);
+  const feeHeads = useMemo(() => (
+    canUseServerRows && filterOptionsQuery.data && filterOptionsQuery.data.feeHeads.length > 0
+      ? filterOptionsQuery.data.feeHeads.map((name) => ({ value: name, label: name }))
+      : buildReportFeeHeadOptions({
+          billingRuleFeeHeads: billingRules.config.feeHeads,
+          fiscalYears: billingRules.config.fiscalYears,
+          receipts: scopedReceipts,
+          selectedFiscalYear: filters.fiscalYear,
+        })
+  ), [
+    billingRules.config.feeHeads,
+    billingRules.config.fiscalYears,
+    canUseServerRows,
+    filterOptionsQuery.data,
+    filters.fiscalYear,
+    scopedReceipts,
+  ]);
   const categories = useMemo(
     () => Array.from(new Set(vehicleTypeQuery.records.map((record) => record.category)))
       .sort((first, second) => first.localeCompare(second, 'ne')),
@@ -534,7 +569,7 @@ export function VehicleCategoryReportPage() {
   };
 
   return (
-    <section className="space-y-4 pb-8">
+    <section className="space-y-2.5 pb-6">
       <ReportPageShell
         title="सवारी वर्गअनुसार रिपोर्ट"
         description="वित्तीय वर्ष, आम्दानी शीर्षक, सवारी वर्ग र मितिअनुसार मासिक आम्दानी विवरण।"
@@ -542,12 +577,6 @@ export function VehicleCategoryReportPage() {
         detailsError={header.error || vehicleTypeQuery.loadError || undefined}
         includeHeaderDetails={includeHeader}
         onIncludeHeaderDetailsChange={setIncludeHeader}
-        onExportCsv={exportCsv}
-        onExportPdf={() => void exportPdf()}
-        isExportingPdf={isExportingPdf}
-        exportDisabled={isLoading || Boolean(error) || allFilteredRows.length === 0}
-        onRefresh={retry}
-        isRefreshing={isRefreshing}
       />
       {error ? (
         <div role="alert" className="flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive sm:flex-row sm:items-center sm:justify-between">
@@ -582,6 +611,16 @@ export function VehicleCategoryReportPage() {
         }}
         onClear={clearReportFilters}
         onGenerate={onGenerate}
+        actions={(
+          <ReportExportActions
+            onRefresh={retry}
+            isRefreshing={isRefreshing}
+            onExportCsv={exportCsv}
+            onExportPdf={() => void exportPdf()}
+            exportDisabled={isLoading || Boolean(error) || allFilteredRows.length === 0}
+            isExportingPdf={isExportingPdf}
+          />
+        )}
       />
       {!validDateRange ? (
         <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -590,32 +629,33 @@ export function VehicleCategoryReportPage() {
       ) : null}
 
       <section className="overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm" aria-label="सवारी वर्गअनुसार आम्दानी विवरण">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-          <div>
-            <h2 className="text-base font-semibold">मासिक आम्दानी विवरण</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">फिल्टरसँग मिल्ने रसिद: {isLoading || error ? '—' : toNepaliDigits(searchedRows.length)}</p>
+        <div className="flex flex-col gap-2 border-b border-border px-3 py-2 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0 shrink-0">
+            <h2 className="text-sm font-semibold leading-snug">मासिक आम्दानी विवरण</h2>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-primary/5 px-3 py-1 text-xs font-medium text-primary">
+          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
+            <ReportSearchBar
+              id="vehicle-category-report-search"
+              value={tableSearch}
+              onChange={(value) => {
+                setTableSearch(value);
+                setPage(1);
+              }}
+              placeholder="गाडी नं., रसिद नं., धनीको नाम, फोन, रुट परमिट वा रकम खोज्नुहोस्..."
+              totalCount={searchedRows.length}
+              exactMatchCount={exactMatchRowIds.size}
+              isLoading={isLoading || Boolean(error)}
+              countLabel="फिल्टरसँग मिल्ने रसिद"
+            />
+            <span className="whitespace-nowrap rounded-full bg-primary/5 px-2.5 py-1 text-xs font-medium text-primary">
               पृष्ठ {toNepaliDigits(currentPage)} / {toNepaliDigits(pageCount)}
             </span>
-            <VehicleCategoryReportColumnMenu visibleColumns={visibleColumns} onApply={applyColumns} />
+            <VehicleCategoryReportColumnMenu
+              visibleColumns={visibleColumns}
+              onApply={applyColumns}
+              triggerClassName="h-8 gap-1.5 px-2.5 text-xs"
+            />
           </div>
-        </div>
-        <div className="border-b border-border/70 px-4 py-3">
-          <ReportSearchBar
-            id="vehicle-category-report-search"
-            value={tableSearch}
-            onChange={(value) => {
-              setTableSearch(value);
-              setPage(1);
-            }}
-            placeholder="गाडी नं., रसिद नं., धनीको नाम, फोन, रुट परमिट वा रकम खोज्नुहोस्..."
-            totalCount={searchedRows.length}
-            exactMatchCount={exactMatchRowIds.size}
-            isLoading={isLoading || Boolean(error)}
-            countLabel="फिल्टरसँग मिल्ने रसिद"
-          />
         </div>
         {(() => {
           const headerClassByColumn: Record<VehicleCategoryReportColumnId, string> = {

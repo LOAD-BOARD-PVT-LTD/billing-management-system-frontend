@@ -11,7 +11,7 @@ import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
 import { TableActionIconButton } from '@/components/ui/table-action-icon-button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import type { ReceiptCorrection } from '@/features/receipts/api/bill-resource.api';
-import { useCanAny } from '@/features/permissions';
+import { useCan, useCanAny } from '@/features/permissions';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { formatReceiptDate } from '@/features/receipts/utils/receipt-date';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
@@ -19,7 +19,7 @@ import { formatCurrency, toNepaliDigits } from '@/utils/numbers';
 
 type ReceiptAction = 'print' | 'download' | 'sms' | 'cancel' | 'correct' | 'delete';
 
-const PAYMENT_METHODS = ['नगद', 'बैंक', 'अनलाइन', 'eSewa', 'Fonepay', 'चेक'];
+const PAYMENT_METHODS = ['नगद', 'अनलाइन', 'QR', 'बैंक', 'eSewa', 'Fonepay', 'चेक'];
 
 function parseAmountDraft(raw: string): { valid: boolean; value: number } {
 	const trimmed = raw.trim();
@@ -88,6 +88,7 @@ interface ReceiptActionsProps {
 		canUpdate: boolean;
 		canVoid: boolean;
 		canDelete: boolean;
+		canSendSms?: boolean;
 	};
 	canCancel: boolean;
 	cancelUnavailableReason?: string;
@@ -165,9 +166,11 @@ export function ReceiptActions({
 	const fallbackCanDelete = useCanAny([
 		{ resource: 'BillResource', action: 'DELETE', branchId: receiptBranchId },
 	]);
+	const fallbackCanSendSms = useCan('SettingResource', 'MANAGE_SMS', receiptBranchId);
 	const allowUpdate = actionAccess ? actionAccess.canUpdate : fallbackCanUpdate;
 	const allowVoid = actionAccess ? actionAccess.canVoid : fallbackCanVoid;
 	const allowDelete = actionAccess ? actionAccess.canDelete : fallbackCanDelete;
+	const allowSendSms = actionAccess?.canSendSms !== undefined ? actionAccess.canSendSms : fallbackCanSendSms;
 	const [reason, setReason] = useState('');
 	const [formError, setFormError] = useState('');
 	const [correction, setCorrection] = useState<ReceiptCorrection | null>(null);
@@ -317,7 +320,7 @@ export function ReceiptActions({
 						<Pencil className="size-4" aria-hidden="true" />
 					</ActionButton>
 				) : null}
-				{receipt.billingType === 'MEMBERSHIP' ? (
+				{receipt.billingType === 'MEMBERSHIP' && allowSendSms ? (
 					<ActionButton
 						label="भुक्तानी प्राप्त SMS पठाउनुहोस्"
 						busy={pending === 'sms'}

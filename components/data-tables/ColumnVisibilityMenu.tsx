@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/utils/cn';
 
 export interface ColumnVisibilityOption<TColumnId extends string> {
   id: TColumnId;
@@ -24,6 +25,7 @@ export interface ColumnVisibilityMenuProps<TColumnId extends string> {
   onApply: (columns: TColumnId[]) => void;
   title?: string;
   triggerLabel?: string;
+  triggerClassName?: string;
   formatCount?: (count: number) => string;
 }
 
@@ -36,6 +38,7 @@ export function ColumnVisibilityMenu<TColumnId extends string>({
   onApply,
   title = 'स्तम्भ देखाउनुहोस्',
   triggerLabel = 'स्तम्भ',
+  triggerClassName,
   formatCount = String,
 }: ColumnVisibilityMenuProps<TColumnId>) {
   const [open, setOpen] = useState(false);
@@ -81,7 +84,7 @@ export function ColumnVisibilityMenu<TColumnId extends string>({
   return (
     <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" size="sm" className="h-9 gap-2 text-xs">
+        <Button type="button" variant="outline" size="sm" className={cn('h-9 gap-2 text-xs', triggerClassName)}>
           <Columns3 className="h-4 w-4" aria-hidden="true" />
           {triggerLabel}
           <span className="text-muted-foreground">{formatCount(visibleColumns.length)}</span>

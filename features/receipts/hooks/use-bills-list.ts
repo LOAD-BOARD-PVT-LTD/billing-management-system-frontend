@@ -4,6 +4,7 @@ import { useCallback } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import {
+  buildBillsListQueryParams,
   fetchBillResourceById,
   fetchBillsList,
   type BillsListPage,
@@ -16,9 +17,10 @@ export function useBillsList(
   params: BillsListQueryParams = {},
   enabled = true,
 ) {
+  const normalizedParams = buildBillsListQueryParams(params);
   return useQuery<BillsListPage | null>({
-    queryKey: receiptsKeys.projectedList(params),
-    queryFn: ({ signal }) => fetchBillsList(params, signal),
+    queryKey: receiptsKeys.projectedList(normalizedParams),
+    queryFn: ({ signal }) => fetchBillsList(normalizedParams, signal),
     enabled,
     placeholderData: keepPreviousData,
     retry: false,
@@ -51,7 +53,9 @@ export function useBillsFilterOptions(
 }
 
 export function useBillDetailPrefetch() {
-  const prefetchBill = useCallback((_billId: string | number) => {}, []);
+  const prefetchBill = useCallback((billId: string | number) => {
+    void billId;
+  }, []);
 
   const ensureFullReceipt = useCallback(
     async (receipt: ReceiptRecord): Promise<ReceiptRecord> => {

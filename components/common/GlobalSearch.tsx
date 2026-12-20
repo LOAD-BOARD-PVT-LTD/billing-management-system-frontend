@@ -23,7 +23,9 @@ import {
   type ReceiptSearchResult,
   type VehicleTypeSearchResult,
 } from '@/lib/search/global-search.service';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useOrganization } from '@/contexts/organization-context';
+import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
 import { useTranslations } from '@/utils/translations';
 import { canAccessRoute, usePermissions } from '@/features/permissions';
 import { globalSearchKeys } from '@/lib/query/query-keys';
@@ -118,10 +120,18 @@ export function GlobalSearch() {
   const { t } = useTranslations();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { bootstrap } = useBootstrapContext();
   const { organization } = useOrganization();
   const { currencySymbol } = organization;
   const { permissions, can } = usePermissions();
   const canReadReceipts = can('BillResource', 'READ');
+  const bootstrapBranches = bootstrap?.hasCompleteBranchDetails && bootstrap.branches.length > 0
+    ? bootstrap.branches
+    : undefined;
+  const bootstrapGroupedSettings = useMemo(
+    () => buildGroupedSettingsDocumentFromResolved(bootstrap?.settingsResolved),
+    [bootstrap?.settingsResolved],
+  );
   const [open, setOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -148,6 +158,8 @@ export function GlobalSearch() {
       signal,
       canReadReceipts,
       canAccessPage: (href) => canAccessRoute(href, permissions),
+      branches: bootstrapBranches,
+      groupedSettings: bootstrapGroupedSettings,
     }),
   });
   const results = searchQuery.data ?? INITIAL_RESULTS;

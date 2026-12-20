@@ -199,6 +199,7 @@ export const BillingHeader = memo(function BillingHeader({
 				const normalizedVehicleId = vehicle.tqmsVehicleId?.trim().toLocaleLowerCase() ?? '';
 				const matchingPlateCandidates = searchMatches.filter((candidate) => (
 					candidate.tqmsVehicle.vehicleNumber.trim().replace(/\s+/gu, ' ').toLocaleLowerCase() === normalizedTarget
+					|| candidate.cacheVehicle?.vehicleNumber.trim().replace(/\s+/gu, ' ').toLocaleLowerCase() === normalizedTarget
 				));
 				const freshMatch = (
 					(normalizedVehicleId
@@ -234,9 +235,10 @@ export const BillingHeader = memo(function BillingHeader({
 						vehicleId: resolvedMatch.cacheVehicle.tqmsVehicleId,
 					}
 				: undefined;
-			const snapshotFetchedAt = hasFreshPreloadedMatch && dataUpdatedAt > 0
-				? new Date(dataUpdatedAt).toISOString()
-				: new Date().toISOString();
+			const snapshotFetchedAt = resolvedMatch.tqmsSyncedAt
+				|| (hasFreshPreloadedMatch && dataUpdatedAt > 0
+					? new Date(dataUpdatedAt).toISOString()
+					: new Date().toISOString());
 
 			const billingHistory = isVehicleReconciliationV2Enabled
 				? []

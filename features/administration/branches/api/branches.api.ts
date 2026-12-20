@@ -32,13 +32,16 @@ export async function fetchBranches(): Promise<BranchRecord[]> {
   return parseBranchList(rows);
 }
 
-export async function createBranch(fields: BranchFields): Promise<BranchRecord> {
+export async function createBranch(
+  fields: BranchFields,
+  existingBranches?: BranchRecord[],
+): Promise<BranchRecord> {
   const phoneError = validatePhoneNumber(fields.phone, { required: false });
   if (phoneError) {
     throw new ApiError(phoneError, 400, phoneError, 'INVALID_PHONE');
   }
 
-  const existing = await fetchExistingBranchesForCheck();
+  const existing = existingBranches ?? (await fetchExistingBranchesForCheck());
   if (findDuplicateBranchByCode(fields.code, existing)) {
     throw new ApiError(DUPLICATE_BRANCH_CODE_ERROR, 409, DUPLICATE_BRANCH_CODE_ERROR, 'DUPLICATE_BRANCH_CODE');
   }
@@ -50,13 +53,17 @@ export async function createBranch(fields: BranchFields): Promise<BranchRecord> 
   return parseBranch(result);
 }
 
-export async function updateBranch(id: string, fields: BranchFields): Promise<void> {
+export async function updateBranch(
+  id: string,
+  fields: BranchFields,
+  existingBranches?: BranchRecord[],
+): Promise<void> {
   const phoneError = validatePhoneNumber(fields.phone, { required: false });
   if (phoneError) {
     throw new ApiError(phoneError, 400, phoneError, 'INVALID_PHONE');
   }
 
-  const existing = await fetchExistingBranchesForCheck();
+  const existing = existingBranches ?? (await fetchExistingBranchesForCheck());
   const current = existing.find((item) => item.id === id);
   const isCodeChanging = !current
     || normalizeBranchCode(current.code) !== normalizeBranchCode(fields.code);

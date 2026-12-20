@@ -10,15 +10,17 @@ import {
 type IncomeReportColumnMenuProps = {
   visibleColumns: IncomeReportColumnId[];
   onApply: (columns: IncomeReportColumnId[]) => void;
+  triggerClassName?: string;
 };
 
-export function IncomeReportColumnMenu({ visibleColumns, onApply }: IncomeReportColumnMenuProps) {
+export function IncomeReportColumnMenu({ visibleColumns, onApply, triggerClassName }: IncomeReportColumnMenuProps) {
   return (
     <ColumnVisibilityMenu<IncomeReportColumnId>
       options={INCOME_REPORT_COLUMN_OPTIONS}
       requiredColumns={REQUIRED_INCOME_REPORT_COLUMNS}
       visibleColumns={visibleColumns}
       onApply={onApply}
+      triggerClassName={triggerClassName}
     />
   );
 }

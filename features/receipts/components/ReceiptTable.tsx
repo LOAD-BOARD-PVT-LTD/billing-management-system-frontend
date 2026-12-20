@@ -27,6 +27,7 @@ interface ReceiptTableProps {
 		canUpdate: boolean;
 		canVoid: boolean;
 		canDelete: boolean;
+		canSendSms?: boolean;
 	};
 	canCancel: (receipt: ReceiptRecord) => boolean;
 	cancelUnavailableReason: (receipt: ReceiptRecord) => string | undefined;

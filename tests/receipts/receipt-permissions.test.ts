@@ -1,10 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
 
+import { AuthProvider } from '@/contexts/auth-context';
 import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
 import type { VehicleResourceDocument } from '@/features/billing/api/vehicle-resource.api';
 import { normalizePermissionsResponse } from '@/features/permissions';
+import { ReceiptActions } from '@/features/receipts/components/ReceiptActions';
 import {
   canMutateReceiptInBranch,
   canViewReceiptByScope,
@@ -13,8 +16,9 @@ import {
   resolveReceiptActionPermissions,
 } from '@/features/receipts/utils/receipt-permissions';
 import { VehicleReconciliationView } from '@/features/reconciliation';
+import { createQueryClient } from '@/lib/query/query-client';
 import { createTestBillingVehicle, createTestReceipt } from '@/tests/helpers/fixtures';
-import { assertContainsText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
+import { assertContainsText, assertExcludesText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
 
 const BRANCHES: BranchRecord[] = [
   {
@@ -107,7 +111,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         user: lalitpurUser,
         branches: BRANCHES,
       }),
-      { canRead: true, canUpdate: true, canVoid: true, canDelete: true, inActionBranch: true },
+      { canRead: true, canUpdate: true, canVoid: true, canDelete: true, canSendSms: false, inActionBranch: true },
     );
 
     assert.deepEqual(
@@ -117,7 +121,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         user: lalitpurUser,
         branches: BRANCHES,
       }),
-      { canRead: true, canUpdate: false, canVoid: false, canDelete: false, inActionBranch: false },
+      { canRead: true, canUpdate: false, canVoid: false, canDelete: false, canSendSms: false, inActionBranch: false },
     );
   });
 
@@ -170,7 +174,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         user: lalitpurUser,
         branches: BRANCHES,
       }),
-      { canRead: true, canUpdate: true, canVoid: true, canDelete: false, inActionBranch: true },
+      { canRead: true, canUpdate: true, canVoid: true, canDelete: false, canSendSms: false, inActionBranch: true },
     );
 
     assert.deepEqual(
@@ -180,7 +184,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         user: lalitpurUser,
         branches: BRANCHES,
       }),
-      { canRead: false, canUpdate: false, canVoid: false, canDelete: false, inActionBranch: false },
+      { canRead: false, canUpdate: false, canVoid: false, canDelete: false, canSendSms: false, inActionBranch: false },
     );
   });
 
@@ -209,7 +213,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         user: lalitpurUser,
         branches: BRANCHES,
       }),
-      { canRead: false, canUpdate: false, canVoid: false, canDelete: false, inActionBranch: true },
+      { canRead: false, canUpdate: false, canVoid: false, canDelete: false, canSendSms: false, inActionBranch: true },
     );
   });
 
@@ -246,7 +250,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         user: adminUser,
         branches: BRANCHES,
       }),
-      { canRead: true, canUpdate: true, canVoid: true, canDelete: false, inActionBranch: true },
+      { canRead: true, canUpdate: true, canVoid: true, canDelete: false, canSendSms: false, inActionBranch: true },
     );
   });
 
@@ -294,7 +298,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         user: lalitpurUser,
         branches: BRANCHES,
       }),
-      { canRead: true, canUpdate: true, canVoid: true, canDelete: true, inActionBranch: true },
+      { canRead: true, canUpdate: true, canVoid: true, canDelete: true, canSendSms: false, inActionBranch: true },
     );
 
     // Receipt created by another user in same branch -> read allowed, edit/cancel/delete denied
@@ -305,7 +309,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         user: lalitpurUser,
         branches: BRANCHES,
       }),
-      { canRead: true, canUpdate: false, canVoid: false, canDelete: false, inActionBranch: true },
+      { canRead: true, canUpdate: false, canVoid: false, canDelete: false, canSendSms: false, inActionBranch: true },
     );
 
     // Receipt created by Admin in same branch -> read allowed, edit/cancel/delete denied
@@ -316,7 +320,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         user: lalitpurUser,
         branches: BRANCHES,
       }),
-      { canRead: true, canUpdate: false, canVoid: false, canDelete: false, inActionBranch: true },
+      { canRead: true, canUpdate: false, canVoid: false, canDelete: false, canSendSms: false, inActionBranch: true },
     );
 
     // Own receipt without admin-granted edit/cancel permissions -> denied
@@ -341,8 +345,104 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         user: lalitpurUser,
         branches: BRANCHES,
       }),
-      { canRead: true, canUpdate: false, canVoid: false, canDelete: false, inActionBranch: true },
+      { canRead: true, canUpdate: false, canVoid: false, canDelete: false, canSendSms: false, inActionBranch: true },
     );
+  });
+
+  it('hides the SMS send icon in ReceiptActions unless SettingResource:MANAGE_SMS is granted for the action branch', () => {
+    const userWithoutManageSms = normalizePermissionsResponse(
+      {
+        schemaVersion: '1.0',
+        scopeType: 'EFFECTIVE',
+        tenantId: 'loadboard-sthaniya',
+        role: 'User',
+        status: 'ACTIVE',
+        assignedBranchId: '6',
+        branchScope: 'ALL_BRANCHES',
+        branchIds: ['*'],
+        allow: {
+          BillResource: ['CREATE', 'PRINT', 'REPRINT', 'READ', 'VOID', 'CANCEL'],
+          SettingResource: ['READ'],
+        },
+        deny: {},
+      },
+      lalitpurUser,
+    );
+
+    const noSmsAccess = resolveReceiptActionPermissions({
+      receipt: lalitpurReceipt,
+      permissions: userWithoutManageSms,
+      user: lalitpurUser,
+      branches: BRANCHES,
+    });
+    assert.equal(noSmsAccess.canSendSms, false);
+
+    const queryClient = createQueryClient();
+    const renderActions = (actionAccess: ReturnType<typeof resolveReceiptActionPermissions>) =>
+      renderComponentHtml(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(
+            AuthProvider,
+            null,
+            createElement(ReceiptActions, {
+              receipt: lalitpurReceipt,
+              onPrint: async () => {},
+              printing: false,
+              onDownload: async () => {},
+              onSendSms: async () => {},
+              onCancel: async () => {},
+              onCorrect: async () => {},
+              actionAccess,
+              canCancel: true,
+            }),
+          ),
+        ),
+      );
+
+    const hiddenSmsHtml = renderActions(noSmsAccess);
+    assertContainsText(hiddenSmsHtml, 'रसिद प्रिन्ट');
+    assertContainsText(hiddenSmsHtml, 'Download PDF');
+    assertExcludesText(hiddenSmsHtml, 'भुक्तानी प्राप्त SMS पठाउनुहोस्');
+
+    const userWithManageSms = normalizePermissionsResponse(
+      {
+        schemaVersion: '1.0',
+        scopeType: 'EFFECTIVE',
+        tenantId: 'loadboard-sthaniya',
+        role: 'User',
+        status: 'ACTIVE',
+        assignedBranchId: '6',
+        branchScope: 'ALL_BRANCHES',
+        branchIds: ['*'],
+        allow: {
+          BillResource: ['CREATE', 'READ'],
+          SettingResource: ['READ', 'MANAGE_SMS'],
+        },
+        deny: {},
+      },
+      lalitpurUser,
+    );
+
+    const ownBranchSmsAccess = resolveReceiptActionPermissions({
+      receipt: lalitpurReceipt,
+      permissions: userWithManageSms,
+      user: lalitpurUser,
+      branches: BRANCHES,
+    });
+    assert.equal(ownBranchSmsAccess.canSendSms, true);
+
+    const otherBranchSmsAccess = resolveReceiptActionPermissions({
+      receipt: kathmanduReceipt,
+      permissions: userWithManageSms,
+      user: lalitpurUser,
+      branches: BRANCHES,
+    });
+    assert.equal(otherBranchSmsAccess.canSendSms, false);
+
+    const visibleSmsHtml = renderActions(ownBranchSmsAccess);
+    assertContainsText(visibleSmsHtml, 'भुक्तानी प्राप्त SMS पठाउनुहोस्');
   });
 
   it('blocks vehicle number change confirmation in VehicleReconciliationView when permission is absent', () => {

@@ -22,6 +22,7 @@ export interface VehicleTypeMultiSelectProps {
   onChange: (next: string[]) => void;
   groups?: readonly MahasangVehicleTypeGroup[];
   defaultVehicleTypes?: readonly string[];
+  className?: string;
   triggerClassName?: string;
   compact?: boolean;
 }
@@ -44,6 +45,7 @@ export function VehicleTypeMultiSelect({
   onChange,
   groups = [],
   defaultVehicleTypes = [],
+  className,
   triggerClassName,
   compact = false,
 }: VehicleTypeMultiSelectProps) {
@@ -94,10 +96,13 @@ export function VehicleTypeMultiSelect({
   };
 
   return (
-    <div className="min-w-0 space-y-1.5">
+    <div className={cn(compact ? 'min-w-0 space-y-0.5' : 'min-w-0 space-y-1.5', className)}>
       <label
         htmlFor={id}
-        className="block text-xs font-medium leading-snug text-foreground"
+        className={cn(
+          'block font-medium text-foreground',
+          compact ? 'text-[11px] leading-tight' : 'text-xs leading-snug',
+        )}
       >
         {label}
       </label>

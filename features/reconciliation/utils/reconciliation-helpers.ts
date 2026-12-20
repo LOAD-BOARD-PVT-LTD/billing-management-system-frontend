@@ -46,7 +46,7 @@ function normalizeReconciliationOwnersForFingerprint(rawOwners: unknown): Array<
 		.map((o) => ({
 			name: normalizeReconciliationText(o.Name ?? o.name),
 			phone: normalizeReconciliationText(o.Phone ?? o.phone),
-			address: normalizeReconciliationText(o.Address ?? o.address),
+			address: normalizeAddressTokensForReconciliation(o.Address ?? o.address).join('|'),
 			email: normalizeReconciliationText(o.Email ?? o.email),
 			ownerId: normalizeReconciliationText(o.OwnerId ?? o.ownerId ?? o.DhaniId ?? o.dhaniId),
 			citizenship: normalizeReconciliationText(
@@ -344,6 +344,34 @@ export function normalizeReconciliationText(value: unknown): string {
 	return str.replace(/\s+/gu, ' ').toLowerCase();
 }
 
+export function normalizeAddressTokensForReconciliation(value: unknown): string[] {
+	const normalized = normalizeReconciliationText(value);
+	if (!normalized) return [];
+	return normalized
+		.split(/[,،]+/u)
+		.map((segment) => (
+			segment
+				.replace(/\bprovince\s*\(\s*p\s*\d+\s*\)/giu, '')
+				.replace(/\(\s*p\s*\d+\s*\)/giu, '')
+				.replace(/\bprovince\b/giu, '')
+				.replace(/प्रदेश\s*(?:नं\.?\s*)?\d*/gu, '')
+				.replace(/\s+/gu, ' ')
+				.trim()
+		))
+		.filter(Boolean)
+		.sort((left, right) => left.localeCompare(right, 'en'));
+}
+
+export function areEquivalentReconciliationAddresses(left: unknown, right: unknown): boolean {
+	const leftNorm = normalizeReconciliationText(left);
+	const rightNorm = normalizeReconciliationText(right);
+	if (leftNorm === rightNorm) return true;
+	const leftTokens = normalizeAddressTokensForReconciliation(left);
+	const rightTokens = normalizeAddressTokensForReconciliation(right);
+	if (leftTokens.length !== rightTokens.length) return false;
+	return leftTokens.every((token, index) => token === rightTokens[index]);
+}
+
 /**
  * Resolves vehicle ownership following the association's domain rule:
  * - When single owner: same is sawari dhani and sanchalak.
@@ -383,9 +411,7 @@ export function areOwnersArraysEqual(billingOwnersRaw: unknown, tqmsOwnersRaw: u
 		const tPhone = normalizeReconciliationText(t.Phone ?? t.phone);
 		if (bPhone !== tPhone) return false;
 
-		const bAddr = normalizeReconciliationText(b.Address ?? b.address);
-		const tAddr = normalizeReconciliationText(t.Address ?? t.address);
-		if (bAddr !== tAddr) return false;
+		if (!areEquivalentReconciliationAddresses(b.Address ?? b.address, t.Address ?? t.address)) return false;
 
 		const bCit = normalizeReconciliationText(
 			b.CitizenshipNumber ?? b.citizenshipNumber ?? b.IdentityNumber ?? b.identityNumber,
@@ -511,9 +537,7 @@ export function compareVehiclesForReconciliation(
 			label: 'ठेगाना',
 			billingValue: billing.ownerAddress.trim() || '—',
 			tqmsValue: tqms.ownerAddress.trim() || '—',
-			isChanged:
-				normalizeReconciliationText(billing.ownerAddress) !==
-				normalizeReconciliationText(tqms.ownerAddress),
+			isChanged: !areEquivalentReconciliationAddresses(billing.ownerAddress, tqms.ownerAddress),
 		},
 		{
 			key: 'owners',
@@ -543,6 +567,54 @@ export function compareVehiclesForReconciliation(
 
 export function isOwnerReconciliationDiff(diff: ReconciliationFieldDiff): boolean {
 	return ['ownerName', 'operatorName', 'phone', 'ownerAddress', 'owners'].includes(diff.key);
+}
+
+export function isOwnerIdentityReconciliationDiff(
+	diff: ReconciliationFieldDiff,
+	billingVehicle?: BillingVehicle | null,
+	tqmsVehicle?: BillingVehicle | null,
+): boolean {
+	if (diff.key === 'ownerName' || diff.key === 'operatorName') {
+		return true;
+	}
+	if (diff.key !== 'owners') {
+		return false;
+	}
+	if (!billingVehicle || !tqmsVehicle) {
+		return true;
+	}
+
+	const rawBillingOwners = billingVehicle.resourceContent?.Owners ?? billingVehicle.resourceContent?.owners;
+	const rawTqmsOwners = tqmsVehicle.resourceContent?.Owners ?? tqmsVehicle.resourceContent?.owners;
+	const bOwners = Array.isArray(rawBillingOwners)
+		? rawBillingOwners.filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object' && !Array.isArray(o)))
+		: [];
+	const tOwners = Array.isArray(rawTqmsOwners)
+		? rawTqmsOwners.filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object' && !Array.isArray(o)))
+		: [];
+
+	if (bOwners.length === 0 || tOwners.length === 0) {
+		return (
+			normalizeReconciliationText(billingVehicle.ownerName) !== normalizeReconciliationText(tqmsVehicle.ownerName)
+			|| normalizeReconciliationText(billingVehicle.operatorName) !== normalizeReconciliationText(tqmsVehicle.operatorName)
+		);
+	}
+	if (bOwners.length !== tOwners.length) return true;
+
+	for (let index = 0; index < bOwners.length; index += 1) {
+		const b = bOwners[index];
+		const t = tOwners[index];
+		if (normalizeReconciliationText(b.Name ?? b.name) !== normalizeReconciliationText(t.Name ?? t.name)) {
+			return true;
+		}
+		const bId = normalizeReconciliationText(b.OwnerId ?? b.ownerId ?? b.DhaniId ?? b.dhaniId);
+		const tId = normalizeReconciliationText(t.OwnerId ?? t.ownerId ?? t.DhaniId ?? t.dhaniId);
+		if (bId && tId && bId !== tId) {
+			return true;
+		}
+	}
+
+	return false;
 }
 
 export function vehicleResourceToBillingVehicle(

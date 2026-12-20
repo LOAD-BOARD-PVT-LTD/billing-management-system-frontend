@@ -25,6 +25,7 @@ import {
   logoutRequest,
   currentUserRequest,
 } from '@/features/auth/api/auth-client';
+import { clearSessionCookie } from '@/features/auth/api/token-storage';
 import { normalizeSthaniyaBranchesPayload } from '@/features/permissions/api/access-branches.api';
 import { fetchMyPermissions } from '@/features/permissions/api/permission-resource.api';
 import { normalizePermissionsResponse } from '@/features/permissions/utils/normalize-permissions';
@@ -59,13 +60,43 @@ function syncAuthRequestContext(user: User | null): void {
   });
 }
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+export interface AuthProviderProps {
+  children: ReactNode;
+  initialUser?: User | null;
+}
+
+export function AuthProvider({ children, initialUser = null }: AuthProviderProps) {
   const { t } = useTranslations();
   const queryClient = useContext(QueryClientContext);
-  const [state, setState] = useState<AuthState>(initialState);
-  const [authReady, setAuthReady] = useState(false);
+  const parentAuth = useContext(AuthContext);
+  const hasInitialUser = Boolean(initialUser);
+  const [state, setState] = useState<AuthState>(() => {
+    if (initialUser) {
+      return {
+        user: initialUser,
+        isAuthenticated: true,
+        isLoading: false,
+        error: null,
+      };
+    }
+    return initialState;
+  });
+  const [authReady, setAuthReady] = useState<boolean>(() => hasInitialUser);
 
   const refreshUser = useCallback(async (): Promise<User | null> => {
+    if (parentAuth) {
+      await parentAuth.refreshUser?.();
+      const user = await currentUserRequest();
+      syncAuthRequestContext(user);
+      setState({
+        user,
+        isAuthenticated: Boolean(user),
+        isLoading: false,
+        error: null,
+      });
+      return user;
+    }
+
     try {
       const user = await currentUserRequest();
       syncAuthRequestContext(user);
@@ -89,9 +120,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       return null;
     }
-  }, []);
+  }, [parentAuth]);
 
   useEffect(() => {
+    if (parentAuth) {
+      if (parentAuth.authReady) {
+        syncAuthRequestContext(parentAuth.user);
+      } else if (initialUser) {
+        syncAuthRequestContext(initialUser);
+      }
+      return;
+    }
+
+    if (initialUser) {
+      syncAuthRequestContext(initialUser);
+    }
+
     let isMounted = true;
 
     currentUserRequest()
@@ -122,12 +166,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [
+    initialUser,
+    parentAuth,
+    parentAuth?.authReady,
+    parentAuth?.user,
+  ]);
 
   useEffect(() => {
     const handleUnauthorized = () => {
       clearApiRequestContext();
       clearStoredTenantSelections();
+      void clearSessionCookie();
       queryClient?.clear();
       setState({
         user: null,
@@ -145,6 +195,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (credentials: LoginCredentials): Promise<LoginResult> => {
+      if (parentAuth) {
+        const result = await parentAuth.login(credentials);
+        if (result.success) {
+          syncAuthRequestContext(result.user);
+          setState({
+            user: result.user,
+            isAuthenticated: true,
+            isLoading: false,
+            error: null,
+          });
+        } else {
+          setState({
+            user: null,
+            isAuthenticated: false,
+            isLoading: false,
+            error: result.error ?? null,
+          });
+        }
+        return result;
+      }
+
       clearApiRequestContext();
       clearStoredTenantSelections();
       queryClient?.clear();
@@ -216,10 +287,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
       }
     },
-    [queryClient, t],
+    [parentAuth, queryClient, t],
   );
 
   const logout = useCallback(async () => {
+    if (parentAuth) {
+      setState((previous) => ({
+        ...previous,
+        isLoading: true,
+        error: null,
+      }));
+      try {
+        await parentAuth.logout();
+      } finally {
+        setState({
+          user: null,
+          isAuthenticated: false,
+          isLoading: false,
+          error: null,
+        });
+      }
+      return;
+    }
+
     setState((previous) => ({
       ...previous,
       isLoading: true,
@@ -239,11 +329,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         error: null,
       });
     }
-  }, [queryClient]);
+  }, [parentAuth, queryClient]);
+
+  const effectiveState: AuthState = useMemo(() => {
+    if (parentAuth && parentAuth.authReady) {
+      return {
+        user: parentAuth.user,
+        isAuthenticated: parentAuth.isAuthenticated,
+        isLoading: parentAuth.isLoading,
+        error: parentAuth.error,
+      };
+    }
+    return state;
+  }, [parentAuth, state]);
+
+  const effectiveAuthReady = parentAuth?.authReady ? true : authReady;
 
   const hasRole = useCallback(
-    (role: UserRole) => state.user?.role.trim().toLowerCase() === role.trim().toLowerCase(),
-    [state.user?.role],
+    (role: UserRole) => effectiveState.user?.role.trim().toLowerCase() === role.trim().toLowerCase(),
+    [effectiveState.user?.role],
   );
 
   const handleRefreshUser = useCallback(async () => {
@@ -252,14 +356,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AuthContextType>(
     () => ({
-      ...state,
-      authReady,
+      ...effectiveState,
+      authReady: effectiveAuthReady,
       login,
       logout,
       refreshUser: handleRefreshUser,
       hasRole,
     }),
-    [state, authReady, login, logout, handleRefreshUser, hasRole],
+    [effectiveState, effectiveAuthReady, login, logout, handleRefreshUser, hasRole],
   );
 
   return createElement(AuthContext.Provider, { value }, children);

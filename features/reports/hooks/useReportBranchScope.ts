@@ -9,7 +9,7 @@ import { resolveReportBranchScope } from '@/features/reports/utils/report-branch
 export function useReportBranchScope() {
   const { user } = useAuth();
   const { permissions, isLoading: permissionsLoading } = usePermissions();
-  const branchesQuery = useBranches();
+  const branchesQuery = useBranches({ requireCompleteDetails: false });
   const scope = useMemo(
     () => resolveReportBranchScope({
       user,

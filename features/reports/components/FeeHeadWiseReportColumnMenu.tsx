@@ -12,11 +12,13 @@ import { toNepaliDigits } from '@/utils/numbers';
 type FeeHeadWiseReportColumnMenuProps = {
   visibleColumns: FeeHeadReportColumnId[];
   onApply: (columns: FeeHeadReportColumnId[]) => void;
+  triggerClassName?: string;
 };
 
 export function FeeHeadWiseReportColumnMenu({
   visibleColumns,
   onApply,
+  triggerClassName,
 }: FeeHeadWiseReportColumnMenuProps) {
   return (
     <ColumnVisibilityMenu<FeeHeadReportColumnId>
@@ -26,6 +28,7 @@ export function FeeHeadWiseReportColumnMenu({
       selectAllColumns={DEFAULT_FEE_HEAD_REPORT_COLUMNS}
       visibleColumns={visibleColumns}
       onApply={onApply}
+      triggerClassName={triggerClassName}
       formatCount={toNepaliDigits}
     />
   );

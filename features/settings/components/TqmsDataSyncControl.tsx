@@ -3,11 +3,13 @@
 import { useState } from 'react';
 import { AlertCircle, CheckCircle2, Clock3, Database, Download, RefreshCw } from 'lucide-react';
 
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useOrganization } from '@/contexts/organization-context';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
 import { exportReportExcel, type ReportExportTemplate } from '@/shared/report-export';
 import { useMemberVehicles } from '@/features/members/hooks/use-member-vehicles';
+import { useVehiclesProjectedList } from '@/features/vehicle/hooks/useVehiclesProjected';
 import { useTqmsVehicleTypes } from '@/features/vehicle/mappings/tqms-vehicle-type/hooks/useTqmsVehicleTypes';
 import { parseTqmsDataSyncResult, type TqmsDataSyncResult, type TqmsSkippedRecord } from '@/features/settings/utils/tqms-data-sync';
 import { formatNumber, toNepaliDigits } from '@/utils/numbers';
@@ -59,9 +61,33 @@ function downloadSkippedRecords(
 
 export function TqmsDataSyncControl() {
   const { t } = useTranslations();
+  const { isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
   const { organization } = useOrganization();
   const { toast } = useToast();
-  const { vehicles, isLoading: isVehiclesLoading, error: vehiclesError, reload: reloadVehicles } = useMemberVehicles();
+  const projectedVehiclesQuery = useVehiclesProjectedList(
+    { page: 1, pageSize: 1 },
+    isProjectedApiEnabled,
+  );
+  const useProjectedVehicles = Boolean(isProjectedApiEnabled && projectedVehiclesQuery.data);
+  const shouldRunLegacyVehicles = !bootstrapLoading && (
+    !isProjectedApiEnabled
+    || (projectedVehiclesQuery.isFetched && !projectedVehiclesQuery.isFetching && !projectedVehiclesQuery.data)
+  );
+  const {
+    vehicles,
+    isLoading: legacyVehiclesLoading,
+    error: legacyVehiclesError,
+    reload: reloadLegacyVehicles,
+  } = useMemberVehicles(shouldRunLegacyVehicles);
+  const isVehiclesLoading = useProjectedVehicles
+    ? projectedVehiclesQuery.isLoading
+    : ((isProjectedApiEnabled && projectedVehiclesQuery.isLoading) || legacyVehiclesLoading);
+  const vehiclesError = useProjectedVehicles
+    ? (projectedVehiclesQuery.error instanceof Error ? projectedVehiclesQuery.error.message : null)
+    : legacyVehiclesError;
+  const reloadVehicles = useProjectedVehicles
+    ? () => projectedVehiclesQuery.refetch()
+    : reloadLegacyVehicles;
   const { isSyncing, sync } = useTqmsVehicleTypes(false);
   const [result, setResult] = useState<TqmsDataSyncResult | null>(null);
   const [lastSuccessfulAt, setLastSuccessfulAt] = useState('');
@@ -109,7 +135,8 @@ export function TqmsDataSyncControl() {
   };
 
   const skippedCount = result?.skippedCount ?? (result?.skippedRecords.length ? result.skippedRecords.length : null);
-  const recordCount = result?.registryRows ?? result?.syncedCount ?? (vehicles.length ? vehicles.length : null);
+  const projectedTotal = useProjectedVehicles ? (projectedVehiclesQuery.data?.total ?? null) : null;
+  const recordCount = result?.registryRows ?? result?.syncedCount ?? (projectedTotal !== null ? projectedTotal : (vehicles.length ? vehicles.length : null));
   const documentRows = documentCount(result ?? parseTqmsDataSyncResult(undefined), vehicles);
   const responseStatus = result?.status.toLocaleLowerCase() ?? '';
   const serverRunning = ['running', 'in_progress', 'in progress', 'processing', 'already_running', 'already running'].includes(responseStatus);

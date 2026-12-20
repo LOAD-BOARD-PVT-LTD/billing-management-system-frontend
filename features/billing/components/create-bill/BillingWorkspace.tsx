@@ -53,7 +53,6 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { useDownloadReceipt } from '@/features/receipts/hooks/use-download-receipt';
 import { useLinkedFeeRules } from '@/features/settings/hooks/useLinkedFeeRules';
 import { useVehicleBlacklist } from '@/features/vehicle/blacklist/hooks/useVehicleBlacklist';
-import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
 import {
   buildVerifiedDistinctKey,
   canonicalizeVehicleNumber,
@@ -79,11 +78,17 @@ import { bikramSambatToGregorian, parseBikramSambatDate } from '@/utils/nepali-c
 export function BillingWorkspace() {
   const queryClient = useQueryClient();
   const { user: authUser } = useAuth();
-  const { isVehicleReconciliationV2Enabled } = useBootstrapContext();
+  const { bootstrap, isLoading: bootstrapLoading, isVehicleReconciliationV2Enabled } = useBootstrapContext();
   const { organization } = useOrganization();
   const canConfirmNumberChange = useCan('VehicleResource', 'CONFIRM_NUMBER_CHANGE');
-  useVehicleTypes();
-  const { records: users } = useUsers();
+  const rawBootstrapBranchId = bootstrap?.user?.branchId ?? bootstrap?.user?.branch_id;
+  const bootstrapBranchId = typeof rawBootstrapBranchId === 'string' || typeof rawBootstrapBranchId === 'number'
+    ? String(rawBootstrapBranchId).trim()
+    : '';
+  const bootstrapUserName = typeof bootstrap?.user?.name === 'string' ? bootstrap.user.name.trim() : '';
+  const { records: users } = useUsers({
+    enabled: !bootstrapLoading && !bootstrap && (!authUser?.branchId?.trim() || !authUser?.name?.trim()),
+  });
   const fiscalYearManagement = useFiscalYearManagement();
   const [selectedFiscalYear, setSelectedFiscalYear] = useState('');
   const availableFiscalYears = useMemo(
@@ -104,13 +109,13 @@ export function BillingWorkspace() {
   const linkedFeeRuleSettings = useLinkedFeeRules();
   const vatSettings = useVatSettings();
   const { records: billingEntities } = useBillingEntities();
+  const [selectedVehicle, setSelectedVehicle] = useState<BillingVehicle | null>(null);
   const {
     records: blacklistedVehicles,
     isLoading: isLoadingBlacklist,
     error: blacklistError,
     ensureRecords: ensureBlacklist,
-  } = useVehicleBlacklist();
-  const [selectedVehicle, setSelectedVehicle] = useState<BillingVehicle | null>(null);
+  } = useVehicleBlacklist({ enabled: Boolean(selectedVehicle) });
   const [missingVehicleResourceId, setMissingVehicleResourceId] = useState<string | null>(null);
   const { details: tqmsVehicleDetails, reload: reloadTqmsVehicleDetails } = useTqmsVehicleDetails(
     selectedVehicle?.vehicleNumber ?? '',
@@ -217,12 +222,12 @@ export function BillingWorkspace() {
     () => users.find((user) => user.email.toLocaleLowerCase() === authUser?.email.toLocaleLowerCase()),
     [users, authUser?.email],
   );
-  const assignedBranchId = authUser?.branchId?.trim() || currentUserRecord?.branchId?.trim();
+  const assignedBranchId = authUser?.branchId?.trim() || bootstrapBranchId || currentUserRecord?.branchId?.trim();
   const billCreator = useMemo(() => (authUser ? {
     id: currentUserRecord?.id ?? authUser.id,
-    name: currentUserRecord?.name.trim() || authUser.name?.trim() || authUser.email,
+    name: currentUserRecord?.name.trim() || authUser.name?.trim() || bootstrapUserName || authUser.email,
     username: currentUserRecord?.email || authUser.email,
-  } : undefined), [authUser, currentUserRecord]);
+  } : undefined), [authUser, bootstrapUserName, currentUserRecord]);
 
   const updateItem = useCallback((id: string, changes: Partial<BillingLine>) => {
     if ('amount' in changes && !billingDetailsRef.current?.allowManualReceiptAmountOverride) return;

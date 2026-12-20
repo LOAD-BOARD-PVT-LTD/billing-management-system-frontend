@@ -32,6 +32,7 @@ export interface BillingRule {
   billingEntityId: string | null;
   scope: Scope;
   vehicleCategoryId: string | null;
+  vehicleCategoryName?: string;
   frequency: Frequency;
   period: Period | null;
   validity: Validity;

@@ -577,7 +577,7 @@ describe('Bakyauta Myad table formatting, multi-owner logic, and API contract', 
     assert.deepEqual(merged, ['Bulker 12 wheeler', 'Bus', 'Crane', 'Mini Truck', 'Tipper', 'Tractor']);
 
     const pageSource = readWorkspaceFile('features', 'vehicle', 'compliance', 'components', 'VehicleCompliancePage.tsx');
-    assert.ok(pageSource.includes('useTqmsVehicleTypes(true)'));
+    assert.ok(pageSource.includes('useTqmsVehicleTypes(needsTqmsVehicleTypes)'));
     assert.ok(pageSource.includes('collectArrearsVehicleTypeOptions('));
   });
 

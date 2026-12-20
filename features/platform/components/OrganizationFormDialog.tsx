@@ -196,13 +196,12 @@ function OrganizationFormContent({
           <Input
             id="platform-org-phone"
             type="tel"
-            inputMode="numeric"
+            inputMode="tel"
             maxLength={PHONE_NUMBER_MAX_LENGTH}
-            pattern="[0-9]{10}"
             value={fields.phoneNumber}
             aria-invalid={Boolean(phoneInlineError)}
             onChange={(event) => updateField('phoneNumber', sanitizePhoneNumberInput(event.target.value))}
-            placeholder="9841234567"
+            placeholder="9841234567 / 057-522338"
           />
           {phoneInlineError ? (
             <p role="alert" className="text-xs text-destructive">{phoneInlineError}</p>
@@ -214,13 +213,12 @@ function OrganizationFormContent({
           <Input
             id="platform-org-hotline"
             type="tel"
-            inputMode="numeric"
+            inputMode="tel"
             maxLength={PHONE_NUMBER_MAX_LENGTH}
-            pattern="[0-9]{10}"
             value={fields.hotlineNumber}
             aria-invalid={Boolean(hotlineInlineError)}
             onChange={(event) => updateField('hotlineNumber', sanitizePhoneNumberInput(event.target.value))}
-            placeholder="9841234567"
+            placeholder="9841234567 / 057-520670"
           />
           {hotlineInlineError ? (
             <p role="alert" className="text-xs text-destructive">{hotlineInlineError}</p>

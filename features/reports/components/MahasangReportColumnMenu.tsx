@@ -12,9 +12,10 @@ import { toNepaliDigits } from '@/utils/numbers';
 type MahasangReportColumnMenuProps = {
   visibleColumns: MahasangReportColumnId[];
   onApply: (columns: MahasangReportColumnId[]) => void;
+  triggerClassName?: string;
 };
 
-export function MahasangReportColumnMenu({ visibleColumns, onApply }: MahasangReportColumnMenuProps) {
+export function MahasangReportColumnMenu({ visibleColumns, onApply, triggerClassName }: MahasangReportColumnMenuProps) {
   return (
     <ColumnVisibilityMenu<MahasangReportColumnId>
       options={MAHASANG_REPORT_COLUMN_OPTIONS}
@@ -23,6 +24,7 @@ export function MahasangReportColumnMenu({ visibleColumns, onApply }: MahasangRe
       selectAllColumns={DEFAULT_MAHASANG_REPORT_COLUMNS}
       visibleColumns={visibleColumns}
       onApply={onApply}
+      triggerClassName={triggerClassName}
       formatCount={toNepaliDigits}
     />
   );

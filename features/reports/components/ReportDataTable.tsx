@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { DataTable, type DataTableColumn } from '@/components/data-tables/DataTable';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { ReportSearchBar } from '@/features/reports/components/ReportSearchBar';
@@ -21,6 +21,8 @@ type ReportDataTableProps<TRow> = {
   searchId?: string;
   search?: string;
   onSearchChange?: (search: string) => void;
+  toolbarPrefix?: ReactNode;
+  toolbarActions?: ReactNode;
   pageSize?: number;
   pageSizeOptions?: readonly number[];
 };
@@ -39,6 +41,8 @@ export function ReportDataTable<TRow>({
   searchId = 'report-data-table-search',
   search: controlledSearch,
   onSearchChange,
+  toolbarPrefix,
+  toolbarActions,
   pageSize = DEFAULT_PAGE_SIZE,
   pageSizeOptions,
 }: ReportDataTableProps<TRow>) {
@@ -93,17 +97,36 @@ export function ReportDataTable<TRow>({
   ];
 
   return (
-    <div className="space-y-3">
-      <ReportSearchBar
-        id={searchId}
-        value={search}
-        onChange={handleSearchChange}
-        placeholder={searchLabel}
-        ariaLabel={searchLabel}
-        totalCount={filteredRows.length}
-        exactMatchCount={exactMatchIds.size}
-        isLoading={isLoading}
-      />
+    <div className="space-y-2">
+      {(toolbarPrefix || toolbarActions) ? (
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+          {toolbarPrefix ? <div className="min-w-0 shrink-0">{toolbarPrefix}</div> : null}
+          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
+            <ReportSearchBar
+              id={searchId}
+              value={search}
+              onChange={handleSearchChange}
+              placeholder={searchLabel}
+              ariaLabel={searchLabel}
+              totalCount={filteredRows.length}
+              exactMatchCount={exactMatchIds.size}
+              isLoading={isLoading}
+            />
+            {toolbarActions ? <div className="shrink-0">{toolbarActions}</div> : null}
+          </div>
+        </div>
+      ) : (
+        <ReportSearchBar
+          id={searchId}
+          value={search}
+          onChange={handleSearchChange}
+          placeholder={searchLabel}
+          ariaLabel={searchLabel}
+          totalCount={filteredRows.length}
+          exactMatchCount={exactMatchIds.size}
+          isLoading={isLoading}
+        />
+      )}
       <DataTable
         columns={numberedColumns}
         data={pageRows}

@@ -188,7 +188,6 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
         { id: 'tags', label: 'ट्याग', defaultVisible: true, required: false },
         { id: 'lastPayment', label: 'समाप्ति मिति', defaultVisible: true, required: true },
         { id: 'phone', label: 'फोन नं.', defaultVisible: true, required: false },
-        { id: 'email', label: 'इमेल', defaultVisible: true, required: false },
         { id: 'address', label: 'ठेगाना', defaultVisible: true, required: false },
         { id: 'registrationDate', label: 'दर्ता मिति', defaultVisible: true, required: false },
       ],
@@ -203,7 +202,6 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
       'tags',
       'lastPayment',
       'phone',
-      'email',
       'address',
       'registrationDate',
     ]);
@@ -225,6 +223,7 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
       }),
     );
     assertContainsText(menuHtml, 'स्तम्भ');
+    assertExcludesText(menuHtml, 'इमेल');
 
     const tableHtml = renderComponentHtml(
       createElement(MembersTable, {
@@ -262,18 +261,18 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assertContainsText(tableHtml, 'VIP');
     assertContainsText(tableHtml, 'समाप्ति मिति');
     assertContainsText(tableHtml, 'फोन नं.');
-    assertContainsText(tableHtml, 'इमेल');
     assertContainsText(tableHtml, 'ठेगाना');
     assertContainsText(tableHtml, 'दर्ता मिति');
     assertContainsText(tableHtml, '>कार्य<');
     assertContainsText(tableHtml, 'सदस्य विवरण हेर्नुहोस्');
     assertContainsText(tableHtml, 'कालोसूची');
     assertContainsText(tableHtml, '9845000001');
-    assertContainsText(tableHtml, 'ram@example.org');
     assertContainsText(tableHtml, longMemberName);
     assertContainsText(tableHtml, 'Hetauda-4');
     assertContainsText(tableHtml, 'break-words');
     assertContainsText(tableHtml, '[overflow-wrap:anywhere]');
+    assertExcludesText(tableHtml, 'इमेल');
+    assertExcludesText(tableHtml, 'ram@example.org');
     assertExcludesText(tableHtml, '>शाखा<');
     assertExcludesText(tableHtml, '>अन्तिम बिल<');
     assertExcludesText(tableHtml, 'Main Branch');

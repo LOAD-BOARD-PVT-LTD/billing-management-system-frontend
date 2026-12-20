@@ -59,7 +59,7 @@ function applyFeatureToggle(
 }
 
 export function PlatformFeatureManagement({ compact = false }: { compact?: boolean }) {
-  const settingsQuery = useGroupedSettingsQuery(undefined, { requireFullDocument: true });
+  const settingsQuery = useGroupedSettingsQuery();
   const invalidateSettings = useInvalidateSettingsCache();
   const { toast } = useToast();
   const [savingKey, setSavingKey] = useState<string | null>(null);

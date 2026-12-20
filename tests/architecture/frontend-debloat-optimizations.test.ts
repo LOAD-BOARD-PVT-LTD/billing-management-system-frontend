@@ -10,7 +10,15 @@ import type { BillingVehicle } from '@/features/billing/model/types';
 import { parseTqmsVehicleSearchMatches } from '@/features/billing/schemas/tqms-vehicle-search.schema';
 import { normalizeBootstrapPayload } from '@/features/bootstrap/api/bootstrap.api';
 import { normalizeDashboardOverviewPayload } from '@/features/dashboard/api/dashboard-overview.api';
+import {
+  DEFAULT_SMS_TEMPLATES,
+  REDACTED_SECRET_PLACEHOLDER,
+  saveNotificationSettings,
+  saveSmsProviderConfig,
+} from '@/features/notifications/api/notification-settings.api';
 import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
+import { parseBranchList } from '@/features/administration/branches/schemas/branch.schema';
+import { executeGlobalSearch } from '@/lib/search/global-search.service';
 import { normalizeVehicleCompliancePayload } from '@/features/vehicle/api/vehicles-projected.api';
 import { hasSufficientDocumentCompliance } from '@/features/vehicle/compliance/utils/arrears-table-helpers';
 import { fetchBatchTqmsVehicleCompliance } from '@/features/vehicle/tqms/api/tqms-vehicle-details.api';
@@ -22,10 +30,12 @@ import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 describe('Frontend Debloat & Optimization Regressions', () => {
   const originalGet = apiClient.get;
   const originalPost = apiClient.post;
+  const originalPut = apiClient.put;
 
   afterEach(() => {
     apiClient.get = originalGet;
     apiClient.post = originalPost;
+    apiClient.put = originalPut;
   });
 
   test('normalizeBootstrapPayload detects partial vs complete branch payloads and seedBootstrapCaches seeds keys synchronously', () => {
@@ -128,7 +138,17 @@ describe('Frontend Debloat & Optimization Regressions', () => {
     assert.equal(doc.settings.displacedTagging.enabled, true);
 
     const notificationHook = readWorkspaceFile('features', 'notifications', 'hooks', 'useNotificationSettings.ts');
-    assert.ok(notificationHook.includes('requireFullDocument: true'));
+    assert.equal(notificationHook.includes('requireFullDocument: true'), false);
+
+    const groupedSettingsHook = readWorkspaceFile('features', 'settings', 'hooks', 'useGroupedSettings.ts');
+    assert.ok(groupedSettingsHook.includes('useBootstrapContext'));
+    assert.ok(groupedSettingsHook.includes('buildGroupedSettingsDocumentFromResolved'));
+
+    const branchesHook = readWorkspaceFile('features', 'administration', 'branches', 'hooks', 'useBranches.ts');
+    assert.ok(branchesHook.includes('useBootstrapContext'));
+
+    const billingEntitiesHook = readWorkspaceFile('features', 'administration', 'billing-entities', 'hooks', 'useBillingEntities.ts');
+    assert.ok(billingEntitiesHook.includes('useBootstrapContext'));
   });
 
   test('parseTqmsVehicleSearchMatches returns strictly tqms_results and never surfaces cache-only entries alongside or without TQMS results', () => {
@@ -474,7 +494,7 @@ describe('Frontend Debloat & Optimization Regressions', () => {
   test('vehicle blacklist uses projected members/list and bootstrap suppresses duplicate mount calls', () => {
     const blacklistApi = readWorkspaceFile('features', 'vehicle', 'blacklist', 'api', 'vehicle-blacklist.api.ts');
     assert.ok(blacklistApi.includes('endpoints.members.list('));
-    assert.ok(blacklistApi.includes("tab: 'blacklisted'"));
+    assert.ok(blacklistApi.includes("tab: 'all_blacklisted'"));
     assert.equal(blacklistApi.includes('searchResourceFast'), false);
     assert.equal(blacklistApi.includes("'BLACKLISTED'"), true);
     assert.equal(blacklistApi.includes('status/BLACKLISTED'), false);
@@ -492,5 +512,169 @@ describe('Frontend Debloat & Optimization Regressions', () => {
     const syncProvider = readWorkspaceFile('provider', 'tenant-organization-sync.tsx');
     assert.ok(syncProvider.includes('!hasBootstrapBillingEntities'));
     assert.ok(syncProvider.includes('!hasBootstrapBranches'));
+  });
+
+  test('saveSmsProviderConfig and saveNotificationSettings fetch SettingResource only on update and preserve redacted secrets', async () => {
+    const requestedGets: string[] = [];
+    const putBodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+    apiClient.get = (async (url: string) => {
+      requestedGets.push(url);
+      if (url === 'read/SettingResource/all') {
+        return {
+          Data: [
+            {
+              id: 13,
+              resource_name: 'SettingResource',
+              inner_content: JSON.stringify({
+                schemaVersion: 1,
+                integrations: { tqms: { SanghBranch: 'Loadboard sthaniya' } },
+                notifications: {
+                  sms: {
+                    enabled: true,
+                    provider: 'samayasms',
+                    apiKey: 'real-live-key',
+                    apiSecret: 'real-live-secret',
+                    senderId: 'NYSANGH',
+                    baseUrl: 'https://sms.samayasms.com.np/smsapi/index.php',
+                    defaultCountryCode: '977',
+                    webhookUrl: '',
+                    templates: DEFAULT_SMS_TEMPLATES,
+                  },
+                },
+              }),
+            },
+          ],
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    }) as typeof apiClient.get;
+
+    apiClient.put = (async (url: string, body: unknown) => {
+      putBodies.push({ url, body: body as Record<string, unknown> });
+      return {};
+    }) as typeof apiClient.put;
+
+    const preserved = await saveSmsProviderConfig(
+      {
+        enabled: true,
+        provider: 'samayasms',
+        apiKey: REDACTED_SECRET_PLACEHOLDER,
+        apiSecret: REDACTED_SECRET_PLACEHOLDER,
+        senderId: 'NYSANGH',
+        baseUrl: 'https://sms.samayasms.com.np/smsapi/index.php',
+        defaultCountryCode: '977',
+        webhookUrl: '',
+      },
+      {
+        resourceId: '13',
+        settings: {
+          enabled: true,
+          provider: 'samayasms',
+          apiKey: REDACTED_SECRET_PLACEHOLDER,
+          apiSecret: REDACTED_SECRET_PLACEHOLDER,
+          senderId: 'NYSANGH',
+          baseUrl: 'https://sms.samayasms.com.np/smsapi/index.php',
+          defaultCountryCode: '977',
+          webhookUrl: '',
+          templates: DEFAULT_SMS_TEMPLATES,
+        },
+      },
+    );
+
+    assert.equal(requestedGets.filter((u) => u === 'read/SettingResource/all').length, 1);
+    assert.equal(putBodies.length, 1);
+    assert.equal(putBodies[0]?.url, 'update/SettingResource/13');
+    const firstSmsPayload = ((putBodies[0]?.body.inner_content as Record<string, unknown>)
+      .notifications as Record<string, unknown>).sms as Record<string, unknown>;
+    assert.equal(firstSmsPayload.apiKey, 'real-live-key');
+    assert.equal(firstSmsPayload.apiSecret, 'real-live-secret');
+    assert.equal(preserved.settings.apiKey, 'real-live-key');
+
+    const updated = await saveNotificationSettings(
+      {
+        enabled: true,
+        provider: 'samayasms',
+        apiKey: 'new-key-123',
+        apiSecret: 'new-secret-456',
+        senderId: 'NYSANGH',
+        baseUrl: 'https://sms.samayasms.com.np/smsapi/index.php',
+        defaultCountryCode: '977',
+        webhookUrl: '',
+        templates: DEFAULT_SMS_TEMPLATES,
+      },
+      { resourceId: '13', settings: preserved.settings },
+    );
+
+    assert.equal(requestedGets.filter((u) => u === 'read/SettingResource/all').length, 2);
+    assert.equal(putBodies.length, 2);
+    const secondSmsPayload = ((putBodies[1]?.body.inner_content as Record<string, unknown>)
+      .notifications as Record<string, unknown>).sms as Record<string, unknown>;
+    assert.equal(secondSmsPayload.apiKey, 'new-key-123');
+    assert.equal(secondSmsPayload.apiSecret, 'new-secret-456');
+    assert.equal(updated.settings.apiKey, 'new-key-123');
+  });
+
+  test('executeGlobalSearch skips read/BranchResource/all when bootstrap branches are supplied', async () => {
+    const requestedUrls: string[] = [];
+    apiClient.get = (async (url: string) => {
+      requestedUrls.push(url);
+      if (url.startsWith('members/list')) {
+        return { success: true, data: { items: [], total: 0 } };
+      }
+      if (url.startsWith('bills/list')) {
+        return { success: true, data: { items: [], total: 0 } };
+      }
+      if (url.startsWith('vehicles/owners')) {
+        return { success: true, data: { items: [], total: 0 } };
+      }
+      if (url === 'read/BillingRuleResource/all') {
+        return { Data: [] };
+      }
+      if (url === 'read/VehicleCategoryResource/all') {
+        return { Data: [] };
+      }
+      return { Data: [] };
+    }) as typeof apiClient.get;
+
+    const bootstrapBranches = parseBranchList([
+      {
+        id: '10',
+        resource_name: 'BranchResource',
+        inner_content: {
+          code: 'MAIN',
+          name: 'Main Branch',
+          address: 'Hetauda',
+          phone: '9800000001',
+          contactPerson: 'Hari',
+          status: 'ACTIVE',
+          billingEntityIds: ['1'],
+          allowManualReceiptAmountOverride: false,
+        },
+      },
+    ]);
+    const groupedSettings = buildGroupedSettingsDocumentFromResolved({
+      schemaVersion: 1,
+      fiscalYear: { selector: { yearsBack: 4, yearsForward: 1, archivedYears: [] } },
+    });
+
+    const results = await executeGlobalSearch('Hetauda', {
+      canReadReceipts: true,
+      branches: bootstrapBranches,
+      groupedSettings,
+    });
+
+    assert.equal(requestedUrls.includes('read/BranchResource/all'), false);
+    assert.equal(requestedUrls.includes('read/SettingResource/all'), false);
+    assert.equal(results.branches.length, 1);
+    assert.equal(results.branches[0]?.name, 'Main Branch');
+
+    const billingRulesHook = readWorkspaceFile('features', 'billing-rules', 'hooks', 'useBillingRules.ts');
+    assert.ok(billingRulesHook.includes('buildGroupedSettingsDocumentFromResolved'));
+    assert.ok(billingRulesHook.includes('{ groupedSettings }'));
+
+    const receiptsHook = readWorkspaceFile('features', 'receipts', 'hooks', 'use-receipts.ts');
+    assert.ok(receiptsHook.includes('useBootstrapFiscalYearSettings'));
+    assert.ok(receiptsHook.includes('fiscalYearSettings'));
   });
 });

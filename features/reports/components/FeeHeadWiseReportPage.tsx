@@ -6,6 +6,7 @@ import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables
 import { Button } from '@/components/ui/button';
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
 import { FeeHeadWiseReportColumnMenu } from '@/features/reports/components/FeeHeadWiseReportColumnMenu';
+import { ReportExportActions } from '@/features/reports/components/ReportExportActions';
 import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
 import { ReportSearchBar } from '@/features/reports/components/ReportSearchBar';
 import { ReportHighlightText } from '@/features/reports/components/ReportSearchHighlight';
@@ -119,10 +120,10 @@ function FeeHeadList({ feeHeads, allFeeHeads }: { feeHeads: FeeHead[]; allFeeHea
 }
 
 export function FeeHeadWiseReportPage() {
-  const { isProjectedApiEnabled } = useBootstrapContext();
+  const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
   const canReadReceipts = useCan('BillResource', 'READ');
+  const canReadBillingRules = useCan('BillingRuleResource', 'READ');
   const branchScope = useReportBranchScope();
-  const billingRules = useBillingRules();
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
   const reportFilters = useMemo(() => ({
     ...filters,
@@ -153,8 +154,12 @@ export function FeeHeadWiseReportPage() {
     && serverQuery.data
     && !serverQuery.isError,
   );
-  const shouldRunLegacy = !isProjectedApiEnabled
-    || (!serverQuery.isLoading && (!serverQuery.data || serverQuery.isError));
+  const shouldRunLegacy = !bootstrapLoading && (
+    !isProjectedApiEnabled
+    || (!serverQuery.isLoading && (!serverQuery.data || serverQuery.isError))
+  );
+  const shouldLoadBillingRules = shouldRunLegacy && canReadBillingRules;
+  const billingRules = useBillingRules({ enabled: shouldLoadBillingRules });
   const receiptsQuery = useReceipts({
     enabled: shouldRunLegacy && canReadReceipts && branchScope.status === 'ready',
   });
@@ -186,9 +191,18 @@ export function FeeHeadWiseReportPage() {
   );
   const rawRows = useMemo(() => mapIncomeReportRows(scopedReceipts), [scopedReceipts]);
   const optionFiscalYears = useMemo(() => buildReportFiscalYearOptions({
+    bootstrapFiscalYears: [
+      bootstrap?.fiscalYears?.currentFiscalYear ?? '',
+      ...(bootstrap?.fiscalYears?.selectableYears ?? []),
+    ],
     fiscalYears: billingRules.config.fiscalYears,
     receipts: scopedReceipts,
-  }), [billingRules.config.fiscalYears, scopedReceipts]);
+  }), [
+    billingRules.config.fiscalYears,
+    bootstrap?.fiscalYears?.currentFiscalYear,
+    bootstrap?.fiscalYears?.selectableYears,
+    scopedReceipts,
+  ]);
 
   const selectedFiscalYear = resolveFiscalYear(billingRules.config.fiscalYears, filters.fiscalYear);
   const legacyConfiguredFeeHeads = useMemo(() => {
@@ -309,8 +323,10 @@ export function FeeHeadWiseReportPage() {
     setPage(1);
   };
 
-  const legendTitle = selectedFiscalYear
-    ? `${selectedFiscalYear.name} का सबै शुल्क शीर्षक`
+  const activeFiscalYearLabel = selectedFiscalYear?.name
+    ?? (filters.fiscalYear && filters.fiscalYear !== 'all' ? filters.fiscalYear : '');
+  const legendTitle = activeFiscalYearLabel
+    ? `${activeFiscalYearLabel} का सबै शुल्क शीर्षक`
     : 'सबै शुल्क शीर्षक';
   const createExportContext = () => ({
     rows: allRows.map((row) => ({
@@ -344,7 +360,7 @@ export function FeeHeadWiseReportPage() {
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const isRefreshing = isManualRefreshing
     || (canUseServerRows ? serverQuery.isFetching : (serverQuery.isFetching || receiptsQuery.isFetching))
-    || billingRules.isFetching;
+    || (shouldLoadBillingRules && billingRules.isFetching);
   const retry = async () => {
     if (isRefreshing) return;
     setIsManualRefreshing(true);
@@ -352,7 +368,7 @@ export function FeeHeadWiseReportPage() {
       await Promise.allSettled([
         isProjectedApiEnabled ? serverQuery.refetch() : Promise.resolve(),
         shouldRunLegacy && canReadReceipts ? receiptsQuery.reload() : Promise.resolve(),
-        billingRules.load(),
+        shouldLoadBillingRules ? billingRules.load() : Promise.resolve(),
       ]);
     } finally {
       setIsManualRefreshing(false);
@@ -361,13 +377,13 @@ export function FeeHeadWiseReportPage() {
   const serverErrorMessage = serverQuery.error instanceof Error ? serverQuery.error.message : null;
   const error = branchScope.message
     || (canUseServerRows ? null : (canReadReceipts ? (receiptsQuery.error || serverErrorMessage) : serverErrorMessage))
-    || billingRules.error;
+    || (shouldLoadBillingRules ? billingRules.error : null);
   const isLoading = branchScope.isLoading
     || (canUseServerRows
       ? (serverQuery.isLoading && !serverQuery.data)
       : ((isProjectedApiEnabled && serverQuery.isLoading)
         || (shouldRunLegacy && canReadReceipts && receiptsQuery.isLoading && receiptsQuery.records.length === 0)))
-    || billingRules.isLoading;
+    || (shouldLoadBillingRules && billingRules.isLoading);
   const leadingColumnCount = 1
     + (showReceiptNumber ? 1 : 0)
     + (showVehicleNumber ? 1 : 0)
@@ -411,7 +427,7 @@ export function FeeHeadWiseReportPage() {
   };
 
   return (
-    <section className="space-y-4 pb-8">
+    <section className="space-y-2.5 pb-6">
       <ReportPageShell
         title="शीर्षक अनुसार रिपोर्ट"
         description="वित्तीय वर्षका शुल्क शीर्षकअनुसार रसिद र बिल रकमको विवरण।"
@@ -419,12 +435,6 @@ export function FeeHeadWiseReportPage() {
         detailsError={header.error}
         includeHeaderDetails={includeHeader}
         onIncludeHeaderDetailsChange={setIncludeHeader}
-        onExportCsv={exportCsv}
-        onExportPdf={() => void exportPdf()}
-        isExportingPdf={isExportingPdf}
-        exportDisabled={isLoading || Boolean(error) || allRows.length === 0}
-        onRefresh={() => void retry()}
-        isRefreshing={isRefreshing}
       />
 
       {error ? (
@@ -448,6 +458,16 @@ export function FeeHeadWiseReportPage() {
         showFeeHeadFilter={false}
         onUpdate={updateReportFilter}
         onClear={() => { clearFilters(); setTableSearch(''); setPage(1); }}
+        actions={(
+          <ReportExportActions
+            onRefresh={() => void retry()}
+            isRefreshing={isRefreshing}
+            onExportCsv={exportCsv}
+            onExportPdf={() => void exportPdf()}
+            exportDisabled={isLoading || Boolean(error) || allRows.length === 0}
+            isExportingPdf={isExportingPdf}
+          />
+        )}
         onGenerate={() => {
           setPage(1);
           if (isProjectedApiEnabled) {
@@ -456,7 +476,9 @@ export function FeeHeadWiseReportPage() {
           if (shouldRunLegacy && canReadReceipts) {
             void receiptsQuery.reload();
           }
-          billingRules.load();
+          if (shouldLoadBillingRules) {
+            void billingRules.load();
+          }
         }}
       />
 
@@ -466,33 +488,33 @@ export function FeeHeadWiseReportPage() {
         </p>
       ) : null}
 
-      <section className="rounded-xl border border-border/80 bg-card p-3 shadow-sm sm:p-4" aria-label="शीर्षक अनुसार रिपोर्ट तालिका">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold">शीर्षक अनुसार रसिद विवरण</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">मिति अनुसार समूहबद्ध रसिद विवरण र शुल्क शीर्षकको जम्मा।</p>
+      <section className="rounded-xl border border-border/80 bg-card p-3 shadow-sm" aria-label="शीर्षक अनुसार रिपोर्ट तालिका">
+        <div className="mb-2 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold leading-snug">शीर्षक अनुसार रसिद विवरण</h2>
+            <p className="text-[11px] leading-snug text-muted-foreground">मिति अनुसार समूहबद्ध रसिद विवरण र शुल्क शीर्षकको जम्मा।</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-muted-foreground" aria-live="polite">
-              जम्मा रेकर्ड: {isLoading || error ? '—' : toNepaliDigits(searchedRows.length)}
-            </span>
-            <FeeHeadWiseReportColumnMenu visibleColumns={visibleColumns} onApply={applyColumns} />
+          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
+            <ReportSearchBar
+              id="fee-head-report-search"
+              value={tableSearch}
+              onChange={(value) => {
+                setTableSearch(value);
+                setPage(1);
+              }}
+              placeholder="रसिद नं., सवारी नं., अन्तिम अंक, धनी/संचालक, शाखा, शुल्क शीर्षक वा रकम खोज्नुहोस्..."
+              totalCount={searchedRows.length}
+              exactMatchCount={exactMatchRowIds.size}
+              isLoading={isLoading || Boolean(error)}
+              countLabel="जम्मा रेकर्ड"
+            />
+            <FeeHeadWiseReportColumnMenu
+              visibleColumns={visibleColumns}
+              onApply={applyColumns}
+              triggerClassName="h-8 gap-1.5 px-2.5 text-xs"
+            />
           </div>
         </div>
-        <ReportSearchBar
-          id="fee-head-report-search"
-          value={tableSearch}
-          onChange={(value) => {
-            setTableSearch(value);
-            setPage(1);
-          }}
-          placeholder="रसिद नं., सवारी नं., अन्तिम अंक, धनी/संचालक, शाखा, शुल्क शीर्षक वा रकम खोज्नुहोस्..."
-          totalCount={searchedRows.length}
-          exactMatchCount={exactMatchRowIds.size}
-          isLoading={isLoading || Boolean(error)}
-          countLabel="जम्मा रेकर्ड"
-          className="mb-3"
-        />
         <Table aria-label="शीर्षक अनुसार रसिद विवरण" className="min-w-max" containerClassName="rounded-md border-border/80">
             <TableHeader>
               <TableRow>

@@ -2,11 +2,12 @@ import { createPortal } from 'react-dom';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import type { BillingVehicle } from '@/features/billing/model/types';
-import type { OwnerChangeType } from '../types/reconciliation.types';
+import type { OwnerChangeType, ReconciliationFieldDiff } from '../types/reconciliation.types';
 
 type OwnerChangeDecisionProps = {
 	billingVehicle: BillingVehicle;
 	tqmsVehicle: BillingVehicle;
+	changedOwnerDiffs?: ReconciliationFieldDiff[];
 	value: OwnerChangeType | null;
 	isSubmitting?: boolean;
 	errorMessage?: string | null;
@@ -20,6 +21,12 @@ function ownerIdentifier(owner: Record<string, unknown>): string {
 	return identifier === undefined || identifier === null || String(identifier).trim() === ''
 		? 'उपलब्ध छैन'
 		: String(identifier);
+}
+
+function ownerText(value: unknown): string {
+	if (typeof value === 'string') return value.trim();
+	if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+	return '';
 }
 
 function OwnerSummary({ label, vehicle }: { label: string; vehicle: BillingVehicle }) {
@@ -38,11 +45,19 @@ function OwnerSummary({ label, vehicle }: { label: string; vehicle: BillingVehic
 				role: isOperator && !isDhani ? 'संचालकको नाम' : 'धनीको नाम',
 				name,
 				id: ownerIdentifier(owner),
+				phone: ownerText(owner.Phone ?? owner.phone),
+				address: ownerText(owner.Address ?? owner.address),
 			};
 		})
 		: [
 			...(vehicle.operatorName && vehicle.operatorName !== vehicle.ownerName
-				? [{ role: 'संचालकको नाम', name: vehicle.operatorName, id: 'उपलब्ध छैन' }]
+				? [{
+					role: 'संचालकको नाम',
+					name: vehicle.operatorName,
+					id: 'उपलब्ध छैन',
+					phone: '',
+					address: '',
+				}]
 				: []),
 			{
 				role: vehicle.operatorName && vehicle.operatorName !== vehicle.ownerName
@@ -50,16 +65,24 @@ function OwnerSummary({ label, vehicle }: { label: string; vehicle: BillingVehic
 					: 'धनी/संचालकको नाम',
 				name: vehicle.ownerName || '—',
 				id: 'उपलब्ध छैन',
+				phone: vehicle.phone?.trim() ?? '',
+				address: vehicle.ownerAddress?.trim() ?? '',
 			},
 		];
 	return (
 		<div className="min-w-0 space-y-1.5">
 			<h4 className="text-xs font-medium text-muted-foreground">{label}</h4>
-			<div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+			<div className="max-h-40 space-y-2 overflow-y-auto pr-1">
 				{ownerRows.map((owner, index) => (
 					<div key={`${owner.role}-${owner.name}-${index}`} className="text-sm leading-5">
 						<p className="break-words">{owner.role}: {owner.name}</p>
 						<p className="break-words text-xs text-muted-foreground">धनी ID: {owner.id}</p>
+						{owner.phone ? (
+							<p className="break-words text-xs text-muted-foreground">फोन: {owner.phone}</p>
+						) : null}
+						{owner.address ? (
+							<p className="break-words text-xs text-muted-foreground">ठेगाना: {owner.address}</p>
+						) : null}
 					</div>
 				))}
 			</div>
@@ -70,6 +93,7 @@ function OwnerSummary({ label, vehicle }: { label: string; vehicle: BillingVehic
 export function OwnerChangeDecision({
 	billingVehicle,
 	tqmsVehicle,
+	changedOwnerDiffs = [],
 	value,
 	isSubmitting = false,
 	errorMessage = null,
@@ -77,6 +101,12 @@ export function OwnerChangeDecision({
 	onCancel,
 	onSave,
 }: OwnerChangeDecisionProps) {
+	const visibleChangedDiffs = (() => {
+		const nonBranchChanged = changedOwnerDiffs.filter((diff) => diff.isChanged && diff.key !== 'branch');
+		const fieldLevel = nonBranchChanged.filter((diff) => diff.key !== 'owners');
+		return fieldLevel.length > 0 ? fieldLevel : nonBranchChanged;
+	})();
+
 	const modal = (
 		<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="presentation">
 			<Card
@@ -96,6 +126,21 @@ export function OwnerChangeDecision({
 						<OwnerSummary label="पहिलेको नाम" vehicle={billingVehicle} />
 						<OwnerSummary label="हालको नाम" vehicle={tqmsVehicle} />
 					</div>
+					{visibleChangedDiffs.length > 0 ? (
+						<div className="space-y-1.5 rounded-md border border-amber-200/80 bg-amber-50/70 p-3">
+							<p className="text-xs font-medium text-amber-950">परिवर्तित धनी विवरण</p>
+							<div className="space-y-1">
+								{visibleChangedDiffs.map((diff) => (
+									<div key={diff.key} className="text-xs leading-relaxed text-amber-950">
+										<span className="font-medium">{diff.label}:</span>{' '}
+										<span className="line-through opacity-75">{diff.billingValue || '—'}</span>{' '}
+										<span>→</span>{' '}
+										<span className="font-semibold">{diff.tqmsValue || '—'}</span>
+									</div>
+								))}
+							</div>
+						</div>
+					) : null}
 					<fieldset className="space-y-2">
 						<legend className="text-sm font-medium">परिवर्तनको प्रकार</legend>
 						<label className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-sm">

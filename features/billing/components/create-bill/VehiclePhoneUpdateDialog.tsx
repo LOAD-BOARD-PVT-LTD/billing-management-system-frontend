@@ -67,10 +67,9 @@ export function VehiclePhoneUpdateDialog({
 						सक्रिय SMS नम्बर
 						<Input
 							type="tel"
-							inputMode="numeric"
+							inputMode="tel"
 							autoComplete="tel"
 							maxLength={PHONE_NUMBER_MAX_LENGTH}
-							pattern="[0-9]{10}"
 							value={phone}
 							aria-invalid={Boolean(phoneInlineError || error)}
 							onChange={(event) => {

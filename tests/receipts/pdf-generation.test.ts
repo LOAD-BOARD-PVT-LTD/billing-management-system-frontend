@@ -66,13 +66,16 @@ describe('5. PDF and Document Output', () => {
       assert.equal(formatDocumentCurrency(0), '०/००');
     });
 
-    test('formats serial numbers zero-padded from ०१ and bill numbers with Nepali numerals after branch code', () => {
+    test('formats serial numbers zero-padded from ०१ and bill numbers with Nepali numerals including numeric branch codes', () => {
       assert.equal(formatReceiptSerialNumber(1), '०१');
       assert.equal(formatReceiptSerialNumber(2), '०२');
       assert.equal(formatReceiptSerialNumber(10), '१०');
 
       assert.equal(formatReceiptBillNumber('MAIN.689', 'MAIN'), 'MAIN.६८९');
-      assert.equal(formatReceiptBillNumber('LB-01.472', 'LB-01'), 'LB-01.४७२');
+      assert.equal(formatReceiptBillNumber('05.589', '05'), '०५.५८९');
+      assert.equal(formatReceiptBillNumber('1.19722', '1'), '१.१९७२२');
+      assert.equal(formatReceiptBillNumber('589', '05'), '०५.५८९');
+      assert.equal(formatReceiptBillNumber('LB-01.472', 'LB-01'), 'LB-०१.४७२');
       assert.equal(formatReceiptBillNumber('472', 'MAIN'), 'MAIN.४७२');
       assert.equal(formatReceiptBillNumber('ONL-000389'), 'ONL-०००३८९');
     });
@@ -173,10 +176,10 @@ describe('5. PDF and Document Output', () => {
   });
 
   describe('Single-Source-of-Truth Receipt PDF Layout Constraints', () => {
-    test('uses bolder structural rules/borders than signature lines and removes duplicate legacy templates/renderers', () => {
-      assert.ok(HEADER_RULE_THICKNESS > SIGNATURE_LINE_THICKNESS);
-      assert.ok(SUBHEADER_RULE_THICKNESS > SIGNATURE_LINE_THICKNESS);
-      assert.ok(BOX_BORDER_THICKNESS > SIGNATURE_LINE_THICKNESS);
+    test('uses moderately bold structural rules/borders above signature lines and removes duplicate legacy templates/renderers', () => {
+      assert.ok(HEADER_RULE_THICKNESS > SIGNATURE_LINE_THICKNESS && HEADER_RULE_THICKNESS <= 1.25);
+      assert.ok(SUBHEADER_RULE_THICKNESS > SIGNATURE_LINE_THICKNESS && SUBHEADER_RULE_THICKNESS <= 1.1);
+      assert.ok(BOX_BORDER_THICKNESS > SIGNATURE_LINE_THICKNESS && BOX_BORDER_THICKNESS <= 1.0);
       assert.equal(fs.existsSync(path.resolve(process.cwd(), 'shared/document-generation/templates')), false);
       assert.equal(fs.existsSync(path.resolve(process.cwd(), 'shared/document-generation/renderers')), false);
     });

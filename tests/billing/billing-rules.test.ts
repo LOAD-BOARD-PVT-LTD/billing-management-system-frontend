@@ -6,6 +6,7 @@ import {
   listBillingRuleResources,
   createBillingRuleResource,
   updateBillingRuleResource,
+  resolveBillingRuleVehicleCategories,
 } from '@/features/billing-rules/api/billingRuleResource';
 import { billingRulesApi } from '@/features/billing-rules/api/billingRulesApi';
 import { apiClient } from '@/lib/api/client';
@@ -601,6 +602,129 @@ describe('1. Billing Rule Configuration', () => {
         },
       };
       assert.equal(mapBillingRuleResource(invalidFrequency).config.rules.length, 0);
+    });
+
+    test('normalizes live migrated VEHICLE_CATEGORY scope, YEAR period, FISCAL_YEAR validity, and null vehicleCategoryId with vehicleCategory name', () => {
+      const annualDoc = mapBillingRuleResource({
+        id: 14,
+        resource_name: 'BillingRuleResource',
+        inner_content: {
+          scope: 'VEHICLE_CATEGORY',
+          amount: 1500,
+          period: 'YEAR',
+          status: 'ACTIVE',
+          feeHead: { id: 4, name: 'सदस्यता नविकरण शूल्क' },
+          validity: 'FISCAL_YEAR',
+          feeHeadId: '4',
+          frequency: 'ONE_TIME',
+          fiscalYear: '2083/84',
+          billingEntityId: 1,
+          vehicleCategory: 'कन्टेनर / बल्गर ६ चक्के',
+          billingPeriodType: 'YEAR',
+          vehicleCategoryId: 9,
+          resourceType: 'BILLING_RULE',
+        },
+      });
+      assert.equal(annualDoc.config.rules.length, 1);
+      assert.equal(annualDoc.config.rules[0].scope, 'VEHICLE_TYPE');
+      assert.equal(annualDoc.config.rules[0].period, 'FISCAL_YEAR');
+      assert.equal(annualDoc.config.rules[0].validity, 'END_OF_FISCAL_YEAR');
+      assert.equal(annualDoc.config.rules[0].vehicleCategoryId, '9');
+      assert.equal(annualDoc.config.rules[0].vehicleCategoryName, 'कन्टेनर / बल्गर ६ चक्के');
+
+      const nullCategoryIdDoc = mapBillingRuleResource({
+        id: 32,
+        resource_name: 'BillingRuleResource',
+        inner_content: {
+          scope: 'VEHICLE_CATEGORY',
+          amount: 1500,
+          period: 'YEAR',
+          status: 'ACTIVE',
+          feeHead: { id: 4, name: 'सदस्यता नविकरण शूल्क' },
+          validity: 'FISCAL_YEAR',
+          feeHeadId: '4',
+          frequency: 'ONE_TIME',
+          fiscalYear: '2083/84',
+          billingEntityId: 1,
+          vehicleCategory: 'बल्गर १४ चक्के',
+          billingPeriodType: 'YEAR',
+          vehicleCategoryId: null,
+          resourceType: 'BILLING_RULE',
+        },
+      });
+      assert.equal(nullCategoryIdDoc.config.rules.length, 1);
+      assert.equal(nullCategoryIdDoc.config.rules[0].scope, 'VEHICLE_TYPE');
+      assert.equal(nullCategoryIdDoc.config.rules[0].vehicleCategoryName, 'बल्गर १४ चक्के');
+      assert.equal(nullCategoryIdDoc.config.rules[0].vehicleCategoryId, 'बल्गर १४ चक्के');
+
+      const resolved = resolveBillingRuleVehicleCategories(
+        {
+          version: 1,
+          feeHeads: [...annualDoc.config.feeHeads],
+          fiscalYears: [...annualDoc.config.fiscalYears],
+          rules: [...annualDoc.config.rules, ...nullCategoryIdDoc.config.rules],
+        },
+        [
+          { id: '9', category: 'कन्टेनर / बल्गर ६ चक्के' },
+          { id: '21', category: 'बल्गर  १४ चक्के' },
+        ],
+      );
+      assert.equal(resolved.rules[0].vehicleCategoryId, '9');
+      assert.equal(resolved.rules[1].vehicleCategoryId, '21');
+      assert.strictEqual(resolveBillingRuleVehicleCategories(resolved, [
+        { id: '9', category: 'कन्टेनर / बल्गर ६ चक्के' },
+        { id: '21', category: 'बल्गर  १४ चक्के' },
+      ]), resolved);
+    });
+
+    test('skips malformed rows in listBillingRuleResources without rejecting valid rules and fee heads', async () => {
+      apiClient.get = async <T>(): Promise<T> => ([
+        {
+          id: 1,
+          resource_name: 'BillingRuleResource',
+          inner_content: {
+            resourceType: 'FEE_HEAD',
+            name: 'प्रवेश सहयोग',
+            code: 'DEFAULT',
+            fiscalYear: '2083/84',
+            status: 'ACTIVE',
+          },
+        },
+        {
+          id: 999,
+          resource_name: 'BillingRuleResource',
+          inner_content: {
+            resourceType: 'BILLING_RULE',
+            scope: 'UNKNOWN_SCOPE',
+            frequency: 'ONE_TIME',
+            validity: 'SAME_DAY',
+            amount: 100,
+            status: 'ACTIVE',
+            feeHead: { id: 1, name: 'प्रवेश सहयोग' },
+            fiscalYear: '2083/84',
+          },
+        },
+        {
+          id: 52,
+          resource_name: 'BillingRuleResource',
+          inner_content: {
+            resourceType: 'BILLING_RULE',
+            scope: 'COMMON',
+            frequency: 'ONE_TIME',
+            period: null,
+            validity: 'SAME_DAY',
+            amount: 0,
+            status: 'ACTIVE',
+            feeHead: { id: 3, name: 'विस्थापित सहयोग' },
+            fiscalYear: '2083/84',
+          },
+        },
+      ] as unknown as T);
+
+      const docs = await listBillingRuleResources();
+      assert.equal(docs.length, 2);
+      assert.equal(docs[0].config.feeHeads[0]?.name, 'प्रवेश सहयोग');
+      assert.equal(docs[1].config.rules[0]?.id, '52');
     });
 
     test('handles standalone FEE_HEAD and FISCAL_YEAR inner_content records', () => {

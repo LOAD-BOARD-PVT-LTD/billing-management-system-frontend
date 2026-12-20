@@ -18,7 +18,10 @@ import { hasReconciliationHistory, ReconciliationMemberHistory } from './Reconci
 import { VehicleReconciliationHeader } from './VehicleReconciliationHeader';
 import { VehicleReconciliationWarning } from './VehicleReconciliationWarning';
 import { OwnerChangeDecision } from './OwnerChangeDecision';
-import { isOwnerReconciliationDiff } from '../utils/reconciliation-helpers';
+import {
+	isOwnerIdentityReconciliationDiff,
+	isOwnerReconciliationDiff,
+} from '../utils/reconciliation-helpers';
 
 export type VehicleReconciliationViewProps = {
 	billingVehicle: BillingVehicle;
@@ -56,9 +59,14 @@ export function VehicleReconciliationView({
 	const [validationError, setValidationError] = useState<string | null>(null);
 
 	const ownerDiffs = diffs.filter(isOwnerReconciliationDiff);
-	const changedOwnerDetails = ownerDiffs.some((diff) => diff.isChanged);
-	const vehicleDiffs = diffs.filter((diff) => !isOwnerReconciliationDiff(diff));
-	const changedVehicleDetails = vehicleDiffs.some((diff) => diff.isChanged);
+	const ownerIdentityDiffs = diffs.filter((diff) => (
+		isOwnerIdentityReconciliationDiff(diff, billingVehicle, tqmsVehicle)
+	));
+	const changedOwnerIdentity = ownerIdentityDiffs.some((diff) => diff.isChanged);
+	const tableDiffs = diffs.filter((diff) => (
+		!isOwnerIdentityReconciliationDiff(diff, billingVehicle, tqmsVehicle)
+	));
+	const changedTableDetails = tableDiffs.some((diff) => diff.isChanged);
 	const changedDiffs = diffs.filter((diff) => diff.isChanged);
 	const hasVehicleNumberChange = diffs.some((diff) => diff.key === 'vehicleNumber' && diff.isChanged);
 	const isNumberChangeBlocked = hasVehicleNumberChange && !canConfirmNumberChange;
@@ -80,12 +88,12 @@ export function VehicleReconciliationView({
 			setValidationError('सवारी नम्बर परिवर्तन पुष्टि गर्ने अधिकार तपाईंलाई छैन। कृपया प्रशासक (Admin) सँग सम्पर्क गर्नुहोस्।');
 			return;
 		}
-		if (changedVehicleDetails && !selectedOption) {
+		if (changedTableDetails && !selectedOption) {
 			setValidationError('सवारी विवरणका लागि अगाडि बढ्ने विकल्प छान्नुहोस्।');
 			return;
 		}
 
-		if (changedOwnerDetails && !ownerChangeType) {
+		if (changedOwnerIdentity && !ownerChangeType) {
 			setValidationError('धनी विवरणको परिवर्तन प्रकार छान्नुहोस्।');
 			return;
 		}
@@ -136,10 +144,10 @@ export function VehicleReconciliationView({
 					error={receiptsError}
 				/>
 			) : null}
-			{vehicleDiffs.some((diff) => !showHistory || diff.isChanged) ? (
-				<ReconciliationComparisonTable diffs={vehicleDiffs} showChangedOnly={!showHistory} />
+			{tableDiffs.some((diff) => !showHistory || diff.isChanged) ? (
+				<ReconciliationComparisonTable diffs={tableDiffs} showChangedOnly={!showHistory} />
 			) : null}
-			{changedVehicleDetails ? (
+			{changedTableDetails ? (
 				<ReconciliationDecisionOptions
 					selectedOption={selectedOption}
 					onSelect={handleSelectOption}
@@ -157,24 +165,25 @@ export function VehicleReconciliationView({
 					सवारी नम्बर परिवर्तन पुष्टि गर्ने अधिकार तपाईंलाई छैन। कृपया प्रशासक (Admin) सँग सम्पर्क गर्नुहोस्।
 				</p>
 			) : null}
-			{changedVehicleDetails ? (
+			{changedTableDetails ? (
 				<ReconciliationActions
 					isSubmitting={isSubmitting}
-					canConfirm={Boolean(selectedOption && (!changedOwnerDetails || ownerChangeType) && !isNumberChangeBlocked)}
+					canConfirm={Boolean(selectedOption && (!changedOwnerIdentity || ownerChangeType) && !isNumberChangeBlocked)}
 					onCancel={onCancel}
 					onConfirm={() => void handleSubmit()}
 				/>
 			) : null}
-			{changedOwnerDetails && !changedVehicleDetails && isSubmitting ? (
+			{changedOwnerIdentity && !changedTableDetails && isSubmitting ? (
 				<p role="status" className="text-center text-sm text-muted-foreground">धनीको निर्णय सुरक्षित हुँदैछ...</p>
 			) : null}
-			{changedOwnerDetails && isOwnerDecisionOpen ? (
+			{changedOwnerIdentity && isOwnerDecisionOpen ? (
 				<OwnerChangeDecision
 					billingVehicle={billingVehicle}
 					tqmsVehicle={tqmsVehicle}
+					changedOwnerDiffs={ownerDiffs.filter((diff) => diff.isChanged)}
 					value={ownerChangeType}
 					isSubmitting={isSubmitting}
-					errorMessage={!changedVehicleDetails ? validationError : null}
+					errorMessage={!changedTableDetails ? validationError : null}
 					onChange={(value) => {
 						setOwnerChangeType(value);
 						setValidationError(null);
@@ -183,7 +192,7 @@ export function VehicleReconciliationView({
 					onSave={() => {
 						if (!ownerChangeType || isSubmitting) return;
 						setValidationError(null);
-						if (changedVehicleDetails) {
+						if (changedTableDetails) {
 							setIsOwnerDecisionOpen(false);
 							return;
 						}

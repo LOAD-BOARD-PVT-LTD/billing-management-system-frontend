@@ -67,16 +67,32 @@ export async function fetchNotificationSettings(): Promise<NotificationSettingsD
   return selectNotificationSettings(await fetchGroupedSettingsDocument());
 }
 
+export const REDACTED_SECRET_PLACEHOLDER = '[REDACTED]';
+
+function resolveSecretOnUpdate(submitted: string, existing: string): string {
+  if (submitted.trim().toUpperCase() === REDACTED_SECRET_PLACEHOLDER) {
+    return existing;
+  }
+  return submitted;
+}
+
 export async function saveNotificationSettings(
   settings: SmsTemplatesSettings,
   current: NotificationSettingsDocument,
 ): Promise<NotificationSettingsDocument> {
   const validatedSettings = validateSmsTemplatesSettings(settings, { strictProvider: true });
   const saved = await updateGroupedSettingsSection(
-    (grouped) => ({ ...grouped, smsSettings: validatedSettings }),
+    (grouped) => ({
+      ...grouped,
+      smsSettings: {
+        ...validatedSettings,
+        apiKey: resolveSecretOnUpdate(validatedSettings.apiKey, grouped.smsSettings.apiKey),
+        apiSecret: resolveSecretOnUpdate(validatedSettings.apiSecret, grouped.smsSettings.apiSecret),
+      },
+    }),
     { resourceIdHint: current.resourceId },
   );
-  return { resourceId: saved.resourceId, settings: validatedSettings };
+  return { resourceId: saved.resourceId, settings: saved.settings.smsSettings };
 }
 
 export async function saveSmsProviderConfig(
@@ -90,6 +106,8 @@ export async function saveSmsProviderConfig(
       smsSettings: {
         ...grouped.smsSettings,
         ...validatedProvider,
+        apiKey: resolveSecretOnUpdate(validatedProvider.apiKey, grouped.smsSettings.apiKey),
+        apiSecret: resolveSecretOnUpdate(validatedProvider.apiSecret, grouped.smsSettings.apiSecret),
       },
     }),
     { resourceIdHint: current.resourceId },

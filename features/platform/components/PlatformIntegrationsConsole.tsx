@@ -13,7 +13,7 @@ import { smsKeys } from '@/lib/query/query-keys';
 import { cn } from '@/utils/cn';
 
 export function PlatformIntegrationsConsole() {
-  const settingsQuery = useGroupedSettingsQuery(undefined, { requireFullDocument: true });
+  const settingsQuery = useGroupedSettingsQuery();
   const smsTemplatesQuery = useQuery({
     queryKey: smsKeys.templates(),
     queryFn: ({ signal }) => fetchSmsTemplatesV1(signal),

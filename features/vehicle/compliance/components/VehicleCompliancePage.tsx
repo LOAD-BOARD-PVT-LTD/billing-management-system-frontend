@@ -236,10 +236,9 @@ function parseArrearsView(raw: string): ArrearsView {
 
 export function VehicleCompliancePage() {
   const { user: authUser } = useAuth();
-  const { isProjectedApiEnabled } = useBootstrapContext();
+  const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
   const { organization } = useOrganization();
-  const branchesQuery = useBranches();
-  const usersQuery = useUsers();
+  const branchesQuery = useBranches({ requireCompleteDetails: false });
   const arrearsSettingsQuery = useArrearsRuleSettings();
 
   const { state: queryState, setQueryValues } = useUrlQueryState({
@@ -297,9 +296,11 @@ export function VehicleCompliancePage() {
     || (projectedQuery.data?.view && projectedQuery.data.view !== viewType),
   );
   const useProjected = Boolean(isProjectedApiEnabled && !isRuleDrivenView && projectedQuery.data);
-  const shouldRunLegacy = isRuleDrivenView
-    ? (!arrearsSettingsQuery.isLoading && !listRuleDisabled)
-    : (!isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data));
+  const shouldRunLegacy = !bootstrapLoading && (
+    isRuleDrivenView
+      ? (!arrearsSettingsQuery.isLoading && !listRuleDisabled)
+      : (!isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data))
+  );
 
   const {
     vehicles,
@@ -310,7 +311,16 @@ export function VehicleCompliancePage() {
     error: legacyError,
     reload: legacyReload,
   } = useMemberVehicles(shouldRunLegacy);
-  const tqmsVehicleTypesQuery = useTqmsVehicleTypes(true);
+  const rawBootstrapBranchId = bootstrap?.user?.branchId ?? bootstrap?.user?.branch_id;
+  const bootstrapBranchId = typeof rawBootstrapBranchId === 'string' || typeof rawBootstrapBranchId === 'number'
+    ? String(rawBootstrapBranchId).trim()
+    : '';
+  const usersQuery = useUsers({
+    enabled: shouldRunLegacy && !authUser?.branchId?.trim() && !bootstrapBranchId,
+  });
+  const needsTqmsVehicleTypes = shouldRunLegacy
+    || Boolean(projectedQuery.isFetched && !projectedQuery.isFetching && !(projectedQuery.data?.vehicleTypes?.length));
+  const tqmsVehicleTypesQuery = useTqmsVehicleTypes(needsTqmsVehicleTypes);
   const receiptsQuery = useReceipts({ enabled: shouldRunLegacy });
 
   const scopedVehicles = vehicles;

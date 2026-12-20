@@ -186,12 +186,6 @@ export function MembersTable({
       headerClassName: 'min-w-32',
       cell: (record) => record.phone || '—',
     },
-    email: {
-      id: 'email',
-      header: 'इमेल',
-      headerClassName: 'min-w-44',
-      cell: (record) => record.email || '—',
-    },
     address: {
       id: 'address',
       header: 'ठेगाना',

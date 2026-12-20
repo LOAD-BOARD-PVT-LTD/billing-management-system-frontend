@@ -123,13 +123,12 @@ export function BranchForm({
           <label className="space-y-1.5 text-sm font-medium">फोन नम्बर
             <Input
               type="tel"
-              inputMode="numeric"
+              inputMode="tel"
               maxLength={PHONE_NUMBER_MAX_LENGTH}
-              pattern="[0-9]{10}"
               value={form.phone}
               aria-invalid={Boolean(phoneInlineError)}
               onChange={(event) => update('phone', sanitizePhoneNumberInput(event.target.value))}
-              placeholder="9841234567"
+              placeholder="9841234567 / 057-522338"
             />
             {phoneInlineError ? (
               <p role="alert" className="text-xs font-normal text-destructive">

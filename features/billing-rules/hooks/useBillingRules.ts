@@ -1,22 +1,46 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { billingRulesApi } from '@/features/billing-rules/api/billingRulesApi';
+import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
 import { EMPTY_BILLING_RULE_CONFIG } from '@/features/billing-rules/model/defaults';
 import type { BillingRuleConfig } from '@/features/billing-rules/model/types';
-import type { BillingRuleResourceDocument } from '@/features/billing-rules/api/billingRuleResource';
-import { billingRulesKeys } from '@/lib/query/query-keys';
+import {
+  resolveBillingRuleVehicleCategories,
+  type BillingRuleResourceDocument,
+} from '@/features/billing-rules/api/billingRuleResource';
+import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
+import { billingRulesKeys, vehicleTypeKeys } from '@/lib/query/query-keys';
 
-export function useBillingRules() {
+const EMPTY_VEHICLE_CATEGORIES: VehicleTypeRecord[] = [];
+
+export function useBillingRules(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
+  const { bootstrap, isLoading: bootstrapLoading } = useBootstrapContext();
+  const groupedSettings = useMemo(
+    () => buildGroupedSettingsDocumentFromResolved(bootstrap?.settingsResolved),
+    [bootstrap?.settingsResolved],
+  );
 
   const query = useQuery({
     queryKey: billingRulesKeys.config(),
-    queryFn: () => billingRulesApi.list(),
+    queryFn: () => billingRulesApi.list({ groupedSettings }),
+    enabled: (options?.enabled ?? true) && !bootstrapLoading,
   });
+  const cachedVehicleCategoriesQuery = useQuery<VehicleTypeRecord[]>({
+    queryKey: vehicleTypeKeys.lists(),
+    queryFn: () => Promise.resolve([]),
+    enabled: false,
+  });
+  const cachedVehicleCategories = cachedVehicleCategoriesQuery.data ?? EMPTY_VEHICLE_CATEGORIES;
+  const rawConfig = query.data?.config ?? EMPTY_BILLING_RULE_CONFIG;
+  const resolvedConfig = useMemo(
+    () => resolveBillingRuleVehicleCategories(rawConfig, cachedVehicleCategories),
+    [cachedVehicleCategories, rawConfig],
+  );
 
   const setConfig = useCallback((nextConfig: BillingRuleConfig) => {
     const current = queryClient.getQueryData<BillingRuleResourceDocument>(billingRulesKeys.config());
@@ -64,8 +88,9 @@ export function useBillingRules() {
     if (activeSaveRef.current) {
       return activeSaveRef.current;
     }
-    const previousConfig = queryClient.getQueryData<BillingRuleResourceDocument>(billingRulesKeys.config())?.config
+    const rawPreviousConfig = queryClient.getQueryData<BillingRuleResourceDocument>(billingRulesKeys.config())?.config
       ?? EMPTY_BILLING_RULE_CONFIG;
+    const previousConfig = resolveBillingRuleVehicleCategories(rawPreviousConfig, cachedVehicleCategories);
     const promise = saveMutation
       .mutateAsync({ nextConfig, previousConfig })
       .then((saved) => saved.config)
@@ -76,12 +101,12 @@ export function useBillingRules() {
       });
     activeSaveRef.current = promise;
     return promise;
-  }, [queryClient, saveMutation]);
+  }, [cachedVehicleCategories, queryClient, saveMutation]);
 
   const load = useCallback(() => query.refetch(), [query]);
 
   return {
-    config: query.data?.config ?? EMPTY_BILLING_RULE_CONFIG,
+    config: resolvedConfig,
     resourceId: query.data?.resourceId ?? null,
     setConfig,
     isLoading: query.isLoading,
@@ -108,9 +133,13 @@ export function useActiveBillingRules(
   fiscalYear: string,
   options?: { enabled?: boolean },
 ) {
-  const { isProjectedApiEnabled } = useBootstrapContext();
+  const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
+  const groupedSettings = useMemo(
+    () => buildGroupedSettingsDocumentFromResolved(bootstrap?.settingsResolved),
+    [bootstrap?.settingsResolved],
+  );
   const normalizedFiscalYear = fiscalYear.trim();
-  const enabled = (options?.enabled ?? true) && (!isProjectedApiEnabled || Boolean(normalizedFiscalYear));
+  const enabled = (options?.enabled ?? true) && !bootstrapLoading && (!isProjectedApiEnabled || Boolean(normalizedFiscalYear));
 
   const query = useQuery({
     queryKey: isProjectedApiEnabled
@@ -118,16 +147,27 @@ export function useActiveBillingRules(
       : billingRulesKeys.config(),
     queryFn: ({ signal }) => (
       isProjectedApiEnabled
-        ? billingRulesApi.listActive(normalizedFiscalYear, { signal })
-        : billingRulesApi.list()
+        ? billingRulesApi.listActive(normalizedFiscalYear, { groupedSettings, signal })
+        : billingRulesApi.list({ groupedSettings })
     ),
     enabled,
   });
+  const cachedVehicleCategoriesQuery = useQuery<VehicleTypeRecord[]>({
+    queryKey: vehicleTypeKeys.lists(),
+    queryFn: () => Promise.resolve([]),
+    enabled: false,
+  });
+  const cachedVehicleCategories = cachedVehicleCategoriesQuery.data ?? EMPTY_VEHICLE_CATEGORIES;
+  const rawConfig = query.data?.config ?? EMPTY_BILLING_RULE_CONFIG;
+  const resolvedConfig = useMemo(
+    () => resolveBillingRuleVehicleCategories(rawConfig, cachedVehicleCategories),
+    [cachedVehicleCategories, rawConfig],
+  );
 
   const load = useCallback(() => query.refetch(), [query]);
 
   return {
-    config: query.data?.config ?? EMPTY_BILLING_RULE_CONFIG,
+    config: resolvedConfig,
     resourceId: query.data?.resourceId ?? null,
     isLoading: query.isLoading,
     isFetching: query.isFetching,

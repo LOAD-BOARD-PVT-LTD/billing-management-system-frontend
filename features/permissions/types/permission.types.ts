@@ -36,6 +36,8 @@ export type PermissionAction =
   | 'ASSIGN'
   | 'REPAIR_ACCESS_CONTROL'
   | 'MANAGE'
+  | 'MANAGE_SMS'
+  | 'MANAGE_FISCAL_YEAR'
   | 'AUDIT'
   | '*'
   | (string & {});

@@ -12,12 +12,10 @@ import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TableCell, TableFooter, TableRow } from '@/components/ui/table';
 import { useToast } from '@/components/ui/use-toast';
-import { useMembers } from '@/features/members/hooks/use-members';
 import { parseMemberVehicleDetails, type MemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
 import { calculateMembers } from '@/features/members/utils/member-calculations';
 import { useTqmsVehicleDetails } from '@/features/billing/hooks/useTqmsVehicleDetails';
 import { useFiscalYearManagement } from '@/features/settings/hooks/useFiscalYearManagement';
-import { useVehicleBlacklist } from '@/features/vehicle/blacklist/hooks/useVehicleBlacklist';
 import { useVehicleReceipts } from '@/features/receipts/hooks/use-receipts';
 import { searchMemberTransactionVehicles } from '@/features/reports/api/reports-v1.api';
 import { searchVehicleResourcesByField } from '@/features/vehicle/api/vehicle-resource-stream.api';
@@ -134,13 +132,6 @@ export function MemberTransactionReportPage() {
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [tableSearch, setTableSearch] = useState('');
   const header = useReportHeaderDetails('सदस्यता तथा कारोबार रिपोर्ट');
-
-  const { memberResources, error: memberResourcesError } = useMembers({
-    enabled: selectedCandidateInScope,
-  });
-  const { records: blacklistedVehicles, error: blacklistError } = useVehicleBlacklist({
-    enabled: selectedCandidateInScope,
-  });
 
   useEffect(() => {
     if (!hasEditedSearch) return;
@@ -330,10 +321,10 @@ export function MemberTransactionReportPage() {
   const memberDetails = useMemo(
     () => (
       selectedCandidateInScope && selectedCandidateInfo && memberReceipts.length > 0
-        ? calculateMembers(memberReceipts, fiscalYears, activeFiscalYearId, memberResources, blacklistedVehicles).records
+        ? calculateMembers(memberReceipts, fiscalYears, activeFiscalYearId, [], []).records
         : []
     ),
-    [selectedCandidateInScope, selectedCandidateInfo, memberReceipts, fiscalYears, activeFiscalYearId, memberResources, blacklistedVehicles],
+    [selectedCandidateInScope, selectedCandidateInfo, memberReceipts, fiscalYears, activeFiscalYearId],
   );
   const selectedRows = useMemo<MemberTransactionRow[]>(() => {
     if (!selectedCandidateInScope || !selectedCandidateInfo) return [];
@@ -749,7 +740,7 @@ export function MemberTransactionReportPage() {
       </section>
 
       {error ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">कारोबार इतिहास लोड गर्न सकिएन: {error}</p> : null}
-      {(fiscalYearsError || memberResourcesError || blacklistError || memberVehiclesError) ? (
+      {(fiscalYearsError || memberVehiclesError) ? (
         <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
           थप सदस्य/सवारी विवरण लोड भएन; उपलब्ध कारोबार विवरणबाट खोजी जारी छ।
         </p>

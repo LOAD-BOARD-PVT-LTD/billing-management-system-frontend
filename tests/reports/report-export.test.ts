@@ -439,8 +439,9 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     assert.ok(receiptsExcelXml.includes('0033'));
 
     const membersTemplate = createMembersExportTemplate();
-    assert.ok(membersTemplate.columns.length === 15);
+    assert.ok(membersTemplate.columns.length === 14);
     assert.equal(membersTemplate.columns.some((c) => c.id === 'tags'), true);
+    assert.equal(membersTemplate.columns.some((c) => c.id === 'email'), false);
     assert.equal(membersTemplate.columns.some((c) => c.id === 'branchName'), false);
 
     const blacklistTemplate = createVehicleBlacklistExportTemplate();

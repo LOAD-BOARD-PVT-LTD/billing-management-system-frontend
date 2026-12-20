@@ -377,9 +377,8 @@ export function SmsProviderSettingsControl() {
                     <Input
                       id="sms-test-phone"
                       type="tel"
-                      inputMode="numeric"
+                      inputMode="tel"
                       maxLength={PHONE_NUMBER_MAX_LENGTH}
-                      pattern="[0-9]{10}"
                       value={testPhone}
                       aria-invalid={Boolean(testPhoneInlineError)}
                       disabled={isDisabled}

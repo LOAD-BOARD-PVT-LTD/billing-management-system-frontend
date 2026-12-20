@@ -30,9 +30,13 @@ describe('Phase 3: Bundle Splitting, Shared Caching, Context Memoization & Hook 
     assert.ok(adminSettings.includes("import dynamic from 'next/dynamic'"));
     assert.ok(adminSettings.includes('dynamic('));
 
+    const billingNewClient = readWorkspaceFile('app', '(dashboard)', 'dashboard', 'billing-new', 'BillingNewClient.tsx');
+    assert.ok(billingNewClient.includes("import dynamic from 'next/dynamic'"));
+    assert.ok(billingNewClient.includes('GeneralBillingWorkspace'));
+
     const billingNewPage = readWorkspaceFile('app', '(dashboard)', 'dashboard', 'billing-new', 'page.tsx');
-    assert.ok(billingNewPage.includes("import dynamic from 'next/dynamic'"));
-    assert.ok(billingNewPage.includes('GeneralBillingWorkspace'));
+    assert.ok(billingNewPage.includes('BillingNewClient'));
+    assert.ok(billingNewPage.includes('HydrationBoundary'));
 
     const dashboardLayout = readWorkspaceFile('app', '(dashboard)', 'dashboard', 'layout.tsx');
     assertNoForbiddenPatterns(dashboardLayout, ['framer-motion'], 'dashboard/layout.tsx');

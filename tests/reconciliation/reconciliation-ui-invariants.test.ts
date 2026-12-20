@@ -240,4 +240,83 @@ describe('Reconciliation UI Layer Invariants', () => {
     const tableSource = readWorkspaceFile('features', 'reconciliation', 'components', 'ReconciliationComparisonTable.tsx');
     assert.ok(tableSource.includes("diff.key !== 'branch'"));
   });
+
+  it('renders phone, address, and changed field summary inside OwnerChangeDecision without SanghBranch', () => {
+    const billing = createTestBillingVehicle({
+      ownerName: 'Nisha dasf Dangi',
+      phone: '9696969697',
+      ownerAddress: 'Karnali Province (P6), Mugu',
+      branch: 'Old Secret Branch',
+      resourceContent: {
+        Owners: [{ OwnerId: 25776, Name: 'Nisha dasf Dangi', Phone: '9696969697', Address: 'Karnali Province (P6), Mugu', SanghBranch: 'Old Secret Branch' }],
+      },
+    });
+    const tqms = createTestBillingVehicle({
+      ownerName: 'Sita Gurung',
+      phone: '9841000002',
+      ownerAddress: 'Kathmandu',
+      branch: 'New Secret Branch',
+      resourceContent: {
+        Owners: [{ OwnerId: 30001, Name: 'Sita Gurung', Phone: '9841000002', Address: 'Kathmandu', SanghBranch: 'New Secret Branch' }],
+      },
+    });
+    const diffs = compareVehiclesForReconciliation(billing, tqms);
+    const modalHtml = renderComponentHtml(
+      createElement(OwnerChangeDecision, {
+        billingVehicle: billing,
+        tqmsVehicle: tqms,
+        changedOwnerDiffs: diffs.filter((d) => isOwnerReconciliationDiff(d) && d.isChanged),
+        value: null,
+        onChange: () => {},
+        onCancel: () => {},
+        onSave: () => {},
+      }),
+    );
+    assertContainsText(modalHtml, '9696969697');
+    assertContainsText(modalHtml, '9841000002');
+    assertContainsText(modalHtml, 'Karnali Province (P6), Mugu');
+    assertContainsText(modalHtml, 'Kathmandu');
+    assertContainsText(modalHtml, 'परिवर्तित धनी विवरण');
+    assertExcludesText(modalHtml, 'Old Secret Branch');
+    assertExcludesText(modalHtml, 'New Secret Branch');
+  });
+
+  it('renders GA-45-KA-45 to GA-45-KA-47 comparison without opening OwnerChangeDecision when only vehicleNumber changed', () => {
+    const billing = createTestBillingVehicle({
+      vehicleNumber: 'GA-45-KA-45',
+      ownerName: 'Nisha dasf Dangi',
+      phone: '9696969697',
+      ownerAddress: 'Karnali Province (P6), Mugu, fdgfdg, gfhfsd',
+      resourceContent: {
+        Owners: [{ OwnerId: 25776, Name: 'Nisha dasf Dangi', Phone: '9696969697', Address: 'Karnali Province (P6), Mugu, fdgfdg, gfhfsd' }],
+      },
+    });
+    const tqms = createTestBillingVehicle({
+      vehicleNumber: 'GA-45-KA-47',
+      ownerName: 'Nisha dasf Dangi',
+      phone: '9696969697',
+      ownerAddress: 'gfhfsd, fdgfdg, Mugu, Karnali',
+      resourceContent: {
+        Owners: [{ OwnerId: 25776, Name: 'Nisha dasf Dangi', Phone: '9696969697', Address: 'gfhfsd, fdgfdg, Mugu, Karnali' }],
+      },
+    });
+    const diffs = compareVehiclesForReconciliation(billing, tqms);
+    const html = renderComponentHtml(
+      createElement(VehicleReconciliationView, {
+        billingVehicle: billing,
+        tqmsVehicle: tqms,
+        billingResource: { id: '13828', resource: {}, innerContent: billing.resourceContent, externalContent: {} },
+        diffs,
+        receipts: [createTestReceipt('587')],
+        isLoadingReceipts: false,
+        receiptsError: null,
+        isSubmitting: false,
+        onCancel: () => {},
+        onConfirm: async () => {},
+      }),
+    );
+    assertContainsText(html, 'GA-45-KA-45');
+    assertContainsText(html, 'GA-45-KA-47');
+    assertExcludesText(html, 'धनीको विवरण परिवर्तन');
+  });
 });

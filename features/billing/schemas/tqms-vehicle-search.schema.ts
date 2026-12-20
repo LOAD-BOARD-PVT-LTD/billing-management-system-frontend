@@ -38,6 +38,7 @@ export type TqmsVehicleSearchMatch = {
 	vehicleUid?: string | null;
 	version?: number | null;
 	reconciliationHint?: string | null;
+	tqmsSyncedAt?: string | null;
 	isInTqms?: boolean;
 	hasValidBill?: boolean;
 	validBillResourceId?: string | null;
@@ -198,10 +199,75 @@ function getNumericCacheId(cacheId: string | null): number | null {
 	return cacheId && /^\d+$/u.test(cacheId) ? Number(cacheId) : null;
 }
 
+function extractCacheTqmsSnapshot(cacheRecord: JsonRecord | null): JsonRecord | null {
+	const snapshot = asRecord(cacheRecord?.tqmsSnapshot ?? cacheRecord?.tqms_snapshot);
+	if (!snapshot) return null;
+	const hasMeaningfulField = Boolean(
+		text(snapshot.VehicleNumber)
+		|| text(snapshot.NormalizedVehicleNumber)
+		|| text(snapshot.VehicleId)
+		|| text(snapshot.VehicleType)
+		|| (Array.isArray(snapshot.Owners) && snapshot.Owners.length > 0),
+	);
+	return hasMeaningfulField ? snapshot : null;
+}
+
+const TQMS_ENRICHMENT_KEYS = [
+	'VehicleTypeId',
+	'VehicleTypeID',
+	'TQMSVehicleTypeId',
+	'vehicleCategoryId',
+	'VehicleCategoryId',
+	'vehicle_category_id',
+	'vehicleCategoryName',
+	'VehicleCategoryName',
+	'vehicle_category_name',
+	'billingCategory',
+	'tqmsVehicleType',
+	'reconciliationHint',
+	'matchedCacheId',
+	'matchedVehicleUid',
+] as const;
+
+function hasEnrichmentValue(value: unknown): boolean {
+	if (typeof value === 'number') return Number.isFinite(value);
+	if (typeof value === 'string') return value.trim().length > 0;
+	return false;
+}
+
+function mergeTqmsRowWithSnapshot(
+	tqmsRow: JsonRecord,
+	snapshot: JsonRecord,
+	cacheRecord: JsonRecord | null,
+): JsonRecord {
+	const merged: JsonRecord = {
+		...tqmsRow,
+		...snapshot,
+	};
+
+	const snapshotNumber = text(snapshot.VehicleNumber);
+	const snapshotNormalized = text(snapshot.NormalizedVehicleNumber);
+	if (snapshotNumber && !snapshotNormalized) {
+		merged.NormalizedVehicleNumber = snapshotNumber;
+	}
+
+	for (const key of TQMS_ENRICHMENT_KEYS) {
+		if (hasEnrichmentValue(merged[key])) continue;
+		if (hasEnrichmentValue(tqmsRow[key])) {
+			merged[key] = tqmsRow[key];
+		} else if (cacheRecord && hasEnrichmentValue(cacheRecord[key])) {
+			merged[key] = cacheRecord[key];
+		}
+	}
+
+	return merged;
+}
+
 type CacheMatchEntry = {
 	record: JsonRecord;
 	vehicle: BillingVehicle;
 	cacheId: string | null;
+	tqmsSnapshot: JsonRecord | null;
 };
 
 function selectLatestCacheEntry(entries: CacheMatchEntry[]): CacheMatchEntry | null {
@@ -252,39 +318,56 @@ export function parseTqmsVehicleSearchMatches(
 		}));
 	}
 
-	const { parsedCount: parsedTqmsCount, vehicles: tqmsVehicles } = parseVehicleRows(
-		collections.tqmsRows,
-		vehicleNumber,
-	);
-	if (collections.tqmsRows.length > 0 && parsedTqmsCount === 0) {
-		throw new Error('TQMS vehicle search returned results in an unsupported format.');
-	}
-
-	const caches = collections.cacheRows.flatMap((row) => {
+	const caches: CacheMatchEntry[] = collections.cacheRows.flatMap((row) => {
 		const record = asRecord(row);
 		const vehicle = toBillingVehicle(row);
-		return record && vehicle
-			? [{
-				record: getVehicleResourceContent(record),
-				vehicle,
-				cacheId: text(record.cache_id ?? record.id) || null,
-			}]
-			: [];
+		if (!record || !vehicle) return [];
+		const cleanedRecord = getVehicleResourceContent(record);
+		return [{
+			record: cleanedRecord,
+			vehicle,
+			cacheId: text(record.cache_id ?? record.id) || null,
+			tqmsSnapshot: extractCacheTqmsSnapshot(cleanedRecord),
+		}];
 	});
 	if (caches.length !== collections.cacheRows.length) {
 		throw new Error('TQMS vehicle search returned an unsupported cache record.');
 	}
 
-	return tqmsVehicles.map((tqmsVehicle) => {
-		const tqmsId = normalizedIdentity(tqmsVehicle.tqmsVehicleId);
-		const tqmsNumber = normalizedIdentity(tqmsVehicle.vehicleNumber);
-		const idMatches = tqmsId
-			? caches.filter(({ vehicle }) => normalizedIdentity(vehicle.tqmsVehicleId) === tqmsId)
+	const parsedTqmsEntries = collections.tqmsRows.flatMap((row) => {
+		const raw = asRecord(row);
+		const vehicle = toBillingVehicle(row);
+		return raw && vehicle ? [{ raw, vehicle }] : [];
+	});
+	if (collections.tqmsRows.length > 0 && parsedTqmsEntries.length === 0) {
+		throw new Error('TQMS vehicle search returned results in an unsupported format.');
+	}
+
+	const allMatches: TqmsVehicleSearchMatch[] = parsedTqmsEntries.map(({ raw, vehicle: baseTqmsVehicle }) => {
+		const matchedCacheId = text(raw.matchedCacheId ?? raw.matched_cache_id);
+		const tqmsId = normalizedIdentity(baseTqmsVehicle.tqmsVehicleId);
+		const tqmsNumber = normalizedIdentity(baseTqmsVehicle.vehicleNumber);
+
+		const matchedByCacheId = matchedCacheId
+			? caches.filter(({ cacheId }) => cacheId && cacheId === matchedCacheId)
 			: [];
+		const idMatches = matchedByCacheId.length > 0
+			? matchedByCacheId
+			: tqmsId
+				? caches.filter(({ vehicle }) => normalizedIdentity(vehicle.tqmsVehicleId) === tqmsId)
+				: [];
 		const numberMatches = idMatches.length > 0
 			? idMatches
-			: caches.filter(({ vehicle }) => normalizedIdentity(vehicle.vehicleNumber) === tqmsNumber);
+			: caches.filter(({ vehicle, tqmsSnapshot }) => (
+				normalizedIdentity(vehicle.vehicleNumber) === tqmsNumber
+				|| (tqmsSnapshot && normalizedIdentity(tqmsSnapshot.VehicleNumber ?? tqmsSnapshot.NormalizedVehicleNumber) === tqmsNumber)
+			));
 		const cache = selectLatestCacheEntry(numberMatches);
+		const effectiveRaw = cache?.tqmsSnapshot
+			? mergeTqmsRowWithSnapshot(raw, cache.tqmsSnapshot, cache.record)
+			: raw;
+		const tqmsVehicle = (cache?.tqmsSnapshot ? toBillingVehicle(effectiveRaw) : null) ?? baseTqmsVehicle;
+
 		const matchedVehicleUid = text(tqmsVehicle.resourceContent?.matchedVehicleUid)
 			|| (cache ? text(cache.record.vehicleUid) : '')
 			|| null;
@@ -293,6 +376,10 @@ export function parseTqmsVehicleSearchMatches(
 		const reconciliationHint = text(tqmsVehicle.resourceContent?.reconciliationHint)
 			|| (cache ? text(cache.record.reconciliationHint) : '')
 			|| null;
+		const tqmsSyncedAt = text(cache?.tqmsSnapshot?.syncedAt)
+			|| (cache ? text(cache.record.tqmsSyncedAt) : '')
+			|| null;
+
 		return {
 			tqmsVehicle,
 			cacheVehicle: cache?.vehicle ?? null,
@@ -301,9 +388,13 @@ export function parseTqmsVehicleSearchMatches(
 			vehicleUid: matchedVehicleUid,
 			version,
 			reconciliationHint,
+			tqmsSyncedAt,
 			isInTqms: true,
 		};
 	});
+
+	const filteredMatches = allMatches.filter((match) => matchesVehicleQuery(match.tqmsVehicle.vehicleNumber, vehicleNumber));
+	return filteredMatches.length > 0 ? filteredMatches : allMatches;
 }
 
 export function parseTqmsVehicleSearchResponse(payload: unknown, vehicleNumber: string): BillingVehicle[] {

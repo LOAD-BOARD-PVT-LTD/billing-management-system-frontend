@@ -109,7 +109,7 @@ function lastSyncLabel(date: Date | null) {
 
 export function TqmsOwnerDirectoryPage() {
   const { organization } = useOrganization();
-  const { isProjectedApiEnabled } = useBootstrapContext();
+  const { isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
   const { state: queryState, setQueryValues } = useUrlQueryState({
     search: '',
     page: '1',
@@ -145,7 +145,7 @@ export function TqmsOwnerDirectoryPage() {
     search: debouncedSearch.trim() || undefined,
   }, isProjectedApiEnabled);
   const useProjected = Boolean(isProjectedApiEnabled && projectedQuery.data);
-  const shouldRunLegacy = !isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data);
+  const shouldRunLegacy = !bootstrapLoading && (!isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data));
 
   const {
     vehicles: sanghVehicles,

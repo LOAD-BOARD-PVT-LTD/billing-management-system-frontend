@@ -5,6 +5,7 @@ import type { DataTableColumn } from '@/components/data-tables/DataTable';
 import { useToast } from '@/components/ui/use-toast';
 import { useAuth } from '@/contexts/auth-context';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
+import { useCan } from '@/features/permissions';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
@@ -17,6 +18,7 @@ import {
 } from '@/features/reports/api/reports-v1.api';
 import { MahasangReportColumnMenu } from '@/features/reports/components/MahasangReportColumnMenu';
 import { ReportDataTable } from '@/features/reports/components/ReportDataTable';
+import { ReportExportActions } from '@/features/reports/components/ReportExportActions';
 import { ReportFiltersCard } from '@/features/reports/components/ReportFiltersCard';
 import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
 import { ReportHighlightText } from '@/features/reports/components/ReportSearchHighlight';
@@ -121,11 +123,9 @@ export function normalizeServerMahasangRow(raw: unknown, index: number): Mahasan
 export function MahasangReportPage() {
   const { toast } = useToast();
   const { user: authUser } = useAuth();
-  const { isProjectedApiEnabled } = useBootstrapContext();
-  const branchesQuery = useBranches();
-  const usersQuery = useUsers();
-  const billingRules = useBillingRules();
-  const vehicleTypesQuery = useVehicleTypes();
+  const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
+  const canReadBillingRules = useCan('BillingRuleResource', 'READ');
+  const branchesQuery = useBranches({ requireCompleteDetails: false });
   const mahasangSettings = useMahasangReportSettings();
   const branchScope = useReportBranchScope();
 
@@ -199,8 +199,15 @@ export function MahasangReportPage() {
     && !serverQuery.isError
     && (serverQuery.data.rows.length === 0 || serverRows.length > 0),
   );
-  const shouldRunLegacy = !isProjectedApiEnabled
-    || (!waitForMahasangSettings && !serverQuery.isLoading && (!serverQuery.data || serverQuery.isError || !canUseServerRows));
+  const shouldRunLegacy = !bootstrapLoading && (
+    !isProjectedApiEnabled
+    || (!waitForMahasangSettings && !serverQuery.isLoading && (!serverQuery.data || serverQuery.isError || !canUseServerRows))
+  );
+  const usersQuery = useUsers({ enabled: shouldRunLegacy });
+  const needsVehicleTypesFallback = shouldRunLegacy
+    || Boolean(filterOptionsQuery.isFetched && !filterOptionsQuery.isFetching && !(filterOptionsQuery.data?.vehicleTypes?.length));
+  const vehicleTypesQuery = useVehicleTypes({ enabled: needsVehicleTypesFallback });
+  const billingRules = useBillingRules({ enabled: shouldRunLegacy && canReadBillingRules });
 
   const { records, isLoading: legacyLoading, isFetching: legacyFetching, error: legacyError, reload: legacyReload } = useReceipts({
     enabled: shouldRunLegacy && branchScope.status === 'ready',
@@ -242,7 +249,14 @@ export function MahasangReportPage() {
       return legacyOptions;
     }
     return {
-      fiscalYears: filterOptionsQuery.data.fiscalYears.length > 0 ? filterOptionsQuery.data.fiscalYears : legacyOptions.fiscalYears,
+      fiscalYears: filterOptionsQuery.data.fiscalYears.length > 0
+        ? filterOptionsQuery.data.fiscalYears
+        : (legacyOptions.fiscalYears.length > 0
+            ? legacyOptions.fiscalYears
+            : Array.from(new Set([
+                bootstrap?.fiscalYears?.currentFiscalYear ?? '',
+                ...(bootstrap?.fiscalYears?.selectableYears ?? []),
+              ].filter(Boolean)))),
       branches: filterOptionsQuery.data.branches.length > 0 ? filterOptionsQuery.data.branches : legacyOptions.branches,
       feeHeads: filterOptionsQuery.data.feeHeads.length > 0
         ? filterOptionsQuery.data.feeHeads.map((title) => ({ value: title, label: title }))
@@ -253,6 +267,8 @@ export function MahasangReportPage() {
     authUser,
     billingRules.config.feeHeads,
     billingRules.config.fiscalYears,
+    bootstrap?.fiscalYears?.currentFiscalYear,
+    bootstrap?.fiscalYears?.selectableYears,
     branchesQuery.records,
     canUseServerRows,
     filterOptionsQuery.data,
@@ -467,7 +483,7 @@ export function MahasangReportPage() {
   };
 
   return (
-    <section className="space-y-4 pb-8">
+    <section className="space-y-2.5 pb-6">
       <ReportPageShell
         title="महासंघ रिपोर्ट"
         description="वित्तीय वर्ष, शाखा, आम्दानी शीर्षक, सवारी प्रकार र मितिअनुसार सवारी बिल कारोबार, धनी/संचालक विवरण र आम्दानी हेर्नुहोस्।"
@@ -475,12 +491,6 @@ export function MahasangReportPage() {
         detailsError={header.error}
         includeHeaderDetails={includeHeader}
         onIncludeHeaderDetailsChange={setIncludeHeader}
-        onExportCsv={() => void exportCsv()}
-        onExportPdf={() => void exportPdf()}
-        isExportingPdf={isExportingPdf}
-        exportDisabled={isTableLoading || Boolean(error) || rows.length === 0}
-        onRefresh={() => void handleRefresh()}
-        isRefreshing={isRefreshing}
       />
 
       {error ? (
@@ -511,6 +521,16 @@ export function MahasangReportPage() {
         isFiltered={hasAnyFilterApplied}
         onUpdate={updateFilter}
         onClear={handleClearFilters}
+        actions={(
+          <ReportExportActions
+            onRefresh={() => void handleRefresh()}
+            isRefreshing={isRefreshing}
+            onExportCsv={() => void exportCsv()}
+            onExportPdf={() => void exportPdf()}
+            exportDisabled={isTableLoading || Boolean(error) || rows.length === 0}
+            isExportingPdf={isExportingPdf}
+          />
+        )}
       />
 
       {!validDateRange ? (
@@ -519,17 +539,23 @@ export function MahasangReportPage() {
         </p>
       ) : null}
 
-      <section className="rounded-xl border border-border/80 bg-card p-4 shadow-sm sm:p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold">महासंघ कारोबार विवरण</h2>
-            <p className="mt-1 text-xs text-muted-foreground">सि.नं. सधैँ देखिन्छ। मिलान अभिलेखमा भएको पुरानो गाडी नम्बर पनि देखाइन्छ।</p>
-          </div>
-          <MahasangReportColumnMenu visibleColumns={visibleColumns} onApply={applyColumns} />
-        </div>
+      <section className="rounded-xl border border-border/80 bg-card p-3 shadow-sm">
         <ReportDataTable
           rows={rows}
           columns={columns}
+          toolbarPrefix={(
+            <div>
+              <h2 className="text-sm font-semibold leading-snug">महासंघ कारोबार विवरण</h2>
+              <p className="text-[11px] leading-snug text-muted-foreground">सि.नं. सधैँ देखिन्छ। मिलान अभिलेखमा भएको पुरानो गाडी नम्बर पनि देखाइन्छ।</p>
+            </div>
+          )}
+          toolbarActions={(
+            <MahasangReportColumnMenu
+              visibleColumns={visibleColumns}
+              onApply={applyColumns}
+              triggerClassName="h-8 gap-1.5 px-2.5 text-xs"
+            />
+          )}
           searchId="mahasang-report-search"
           search={tableSearch}
           onSearchChange={setTableSearch}

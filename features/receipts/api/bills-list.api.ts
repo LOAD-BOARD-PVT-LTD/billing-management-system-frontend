@@ -37,6 +37,50 @@ export interface BillsListQueryParams extends QueryParamsRecord {
   includeFilterOptions?: boolean;
 }
 
+export function buildBillsListQueryParams(
+  params: BillsListQueryParams = {},
+): BillsListQueryParams {
+  const normalized: BillsListQueryParams = {
+    page: params.page ?? 1,
+    pageSize: params.pageSize ?? 50,
+  };
+  if (params.fiscalYear && params.fiscalYear !== 'all') {
+    normalized.fiscalYear = params.fiscalYear;
+  }
+  if (params.branch && params.branch !== 'all') {
+    normalized.branch = params.branch;
+  }
+  if (params.user && params.user !== 'all') {
+    normalized.user = params.user;
+  }
+  if (params.status && params.status !== 'all') {
+    normalized.status = params.status;
+  }
+  if (params.paymentMethod && params.paymentMethod !== 'all') {
+    normalized.paymentMethod = params.paymentMethod;
+  }
+  if (params.billingType && params.billingType !== 'all') {
+    normalized.billingType = params.billingType;
+  }
+  if (params.dateFrom) {
+    normalized.dateFrom = params.dateFrom;
+  }
+  if (params.dateTo) {
+    normalized.dateTo = params.dateTo;
+  }
+  if (params.search) {
+    normalized.search = params.search;
+  }
+  if (params.sortBy && params.sortDir) {
+    normalized.sortBy = params.sortBy;
+    normalized.sortDir = params.sortDir;
+  }
+  if (params.includeFilterOptions === false) {
+    normalized.includeFilterOptions = false;
+  }
+  return normalized;
+}
+
 function readText(record: JsonRecord | null, keys: readonly string[], fallback = ''): string {
   if (!record) return fallback;
   for (const key of keys) {
@@ -268,7 +312,7 @@ export async function fetchBillsList(
   }
 }
 
-const EXPORT_BATCH_SIZE = 200;
+const EXPORT_BATCH_SIZE = 100;
 const MAX_EXPORT_PAGES = 100;
 
 export async function fetchAllBillsList(

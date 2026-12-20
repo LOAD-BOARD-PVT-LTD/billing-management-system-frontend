@@ -82,11 +82,13 @@ function collectSortedUnique(values: readonly string[]): string[] {
 }
 
 export function buildReportFiscalYearOptions(params: {
+  bootstrapFiscalYears?: readonly string[];
   fiscalYears?: readonly Pick<FiscalYear, 'id' | 'name' | 'code'>[];
   receipts?: readonly Pick<ReceiptRecord, 'fiscalYear'>[];
 }): string[] {
-  const { fiscalYears = [], receipts = [] } = params;
+  const { bootstrapFiscalYears = [], fiscalYears = [], receipts = [] } = params;
   return collectSortedUnique([
+    ...bootstrapFiscalYears,
     ...fiscalYears.map((year) => year.name || year.code || year.id),
     ...receipts.map((receipt) => receipt.fiscalYear),
   ]);

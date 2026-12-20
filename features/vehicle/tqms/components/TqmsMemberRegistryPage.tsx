@@ -72,7 +72,7 @@ function downloadCsv(rows: TqmsRegistryVehicle[], organizationName: string) {
 
 export function TqmsMemberRegistryPage() {
   const { organization } = useOrganization();
-  const { isProjectedApiEnabled } = useBootstrapContext();
+  const { isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
   const { state: queryState, setQueryValues } = useUrlQueryState({
     search: '',
     page: '1',
@@ -108,7 +108,7 @@ export function TqmsMemberRegistryPage() {
     search: debouncedInputSearch.trim() || undefined,
   }, isProjectedApiEnabled);
   const useProjected = Boolean(isProjectedApiEnabled && projectedQuery.data);
-  const shouldRunLegacy = !isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data);
+  const shouldRunLegacy = !bootstrapLoading && (!isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data));
 
   const {
     vehicles,

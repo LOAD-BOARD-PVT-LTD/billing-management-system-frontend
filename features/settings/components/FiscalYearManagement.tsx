@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/use-toast';
 import { useAuth } from '@/contexts/auth-context';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import type { BillingFiscalYearControlTarget } from '@/features/settings/api/fiscal-year-management.api';
 import {
@@ -53,7 +54,11 @@ export function FiscalYearManagement() {
 	);
 	const { toast } = useToast();
 	const { user: authUser } = useAuth();
-	const { records: users } = useUsers();
+	const { bootstrap, isLoading: bootstrapLoading } = useBootstrapContext();
+	const bootstrapUserName = typeof bootstrap?.user?.name === 'string' ? bootstrap.user.name.trim() : '';
+	const { records: users } = useUsers({
+		enabled: !bootstrapLoading && !bootstrap && !authUser?.name?.trim(),
+	});
 	const {
 		currentFiscalYear,
 		previousYearControl,
@@ -90,6 +95,7 @@ export function FiscalYearManagement() {
 		: undefined;
 	const performedBy = currentUserRecord?.name.trim()
 		|| authUser?.name?.trim()
+		|| bootstrapUserName
 		|| authUser?.email
 		|| 'System Administrator';
 

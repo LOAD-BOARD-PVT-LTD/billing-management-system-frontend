@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { BillingTotalsSummary } from '@/features/billing/components/create-bill/BillingTotalsSummary';
 
-const paymentMethods = ['नगद', 'बैंक', 'अनलाइन'];
+const paymentMethods = ['नगद', 'अनलाइन', 'QR'];
 
 type PaymentSectionProps = {
 	total: number;

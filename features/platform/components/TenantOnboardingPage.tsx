@@ -909,13 +909,12 @@ export function TenantOnboardingPage() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label htmlFor="onboard-phone">Phone (10 digits)</Label>
+                        <Label htmlFor="onboard-phone">Phone / Mobile</Label>
                         <Input
                           id="onboard-phone"
                           type="tel"
-                          inputMode="numeric"
+                          inputMode="tel"
                           maxLength={PHONE_NUMBER_MAX_LENGTH}
-                          pattern="[0-9]{10}"
                           value={phoneNumber}
                           aria-invalid={Boolean(phoneInlineError)}
                           onChange={(event) => {
@@ -1131,11 +1130,11 @@ export function TenantOnboardingPage() {
                           />
                         </div>
                         <div className="space-y-1">
-                          <Label htmlFor="onboard-branch-phone" className="text-xs">Branch Phone (10 digits)</Label>
+                          <Label htmlFor="onboard-branch-phone" className="text-xs">Branch Phone / Mobile</Label>
                           <Input
                             id="onboard-branch-phone"
                             type="tel"
-                            inputMode="numeric"
+                            inputMode="tel"
                             maxLength={PHONE_NUMBER_MAX_LENGTH}
                             value={initialBranchPhone}
                             aria-invalid={Boolean(branchPhoneInlineError)}

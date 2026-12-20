@@ -16,6 +16,8 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/components/ui/use-toast';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
+import { useReportFilterOptions } from '@/features/reports/hooks/useServerReports';
 import { useMemberVehicleResourceList } from '@/features/vehicle/hooks/useVehicleResourceList';
 import {
   normalizeVehicleTypeList,
@@ -37,12 +39,17 @@ const PREVIEW_CHIP_LIMIT = 6;
 
 export function MahasangReportSettingsControl() {
   const { toast } = useToast();
+  const { isProjectedApiEnabled } = useBootstrapContext();
   const settingsQuery = useMahasangReportSettings();
   const vehicleTypesQuery = useVehicleTypes();
-  const memberVehiclesQuery = useMemberVehicleResourceList();
-
   const [draft, setDraft] = useState<MahasangReportSettings | null>(null);
   const [pickerModal, setPickerModal] = useState<MahasangPickerModalState | null>(null);
+  const filterOptionsQuery = useReportFilterOptions(isProjectedApiEnabled && Boolean(pickerModal));
+  const needsLegacyMemberVehicles = Boolean(pickerModal) && (
+    !isProjectedApiEnabled
+    || Boolean(filterOptionsQuery.isFetched && !filterOptionsQuery.isFetching && !(filterOptionsQuery.data?.vehicleTypes?.length))
+  );
+  const memberVehiclesQuery = useMemberVehicleResourceList(needsLegacyMemberVehicles);
 
   const settings = draft ?? settingsQuery.settings;
 
@@ -52,6 +59,9 @@ export function MahasangReportSettingsControl() {
       for (const vehicleType of record.vehicleTypes) {
         collected.push(vehicleType);
       }
+    }
+    for (const vehicleType of filterOptionsQuery.data?.vehicleTypes ?? []) {
+      collected.push(vehicleType);
     }
     for (const vehicle of memberVehiclesQuery.data ?? []) {
       if (vehicle.tqmsVehicleType && vehicle.tqmsVehicleType !== 'सवारी प्रकार उपलब्ध छैन') {
@@ -67,7 +77,7 @@ export function MahasangReportSettingsControl() {
       collected.push(vehicleType);
     }
     return normalizeVehicleTypeList(collected).sort((left, right) => left.localeCompare(right, 'ne'));
-  }, [memberVehiclesQuery.data, settings?.defaultVehicleTypes, settings?.vehicleTypeGroups, vehicleTypesQuery.records]);
+  }, [filterOptionsQuery.data?.vehicleTypes, memberVehiclesQuery.data, settings?.defaultVehicleTypes, settings?.vehicleTypeGroups, vehicleTypesQuery.records]);
 
   const activeDefaultGroup = useMemo(() => {
     if (!settings?.defaultGroupId) return null;

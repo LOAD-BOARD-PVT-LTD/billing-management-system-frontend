@@ -34,9 +34,9 @@ export function ReportSearchBar({
 
   return (
     <div className={cn('flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between', className)}>
-      <div className="relative w-full sm:max-w-md">
+      <div className="relative w-full sm:max-w-sm lg:w-72 xl:w-80">
         <Search
-          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+          className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
           aria-hidden="true"
         />
         <Input
@@ -46,20 +46,20 @@ export function ReportSearchBar({
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}
           aria-label={ariaLabel ?? placeholder}
-          className={cn('pl-9', value ? 'pr-9' : undefined)}
+          className={cn('h-8 pl-8 text-xs', value ? 'pr-8' : undefined)}
         />
         {value ? (
           <button
             type="button"
             aria-label="खोज हटाउनुहोस्"
             onClick={() => onChange('')}
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         ) : null}
       </div>
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" aria-live="polite">
+      <div className="flex flex-wrap items-center gap-2 whitespace-nowrap text-xs text-muted-foreground" aria-live="polite">
         {hasQuery && exactMatchCount > 0 ? (
           <span
             data-exact-match-badge="true"

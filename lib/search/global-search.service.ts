@@ -4,6 +4,7 @@ import { fetchBranches } from '@/features/administration/branches/api/branches.a
 import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
 import { billingRulesApi } from '@/features/billing-rules/api/billingRulesApi';
 import type { BillingRuleConfig } from '@/features/billing-rules/model/types';
+import type { GroupedSettingsDocument } from '@/features/settings/api/grouped-settings.api';
 import type { MemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
 import { fetchMembersProjectedList } from '@/features/members/api/members-projected.api';
 import type { MemberListRecord } from '@/features/members/model/member';
@@ -705,11 +706,15 @@ export async function executeGlobalSearch(
     signal,
     canReadReceipts = true,
     canAccessPage,
+    branches,
+    groupedSettings,
   }: {
     queryClient?: QueryClient;
     signal?: AbortSignal;
     canReadReceipts?: boolean;
     canAccessPage?: (href: string) => boolean;
+    branches?: Awaited<ReturnType<typeof fetchBranches>>;
+    groupedSettings?: GroupedSettingsDocument | null;
   },
 ): Promise<GlobalSearchResults> {
   const trimmed = query.trim();
@@ -736,14 +741,16 @@ export async function executeGlobalSearch(
     vehicleTypesResult,
   ] = await Promise.allSettled([
     searchBackendMembers(backendQuery, signal),
-    billingRulesApi.list().then((doc) => filterBillingRulesForSearch(doc.config, trimmed)),
+    billingRulesApi.list({ groupedSettings }).then((doc) => filterBillingRulesForSearch(doc.config, trimmed)),
     canReadReceipts ? searchBackendReceiptsTargeted(backendQuery, signal) : Promise.resolve([]),
     fetchVehicleOwnersList({
       search: backendQuery,
       page: 1,
       pageSize: MAX_RESULTS_PER_GROUP,
     }, signal).then((page) => (page?.rows ?? []).slice(0, MAX_RESULTS_PER_GROUP).map(mapOwnerGroupToSearchResult)),
-    fetchBranches().then((branches) => filterBranchesForSearch(branches, trimmed)),
+    branches
+      ? Promise.resolve(filterBranchesForSearch(branches, trimmed))
+      : fetchBranches().then((loadedBranches) => filterBranchesForSearch(loadedBranches, trimmed)),
     fetchVehicleTypes().then((types) => filterVehicleTypesForSearch(types, trimmed)),
   ]);
 

@@ -4,11 +4,13 @@ import { buildApiUrl } from '@/lib/api/request';
 import { authenticatedFetch } from '@/lib/authentication/authenticated-fetch';
 import { clearStoredTenantSelections } from '@/lib/tenant/tenant-storage';
 import {
+  clearSessionCookie,
   getAccessToken,
   getStoredSanghBranch,
   removeAccessToken,
   setAccessToken,
   setStoredSanghBranch,
+  syncSessionCookie,
 } from './token-storage';
 
 type BackendLoginResponse = {
@@ -225,6 +227,13 @@ export async function loginRequest(
     ...(parsedUser.branchName ? {} : (fallbackBranchName ? { branchName: fallbackBranchName } : {})),
   };
 
+  await syncSessionCookie({
+    token: result.token,
+    sanghBranch: user.sanghBranch ?? null,
+    tenantId: user.tenantId ?? null,
+    branchId: user.branchId ?? null,
+  });
+
   const embeddedPermissions = result.permissionResource ?? result.permissionPolicy;
   const embeddedAccess = Array.isArray(result.sthaniyaBranches) || result.allBranches !== undefined
     ? {
@@ -242,7 +251,19 @@ export async function loginRequest(
 }
 
 export async function currentUserRequest(): Promise<User | null> {
-  return userFromAccessToken();
+  const token = getAccessToken();
+  const user = userFromAccessToken(token);
+  if (user && token) {
+    void syncSessionCookie({
+      token,
+      sanghBranch: user.sanghBranch ?? null,
+      tenantId: user.tenantId ?? null,
+      branchId: user.branchId ?? null,
+    });
+  } else if (!user) {
+    void clearSessionCookie();
+  }
+  return user;
 }
 
 export async function logoutRequest(): Promise<void> {
@@ -256,5 +277,6 @@ export async function logoutRequest(): Promise<void> {
   } finally {
     removeAccessToken();
     clearStoredTenantSelections();
+    await clearSessionCookie();
   }
 }

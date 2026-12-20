@@ -18,10 +18,10 @@ const PAGE_HEIGHT = 595.28;
 const MARGIN = 32;
 const BODY_COLOR = rgb(0.04, 0.04, 0.04);
 const LINE_COLOR = rgb(0.08, 0.08, 0.08);
-export const HEADER_RULE_THICKNESS = 1.8;
-export const SUBHEADER_RULE_THICKNESS = 1.5;
-export const BOX_BORDER_THICKNESS = 1.4;
-export const SIGNATURE_LINE_THICKNESS = 0.75;
+export const HEADER_RULE_THICKNESS = 1.15;
+export const SUBHEADER_RULE_THICKNESS = 1.0;
+export const BOX_BORDER_THICKNESS = 0.95;
+export const SIGNATURE_LINE_THICKNESS = 0.65;
 const SUMMARY_BOX_GAP = 8;
 const DEVANAGARI_CHAR = /[\u0900-\u097F\u200C\u200D]/u;
 
@@ -405,13 +405,13 @@ export function formatReceiptBillNumber(receiptNumber: string, branchCode?: stri
   if (dotIndex !== -1) {
     const prefix = trimmed.slice(0, dotIndex).trim();
     const suffix = trimmed.slice(dotIndex + 1).trim();
-    return prefix ? `${prefix}.${toNepaliDigits(suffix)}` : toNepaliDigits(suffix);
+    return toNepaliDigits(prefix ? `${prefix}.${suffix}` : suffix);
   }
   const normalizedBranchCode = branchCode?.trim().replace(/\.+$/u, '');
   if (normalizedBranchCode) {
-    return `${normalizedBranchCode}.${toNepaliDigits(trimmed)}`;
+    return toNepaliDigits(`${normalizedBranchCode}.${trimmed}`);
   }
-  return trimmed.replace(/\d+$/u, (digits) => toNepaliDigits(digits));
+  return toNepaliDigits(trimmed);
 }
 
 const PAYMENT_METHOD_NEPALI_MAP: Record<string, string> = {

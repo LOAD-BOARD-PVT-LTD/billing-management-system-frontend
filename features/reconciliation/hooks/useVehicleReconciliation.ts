@@ -20,7 +20,11 @@ import {
 	ReconciliationConflictError,
 	type EvaluateReconciliationResponse,
 } from '../schemas/reconciliation-v2.schema';
-import { reconcileVehicleLookup } from '../utils/reconciliation-helpers';
+import {
+	areEquivalentReconciliationAddresses,
+	isOwnerReconciliationDiff,
+	reconcileVehicleLookup,
+} from '../utils/reconciliation-helpers';
 import { invalidateVehicleReconciliationCaches } from '../utils/reconciliation-cache';
 import {
 	buildReconciliationAttemptKey,
@@ -117,14 +121,25 @@ export function mapEvaluateResponseToLookupResult(
 		};
 
 	const billingResource = buildVehicleResourceDocumentFromEvaluation(evaluation, resolvedBillingVehicle);
+	const sanitizedDiffs = evaluation.diffs.filter((diff) => {
+		if (diff.key === 'branch') return false;
+		if (
+			diff.key === 'ownerAddress'
+			&& areEquivalentReconciliationAddresses(diff.billingValue, diff.tqmsValue)
+		) {
+			return false;
+		}
+		return true;
+	});
+	const hasRealChanges = sanitizedDiffs.some((diff) => diff.isChanged);
 
-	if (evaluation.status === 'RECONCILIATION_REQUIRED') {
+	if (evaluation.status === 'RECONCILIATION_REQUIRED' && hasRealChanges) {
 		return {
 			type: 'RECONCILIATION_REQUIRED',
 			billingVehicle: resolvedBillingVehicle,
 			tqmsVehicle,
 			billingResource,
-			diffs: evaluation.diffs,
+			diffs: sanitizedDiffs,
 			v2: v2Meta,
 		};
 	}
@@ -134,7 +149,7 @@ export function mapEvaluateResponseToLookupResult(
 		billingVehicle: resolvedBillingVehicle,
 		tqmsVehicle,
 		billingResource,
-		diffs: evaluation.diffs,
+		diffs: sanitizedDiffs,
 		v2: v2Meta,
 	};
 }
@@ -231,13 +246,18 @@ export function useVehicleReconciliation() {
 					const decision: 'KEEP_BILLING' | 'UPDATE_TQMS' = options.option === 'UPDATE_TQMS'
 						? 'UPDATE_TQMS'
 						: 'KEEP_BILLING';
+					const hasContactOnlyOwnerChange = Boolean(
+						!options.ownerChangeType
+						&& decision === 'UPDATE_TQMS'
+						&& options.diffs.some((diff) => isOwnerReconciliationDiff(diff) && diff.isChanged),
+					);
 					try {
 						const committed = await commitVehicleReconciliation({
 							vehicleResourceId: options.billingResource.id,
 							expectedVersion: options.expectedVersion as number,
 							tqmsFingerprint: options.tqmsFingerprint as string,
 							decision,
-							ownerChangeType: options.ownerChangeType ?? null,
+							ownerChangeType: options.ownerChangeType ?? (hasContactOnlyOwnerChange ? 'NAME_CORRECTION' : null),
 							reason: options.reason,
 							tqmsSnapshot: options.tqmsVehicle.resourceContent ?? {},
 							idempotencyKey,

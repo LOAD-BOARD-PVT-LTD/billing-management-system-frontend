@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Download, FileDown, RefreshCw } from 'lucide-react';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { useToast } from '@/components/ui/use-toast';
@@ -14,7 +14,8 @@ import { useFilterVisibility } from '@/features/permissions/hooks/useFilterVisib
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
 import { IncomeReportColumnMenu } from '@/features/reports/components/IncomeReportColumnMenu';
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
-import { ReportHeader } from '@/features/reports/components/ReportHeader';
+import { ReportExportActions } from '@/features/reports/components/ReportExportActions';
+import { ReportPageShell } from '@/features/reports/components/ReportPageShell';
 import { ReportSearchBar } from '@/features/reports/components/ReportSearchBar';
 import { IncomeReportTable, type IncomeReportSortKey } from '@/features/reports/components/IncomeReportTable';
 import { useIncomeReportColumns } from '@/features/reports/hooks/use-income-report-columns';
@@ -50,7 +51,7 @@ import { matchReportRow } from '@/features/reports/utils/report-search';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import type { IncomeReportFilters as IncomeReportFilterValues, IncomeReportRow } from '@/features/reports/types/income-report';
 import type { SortDirection } from '@/components/data-tables/DataTableColumnHeader';
-import { formatCurrency, toEnglishDigits, toNepaliDigits } from '@/utils/numbers';
+import { formatCurrency, toEnglishDigits } from '@/utils/numbers';
 
 const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 
@@ -174,13 +175,12 @@ function hydrateIncomeRowsCustomerPhone(
 
 export function IncomeReportPage() {
   const { user: authUser } = useAuth();
-  const { isProjectedApiEnabled } = useBootstrapContext();
-  const branchesQuery = useBranches();
-  const usersQuery = useUsers();
+  const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
+  const branchesQuery = useBranches({ requireCompleteDetails: false });
   const { showBranchFilter } = useFilterVisibility();
   const canReadReceipts = useCan('BillResource', 'READ');
+  const canReadBillingRules = useCan('BillingRuleResource', 'READ');
   const branchScope = useReportBranchScope();
-  const billingRules = useBillingRules();
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
   const branchBehavior = useMemo(
     () => resolveIncomeReportBranchBehavior({
@@ -281,8 +281,12 @@ export function IncomeReportPage() {
     () => hydrateIncomeRowsCustomerPhone(serverIncomeRows, billsPhoneQuery.data?.rows),
     [billsPhoneQuery.data?.rows, serverIncomeRows],
   );
-  const shouldRunLegacy = !isProjectedApiEnabled
-    || (!serverQuery.isLoading && (!serverQuery.data || serverQuery.isError || !canUseServerRows));
+  const shouldRunLegacy = !bootstrapLoading && (
+    !isProjectedApiEnabled
+    || (!serverQuery.isLoading && (!serverQuery.data || serverQuery.isError || !canUseServerRows))
+  );
+  const usersQuery = useUsers({ enabled: shouldRunLegacy });
+  const billingRules = useBillingRules({ enabled: shouldRunLegacy && canReadBillingRules });
 
   const {
     rows,
@@ -408,7 +412,14 @@ export function IncomeReportPage() {
       return {
         fiscalYears: filterOptionsQuery.data.fiscalYears.length > 0
           ? filterOptionsQuery.data.fiscalYears
-          : buildReportFiscalYearOptions({ fiscalYears: billingRules.config.fiscalYears, receipts: scopedReceipts }),
+          : buildReportFiscalYearOptions({
+              bootstrapFiscalYears: [
+                bootstrap?.fiscalYears?.currentFiscalYear ?? '',
+                ...(bootstrap?.fiscalYears?.selectableYears ?? []),
+              ],
+              fiscalYears: billingRules.config.fiscalYears,
+              receipts: scopedReceipts,
+            }),
         branches: resolvedBranches,
         users: buildReportUserOptions({
           receipts: scopedReceipts,
@@ -428,6 +439,10 @@ export function IncomeReportPage() {
     }
     return {
       fiscalYears: buildReportFiscalYearOptions({
+        bootstrapFiscalYears: [
+          bootstrap?.fiscalYears?.currentFiscalYear ?? '',
+          ...(bootstrap?.fiscalYears?.selectableYears ?? []),
+        ],
         fiscalYears: billingRules.config.fiscalYears,
         receipts: scopedReceipts,
       }),
@@ -449,6 +464,8 @@ export function IncomeReportPage() {
     authUser,
     billingRules.config.feeHeads,
     billingRules.config.fiscalYears,
+    bootstrap?.fiscalYears?.currentFiscalYear,
+    bootstrap?.fiscalYears?.selectableYears,
     branchBehavior.includeAllBranches,
     branchScope.branchName,
     branchScope.isAssignedBranchUser,
@@ -539,34 +556,16 @@ export function IncomeReportPage() {
   };
 
   return (
-    <section className="space-y-4 pb-8">
-      <header className="rounded-xl border border-sky-100 bg-gradient-to-br from-sky-50 via-white to-slate-50 p-5 shadow-sm sm:p-6">
-        <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
-          <div className="min-w-0">
-            <span className="inline-flex rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-800">आम्दानी प्रतिवेदन</span>
-            <h1 className="mt-3 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">आम्दानी रिपोर्ट</h1>
-            <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">छानिएको अवधिको रसिद-आधारित आम्दानी तथा सङ्कलन विवरण हेर्नुहोस्।</p>
-          </div>
-          <ReportHeader
-            details={header.details}
-            includeInExport={includeHeaderDetails}
-            onIncludeInExportChange={setIncludeHeaderDetails}
-            detailsError={header.error}
-          />
-        </div>
-        <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-sky-100 pt-3">
-          <Button type="button" variant="outline" size="sm" className="h-9 gap-2 bg-white" onClick={() => void handleRefresh()} disabled={isRefreshing}>
-            <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />ताजा गर्नुहोस्
-          </Button>
-          <IncomeReportColumnMenu visibleColumns={visibleColumns} onApply={applyColumns} />
-          <Button type="button" variant="outline" size="sm" className="h-9 gap-2 bg-white" onClick={() => void exportExcel()} disabled={isTableLoading || Boolean(error) || sortedRows.length === 0}>
-            <Download className="h-4 w-4" aria-hidden="true" />Excel मा निर्यात
-          </Button>
-          <Button type="button" variant="outline" size="sm" className="h-9 gap-2 bg-white" onClick={() => void exportPdf()} disabled={isTableLoading || Boolean(error) || sortedRows.length === 0 || isExportingPdf} loading={isExportingPdf}>
-            <FileDown className="h-4 w-4" aria-hidden="true" />PDF मा निर्यात
-          </Button>
-        </div>
-      </header>
+    <section className="space-y-2.5 pb-6">
+      <ReportPageShell
+        badgeLabel="आम्दानी प्रतिवेदन"
+        title="आम्दानी रिपोर्ट"
+        description="छानिएको अवधिको रसिद-आधारित आम्दानी तथा सङ्कलन विवरण हेर्नुहोस्।"
+        details={header.details}
+        detailsError={header.error}
+        includeHeaderDetails={includeHeaderDetails}
+        onIncludeHeaderDetailsChange={setIncludeHeaderDetails}
+      />
 
       {error ? (
         <div role="alert" className="flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive sm:flex-row sm:items-center sm:justify-between">
@@ -586,6 +585,16 @@ export function IncomeReportPage() {
         showUserFilter={false}
         onUpdate={updateReportFilter}
         onClear={() => { clearFilters(); setTableSearch(''); setPage(1); }}
+        actions={(
+          <ReportExportActions
+            onRefresh={() => void handleRefresh()}
+            isRefreshing={isRefreshing}
+            onExportCsv={() => void exportExcel()}
+            onExportPdf={() => void exportPdf()}
+            exportDisabled={isTableLoading || Boolean(error) || sortedRows.length === 0}
+            isExportingPdf={isExportingPdf}
+          />
+        )}
       />
 
       {!validDateRange ? (
@@ -594,28 +603,33 @@ export function IncomeReportPage() {
         </div>
       ) : null}
 
-      <section className="rounded-xl border border-border/80 bg-card p-4 shadow-sm sm:p-5" aria-label="आम्दानी विवरण तालिका">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold">आम्दानी विवरण तालिका</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">शुल्क विवरणमा item रकम र त्यसको रसिद जम्मा छुट्टाछुट्टै देखाइएको छ।</p>
+      <section className="rounded-xl border border-border/80 bg-card p-3 shadow-sm sm:p-3.5" aria-label="आम्दानी विवरण तालिका">
+        <div className="mb-2 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold leading-snug">आम्दानी विवरण तालिका</h2>
+            <p className="text-[11px] leading-snug text-muted-foreground">शुल्क विवरणमा item रकम र त्यसको रसिद जम्मा छुट्टाछुट्टै देखाइएको छ।</p>
           </div>
-          <span className="text-xs text-muted-foreground" aria-live="polite">कुल रेकर्ड: {isTableLoading || error ? '—' : toNepaliDigits(totalRowsCount)}</span>
+          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
+            <ReportSearchBar
+              id="income-report-search"
+              value={tableSearch}
+              onChange={(value) => {
+                setTableSearch(value);
+                setPage(1);
+              }}
+              placeholder="रसिद नं., गाडी नं., धनीको नाम, फोन, मिति वा रकम खोज्नुहोस्..."
+              totalCount={totalRowsCount}
+              exactMatchCount={exactMatchRowIds.size}
+              isLoading={isTableLoading || Boolean(error)}
+              countLabel="कुल रेकर्ड"
+            />
+            <IncomeReportColumnMenu
+              visibleColumns={visibleColumns}
+              onApply={applyColumns}
+              triggerClassName="h-8 gap-1.5 px-2.5 text-xs"
+            />
+          </div>
         </div>
-        <ReportSearchBar
-          id="income-report-search"
-          value={tableSearch}
-          onChange={(value) => {
-            setTableSearch(value);
-            setPage(1);
-          }}
-          placeholder="रसिद नं., गाडी नं., धनीको नाम, फोन, मिति वा रकम खोज्नुहोस्..."
-          totalCount={totalRowsCount}
-          exactMatchCount={exactMatchRowIds.size}
-          isLoading={isTableLoading || Boolean(error)}
-          countLabel="कुल रेकर्ड"
-          className="mb-3"
-        />
         <IncomeReportTable
           rows={pageRows}
           allRows={searchedRows}
@@ -638,7 +652,7 @@ export function IncomeReportPage() {
           }}
           pageSizeOptions={PAGE_SIZE_OPTIONS}
           labels={{ ariaLabel: 'आम्दानी रिपोर्ट पृष्ठहरू' }}
-          className="mt-4"
+          className="mt-2.5"
         />
       </section>
     </section>

@@ -1,16 +1,13 @@
-'use client';
+import { VotersNotFoundView } from '@/app/(dashboard)/dashboard/voters/VotersNotFoundView';
+import type { ServerSearchParamsRecord } from '@/lib/api/server-fetch';
 
-import { Vote } from 'lucide-react';
-import { NotFoundState } from '@/components/feedback';
+export const dynamic = 'force-dynamic';
 
-export default function VotersNotFoundPage() {
-  return (
-    <NotFoundState
-      code="404"
-      badge="मतदाता सूची मोड्युल"
-      title="मतदाता सूची पृष्ठ फेला परेन"
-      description="मतदाता सूची (Voter List) सुविधा हाल यस प्रणालीमा उपलब्ध छैन वा निर्माणाधीन अवस्थामा छ।"
-      icon={Vote}
-    />
-  );
+export default async function VotersNotFoundPage({
+  searchParams,
+}: {
+  searchParams: Promise<ServerSearchParamsRecord>;
+}) {
+  await searchParams;
+  return <VotersNotFoundView />;
 }

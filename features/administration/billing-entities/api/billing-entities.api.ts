@@ -32,8 +32,11 @@ export async function fetchBillingEntities(): Promise<BillingEntityRecord[]> {
   return parseBillingEntityList(rows);
 }
 
-export async function createBillingEntity(fields: BillingEntityFields): Promise<BillingEntityRecord> {
-  const existing = await fetchExistingBillingEntitiesForCheck();
+export async function createBillingEntity(
+  fields: BillingEntityFields,
+  existingEntities?: BillingEntityRecord[],
+): Promise<BillingEntityRecord> {
+  const existing = existingEntities ?? (await fetchExistingBillingEntitiesForCheck());
   if (findDuplicateBillingEntityByName(fields.entity, existing)) {
     throw new Error(DUPLICATE_BILLING_ENTITY_NAME_ERROR);
   }
@@ -45,8 +48,12 @@ export async function createBillingEntity(fields: BillingEntityFields): Promise<
   return parseBillingEntity(payload);
 }
 
-export async function updateBillingEntity(id: string, fields: BillingEntityFields): Promise<void> {
-  const existing = await fetchExistingBillingEntitiesForCheck();
+export async function updateBillingEntity(
+  id: string,
+  fields: BillingEntityFields,
+  existingEntities?: BillingEntityRecord[],
+): Promise<void> {
+  const existing = existingEntities ?? (await fetchExistingBillingEntitiesForCheck());
   const current = existing.find((item) => item.id === id);
   const isNameChanging = !current
     || normalizeBillingEntityName(current.entity) !== normalizeBillingEntityName(fields.entity);

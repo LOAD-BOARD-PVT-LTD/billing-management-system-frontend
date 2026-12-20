@@ -3,9 +3,10 @@ import { endpoints } from '@/lib/api/endpoints';
 import { isApiError } from '@/lib/api/errors';
 import { fetchAllResourceRows } from '@/lib/api/stream-resource';
 import { EMPTY_BILLING_RULE_CONFIG } from '@/features/billing-rules/model/defaults';
-import type { BillingRule, BillingRuleConfig, FeeHead, FiscalYear, Validity } from '@/features/billing-rules/model/types';
+import type { BillingRule, BillingRuleConfig, FeeHead, FiscalYear, Frequency, Period, Scope, Validity } from '@/features/billing-rules/model/types';
 import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
 import { getPeriodForFrequency, getValidityForFrequency } from '@/features/billing-rules/utils/rule-period-policy';
+import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
 import { parseStoredFileReference, toStoredFileReference } from '@/shared/files';
 import { formatNepaliFiscalYearLabel } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
@@ -134,6 +135,72 @@ function normalizeFiscalYear(value: unknown, fallbackId?: unknown): FiscalYear |
   };
 }
 
+function normalizeScope(value: unknown): Scope | null {
+  if (value === 'COMMON') return 'COMMON';
+  if (value === 'VEHICLE_TYPE' || value === 'VEHICLE_CATEGORY') return 'VEHICLE_TYPE';
+  return null;
+}
+
+function normalizePeriod(value: unknown, frequency: Frequency): Period | null | undefined {
+  if (value === 'MONTH') return 'MONTH';
+  if (value === 'FISCAL_YEAR' || value === 'YEAR') return 'FISCAL_YEAR';
+  if ((value === null || value === undefined) && frequency === 'ONE_TIME') return null;
+  return undefined;
+}
+
+function normalizeValidity(value: unknown): Validity | null {
+  if (value === 'SAME_DAY') return 'SAME_DAY';
+  if (value === 'END_OF_MONTH') return 'END_OF_MONTH';
+  if (value === 'END_OF_FISCAL_YEAR' || value === 'FISCAL_YEAR') return 'END_OF_FISCAL_YEAR';
+  return null;
+}
+
+function normalizeCategoryNameKey(value: string): string {
+  return value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+}
+
+function isValidBillingRuleDocument(document: BillingRuleResourceDocument): boolean {
+  return (
+    document.config.rules.length >= 1
+    || (document.config.rules.length === 0 && document.config.feeHeads.length === 1 && document.config.fiscalYears.length === 0)
+    || (document.config.rules.length === 0 && document.config.feeHeads.length === 0 && document.config.fiscalYears.length === 1)
+  );
+}
+
+export function resolveBillingRuleVehicleCategories(
+  config: BillingRuleConfig,
+  vehicleCategories: readonly Pick<VehicleTypeRecord, 'id' | 'category'>[],
+): BillingRuleConfig {
+  if (vehicleCategories.length === 0 || config.rules.length === 0) {
+    return config;
+  }
+
+  const validIds = new Set(vehicleCategories.map((category) => category.id));
+  const idByNormalizedName = new Map<string, string>();
+  for (const category of vehicleCategories) {
+    const key = normalizeCategoryNameKey(category.category);
+    if (key && !idByNormalizedName.has(key)) {
+      idByNormalizedName.set(key, category.id);
+    }
+  }
+
+  let changed = false;
+  const resolvedRules = config.rules.map((rule) => {
+    if (rule.scope !== 'VEHICLE_TYPE') return rule;
+    if (rule.vehicleCategoryId && validIds.has(rule.vehicleCategoryId)) return rule;
+    const lookupKey = normalizeCategoryNameKey(rule.vehicleCategoryName || rule.vehicleCategoryId || '');
+    const matchedId = lookupKey ? idByNormalizedName.get(lookupKey) : undefined;
+    if (!matchedId) return rule;
+    changed = true;
+    return {
+      ...rule,
+      vehicleCategoryId: matchedId,
+    };
+  });
+
+  return changed ? { ...config, rules: resolvedRules } : config;
+}
+
 function normalizeRule(candidate: unknown, rootId?: unknown): BillingRule | null {
   const record = asRecord(candidate);
   if (!record) return null;
@@ -148,31 +215,38 @@ function normalizeRule(candidate: unknown, rootId?: unknown): BillingRule | null
   const id = idString(rootId ?? record.id ?? record.resourceId);
   if (!id || !feeHead || !fiscalYear) return null;
 
-  if (record.scope !== 'VEHICLE_TYPE' && record.scope !== 'COMMON') return null;
+  const scope = normalizeScope(record.scope);
+  if (!scope) return null;
   if (record.frequency !== 'PERIODIC' && record.frequency !== 'ONE_TIME') return null;
   if (record.status !== 'ACTIVE' && record.status !== 'INACTIVE') return null;
-  const scope = record.scope;
-  const periodValue = record.period === 'MONTH' || record.period === 'FISCAL_YEAR'
-    ? record.period
-    : (record.period === null || record.period === undefined) && record.frequency === 'ONE_TIME'
-      ? null
-      : undefined;
+  const periodValue = normalizePeriod(
+    record.period ?? record.billingPeriodType ?? record.billing_period_type,
+    record.frequency,
+  );
   if (periodValue === undefined) return null;
-  const validityValue = record.validity ?? record.Validity ?? record.timing;
-  if (validityValue !== 'SAME_DAY' && validityValue !== 'END_OF_MONTH' && validityValue !== 'END_OF_FISCAL_YEAR') {
-    return null;
-  }
-  const validity: Validity = getValidityForFrequency(record.frequency, validityValue as Validity);
+  const normalizedValidity = normalizeValidity(record.validity ?? record.Validity ?? record.timing);
+  if (!normalizedValidity) return null;
+  const validity: Validity = getValidityForFrequency(record.frequency, normalizedValidity);
   const period = getPeriodForFrequency(record.frequency, validity);
   const amount = Number(record.amount);
+  const rawCategoryNameCandidate = (
+    record.vehicleCategory
+    ?? record.vehicle_category
+    ?? record.vehicleCategoryName
+    ?? record.vehicle_category_name
+  );
+  const rawCategoryName = typeof rawCategoryNameCandidate === 'string' && rawCategoryNameCandidate.trim()
+    ? rawCategoryNameCandidate.trim()
+    : undefined;
+  const rawCategoryId = idString(
+    record.vehicleCategoryId
+    ?? record.vehicle_category_id
+    ?? record.vehicleTypeId
+    ?? record.vehicle_type_id,
+  );
   const vehicleCategoryId = scope === 'COMMON'
     ? null
-    : idString(
-      record.vehicleCategoryId
-      ?? record.vehicle_category_id
-      ?? record.vehicleTypeId
-      ?? record.vehicle_type_id,
-    );
+    : (rawCategoryId ?? rawCategoryName ?? null);
   const billingEntityValue = parseSerializedJson(record.billingEntity ?? record.billing_entity);
   const entityId = idString(
     record.billingEntityId
@@ -193,6 +267,7 @@ function normalizeRule(candidate: unknown, rootId?: unknown): BillingRule | null
     billingEntityId: entityId,
     scope,
     vehicleCategoryId,
+    ...(scope === 'VEHICLE_TYPE' && rawCategoryName ? { vehicleCategoryName: rawCategoryName } : {}),
     frequency: record.frequency,
     period,
     validity,
@@ -349,15 +424,14 @@ export function unwrapBillingRuleResource(value: unknown): BillingRuleConfig {
 }
 
 function parseBillingRuleDocumentsList(rows: unknown[]): BillingRuleResourceDocument[] {
-  const documents = rows.map(mapBillingRuleResource);
-  if (documents.some((document) => !(
-    document.config.rules.length >= 1
-    || (document.config.rules.length === 0 && document.config.feeHeads.length === 1 && document.config.fiscalYears.length === 0)
-    || (document.config.rules.length === 0 && document.config.feeHeads.length === 0 && document.config.fiscalYears.length === 1)
-  ))) {
-    throw new Error('The BillingRuleResource list contains an invalid resource record.');
-  }
-  return documents;
+  return rows.flatMap((row) => {
+    try {
+      const document = mapBillingRuleResource(row);
+      return isValidBillingRuleDocument(document) ? [document] : [];
+    } catch {
+      return [];
+    }
+  });
 }
 
 export async function listBillingRuleResources(): Promise<BillingRuleResourceDocument[]> {
@@ -403,12 +477,7 @@ export async function listActiveBillingRuleResources(
     return extractActiveBillingRuleItems(payload).flatMap((item) => {
       try {
         const doc = mapBillingRuleResource(item);
-        const hasValidResource = (
-          doc.config.rules.length >= 1
-          || (doc.config.rules.length === 0 && doc.config.feeHeads.length === 1 && doc.config.fiscalYears.length === 0)
-          || (doc.config.rules.length === 0 && doc.config.feeHeads.length === 0 && doc.config.fiscalYears.length === 1)
-        );
-        return hasValidResource ? [doc] : [];
+        return isValidBillingRuleDocument(doc) ? [doc] : [];
       } catch {
         return [];
       }

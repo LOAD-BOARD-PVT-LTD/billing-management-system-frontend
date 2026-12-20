@@ -26,17 +26,23 @@ import type { User } from '@/types/auth';
 export interface BootstrapContextValue {
   bootstrap: BootstrapPayload | null;
   isLoading: boolean;
+  isFetching: boolean;
+  isUnauthenticated: boolean;
+  error: Error | null;
   isProjectedApiEnabled: boolean;
   isVehicleReconciliationV2Enabled: boolean;
-  refetch: () => Promise<unknown>;
+  refetch: () => Promise<{ error: unknown }>;
 }
 
 const DEFAULT_BOOTSTRAP_CONTEXT: BootstrapContextValue = {
   bootstrap: null,
   isLoading: false,
+  isFetching: false,
+  isUnauthenticated: false,
+  error: null,
   isProjectedApiEnabled: process.env.NEXT_PUBLIC_ENABLE_PROJECTED_API === 'true',
   isVehicleReconciliationV2Enabled: false,
-  refetch: async () => null,
+  refetch: async () => ({ error: null }),
 };
 
 const BootstrapContext = createContext<BootstrapContextValue>(DEFAULT_BOOTSTRAP_CONTEXT);
@@ -87,11 +93,20 @@ export function seedBootstrapCaches(
   }
 }
 
-export function BootstrapProvider({ children }: { children: ReactNode }) {
+export interface BootstrapProviderProps {
+  children: ReactNode;
+  initialBootstrap?: BootstrapPayload | null;
+}
+
+export function BootstrapProvider({
+  children,
+  initialBootstrap = null,
+}: BootstrapProviderProps) {
   const { user, isAuthenticated, authReady } = useAuth();
   const queryClient = useQueryClient();
 
   const enabled = authReady && isAuthenticated && Boolean(user);
+  const isUnauthenticated = authReady && (!isAuthenticated || !user);
   const query = useQuery<BootstrapPayload | null>({
     queryKey: bootstrapKeys.session(user?.id, user?.tenantId),
     queryFn: async ({ signal }) => {
@@ -104,9 +119,11 @@ export function BootstrapProvider({ children }: { children: ReactNode }) {
     refetchOnWindowFocus: true,
   });
 
-  const bootstrap = isAuthenticated ? (query.data ?? null) : null;
+  const bootstrap = isAuthenticated ? (query.data ?? initialBootstrap ?? null) : null;
 
-  const isLoading = enabled && query.isLoading;
+  const isLoading = !authReady || (enabled && !bootstrap && (query.isPending || query.isLoading));
+  const isFetching = enabled && query.isFetching;
+  const error = query.error instanceof Error ? query.error : null;
   const isProjectedApiEnabled = Boolean(bootstrap) || process.env.NEXT_PUBLIC_ENABLE_PROJECTED_API === 'true';
   const isVehicleReconciliationV2Enabled = Boolean(bootstrap?.capabilities?.vehicleReconciliationV2);
 
@@ -114,11 +131,23 @@ export function BootstrapProvider({ children }: { children: ReactNode }) {
     () => ({
       bootstrap,
       isLoading,
+      isFetching,
+      isUnauthenticated,
+      error,
       isProjectedApiEnabled,
       isVehicleReconciliationV2Enabled,
       refetch: query.refetch,
     }),
-    [bootstrap, isLoading, isProjectedApiEnabled, isVehicleReconciliationV2Enabled, query.refetch],
+    [
+      bootstrap,
+      error,
+      isFetching,
+      isLoading,
+      isProjectedApiEnabled,
+      isUnauthenticated,
+      isVehicleReconciliationV2Enabled,
+      query.refetch,
+    ],
   );
 
   return (

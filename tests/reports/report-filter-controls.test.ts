@@ -4,7 +4,10 @@ import { createElement } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
+import { ReportFiltersCard } from '@/features/reports/components/ReportFiltersCard';
+import { buildReportFiscalYearOptions } from '@/features/reports/utils/report-filter-options';
 import { createQueryClient } from '@/lib/query/query-client';
+import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 import { assertContainsText, assertExcludesText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
 import { isIncomeReportFiltered, readIncomeReportFilters, buildUpdatedIncomeReportSearchParams } from '@/features/reports/utils/income-report-filters';
 
@@ -71,5 +74,76 @@ describe('report filter controls', () => {
     assert.equal(filters.user, 'all');
     assert.equal(isIncomeReportFiltered(params, new Date(2026, 10, 28)), false);
     assert.equal(updated.has('user'), false);
+  });
+
+  it('uses full-width flexbox rows for report filters so fewer filters fill the container', () => {
+    const incomeHtml = renderComponentHtml(
+      createElement(
+        QueryClientProvider,
+        { client: createQueryClient() },
+        createElement(IncomeReportFilters, {
+          filters: readIncomeReportFilters(new URLSearchParams()),
+          fiscalYears: ['2083/84'],
+          branches: [],
+          users: [],
+          feeHeads: [],
+          isFiltered: false,
+          showBranchFilter: false,
+          showUserFilter: false,
+          showFeeHeadFilter: false,
+          onUpdate: () => {},
+          onClear: () => {},
+        }),
+      ),
+    );
+    assert.ok(incomeHtml.includes('flex flex-wrap items-end gap-2.5'));
+    assert.ok(incomeHtml.includes('flex-1'));
+    assert.equal(incomeHtml.includes('xl:grid-cols-8'), false);
+
+    const cardHtml = renderComponentHtml(
+      createElement(
+        QueryClientProvider,
+        { client: createQueryClient() },
+        createElement(ReportFiltersCard, {
+          idPrefix: 'test-report',
+          filters: readIncomeReportFilters(new URLSearchParams()),
+          fiscalYears: ['2083/84'],
+          branches: [],
+          feeHeads: [],
+          showBranchFilter: false,
+          isFiltered: false,
+          onUpdate: () => {},
+          onClear: () => {},
+        }),
+      ),
+    );
+    assert.ok(cardHtml.includes('flex flex-wrap items-end gap-2.5'));
+    assert.ok(cardHtml.includes('flex-1'));
+    assert.equal(cardHtml.includes('lg:grid-cols-7'), false);
+  });
+
+  it('populates fiscal years from bootstrapFiscalYears without requiring BillingRuleResource', () => {
+    const options = buildReportFiscalYearOptions({
+      bootstrapFiscalYears: ['2083/84', '2082/83', '2081/82'],
+      fiscalYears: [],
+      receipts: [],
+    });
+    assert.deepEqual(options, ['2081/82', '2082/83', '2083/84']);
+  });
+
+  it('gates useBillingRules behind legacy fallback and permission checks on all report pages', () => {
+    const reportPages = [
+      'FeeHeadWiseReportPage.tsx',
+      'IncomeReportPage.tsx',
+      'MahasangReportPage.tsx',
+      'VehicleCategoryReportPage.tsx',
+    ] as const;
+
+    for (const fileName of reportPages) {
+      const source = readWorkspaceFile('features', 'reports', 'components', fileName);
+      assert.equal(source.includes('useBillingRules()'), false, `${fileName} must not call useBillingRules() unconditionally`);
+      assert.ok(source.includes("useCan('BillingRuleResource', 'READ')"), `${fileName} must check BillingRuleResource:READ permission`);
+      assert.ok(source.includes('useBillingRules({ enabled:'), `${fileName} must gate useBillingRules with enabled`);
+    }
   });
 });

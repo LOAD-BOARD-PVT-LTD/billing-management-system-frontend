@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react';
 import { useAuth } from '@/contexts/auth-context';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useOrganization } from '@/contexts/organization-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
@@ -9,6 +10,16 @@ import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { createReportHeaderDetails, resolveReportHeaderBranch } from '@/features/reports/utils/report-header';
 import { formatReportDate } from '@/features/reports/utils/report-format';
 import { useTenantContext } from '@/contexts/tenant-context';
+
+function readBootstrapText(record: Record<string, unknown> | null | undefined, keys: readonly string[]): string {
+  if (!record) return '';
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return '';
+}
 
 export function formatReportOfficeAddress(
   branch?: Pick<BranchRecord, 'name' | 'address'>,
@@ -45,9 +56,22 @@ export function useReportHeaderDetails(
   branchNameOverride = '',
 ) {
   const { user: authUser } = useAuth();
+  const { bootstrap, isLoading: bootstrapLoading } = useBootstrapContext();
   const { organization } = useOrganization();
   const { activeBranch } = useTenantContext();
-  const { records: users, error: userError } = useUsers();
+  const bootstrapBranchId = readBootstrapText(bootstrap?.user, ['branchId', 'branch_id']);
+  const bootstrapBranchName = readBootstrapText(bootstrap?.user, ['branchName', 'branch_name']);
+  const hasKnownBranch = Boolean(
+    branchNameOverride.trim()
+    || activeBranch
+    || authUser?.branchId?.trim()
+    || authUser?.branchName?.trim()
+    || bootstrapBranchId
+    || bootstrapBranchName,
+  );
+  const { records: users, error: userError } = useUsers({
+    enabled: !bootstrapLoading && !bootstrap && !hasKnownBranch,
+  });
   const { records: branches, loadError: branchError } = useBranches();
 
   return useMemo(() => {
@@ -57,10 +81,10 @@ export function useReportHeaderDetails(
     const { branch, branchName } = resolveReportHeaderBranch({
       branches,
       activeBranch,
-      branchId: user?.branchId || authUser?.branchId,
+      branchId: user?.branchId || authUser?.branchId || bootstrapBranchId,
       branchNameOverride,
       authBranchName: authUser?.branchName,
-      userBranchName: user?.branchName,
+      userBranchName: user?.branchName || bootstrapBranchName,
     });
     const fallbackOfficeAddress = organization.officeAddress;
     const dateFromText = dateFrom ? formatReportDate(dateFrom) : '';
@@ -86,5 +110,5 @@ export function useReportHeaderDetails(
       }, organization.nameNepali),
       error: userError || branchError ? 'प्रयोगकर्ताको शाखा विवरण लोड हुन सकेन।' : undefined,
     };
-  }, [activeBranch, authUser, branches, branchError, branchNameOverride, dateFrom, dateTo, organization.nameNepali, organization.officeAddress, reportTitle, userError, users]);
+  }, [activeBranch, authUser, bootstrapBranchId, bootstrapBranchName, branches, branchError, branchNameOverride, dateFrom, dateTo, organization.nameNepali, organization.officeAddress, reportTitle, userError, users]);
 }

@@ -411,13 +411,13 @@ describe('Branch (Sakha) duplicate code/name prevention and backend error code h
     assertExcludesText(editSelfHtml, DUPLICATE_BRANCH_NAME_ERROR);
   });
 
-  test('validateBranch, createBranch, updateBranch, and BranchForm enforce valid 10-digit Sakha phone numbers', async () => {
+  test('validateBranch, createBranch, updateBranch, and BranchForm enforce valid Sakha phone and mobile numbers', async () => {
     const invalidIssue = validateBranch(makeBranchFields({ phone: '12345' }));
     assert.ok(invalidIssue);
     assert.equal(invalidIssue.field, 'phone');
     assert.equal(invalidIssue.code, 'INVALID_PHONE');
 
-    for (const rejectedPhone of ['+977-9841234567', '9779841234567', '057-520670']) {
+    for (const rejectedPhone of ['+977-9841234567', '9779841234567', '984123456', '057-52233']) {
       const issue = validateBranch(makeBranchFields({ phone: rejectedPhone }));
       assert.ok(issue, `Expected ${rejectedPhone} to be rejected`);
       assert.equal(issue.field, 'phone');
@@ -427,6 +427,9 @@ describe('Branch (Sakha) duplicate code/name prevention and backend error code h
     assert.equal(validateBranch(makeBranchFields({ phone: '' })), null);
     assert.equal(validateBranch(makeBranchFields({ phone: '9841234567' })), null);
     assert.equal(validateBranch(makeBranchFields({ phone: '९८४१२३४५६७' })), null);
+    assert.equal(validateBranch(makeBranchFields({ phone: '057-520670' })), null);
+    assert.equal(validateBranch(makeBranchFields({ phone: '०५७-५२२३३८' })), null);
+    assert.equal(validateBranch(makeBranchFields({ phone: '01-5195477' })), null);
 
     const invalidFormHtml = renderComponentHtml(
       createElement(BranchForm, {

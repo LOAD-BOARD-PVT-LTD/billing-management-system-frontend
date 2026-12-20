@@ -27,7 +27,7 @@ export function PlatformSettingsConsole() {
   const { tenantId } = useTenantContext();
   const queryClient = useQueryClient();
   const { records: branches } = useBranches();
-  const groupedQuery = useGroupedSettingsQuery(undefined, { requireFullDocument: true });
+  const groupedQuery = useGroupedSettingsQuery();
   const resolvedQuery = useResolvedSettingsQuery();
   const permissionResources = usePermissionResources(tenantId ?? undefined);
   const { toast } = useToast();

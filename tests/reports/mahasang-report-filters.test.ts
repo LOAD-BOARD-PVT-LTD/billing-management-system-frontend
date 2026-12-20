@@ -163,7 +163,9 @@ describe('Mahasangh Report Filters & Reusable ReportFiltersCard', () => {
     assertContainsText(html, 'मिति आधार');
     assertContainsText(html, 'भुक्तानी मिति वा मान्य अवधि अनुसार रिपोर्ट छान्नुहोस्।');
     assertContainsText(html, 'फिल्टर हटाउनुहोस्');
-    assertContainsText(html, 'lg:grid-cols-7');
+    assertContainsText(html, 'flex flex-wrap items-end gap-2.5');
+    assertContainsText(html, 'flex-1');
+    assertExcludesText(html, 'lg:grid-cols-7');
     assertExcludesText(html, 'border-t border-border/70');
   });
 

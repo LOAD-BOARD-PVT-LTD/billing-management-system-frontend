@@ -44,8 +44,14 @@ function dateToIso(date: Date) {
 export function GeneralBillingWorkspace() {
   const { user: authUser } = useAuth();
   const { organization } = useOrganization();
-  const { isProjectedApiEnabled } = useBootstrapContext();
-  const { records: users } = useUsers();
+  const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
+  const rawBootstrapBranchId = bootstrap?.user?.branchId ?? bootstrap?.user?.branch_id;
+  const bootstrapBranchId = typeof rawBootstrapBranchId === 'string' || typeof rawBootstrapBranchId === 'number'
+    ? String(rawBootstrapBranchId).trim()
+    : '';
+  const { records: users } = useUsers({
+    enabled: !bootstrapLoading && !bootstrap && !authUser?.branchId?.trim(),
+  });
   const fiscalYearManagement = useFiscalYearManagement();
   const vatSettings = useVatSettings();
   const { records: branches, isLoading: isLoadingBranches, loadError: branchError } = useBranches();
@@ -64,7 +70,7 @@ export function GeneralBillingWorkspace() {
     },
     isProjectedApiEnabled && customerLookupEnabled,
   );
-  const shouldRunLegacyReceipts = customerLookupEnabled && (
+  const shouldRunLegacyReceipts = !bootstrapLoading && customerLookupEnabled && (
     !isProjectedApiEnabled || (!projectedCustomerBillsQuery.isLoading && !projectedCustomerBillsQuery.data)
   );
   const {
@@ -111,7 +117,7 @@ export function GeneralBillingWorkspace() {
   const [formError, setFormError] = useState<string | null>(null);
   const [savedBill, setSavedBill] = useState<SavedBill | null>(null);
 
-  const assignedBranchId = authUser?.branchId?.trim() || currentUser?.branchId?.trim() || '';
+  const assignedBranchId = authUser?.branchId?.trim() || bootstrapBranchId || currentUser?.branchId?.trim() || '';
   const billingBranches = filterBranchesByAssignedBranch(activeBranches, assignedBranchId);
   const assignedBranch = billingBranches[0];
   const effectiveBranchId = assignedBranchId
@@ -337,13 +343,12 @@ export function GeneralBillingWorkspace() {
               सम्पर्क नम्बर
               <Input
                 type="tel"
-                inputMode="numeric"
+                inputMode="tel"
                 value={customer.phone}
                 aria-invalid={Boolean(customerPhoneError)}
                 onChange={(event) => updateCustomer('phone', sanitizePhoneNumberInput(event.target.value))}
-                placeholder="9841234567"
+                placeholder="9841234567 / 057-522338"
                 maxLength={PHONE_NUMBER_MAX_LENGTH}
-                pattern="[0-9]{10}"
               />
               {customerPhoneError ? (
                 <p role="alert" className="text-xs font-normal text-destructive">
@@ -447,8 +452,8 @@ export function GeneralBillingWorkspace() {
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="नगद">नगद</SelectItem>
-                <SelectItem value="बैंक">बैंक</SelectItem>
                 <SelectItem value="अनलाइन">अनलाइन</SelectItem>
+                <SelectItem value="QR">QR</SelectItem>
               </SelectContent>
             </Select>
           </label>

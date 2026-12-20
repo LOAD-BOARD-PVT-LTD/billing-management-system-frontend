@@ -48,7 +48,7 @@ export const DEFAULT_USER_PERMISSION_CATALOG: PermissionCatalogResource[] = [
   { resource: 'BillingEntityResource', actions: ['CREATE', 'READ', 'UPDATE', 'DELETE'] },
   { resource: 'BranchResource', actions: ['CREATE', 'READ', 'UPDATE', 'DELETE'] },
   { resource: 'UserResource', actions: ['CREATE', 'READ', 'UPDATE', 'DELETE'] },
-  { resource: 'SettingResource', actions: ['READ', 'UPDATE', 'MANAGE'] },
+  { resource: 'SettingResource', actions: ['READ', 'UPDATE', 'MANAGE', 'MANAGE_FISCAL_YEAR', 'MANAGE_SMS'] },
   { resource: 'PermissionResource', actions: ['CREATE', 'READ', 'UPDATE', 'ASSIGN', 'REPAIR_ACCESS_CONTROL', 'MANAGE'] },
   { resource: 'AuditTrailResource', actions: ['READ'] },
 ];
@@ -100,6 +100,14 @@ export const EXTRA_PERMISSION_MODULES: ReadonlyArray<{
     items: [
       { key: 'BillingRuleResource:READ', resource: 'BillingRuleResource', action: 'READ', label: 'नियम हेर्ने' },
       { key: 'BillingRuleResource:UPDATE', resource: 'BillingRuleResource', action: 'UPDATE', label: 'नियम सुधार' },
+    ],
+  },
+  {
+    id: 'sms',
+    title: 'SMS तथा सूचना',
+    description: 'रसिद भुक्तानी प्राप्त SMS सन्देश पठाउने तथा व्यवस्थापन गर्ने अधिकार',
+    items: [
+      { key: 'SettingResource:MANAGE_SMS', resource: 'SettingResource', action: 'MANAGE_SMS', label: 'SMS पठाउने (Manage SMS)' },
     ],
   },
 ];

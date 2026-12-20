@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import {
   fetchReceipts,
   fetchReceiptsByFiscalYear,
@@ -10,6 +11,11 @@ import {
   streamReceiptsByFiscalYear,
 } from '@/features/receipts/api/bill-resource.api';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
+import {
+  selectFiscalYearManagement,
+  type FiscalYearManagementDocument,
+} from '@/features/settings/api/fiscal-year-management.api';
+import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
 import { streamWithThrottledFlush } from '@/lib/api/stream-resource';
 import { receiptsKeys } from '@/lib/query/query-keys';
 
@@ -18,8 +24,17 @@ export interface UseReceiptsOptions {
   fiscalYear?: string;
 }
 
+function useBootstrapFiscalYearSettings(): FiscalYearManagementDocument | undefined {
+  const { bootstrap } = useBootstrapContext();
+  return useMemo(() => {
+    const doc = buildGroupedSettingsDocumentFromResolved(bootstrap?.settingsResolved);
+    return doc ? selectFiscalYearManagement(doc) : undefined;
+  }, [bootstrap?.settingsResolved]);
+}
+
 export function useReceipts(options?: UseReceiptsOptions) {
   const queryClient = useQueryClient();
+  const fiscalYearSettings = useBootstrapFiscalYearSettings();
   const requestedFiscalYear = options?.fiscalYear?.trim() ?? '';
   const isFiscalYearScoped = Boolean(requestedFiscalYear && requestedFiscalYear !== 'all');
 
@@ -32,8 +47,8 @@ export function useReceipts(options?: UseReceiptsOptions) {
     queryFn: ({ signal }) => {
       if (typeof window === 'undefined') {
         return isFiscalYearScoped
-          ? fetchReceiptsByFiscalYear(requestedFiscalYear, { signal })
-          : fetchReceipts(signal);
+          ? fetchReceiptsByFiscalYear(requestedFiscalYear, { signal, fiscalYearSettings })
+          : fetchReceipts(signal, fiscalYearSettings);
       }
 
       return streamWithThrottledFlush<ReceiptRecord[]>({
@@ -43,10 +58,12 @@ export function useReceipts(options?: UseReceiptsOptions) {
           isFiscalYearScoped
             ? streamReceiptsByFiscalYear(requestedFiscalYear, {
                 signal,
+                fiscalYearSettings,
                 onBatch,
               })
             : streamReceipts({
                 signal,
+                fiscalYearSettings,
                 onBatch,
               })
         ),
@@ -60,10 +77,10 @@ export function useReceipts(options?: UseReceiptsOptions) {
   const ensureRecords = useCallback(() => {
     return queryClient.fetchQuery({
       queryKey: receiptsKeys.lists(),
-      queryFn: ({ signal }) => fetchReceipts(signal),
+      queryFn: ({ signal }) => fetchReceipts(signal, fiscalYearSettings),
       staleTime: 0,
     });
-  }, [queryClient]);
+  }, [fiscalYearSettings, queryClient]);
 
   return {
     records,
@@ -84,13 +101,17 @@ export interface VehicleReceiptTarget {
 
 export function useVehicleReceipts(vehicle: VehicleReceiptTarget | null | undefined) {
   const queryClient = useQueryClient();
+  const fiscalYearSettings = useBootstrapFiscalYearSettings();
   const vehicleNumber = vehicle?.vehicleNumber?.trim() ?? '';
   const vehicleId = vehicle?.vehicleId?.trim() ?? '';
   const hasTarget = Boolean(vehicleNumber || vehicleId);
 
   const query = useQuery({
     queryKey: receiptsKeys.byVehicle(vehicleNumber, vehicleId),
-    queryFn: ({ signal }) => fetchReceiptsByVehicle(vehicleNumber, vehicleId, { signal }),
+    queryFn: ({ signal }) => fetchReceiptsByVehicle(vehicleNumber, vehicleId, {
+      signal,
+      fiscalYearSettings,
+    }),
     enabled: hasTarget,
   });
 
@@ -129,6 +150,7 @@ export function useVehicleReceipts(vehicle: VehicleReceiptTarget | null | undefi
       queryKey,
       queryFn: ({ signal }) => fetchReceiptsByVehicle(targetNumber, targetId, {
         signal,
+        fiscalYearSettings,
         ...(alternateVehicleNumbers.length > 0 ? { alternateVehicleNumbers } : {}),
         ...(alternateVehicleIds.length > 0 ? { alternateVehicleIds } : {}),
       }),
@@ -138,7 +160,7 @@ export function useVehicleReceipts(vehicle: VehicleReceiptTarget | null | undefi
       queryClient.setQueryData(receiptsKeys.byVehicle(targetNumber, targetId), recordsResult);
     }
     return recordsResult;
-  }, [queryClient, vehicleId, vehicleNumber]);
+  }, [fiscalYearSettings, queryClient, vehicleId, vehicleNumber]);
 
   return {
     records,

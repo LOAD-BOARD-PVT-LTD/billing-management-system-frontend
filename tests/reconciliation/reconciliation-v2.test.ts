@@ -8,11 +8,15 @@ import {
 	updateVehicleSmsPhone,
 } from '@/features/billing/api/vehicle-resource.api';
 import type { BillingVehicle } from '@/features/billing/model/types';
+import { parseTqmsVehicleSearchMatches } from '@/features/billing/schemas/tqms-vehicle-search.schema';
 import {
+	areEquivalentReconciliationAddresses,
 	commitVehicleReconciliation,
 	evaluateVehicleReconciliation,
+	isOwnerIdentityReconciliationDiff,
 	mapEvaluatedVehicleToBillingVehicle,
 	mapEvaluateResponseToLookupResult,
+	parseEvaluateReconciliationResponse,
 	ReconciliationConflictError,
 } from '@/features/reconciliation';
 import { linkVehicleIdentityV2, markVehicleDistinctV2 } from '@/features/vehicle/identity';
@@ -339,5 +343,221 @@ describe('V2 Vehicle Reconciliation & Phase 0 Optimizations', () => {
 		assert.equal(posts[0]?.body.tqmsVehicleId, '36059');
 		assert.equal(posts[1]?.path, 'vehicles/identity/mark-distinct');
 		assert.equal(linked.changeType, 'IDENTITY_CHANGE');
+	});
+
+	test('parseTqmsVehicleSearchMatches overlays latest cache_results[].tqmsSnapshot onto stale tqms_results', () => {
+		const payload = {
+			Code: 200,
+			Message: 'Success',
+			Data: {
+				Paging: { Page: 1, PageSize: 20, TotalItems: 1, TotalPages: 1 },
+				cache_results: [
+					{
+						cache_id: 13828,
+						VehicleId: 36225,
+						VehicleNumber: 'GA-45-KA-45',
+						NormalizedVehicleNumber: 'GA45KA45',
+						VehicleType: 'SCANIA',
+						VehicleTypeId: 17,
+						vehicleCategoryId: 17,
+						vehicleCategoryName: 'ttttttttt',
+						billingCategory: 'ttttttttt',
+						tqmsVehicleType: 'SCANIA',
+						version: 1,
+						vehicleUid: 'VUID-36225',
+						reconciliationHint: 'DIFF_DETECTED',
+						tqmsSyncedAt: '2026-12-18T09:16:42.920205947+00:00',
+						tqmsSnapshot: {
+							VehicleId: 36225,
+							VehicleNumber: 'GA-45-KA-47',
+							NormalizedVehicleNumber: 'GA-45-KA-47',
+							VehicleType: 'SCANIA',
+							Registration: { Status: 'ACTIVE' },
+							Owners: [
+								{
+									Name: 'Nisha dasf Dangi',
+									Phone: '9696969697',
+									Address: 'gfhfsd, fdgfdg, Mugu, Karnali',
+									SanghBranch: 'Loadboard sthaniya, Lumbini sangh',
+									OwnerId: 25776,
+									Type: 'INDIVIDUAL',
+								},
+							],
+							sanghBranch: 'Loadboard sthaniya, Lumbini sangh',
+							syncedAt: '2026-12-18T09:16:42.920205947+00:00',
+						},
+						Owners: [
+							{
+								Name: 'Nisha dasf Dangi',
+								Phone: '9696969697',
+								Address: 'Karnali Province (P6), Mugu, fdgfdg, gfhfsd',
+								OwnerId: 25776,
+								SanghBranch: 'Loadboard sthaniya',
+							},
+						],
+					},
+				],
+				tqms_results: [
+					{
+						VehicleId: 36225,
+						VehicleNumber: 'GA-45-KA-45',
+						NormalizedVehicleNumber: 'GA45KA45',
+						VehicleType: 'SCANIA',
+						Registration: { Status: 'ACTIVE' },
+						VehicleTypeId: 17,
+						vehicleCategoryId: 17,
+						vehicleCategoryName: 'ttttttttt',
+						billingCategory: 'ttttttttt',
+						tqmsVehicleType: 'SCANIA',
+						reconciliationHint: 'DIFF_DETECTED',
+						matchedCacheId: 13828,
+						matchedVehicleUid: 'VUID-36225',
+						Owners: [
+							{
+								Name: 'Nisha dasf Dangi',
+								Phone: '9696969697',
+								Address: 'gfhfsd, fdgfdg, Mugu, Karnali',
+								SanghBranch: 'Loadboard sthaniya',
+								OwnerId: 25776,
+								Type: 'INDIVIDUAL',
+							},
+						],
+					},
+				],
+			},
+		};
+
+		const matches = parseTqmsVehicleSearchMatches(payload, 'GA-45-KA-47');
+		assert.equal(matches.length, 1);
+		assert.equal(matches[0]?.tqmsVehicle.vehicleNumber, 'GA-45-KA-47');
+		assert.equal(matches[0]?.cacheVehicle?.vehicleNumber, 'GA-45-KA-45');
+		assert.equal(matches[0]?.tqmsVehicle.vehicleCategoryId, '17');
+		assert.equal(matches[0]?.tqmsVehicle.vehicleCategoryName, 'ttttttttt');
+		assert.equal(matches[0]?.tqmsVehicle.tqmsVehicleTypeId, '17');
+		assert.equal(matches[0]?.tqmsSyncedAt, '2026-12-18T09:16:42.920205947+00:00');
+		assert.equal(matches[0]?.tqmsVehicle.resourceContent.VehicleNumber, 'GA-45-KA-47');
+	});
+
+	test('areEquivalentReconciliationAddresses normalizes province labels and comma token order', () => {
+		assert.equal(
+			areEquivalentReconciliationAddresses(
+				'Karnali Province (P6), Mugu, fdgfdg, gfhfsd',
+				'gfhfsd, fdgfdg, Mugu, Karnali',
+			),
+			true,
+		);
+		assert.equal(
+			areEquivalentReconciliationAddresses('Hetauda, Makwanpur', 'Bharatpur, Chitwan'),
+			false,
+		);
+	});
+
+	test('mapEvaluateResponseToLookupResult filters equivalent address diffs and separates owner identity vs contact changes', () => {
+		const baseEvaluate = {
+			success: true,
+			vehicleUid: 'VUID-36225',
+			vehicleResourceId: '13828',
+			version: 1,
+			hasBillingHistory: true,
+			tqmsFingerprint: 'sha256:aaa',
+			confirmedFingerprint: 'sha256:bbb',
+			billingVehicle: {
+				id: '13828',
+				vehicleResourceId: '13828',
+				tqmsVehicleId: '36225',
+				vehicleNumber: 'GA-45-KA-45',
+				vehicleType: 'SCANIA',
+				ownerName: 'Nisha dasf Dangi',
+				phone: '9696969697',
+				ownerAddress: 'Karnali Province (P6), Mugu, fdgfdg, gfhfsd',
+				resourceContent: {
+					Owners: [{ OwnerId: 25776, Name: 'Nisha dasf Dangi', Phone: '9696969697', Address: 'Karnali Province (P6), Mugu, fdgfdg, gfhfsd' }],
+				},
+			},
+			tqmsVehicle: {
+				tqmsVehicleId: '36225',
+				vehicleNumber: 'GA-45-KA-47',
+				vehicleType: 'SCANIA',
+				ownerName: 'Nisha dasf Dangi',
+				phone: '9696969697',
+				ownerAddress: 'gfhfsd, fdgfdg, Mugu, Karnali',
+				resourceContent: {
+					Owners: [{ OwnerId: 25776, Name: 'Nisha dasf Dangi', Phone: '9696969697', Address: 'gfhfsd, fdgfdg, Mugu, Karnali' }],
+				},
+			},
+		};
+
+		// 1. Plate change + equivalent address -> RECONCILIATION_REQUIRED with only vehicleNumber changed
+		const plateAndEquivAddr = mapEvaluateResponseToLookupResult(
+			parseEvaluateReconciliationResponse({
+				...baseEvaluate,
+				status: 'RECONCILIATION_REQUIRED',
+				diffs: [
+					{ key: 'vehicleNumber', label: 'सवारी नम्बर', billingValue: 'GA-45-KA-45', tqmsValue: 'GA-45-KA-47', isChanged: true },
+					{ key: 'ownerAddress', label: 'धनीको ठेगाना', billingValue: 'Karnali Province (P6), Mugu, fdgfdg, gfhfsd', tqmsValue: 'gfhfsd, fdgfdg, Mugu, Karnali', isChanged: true },
+				],
+			}),
+		);
+		assert.equal(plateAndEquivAddr.type, 'RECONCILIATION_REQUIRED');
+		if (plateAndEquivAddr.type === 'RECONCILIATION_REQUIRED') {
+			const changed = plateAndEquivAddr.diffs.filter((d) => d.isChanged);
+			assert.equal(changed.length, 1);
+			assert.equal(changed[0]?.key, 'vehicleNumber');
+			assert.equal(
+				changed.some((d) => isOwnerIdentityReconciliationDiff(d, plateAndEquivAddr.billingVehicle, plateAndEquivAddr.tqmsVehicle)),
+				false,
+			);
+		}
+
+		// 2. ONLY equivalent address -> MATCHED (no unnecessary prompt)
+		const onlyEquivAddr = mapEvaluateResponseToLookupResult(
+			parseEvaluateReconciliationResponse({
+				...baseEvaluate,
+				status: 'RECONCILIATION_REQUIRED',
+				tqmsVehicle: { ...baseEvaluate.tqmsVehicle, vehicleNumber: 'GA-45-KA-45' },
+				diffs: [
+					{ key: 'ownerAddress', label: 'धनीको ठेगाना', billingValue: 'Karnali Province (P6), Mugu, fdgfdg, gfhfsd', tqmsValue: 'gfhfsd, fdgfdg, Mugu, Karnali', isChanged: true },
+				],
+			}),
+		);
+		assert.equal(onlyEquivAddr.type, 'MATCHED');
+
+		// 3. Real phone change for same owner -> RECONCILIATION_REQUIRED but NOT an owner-identity change
+		const phoneChange = mapEvaluateResponseToLookupResult(
+			parseEvaluateReconciliationResponse({
+				...baseEvaluate,
+				status: 'RECONCILIATION_REQUIRED',
+				tqmsVehicle: { ...baseEvaluate.tqmsVehicle, vehicleNumber: 'GA-45-KA-45', phone: '9800000002' },
+				diffs: [
+					{ key: 'phone', label: 'फोन', billingValue: '9696969697', tqmsValue: '9800000002', isChanged: true },
+				],
+			}),
+		);
+		assert.equal(phoneChange.type, 'RECONCILIATION_REQUIRED');
+		if (phoneChange.type === 'RECONCILIATION_REQUIRED') {
+			assert.equal(
+				phoneChange.diffs.some((d) => d.isChanged && isOwnerIdentityReconciliationDiff(d, phoneChange.billingVehicle, phoneChange.tqmsVehicle)),
+				false,
+			);
+		}
+
+		// 4. Real owner name change -> RECONCILIATION_REQUIRED AND isOwnerIdentityReconciliationDiff is true
+		const ownerNameChange = mapEvaluateResponseToLookupResult(
+			parseEvaluateReconciliationResponse({
+				...baseEvaluate,
+				status: 'RECONCILIATION_REQUIRED',
+				tqmsVehicle: { ...baseEvaluate.tqmsVehicle, ownerName: 'Sita Gurung' },
+				diffs: [
+					{ key: 'ownerName', label: 'धनीको नाम', billingValue: 'Nisha dasf Dangi', tqmsValue: 'Sita Gurung', isChanged: true },
+				],
+			}),
+		);
+		assert.equal(ownerNameChange.type, 'RECONCILIATION_REQUIRED');
+		if (ownerNameChange.type === 'RECONCILIATION_REQUIRED') {
+			assert.equal(
+				ownerNameChange.diffs.some((d) => d.isChanged && isOwnerIdentityReconciliationDiff(d, ownerNameChange.billingVehicle, ownerNameChange.tqmsVehicle)),
+				true,
+			);
+		}
 	});
 });

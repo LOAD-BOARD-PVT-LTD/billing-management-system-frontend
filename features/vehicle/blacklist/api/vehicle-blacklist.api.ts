@@ -13,7 +13,7 @@ import { getNepaliFiscalYear } from '@/utils/nepali-calender-dates/nepali-fiscal
 
 type JsonRecord = Record<string, unknown>;
 
-const BLACKLIST_PAGE_SIZE = 100;
+const BLACKLIST_PAGE_SIZE = 50;
 const MAX_BLACKLIST_PAGES = 50;
 
 const EMPTY_METADATA: VehicleStatusMetadata = {
@@ -91,14 +91,9 @@ function mapMemberBlacklistRowToRecord(value: unknown): VehicleBlacklistRecord |
     || metadata?.isBlacklisted === true
   );
 
-  const rawSource = asText(row.blacklistSource ?? row.blacklist_source ?? metadata?.blacklistSource);
-  const blacklistSource: 'billing-member' | 'tqms' = rawSource === 'billing-member'
+  const blacklistSource: 'billing-member' | 'tqms' = memberNumber
     ? 'billing-member'
-    : rawSource === 'tqms'
-      ? 'tqms'
-      : memberNumber
-        ? 'billing-member'
-        : 'tqms';
+    : 'tqms';
 
   const tags = readStringTags(
     row.currentTags ?? row.current_tags ?? row.tags ?? metadata?.tags,
@@ -163,8 +158,8 @@ async function fetchBlacklistedMembers(
   for (let page = 1; page <= MAX_BLACKLIST_PAGES; page += 1) {
     const payload = await apiClient.get<unknown>(
       endpoints.members.list({
+        tab: 'all_blacklisted',
         fiscalYear,
-        tab: 'blacklisted',
         page,
         pageSize: BLACKLIST_PAGE_SIZE,
       }),

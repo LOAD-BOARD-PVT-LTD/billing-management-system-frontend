@@ -120,7 +120,7 @@ export function UsersPage() {
     isFetching: isFetchingBranches,
     loadError: branchesError,
     reload: reloadBranches,
-  } = useBranches();
+  } = useBranches({ requireCompleteDetails: false });
   const { toast } = useToast();
   const {
     logs: rawLoginLogs,

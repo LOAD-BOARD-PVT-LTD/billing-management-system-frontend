@@ -31,7 +31,6 @@ export function createMembersExportTemplate(
       { id: 'tags', label: 'ट्याग', width: 65, pdfValue: (r) => r.tags?.map(formatVehicleTagLabel).join(', ') || '-' },
       { id: 'fiscalYearName', label: 'आर्थिक वर्ष', width: 50, align: 'center', pdfValue: (r) => r.fiscalYearName || '-' },
       { id: 'phone', label: 'फोन नम्बर', width: 60, pdfValue: (r) => r.phone || '-' },
-      { id: 'email', label: 'इमेल', width: 75, pdfValue: (r) => r.email || '-' },
       { id: 'address', label: 'ठेगाना', width: 85, pdfValue: (r) => r.address || '-' },
       {
         id: 'registrationDate',
