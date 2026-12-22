@@ -74,6 +74,7 @@ type VehicleBillingProps = {
 	onReloadBillingRules: () => void;
 	onBillingDetailsChange: (details: BillDetails) => void;
 	assignedBranchId?: string | null;
+	defaultBranchId?: string | null;
 };
 
 export const VehicleBilling = memo(function VehicleBilling({
@@ -90,6 +91,7 @@ export const VehicleBilling = memo(function VehicleBilling({
 	onReloadBillingRules,
 	onBillingDetailsChange,
 	assignedBranchId,
+	defaultBranchId,
 }: VehicleBillingProps) {
 	const [billingDate] = useState<Date>(() => new Date());
 	const [periodStart, setPeriodStart] = useState<Date | undefined>(() => parseDate(vehicle.periodStart) ?? new Date());
@@ -114,9 +116,13 @@ export const VehicleBilling = memo(function VehicleBilling({
 	);
 	const hasAssignedBranch = Boolean(assignedBranchId?.trim());
 	const assignedBranch = billingBranches[0];
+	const normalizedDefaultBranchId = defaultBranchId?.trim() ?? '';
+	const defaultBranch = normalizedDefaultBranchId
+		? billingBranches.find((branch) => branch.id === normalizedDefaultBranchId)
+		: undefined;
 	const branchValue = hasAssignedBranch
 		? assignedBranch?.id ?? ''
-		: selectedBranchId || matchedBranch?.id || activeBranches[0]?.id || '';
+		: selectedBranchId || defaultBranch?.id || matchedBranch?.id || billingBranches[0]?.id || '';
 	const selectedBranch = billingBranches.find((branch) => branch.id === branchValue);
 	const toDateValue = (date: Date | undefined) => (date
 		? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`

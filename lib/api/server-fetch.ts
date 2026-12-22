@@ -886,12 +886,17 @@ export async function prefetchServerBillingNew(
   bootstrap: BootstrapPayload | null,
 ): Promise<void> {
   const fiscalYear = resolveServerFiscalYear(bootstrap);
-  const payload = await serverFetchJson<unknown>(endpoints.billingRules.active({ fiscalYear }), { session });
-  if (!payload) return;
-  const document = buildBillingRuleDocumentFromRaw(payload, bootstrap);
-  if (document) {
-    queryClient.setQueryData(billingRulesKeys.active(fiscalYear), document);
-  }
+  await Promise.all([
+    serverFetchJson<unknown>(endpoints.billingRules.active({ fiscalYear }), { session })
+      .then((payload) => {
+        if (!payload) return;
+        const document = buildBillingRuleDocumentFromRaw(payload, bootstrap);
+        if (document) {
+          queryClient.setQueryData(billingRulesKeys.active(fiscalYear), document);
+        }
+      }),
+    prefetchServerVehicleTypes(queryClient, session),
+  ]);
 }
 
 export async function prefetchServerBillingRules(

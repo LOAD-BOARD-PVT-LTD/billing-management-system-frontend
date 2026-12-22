@@ -296,7 +296,8 @@ describe('Frontend Debloat & Optimization Regressions', () => {
     assert.equal(tqmsSearchHook.includes('staleTime:'), false);
 
     const generalBilling = readWorkspaceFile('features', 'billing', 'components', 'create-bill', 'GeneralBillingWorkspace.tsx');
-    assert.ok(generalBilling.includes('useBillsList'));
+    assert.equal(generalBilling.includes('useReceipts('), false);
+    assert.equal(generalBilling.includes('useBillsList('), false);
 
     const compliancePage = readWorkspaceFile('features', 'vehicle', 'compliance', 'components', 'VehicleCompliancePage.tsx');
     assert.ok(compliancePage.includes('isPlaceholderData'));

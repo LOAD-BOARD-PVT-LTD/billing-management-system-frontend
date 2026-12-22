@@ -58,7 +58,7 @@ export function useCreateBill() {
 
   const mutation = useMutation({
     mutationFn: async (input: CreateBillInput) => {
-      if (!isBillingBranchAllowed(input.details.branchId, user?.branchId)) {
+      if (!isBillingBranchAllowed(input.details.branchId, user?.branchId, user?.role)) {
         throw new Error('तपाईंलाई तोकिएको शाखाबाट मात्र बिल बनाउन मिल्छ।');
       }
       const savedBill = await createBill(input);

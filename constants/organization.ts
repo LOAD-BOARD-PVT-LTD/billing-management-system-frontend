@@ -51,6 +51,6 @@ export const organizationConfig = {
     { name: 'पथलैया', phoneNumbers: ['९८४५०५९४७५'] },
   ],
   featureFlags: {
-    generalBilling: process.env.NEXT_PUBLIC_ENABLE_GENERAL_BILLING === 'true',
+    generalBilling: false,
   },
 } as const satisfies OrganizationConfig;

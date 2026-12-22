@@ -51,6 +51,14 @@ export function derivePlatformFeatures(
       detail: settings ? `${settings.linkedFeeRules.rules.length} rules` : undefined,
     },
     {
+      id: 'general-billing',
+      label: 'General Billing (सामान्य बिलिङ)',
+      category: 'Billing',
+      enabled: settings?.generalBilling?.enabled === true,
+      description: 'Enable non-membership general cash billing tab inside the billing workspace.',
+      settingKey: 'generalBilling',
+    },
+    {
       id: 'sms-gateway',
       label: 'SMS Notification Gateway',
       category: 'Notifications',

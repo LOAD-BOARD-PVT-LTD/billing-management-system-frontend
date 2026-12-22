@@ -504,41 +504,41 @@ describe('4. Bill API, Receipts, and Numbering', () => {
 
       await assert.rejects(
         () => correctReceipt(baseReceipt, baseCorrection, ''),
-        /रसिद सुधारको कारण आवश्यक छ।/,
+        /सुधार गर्ने कारण अनिवार्य छ।/,
       );
 
       await assert.rejects(
         () => correctReceipt(baseReceipt, baseCorrection, '   '),
-        /रसिद सुधारको कारण आवश्यक छ।/,
+        /सुधार गर्ने कारण अनिवार्य छ।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, baseCorrection, 'कुनै कारण'),
+        () => correctReceipt(baseReceipt, baseCorrection, 'भुक्तानी मिति गलत थियो'),
         /सुधार गर्न कम्तीमा एउटा विवरण परिवर्तन गर्नुहोस्।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...baseCorrection, billingDate: '' }, 'मिति सुधार'),
+        () => correctReceipt(baseReceipt, { ...baseCorrection, billingDate: '' }, 'भुक्तानी मिति गलत थियो'),
         /भुक्तानी विधि र आवश्यक मितिहरू आवश्यक छन्।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...baseCorrection, periodEnd: '' }, 'मिति सुधार'),
+        () => correctReceipt(baseReceipt, { ...baseCorrection, periodEnd: '' }, 'अवधि सच्याएको'),
         /भुक्तानी विधि र आवश्यक मितिहरू आवश्यक छन्।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...baseCorrection, periodStart: '2081-05-01', periodEnd: '2081-04-01' }, 'मिति सुधार'),
+        () => correctReceipt(baseReceipt, { ...baseCorrection, periodStart: '2081-05-01', periodEnd: '2081-04-01' }, 'अवधि सच्याएको'),
         /सेवा सुरु मिति समाप्ति मितिभन्दा पछि हुन मिल्दैन।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...baseCorrection, items: [] }, 'रकम सुधार'),
+        () => correctReceipt(baseReceipt, { ...baseCorrection, items: [] }, 'शीर्षक सच्याएको'),
         /कम्तीमा एउटा शुल्क शीर्षक आवश्यक छ।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...baseCorrection, items: [{ ...baseCorrection.items[0], amount: -10 }] }, 'रकम सुधार'),
+        () => correctReceipt(baseReceipt, { ...baseCorrection, items: [{ ...baseCorrection.items[0], amount: -10 }] }, 'रकम सच्याएको'),
         /शुल्क शीर्षक र मान्य रकम आवश्यक छन्।/,
       );
     });
@@ -703,6 +703,151 @@ describe('4. Bill API, Receipts, and Numbering', () => {
         ],
       });
       assert.deepEqual(response.changedFields, ['items']);
+    });
+
+    test('supports editing and clearing टिप्पणी (note) as a note-only receipt repair', async () => {
+      let sentBody: Record<string, unknown> | undefined;
+      apiClient.put = async <T>(_url: string, body?: unknown): Promise<T> => {
+        sentBody = body as Record<string, unknown>;
+        return {
+          success: true,
+          billId: 'B10',
+        } as unknown as T;
+      };
+
+      const addNoteResponse = await correctReceipt(
+        baseReceipt,
+        {
+          billingDate: '2081-04-01',
+          periodStart: '2081-04-01',
+          periodEnd: '2081-04-30',
+          paymentMethod: 'नगद',
+          items: [{ title: 'Dues', amount: 500, feeHeadId: '1', billingEntityId: '1', billingEntity: 'E', ruleId: null }],
+          note: '  नयाँ टिप्पणी  ',
+        },
+        'टिप्पणी थपिएको',
+      );
+      assert.deepEqual(sentBody, {
+        note: 'नयाँ टिप्पणी',
+        reason: 'टिप्पणी थपिएको',
+      });
+      assert.deepEqual(addNoteResponse.changedFields, ['note']);
+
+      const receiptWithNote: ReceiptRecord = {
+        ...baseReceipt,
+        bill: {
+          ...baseReceipt.bill,
+          content: {
+            ...baseReceipt.bill.content,
+            note: 'पुरानो टिप्पणी',
+          },
+        },
+      };
+      const clearNoteResponse = await correctReceipt(
+        receiptWithNote,
+        {
+          billingDate: '2081-04-01',
+          periodStart: '2081-04-01',
+          periodEnd: '2081-04-30',
+          paymentMethod: 'नगद',
+          items: [{ title: 'Dues', amount: 500, feeHeadId: '1', billingEntityId: '1', billingEntity: 'E', ruleId: null }],
+          note: '   ',
+        },
+        'टिप्पणी हटाइएको',
+      );
+      assert.deepEqual(sentBody, {
+        note: '',
+        reason: 'टिप्पणी हटाइएको',
+      });
+      assert.deepEqual(clearNoteResponse.changedFields, ['note']);
+    });
+
+    test('detects repaired receipts from auditHistory, bills/list metadata, and local overlay', () => {
+      const { normalizeBillsListPayload } = require('@/features/receipts/api/bills-list.api') as typeof import('@/features/receipts/api/bills-list.api');
+      const { applyRepairedReceiptOverlay } = require('@/features/receipts/utils/repaired-receipts-store') as typeof import('@/features/receipts/utils/repaired-receipts-store');
+
+      const repairedFromResource = parseBillResource({
+        id: 22,
+        resource_name: 'BillResource',
+        createdAt: '2026-12-10T10:00:00Z',
+        inner_content: {
+          billingType: 'MEMBERSHIP',
+          vehicle: { id: '201', vehicleNumber: 'BA-1-JA-2020', vehicleType: 'Taxi', ownerName: 'Ram', phone: '9800000000', address: 'Ktm' },
+          branch: { id: '1', name: 'Main Branch', BranchCode: 'MAIN', address: '', phone: '', contactPerson: '' },
+          fiscalYear: '2083/84',
+          billingDate: '2026-12-10',
+          periodStart: '2026-12-10',
+          periodEnd: '2027-01-10',
+          items: [{ feeHeadId: '1', title: 'Fee', billingEntityId: '1', billingEntity: 'E', ruleId: null, amount: 500 }],
+          subtotal: 500,
+          discount: 0,
+          total: 500,
+          paymentMethod: 'नगद',
+          status: 'PAID',
+          auditHistory: [{ action: 'REPAIRED', reason: 'रकम गलत थियो', at: '2026-12-11T05:00:00Z' }],
+        },
+      });
+      assert.equal(repairedFromResource.isRepaired, true);
+      assert.deepEqual(repairedFromResource.lastCorrection, {
+        reason: 'रकम गलत थियो',
+        at: '2026-12-11T05:00:00Z',
+      });
+
+      const listPage = normalizeBillsListPayload({
+        rows: [
+          {
+            id: '31',
+            receiptNumber: 'MAIN.31',
+            billingType: 'MEMBERSHIP',
+            vehicleNumber: 'NA-1-KHA-3131',
+            customerName: 'Sita',
+            fiscalYear: '2083/84',
+            branchName: 'Main Branch',
+            billingDate: '2026-12-10',
+            validUntil: '2027-01-10',
+            paymentMethod: 'नगद',
+            status: 'PAID',
+            totalAmount: 1000,
+            isRepaired: true,
+            repairReason: 'मिति सच्याएको',
+            repairedAt: '2026-12-12T06:00:00Z',
+          },
+          {
+            id: '32',
+            receiptNumber: 'MAIN.32',
+            billingType: 'MEMBERSHIP',
+            vehicleNumber: 'NA-1-KHA-3232',
+            customerName: 'Hari',
+            fiscalYear: '2083/84',
+            branchName: 'Main Branch',
+            billingDate: '2026-12-10',
+            validUntil: '2027-01-10',
+            paymentMethod: 'नगद',
+            status: 'PAID',
+            totalAmount: 1200,
+          },
+        ],
+        total: 2,
+        page: 1,
+        pageSize: 50,
+      });
+      assert.ok(listPage);
+      assert.equal(listPage.rows[0]?.isRepaired, true);
+      assert.deepEqual(listPage.rows[0]?.lastCorrection, {
+        reason: 'मिति सच्याएको',
+        at: '2026-12-12T06:00:00Z',
+      });
+      assert.equal(listPage.rows[1]?.isRepaired, undefined);
+
+      const overlaid = applyRepairedReceiptOverlay(listPage.rows, {
+        '32': { reason: 'भुक्तानी विधि सच्याएको', at: '2026-12-13T07:00:00Z' },
+      });
+      assert.equal(overlaid[0]?.lastCorrection?.reason, 'मिति सच्याएको');
+      assert.equal(overlaid[1]?.isRepaired, true);
+      assert.deepEqual(overlaid[1]?.lastCorrection, {
+        reason: 'भुक्तानी विधि सच्याएको',
+        at: '2026-12-13T07:00:00Z',
+      });
     });
   });
 

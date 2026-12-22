@@ -6,13 +6,15 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/use-toast';
-import { BillingEntitiesTable } from './BillingEntitiesTable';
+import { useVatSettings } from '@/features/settings/hooks/useVatSettings';
+import { BillingEntitiesTable, isBillingEntityVatApplied } from './BillingEntitiesTable';
 import { BillingEntityDialog } from './BillingEntityDialog';
 import { useBillingEntities } from '../hooks/useBillingEntities';
 import type { BillingEntityFields, BillingEntityRecord, BillingEntityStatus } from '../types/billing-entity.types';
 
 export function BillingEntitiesPage() {
   const { records, isLoading, isFetching, isSaving, error, create, update, reload } = useBillingEntities();
+  const vatSettings = useVatSettings();
   const [search, setSearch] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<BillingEntityRecord | null>(null);
@@ -24,7 +26,7 @@ export function BillingEntitiesPage() {
     if (isRefreshing) return;
     setIsManualRefreshing(true);
     try {
-      const result = await reload();
+      const [result] = await Promise.all([reload(), vatSettings.reload()]);
       if (result.error) {
         toast({
           title: 'Refresh failed',
@@ -54,8 +56,9 @@ export function BillingEntitiesPage() {
       record.email,
       record.phoneNumber,
       record.address,
+      isBillingEntityVatApplied(record.id, vatSettings.settings) ? 'vat लागू' : 'non-vat vat लागू छैन',
     ].join(' ').toLowerCase().includes(query));
-  }, [records, search]);
+  }, [records, search, vatSettings.settings]);
 
   const openCreateDialog = () => {
     setEditingRecord(null);
@@ -179,6 +182,7 @@ export function BillingEntitiesPage() {
           ) : filteredRecords.length ? (
             <BillingEntitiesTable
               rows={filteredRecords}
+              vatSettings={vatSettings.settings}
               onEdit={openEditDialog}
               onStatusChange={(record, status) => void handleStatusChange(record, status)}
               isSaving={isSaving}

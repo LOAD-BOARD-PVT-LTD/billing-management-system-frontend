@@ -10,6 +10,7 @@ import { endpoints } from '@/lib/api/endpoints';
 import {
   buildGroupedSettingsDocumentFromResolved,
   fetchGroupedSettingsDocument,
+  hasResolvedGeneralBillingSetting,
   type GroupedSettingsDocument,
 } from '@/features/settings/api/grouped-settings.api';
 import { bootstrapKeys, settingsKeys } from '@/lib/query/query-keys';
@@ -17,6 +18,7 @@ import { bootstrapKeys, settingsKeys } from '@/lib/query/query-keys';
 export interface UseGroupedSettingsQueryOptions {
   enabled?: boolean;
   requireFullDocument?: boolean;
+  requireGeneralBilling?: boolean;
 }
 
 export function useGroupedSettingsQuery<TSelected = GroupedSettingsDocument>(
@@ -34,7 +36,11 @@ export function useGroupedSettingsQuery<TSelected = GroupedSettingsDocument>(
   const tenantContext = useOptionalTenantContext();
   const sanghBranch = tenantContext?.sanghBranch?.trim() || undefined;
   const tenantKey = sanghBranch || tenantContext?.tenantId?.trim() || null;
-  const requireFullDocument = options?.requireFullDocument === true;
+  const requireFullDocument = options?.requireFullDocument === true
+    || (
+      options?.requireGeneralBilling === true
+      && !hasResolvedGeneralBillingSetting(bootstrap?.settingsResolved)
+    );
   const resolvedDocument = useMemo(
     () => (requireFullDocument ? null : buildGroupedSettingsDocumentFromResolved(bootstrap?.settingsResolved)),
     [bootstrap?.settingsResolved, requireFullDocument],

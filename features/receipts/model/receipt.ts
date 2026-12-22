@@ -31,6 +31,7 @@ export interface ReceiptRecord {
   externalContent?: unknown;
   printedCopyCount: number;
   lastPrintedAt?: string;
+  isRepaired?: boolean;
   lastCorrection?: { reason: string; at: string };
 }
 

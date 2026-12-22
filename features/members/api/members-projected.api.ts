@@ -161,10 +161,11 @@ function toMemberListRecord(row: JsonRecord, params?: MembersProjectedListParams
     .filter(Boolean);
   const editableTags = extractEditableVehicleTags(rawTagStrings);
   const vehicleResourceId = readText(row, ['vehicleResourceId', 'vehicle_resource_id', 'cacheId', 'cache_id', 'id']);
+  const cacheId = readText(row, ['cacheId', 'cache_id', 'vehicleResourceId', 'vehicle_resource_id', 'id']);
   return {
     vehicleId: vehicleId || readText(row, ['vehicleNumber', 'id']),
     vehicleResourceId,
-    cacheId: readText(row, ['cacheId', 'cache_id', 'vehicleResourceId', 'vehicle_resource_id', 'id']),
+    cacheId,
     memberNumber: readText(row, ['memberNumber', 'member_number'], vehicleId || '—'),
     vehicleNumber: readText(row, ['vehicleNumber', 'vehicle_number']),
     tqmsVehicleType: readText(row, ['tqmsVehicleType', 'tqms_vehicle_type']),

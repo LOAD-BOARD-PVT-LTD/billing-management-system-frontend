@@ -40,8 +40,8 @@ type MembersDialogsProps = {
   onConfirmTag: (record: MemberListRecord, reason: string) => Promise<void>;
   onConfirmBlacklist: (record: MemberListRecord, reason: string) => Promise<void>;
   onConfirmRemoveBlacklist?: (record: MemberListRecord, reason: string) => Promise<void>;
-  onConfirmRemove: (record: MemberListRecord) => Promise<void>;
   onRequestRemoveBlacklist?: (record: MemberListRecord) => void;
+  onConfirmRemove: (record: MemberListRecord) => Promise<void>;
   onOpenBlacklist: () => void;
 };
 
@@ -60,8 +60,8 @@ export function MembersDialogs({
   onConfirmTag,
   onConfirmBlacklist,
   onConfirmRemoveBlacklist,
-  onConfirmRemove,
   onRequestRemoveBlacklist,
+  onConfirmRemove,
   onOpenBlacklist,
 }: MembersDialogsProps) {
   const { t } = useTranslations();
@@ -339,7 +339,6 @@ export function MembersDialogs({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
       <Dialog open={blacklistTarget !== null} onOpenChange={(open) => { if (!open && !isSaving) onCloseBlacklist(); }}>
         <DialogContent className="max-w-lg">
           <DialogHeader>

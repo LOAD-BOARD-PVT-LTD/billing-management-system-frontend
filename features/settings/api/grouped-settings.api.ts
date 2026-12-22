@@ -53,6 +53,9 @@ export interface GroupedSettingsContent {
   displacedTagging: {
     enabled: boolean;
   };
+  generalBilling: {
+    enabled: boolean;
+  };
   mahasangReport: MahasangReportSettings;
 }
 
@@ -104,6 +107,9 @@ export const DEFAULT_GROUPED_SETTINGS: GroupedSettingsContent = {
   },
   displacedTagging: {
     enabled: true,
+  },
+  generalBilling: {
+    enabled: false,
   },
   mahasangReport: DEFAULT_MAHASANG_REPORT_SETTINGS,
 };
@@ -249,6 +255,7 @@ function isGroupedSettingContent(content: JsonRecord | null): content is JsonRec
     || content.insuranceEligibility !== undefined
     || content.receiptCancelWindow !== undefined
     || content.displacedTagging !== undefined
+    || content.generalBilling !== undefined
     || content.mahasangReport !== undefined
   );
 }
@@ -276,6 +283,14 @@ function mergeGroupedContent(content: JsonRecord): GroupedSettingsContent {
   const cancelRaw = asSettingRecord(receiptsRaw?.cancellation) ?? asSettingRecord(content.receiptCancelWindow);
   const mahasangRaw = asSettingRecord(reportsRaw?.mahasang) ?? asSettingRecord(content.mahasangReport);
   const displacedRaw = asSettingRecord(vehicleManagementRaw?.displacedTagging) ?? asSettingRecord(content.displacedTagging);
+  const generalBillingRaw = asSettingRecord(billingRaw?.generalBilling) ?? asSettingRecord(content.generalBilling);
+  const generalBillingEnabled = typeof generalBillingRaw?.enabled === 'boolean'
+    ? generalBillingRaw.enabled
+    : typeof billingRaw?.generalBilling === 'boolean'
+      ? billingRaw.generalBilling
+      : typeof content.generalBilling === 'boolean'
+        ? content.generalBilling
+        : false;
 
   let smsSettings = DEFAULT_SMS_SETTINGS;
   if (smsRaw) {
@@ -350,6 +365,9 @@ function mergeGroupedContent(content: JsonRecord): GroupedSettingsContent {
     },
     displacedTagging: {
       enabled: typeof displacedRaw?.enabled === 'boolean' ? displacedRaw.enabled : true,
+    },
+    generalBilling: {
+      enabled: generalBillingEnabled,
     },
     mahasangReport: normalizeMahasangReportSettings(mahasangRaw),
   };
@@ -472,6 +490,13 @@ function buildMigratedSettingsFromLegacyRows(
       }
       continue;
     }
+
+    if (key === 'general-billing') {
+      if (typeof content.enabled === 'boolean') {
+        merged.generalBilling = { enabled: content.enabled };
+      }
+      continue;
+    }
   }
 
   if (preferredBranch && !merged.SanghBranch) {
@@ -519,6 +544,21 @@ export function findGroupedSettingRecord(
   const withBranch = grouped.find((item) => Boolean(normalizeBranchKey(item.settings.SanghBranch)));
   const selected = withBranch ?? grouped[0];
   return { resourceId: selected.resourceId, settings: selected.settings };
+}
+
+export function hasResolvedGeneralBillingSetting(
+  resolved: JsonRecord | null | undefined,
+): boolean {
+  const record = resolved ?? null;
+  if (!record) return false;
+  const billingRaw = asSettingRecord(record.billing);
+  const generalBillingRaw = asSettingRecord(billingRaw?.generalBilling)
+    ?? asSettingRecord(record.generalBilling);
+  return (
+    typeof generalBillingRaw?.enabled === 'boolean'
+    || typeof billingRaw?.generalBilling === 'boolean'
+    || typeof record.generalBilling === 'boolean'
+  );
 }
 
 export function buildGroupedSettingsDocumentFromResolved(
@@ -612,6 +652,7 @@ function serializeGroupedInnerContent(settings: GroupedSettingsContent): JsonRec
           oncePerFiscalYear: rule.oncePerFiscalYear,
         })),
       },
+      generalBilling: settings.generalBilling,
     },
     notifications: {
       sms: {

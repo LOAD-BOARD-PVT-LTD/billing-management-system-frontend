@@ -1,11 +1,13 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
 	removeMemberDisplaced,
 	tagMemberDisplaced,
 } from '@/features/members/api/member-resource.api';
-import { normalizeMembersProjectedListPayload } from '@/features/members/api/members-projected.api';
 import { isSystemVehicleTag } from '@/features/billing/api/vehicle-resource.api';
+import { normalizeMembersProjectedListPayload } from '@/features/members/api/members-projected.api';
 import { fetchMemberVehicleDetails, parseMemberVehicleResource } from '@/features/members/api/member-vehicle.api';
 import { apiClient } from '@/lib/api/client';
 
@@ -226,5 +228,78 @@ describe('Member displacement uses PATCH /api/v1/vehicles/{id}/displacement', ()
 
 		assert.deepEqual(vehicle.previousVehicleNumbers, ['BA 1 CHA 1111']);
 		assert.deepEqual(vehicle.previousVehicleIds, ['V1']);
+	});
+
+	it('requires a displacement reason via confirmation dialogs in MembersPage and MembersDialogs', () => {
+		const membersPageSource = fs.readFileSync(
+			path.join(process.cwd(), 'features', 'members', 'components', 'MembersPage.tsx'),
+			'utf8',
+		);
+		const membersDialogsSource = fs.readFileSync(
+			path.join(process.cwd(), 'features', 'members', 'components', 'MembersDialogs.tsx'),
+			'utf8',
+		);
+
+		assert.ok(membersPageSource.includes('विस्थापितको कारण आवश्यक छ'));
+		assert.ok(membersPageSource.includes('tagTarget'));
+		assert.ok(membersPageSource.includes('removeTarget'));
+		assert.ok(membersPageSource.includes('onTagDisplaced={setTagTarget}'));
+		assert.ok(membersPageSource.includes('onRemoveDisplaced={setRemoveTarget}'));
+		assert.ok(membersDialogsSource.includes('विस्थापित ट्याग लगाउनुहोस्'));
+		assert.ok(membersDialogsSource.includes('विस्थापित ट्याग हटाउनुहोस्'));
+	});
+
+	it('sends PATCH /vehicles/{id}/displacement with required reason on tag and isDisplaced=false on remove', async () => {
+		const patchedCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
+		apiClient.patch = async <T>(path: string, body?: unknown): Promise<T> => {
+			patchedCalls.push({ path, body: body as Record<string, unknown> });
+			return { success: true } as T;
+		};
+
+		await tagMemberDisplaced({
+			vehicleId: '36094',
+			vehicleNumber: 'Province-4-35-96-GA-2221',
+			vehicleResourceId: '6537',
+			reason: 'Route transferred',
+			taggedAt: '2026-12-21T05:00:00.000Z',
+			performedBy: 'admin@narayanisangh.com',
+		});
+
+		await removeMemberDisplaced({
+			vehicleId: '36094',
+			vehicleNumber: 'Province-4-35-96-GA-2221',
+			vehicleResourceId: '6537',
+		});
+
+		assert.deepEqual(patchedCalls, [
+			{
+				path: 'vehicles/6537/displacement',
+				body: { isDisplaced: true, reason: 'Route transferred' },
+			},
+			{
+				path: 'vehicles/6537/displacement',
+				body: { isDisplaced: false },
+			},
+		]);
+	});
+
+	it('populates vehicleResourceId and cacheId from projected member row.id when explicit keys are absent', () => {
+		const page = normalizeMembersProjectedListPayload({
+			total: 1,
+			page: 1,
+			pageSize: 50,
+			rows: [{
+				id: 11677,
+				vehicleId: '561',
+				vehicleNumber: 'NA-6-KHA-5702',
+				ownerName: 'Test Owner',
+				status: 'DISPLACED',
+				isDisplaced: true,
+			}],
+		}, { tab: 'displaced' });
+
+		assert.ok(page);
+		assert.equal(page.rows[0]?.vehicleResourceId, '11677');
+		assert.equal(page.rows[0]?.cacheId, '11677');
 	});
 });

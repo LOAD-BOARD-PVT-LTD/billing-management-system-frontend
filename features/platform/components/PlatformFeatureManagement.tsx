@@ -23,6 +23,7 @@ import { cn } from '@/utils/cn';
 type BooleanToggleKey =
   | 'vat'
   | 'linkedFeeRules'
+  | 'generalBilling'
   | 'smsSettings'
   | 'insuranceEligibility'
   | 'receiptCancelWindow'
@@ -31,6 +32,7 @@ type BooleanToggleKey =
 const BOOLEAN_TOGGLE_KEYS = new Set<PlatformSettingKey>([
   'vat',
   'linkedFeeRules',
+  'generalBilling',
   'smsSettings',
   'insuranceEligibility',
   'receiptCancelWindow',
@@ -47,6 +49,8 @@ function applyFeatureToggle(
       return { ...current, vat: { ...current.vat, enabled } };
     case 'linkedFeeRules':
       return { ...current, linkedFeeRules: { ...current.linkedFeeRules, enabled } };
+    case 'generalBilling':
+      return { ...current, generalBilling: { enabled } };
     case 'smsSettings':
       return { ...current, smsSettings: { ...current.smsSettings, enabled } };
     case 'insuranceEligibility':
@@ -59,7 +63,7 @@ function applyFeatureToggle(
 }
 
 export function PlatformFeatureManagement({ compact = false }: { compact?: boolean }) {
-  const settingsQuery = useGroupedSettingsQuery();
+  const settingsQuery = useGroupedSettingsQuery(undefined, { requireGeneralBilling: true });
   const invalidateSettings = useInvalidateSettingsCache();
   const { toast } = useToast();
   const [savingKey, setSavingKey] = useState<string | null>(null);

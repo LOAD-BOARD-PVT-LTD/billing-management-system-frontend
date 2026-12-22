@@ -752,7 +752,6 @@ export async function updateVehicleDisplacement(
 	if (input.isDisplaced && !trimmedReason) {
 		throw new Error('A reason is required when marking a vehicle as displaced.');
 	}
-
 	const directResourceId = vehicleResourceId?.trim() ?? '';
 	let targetResourceId = directResourceId;
 	let expectedVersion: number | null = input.expectedVersion ?? null;

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchMemberResources, removeMemberDisplaced, tagMemberDisplaced } from '@/features/members/api/member-resource.api';
 import type { MemberResourceInput } from '@/features/members/model/member';
 import { memberKeys } from '@/lib/query/member-keys';
-import { vehicleResourceKeys } from '@/lib/query/query-keys';
+import { dashboardKeys, vehicleBlacklistKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
 
 export function useMembers(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient();
@@ -13,23 +13,19 @@ export function useMembers(options?: { enabled?: boolean }) {
     queryFn: ({ signal }) => fetchMemberResources(signal),
     enabled: options?.enabled ?? true,
   });
+  const invalidateAfterDisplacement = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: memberKeys.all }),
+    queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
+    queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.all }),
+    queryClient.invalidateQueries({ queryKey: vehicleResourceKeys.all }),
+  ]);
   const tagMutation = useMutation({
     mutationFn: tagMemberDisplaced,
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: memberKeys.all }),
-        queryClient.invalidateQueries({ queryKey: vehicleResourceKeys.all }),
-      ]);
-    },
+    onSuccess: invalidateAfterDisplacement,
   });
   const removeMutation = useMutation({
     mutationFn: removeMemberDisplaced,
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: memberKeys.all }),
-        queryClient.invalidateQueries({ queryKey: vehicleResourceKeys.all }),
-      ]);
-    },
+    onSuccess: invalidateAfterDisplacement,
   });
 
   return {

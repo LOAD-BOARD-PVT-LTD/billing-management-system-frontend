@@ -1,6 +1,12 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
 
+import {
+  BillingEntitiesTable,
+  isBillingEntityVatApplied,
+} from '@/features/administration/billing-entities/components/BillingEntitiesTable';
+import { assertContainsText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
 import {
   createBillingEntity,
   updateBillingEntity,
@@ -230,5 +236,33 @@ describe('Billing Entity duplicate name prevention', () => {
     } finally {
       restore();
     }
+  });
+
+  test('BillingEntitiesTable renders VAT / Non-VAT column showing VAT लागू vs VAT लागू छैन', () => {
+    const entities: BillingEntityRecord[] = [
+      { id: '1', ...makeEntityFields({ entity: 'Narayani Branch' }) },
+      { id: '2', ...makeEntityFields({ entity: 'Narayani Yatayat Pra Li.' }) },
+    ];
+    const enabledVat = { enabled: true, rate: 13, billingEntityIds: ['1'] };
+
+    assert.equal(isBillingEntityVatApplied('1', enabledVat), true);
+    assert.equal(isBillingEntityVatApplied('2', enabledVat), false);
+    assert.equal(isBillingEntityVatApplied('1', { enabled: false, rate: 13, billingEntityIds: ['1'] }), false);
+    assert.equal(isBillingEntityVatApplied('1', { enabled: true, rate: 0, billingEntityIds: ['1'] }), false);
+
+    const html = renderComponentHtml(
+      createElement(BillingEntitiesTable, {
+        rows: entities,
+        vatSettings: enabledVat,
+        onEdit: () => {},
+        onStatusChange: () => {},
+        isSaving: false,
+      }),
+    );
+
+    assertContainsText(html, 'VAT / Non-VAT');
+    assertContainsText(html, 'VAT लागू');
+    assertContainsText(html, 'VAT लागू छैन');
+    assertContainsText(html, '१३%');
   });
 });

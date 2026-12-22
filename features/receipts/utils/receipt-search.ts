@@ -328,11 +328,11 @@ export function shouldRunProjectedSearchFallback(params: {
   if (rows.length === 0) {
     return true;
   }
-  if (rows.some((row) => !matchesReceiptSearch(row, query) && !isLinkedVehicleServerResult(row))) {
-    return true;
-  }
   if (rows.some(isLinkedVehicleServerResult)) {
     return false;
+  }
+  if (rows.some((row) => !matchesReceiptSearch(row, query) && !isLinkedVehicleServerResult(row))) {
+    return true;
   }
   const wordTokenCount = apiSearch
     .trim()
@@ -348,6 +348,114 @@ export function matchesReceiptSearch(receipt: ReceiptRecord, query: string): boo
 
 function normalizeFiscalYearKey(value: string): string {
   return canonicalizeFiscalYearLabel(value) ?? normalizeReceiptSearchText(value);
+}
+
+function buildPlateForms(plate: string): ReceiptSearchFieldForms[] {
+  const forms: ReceiptSearchFieldForms[] = [];
+  const norm = normalizeReceiptSearchText(plate);
+  if (!norm) return forms;
+  forms.push({
+    norm,
+    spaced: toSpacedSearchForm(norm),
+    compact: toCompactSearchForm(norm),
+  });
+  const trailing = plate.match(/[0-9०-९]+$/u)?.[0];
+  if (trailing) {
+    const trailingNorm = normalizeReceiptSearchText(trailing);
+    if (trailingNorm) {
+      forms.push({
+        norm: trailingNorm,
+        spaced: toSpacedSearchForm(trailingNorm),
+        compact: toCompactSearchForm(trailingNorm),
+      });
+    }
+  }
+  return forms;
+}
+
+function buildLinkedVehiclePlateIndex(
+  records: readonly ReceiptRecord[],
+): Map<ReceiptRecord, ReceiptSearchFieldForms[]> {
+  const parent = records.map((_, index) => index);
+  const find = (index: number): number => {
+    let root = index;
+    while (parent[root] !== root) root = parent[root];
+    let curr = index;
+    while (parent[curr] !== root) {
+      const next = parent[curr];
+      parent[curr] = root;
+      curr = next;
+    }
+    return root;
+  };
+  const union = (a: number, b: number) => {
+    const rootA = find(a);
+    const rootB = find(b);
+    if (rootA !== rootB) parent[rootB] = rootA;
+  };
+
+  const firstByKey = new Map<string, number>();
+  const linkKey = (key: string, index: number) => {
+    const existing = firstByKey.get(key);
+    if (existing !== undefined) {
+      union(existing, index);
+    } else {
+      firstByKey.set(key, index);
+    }
+  };
+
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i];
+    if (record.billingType === 'GENERAL') continue;
+    const uid = normalizeReceiptSearchText(record.vehicleUid ?? '');
+    if (uid) linkKey(`uid:${uid}`, i);
+    const currentPlate = toCompactSearchForm(normalizeReceiptSearchText(record.currentVehicleNumber ?? ''));
+    if (currentPlate) linkKey(`plate:${currentPlate}`, i);
+    if (Array.isArray(record.linkedVehicleNumbers)) {
+      for (const linked of record.linkedVehicleNumbers) {
+        const linkedCompact = toCompactSearchForm(normalizeReceiptSearchText(linked));
+        if (linkedCompact) linkKey(`plate:${linkedCompact}`, i);
+      }
+    }
+  }
+
+  const groupPlates = new Map<number, Set<string>>();
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i];
+    if (record.billingType === 'GENERAL') continue;
+    const root = find(i);
+    let set = groupPlates.get(root);
+    if (!set) {
+      set = new Set<string>();
+      groupPlates.set(root, set);
+    }
+    for (const raw of [
+      record.vehicleNumber,
+      record.currentVehicleNumber,
+      ...(Array.isArray(record.linkedVehicleNumbers) ? record.linkedVehicleNumbers : []),
+    ]) {
+      if (raw && raw.trim()) set.add(raw.trim());
+    }
+  }
+
+  const formsByRoot = new Map<number, ReceiptSearchFieldForms[]>();
+  for (const [root, plates] of groupPlates.entries()) {
+    if (plates.size <= 1) continue;
+    const forms: ReceiptSearchFieldForms[] = [];
+    for (const plate of plates) {
+      forms.push(...buildPlateForms(plate));
+    }
+    formsByRoot.set(root, forms);
+  }
+
+  const result = new Map<ReceiptRecord, ReceiptSearchFieldForms[]>();
+  for (let i = 0; i < records.length; i += 1) {
+    const extraForms = formsByRoot.get(find(i));
+    if (extraForms && extraForms.length > 0) {
+      result.set(records[i], extraForms);
+    }
+  }
+  return result;
 }
 
 export function filterReceiptRecords(params: {
@@ -366,9 +474,16 @@ export function filterReceiptRecords(params: {
   } = params;
 
   const normalizedFiscalYear = fiscalYear === 'all' ? '' : normalizeFiscalYearKey(fiscalYear);
+  const linkedPlateFormsMap = filters.search.trim()
+    ? buildLinkedVehiclePlateIndex(records)
+    : null;
 
   return records.filter((receipt) => {
-    const index = searchIndexMap?.get(receipt) ?? buildReceiptSearchIndex(receipt);
+    const baseIndex = searchIndexMap?.get(receipt) ?? buildReceiptSearchIndex(receipt);
+    const linkedPlateForms = linkedPlateFormsMap?.get(receipt);
+    const index = linkedPlateForms
+      ? { fields: [...baseIndex.fields, ...linkedPlateForms] }
+      : baseIndex;
     if (!matchesReceiptSearchIndex(index, filters.search)) return false;
 
     if (normalizedFiscalYear && normalizeFiscalYearKey(receipt.fiscalYear) !== normalizedFiscalYear) {

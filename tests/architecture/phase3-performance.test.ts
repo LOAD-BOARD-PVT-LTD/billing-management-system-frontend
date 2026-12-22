@@ -29,10 +29,22 @@ describe('Phase 3: Bundle Splitting, Shared Caching, Context Memoization & Hook 
     const adminSettings = readWorkspaceFile('features', 'settings', 'components', 'AdminSettingsPage.tsx');
     assert.ok(adminSettings.includes("import dynamic from 'next/dynamic'"));
     assert.ok(adminSettings.includes('dynamic('));
+    assert.ok(adminSettings.includes('ताजा गर्नुहोस्'));
+    assert.ok(adminSettings.includes('RefreshCw'));
 
     const billingNewClient = readWorkspaceFile('app', '(dashboard)', 'dashboard', 'billing-new', 'BillingNewClient.tsx');
     assert.ok(billingNewClient.includes("import dynamic from 'next/dynamic'"));
     assert.ok(billingNewClient.includes('GeneralBillingWorkspace'));
+    assert.ok(billingNewClient.includes('ताजा गर्नुहोस्'));
+    assert.ok(billingNewClient.includes('RefreshCw'));
+
+    const notificationsClient = readWorkspaceFile('features', 'notifications', 'components', 'NotificationsPageClient.tsx');
+    assert.ok(notificationsClient.includes('ताजा गर्नुहोस्'));
+    assert.ok(notificationsClient.includes('RefreshCw'));
+
+    const organizationWorkspace = readWorkspaceFile('features', 'platform', 'components', 'OrganizationWorkspace.tsx');
+    assert.ok(organizationWorkspace.includes('RefreshCw'));
+    assert.ok(organizationWorkspace.includes('reloadAll'));
 
     const billingNewPage = readWorkspaceFile('app', '(dashboard)', 'dashboard', 'billing-new', 'page.tsx');
     assert.ok(billingNewPage.includes('BillingNewClient'));

@@ -33,6 +33,7 @@ export interface BillingCheckoutPanelProps {
   selectedVehicleIsBlacklisted: boolean;
   blacklistError: string | null;
   assignedBranchId?: string;
+  defaultBranchId?: string;
   existingBills: ReceiptRecord[];
   existingBillsError: string | null;
   downloadingReceiptId: string | null;
@@ -70,6 +71,7 @@ export function BillingCheckoutPanel({
   selectedVehicleIsBlacklisted,
   blacklistError,
   assignedBranchId,
+  defaultBranchId,
   existingBills,
   existingBillsError,
   downloadingReceiptId,
@@ -114,6 +116,7 @@ export function BillingCheckoutPanel({
         onReloadBillingRules={onReloadBillingRules}
         onBillingDetailsChange={onBillingDetailsChange}
         assignedBranchId={assignedBranchId}
+        defaultBranchId={defaultBranchId}
       />
 
       <div className="grid items-start gap-1 xl:grid-cols-[minmax(0,1fr)_300px]">

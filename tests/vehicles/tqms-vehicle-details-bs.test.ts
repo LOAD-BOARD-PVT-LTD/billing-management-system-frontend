@@ -20,6 +20,7 @@ import {
 } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import { billingKeys } from '@/lib/query/query-keys';
 import { createQueryClient } from '@/lib/query/query-client';
+import { TQMS_BASE_URL } from '@/lib/config/tqms';
 import { apiClient } from '@/lib/api/client';
 import {
   assertContainsText,
@@ -287,6 +288,35 @@ describe('TQMS vehicle details & documents BS conversion', () => {
     assertContainsText(html, '२०८३/०८/११ - २०८३/०८/१२');
     assertContainsText(html, 'https://testapi.lodbod.com/media/images/088260e2694cdaca5aa8c2dcc32aaab8.png');
     assertExcludesText(html, '2026-');
+
+    const detailsWithoutBluebookUrl = mergeTqmsVehicleDetailsWithDocuments(
+      parseTqmsVehicleDetailsResponse(SAMPLE_VEHICLE_DETAILS_PAYLOAD),
+      parseTqmsVehicleDocumentsResponse({ Code: 200, Data: [] }),
+    );
+    const fallbackQueryClient = createQueryClient();
+    fallbackQueryClient.setQueryData(
+      billingKeys.tqmsVehicleDetails('Province-6-08-743-PHA-1846'),
+      detailsWithoutBluebookUrl,
+    );
+    const fallbackHtml = renderComponentHtml(
+      createElement(
+        QueryClientProvider,
+        { client: fallbackQueryClient },
+        createElement(VehicleSummary, { vehicle }),
+      ),
+    );
+    if (TQMS_BASE_URL) {
+      assertContainsText(fallbackHtml, '/admin/vehicle/view/36113#bluebookdetails');
+    }
+    const fs = require('node:fs') as typeof import('node:fs');
+    const path = require('node:path') as typeof import('node:path');
+    const vehicleSummarySource = fs.readFileSync(
+      path.join(process.cwd(), 'features', 'billing', 'components', 'vehicle-summary', 'VehicleSummary.tsx'),
+      'utf8',
+    );
+    assert.ok(
+      vehicleSummarySource.includes('href={bluebook?.DownloadUrl || (vehicleDetailsUrl ? `${vehicleDetailsUrl}#bluebookdetails` : undefined)}'),
+    );
   });
 
   it('supports inconsistent M/D/YYYY and D/M/YYYY AD dates alongside YYYY-MM-DD in vehicle_documents and VehicleSummary', () => {

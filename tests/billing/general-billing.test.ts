@@ -1,10 +1,18 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildBillResourceContent } from '@/features/billing/api/bill-resource.api';
 import { formatReceiptItemLabel } from '@/features/receipts/utils/receipt-item-label';
 import {
+  buildGroupedSettingsDocumentFromResolved,
+  hasResolvedGeneralBillingSetting,
+} from '@/features/settings/api/grouped-settings.api';
+import {
+  canBillAllTenantBranches,
   filterBranchesByAssignedBranch,
   isBillingBranchAllowed,
+  resolveBillingAssignedBranchRestriction,
 } from '@/features/billing/utils/billing-branch-access';
 import { NAV_ITEMS, REPORT_NAV_ITEMS, canAccessDashboardPath } from '@/components/common/layout/navigation/sidebar-config';
 import type { GeneralBillInput } from '@/features/billing/model/bill.types';
@@ -44,6 +52,46 @@ describe('3. General Billing & Feature Flags', () => {
       assert.equal(isBillingBranchAllowed('B1', 'B1'), true);
       assert.equal(isBillingBranchAllowed('B2', 'B1'), false);
       assert.equal(isBillingBranchAllowed('B2'), true);
+    });
+
+    test('allows Admin and SuperAdmin roles to bill across all tenant branches even with an assigned branch', () => {
+      const branches: Branch[] = [
+        { id: 'B1', name: 'Branch 1', code: 'B1', status: 'ACTIVE', billingEntityIds: [] },
+        { id: 'B2', name: 'Branch 2', code: 'B2', status: 'ACTIVE', billingEntityIds: [] },
+      ];
+
+      assert.equal(canBillAllTenantBranches('Admin'), true);
+      assert.equal(canBillAllTenantBranches(' admin '), true);
+      assert.equal(canBillAllTenantBranches('SuperAdmin'), true);
+      assert.equal(canBillAllTenantBranches('super_admin'), true);
+      assert.equal(canBillAllTenantBranches('User'), false);
+      assert.equal(canBillAllTenantBranches('Operator'), false);
+      assert.equal(canBillAllTenantBranches('Cashier'), false);
+
+      assert.equal(resolveBillingAssignedBranchRestriction('B1', 'Admin'), undefined);
+      assert.equal(resolveBillingAssignedBranchRestriction('B1', 'SuperAdmin'), undefined);
+      assert.equal(resolveBillingAssignedBranchRestriction('B1', 'User'), 'B1');
+      assert.equal(resolveBillingAssignedBranchRestriction('B1', 'Operator'), 'B1');
+      assert.equal(resolveBillingAssignedBranchRestriction('B1', 'Cashier'), 'B1');
+
+      assert.deepEqual(
+        filterBranchesByAssignedBranch(branches, 'B1', 'Admin').map((branch) => branch.id),
+        ['B1', 'B2'],
+      );
+      assert.deepEqual(
+        filterBranchesByAssignedBranch(branches, 'B1', 'SuperAdmin').map((branch) => branch.id),
+        ['B1', 'B2'],
+      );
+      assert.deepEqual(
+        filterBranchesByAssignedBranch(branches, 'B1', 'User').map((branch) => branch.id),
+        ['B1'],
+      );
+
+      assert.equal(isBillingBranchAllowed('B2', 'B1', 'Admin'), true);
+      assert.equal(isBillingBranchAllowed('B2', 'B1', 'SuperAdmin'), true);
+      assert.equal(isBillingBranchAllowed('B2', 'B1', 'User'), false);
+      assert.equal(isBillingBranchAllowed('B2', 'B1', 'Operator'), false);
+      assert.equal(isBillingBranchAllowed('B2', 'B1', 'Cashier'), false);
     });
 
     function resolveGeneralBillingEntity(
@@ -263,8 +311,6 @@ describe('3. General Billing & Feature Flags', () => {
     });
 
     test('keeps payment date (भुक्तानी मिति) system-assigned and non-editable in both General and Vehicle billing forms', () => {
-      const fs = require('node:fs') as typeof import('node:fs');
-      const path = require('node:path') as typeof import('node:path');
       const generalSource = fs.readFileSync(
         path.join(process.cwd(), 'features', 'billing', 'components', 'create-bill', 'GeneralBillingWorkspace.tsx'),
         'utf8',
@@ -280,16 +326,17 @@ describe('3. General Billing & Feature Flags', () => {
       assert.ok(vehicleSource.includes('value={billingDate}\n\t\t\t\t\t\tisDisabled'));
     });
 
-    test('supports optional per-item टिप्पणी (note) in General Billing UI, BillResource payload, and receipt label', () => {
-      const fs = require('node:fs') as typeof import('node:fs');
-      const path = require('node:path') as typeof import('node:path');
+    test('removes ग्राहक खोज्नुहोस् and per-item टिप्पणी from General Billing UI while keeping कैफियत and receipt label compat', () => {
       const generalSource = fs.readFileSync(
         path.join(process.cwd(), 'features', 'billing', 'components', 'create-bill', 'GeneralBillingWorkspace.tsx'),
         'utf8',
       );
 
-      assert.ok(generalSource.includes('<span>टिप्पणी</span>'));
-      assert.ok(generalSource.includes('aria-label="टिप्पणी"'));
+      assert.equal(generalSource.includes('ग्राहक खोज्नुहोस्'), false);
+      assert.equal(generalSource.includes('SearchableCombobox'), false);
+      assert.equal(generalSource.includes('<span>टिप्पणी</span>'), false);
+      assert.equal(generalSource.includes('aria-label="टिप्पणी"'), false);
+      assert.ok(generalSource.includes('कैफियत'));
 
       const payload = buildBillResourceContent({
         billingType: 'GENERAL',
@@ -349,6 +396,81 @@ describe('3. General Billing & Feature Flags', () => {
         'Hall Rent — Second floor hall',
       );
       assert.equal(formatReceiptItemLabel({ title: 'Parking Fee' }), 'Parking Fee');
+    });
+
+    test('renders सदस्यको नाम: on generated general bill PDFs instead of ग्राहकको नाम:', () => {
+      const pdfGeneratorSource = fs.readFileSync(
+        path.join(process.cwd(), 'features', 'receipts', 'services', 'receipt-pdf-generator.ts'),
+        'utf8',
+      );
+
+      assert.equal(pdfGeneratorSource.includes('ग्राहकको नाम:'), false);
+      assert.ok(pdfGeneratorSource.includes("label: 'सदस्यको नाम:'"));
+    });
+
+    test('sources generalBilling toggle from platform feature entitlements rather than env vars', () => {
+      const organizationConstants = fs.readFileSync(
+        path.join(process.cwd(), 'constants', 'organization.ts'),
+        'utf8',
+      );
+      const billingNewClient = fs.readFileSync(
+        path.join(process.cwd(), 'app', '(dashboard)', 'dashboard', 'billing-new', 'BillingNewClient.tsx'),
+        'utf8',
+      );
+
+      assert.equal(organizationConstants.includes('NEXT_PUBLIC_ENABLE_GENERAL_BILLING'), false);
+      assert.ok(billingNewClient.includes('useGroupedSettingsQuery'));
+      assert.ok(billingNewClient.includes('settings.generalBilling.enabled === true'));
+
+      const defaultDoc = buildGroupedSettingsDocumentFromResolved({ schemaVersion: 1 });
+      assert.equal(defaultDoc?.settings.generalBilling.enabled, false);
+
+      const enabledDoc = buildGroupedSettingsDocumentFromResolved({
+        schemaVersion: 1,
+        billing: { generalBilling: { enabled: true } },
+      });
+      assert.equal(enabledDoc?.settings.generalBilling.enabled, true);
+
+      assert.equal(
+        hasResolvedGeneralBillingSetting({
+          schemaVersion: 1,
+          billing: { vat: { enabled: false } },
+        }),
+        false,
+      );
+      assert.equal(
+        hasResolvedGeneralBillingSetting({
+          schemaVersion: 1,
+          billing: { generalBilling: { enabled: false } },
+        }),
+        true,
+      );
+      assert.equal(
+        hasResolvedGeneralBillingSetting({
+          schemaVersion: 1,
+          billing: { generalBilling: { enabled: true } },
+        }),
+        true,
+      );
+
+      const groupedSettingsHook = fs.readFileSync(
+        path.join(process.cwd(), 'features', 'settings', 'hooks', 'useGroupedSettings.ts'),
+        'utf8',
+      );
+      const featureManagement = fs.readFileSync(
+        path.join(process.cwd(), 'features', 'platform', 'components', 'PlatformFeatureManagement.tsx'),
+        'utf8',
+      );
+      const platformOverview = fs.readFileSync(
+        path.join(process.cwd(), 'features', 'platform', 'hooks', 'usePlatformOverview.ts'),
+        'utf8',
+      );
+
+      assert.ok(groupedSettingsHook.includes('options?.requireGeneralBilling === true'));
+      assert.ok(groupedSettingsHook.includes('!hasResolvedGeneralBillingSetting(bootstrap?.settingsResolved)'));
+      assert.ok(billingNewClient.includes('useGroupedSettingsQuery(undefined, { requireGeneralBilling: true })'));
+      assert.ok(featureManagement.includes('useGroupedSettingsQuery(undefined, { requireGeneralBilling: true })'));
+      assert.ok(platformOverview.includes('useGroupedSettingsQuery(undefined, { requireGeneralBilling: true })'));
     });
   });
 });
