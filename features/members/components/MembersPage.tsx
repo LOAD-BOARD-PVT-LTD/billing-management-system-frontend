@@ -190,10 +190,8 @@ export function MembersPage() {
   const tqmsVehicleTypes = tqmsVehicleTypesQuery.data;
 
   const [detail, setDetail] = useState<MemberListRecord | null>(null);
-  const [tagTarget, setTagTarget] = useState<MemberListRecord | null>(null);
   const [blacklistTarget, setBlacklistTarget] = useState<MemberListRecord | null>(null);
   const [removeBlacklistTarget, setRemoveBlacklistTarget] = useState<MemberListRecord | null>(null);
-  const [removeTarget, setRemoveTarget] = useState<MemberListRecord | null>(null);
   const [memberTagsByVehicleId, setMemberTagsByVehicleId] = useState<Record<string, string[]>>({});
   const [isSavingTags, setIsSavingTags] = useState(false);
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
@@ -506,29 +504,18 @@ export function MembersPage() {
     }
   };
 
-  const handleTagDisplaced = async (record: MemberListRecord, reason: string) => {
+  const handleTagDisplaced = async (record: MemberListRecord) => {
     if (!displacedTaggingEnabled) return;
-    const trimmedReason = reason.trim();
-    if (!trimmedReason) {
-      toast({
-        title: 'विस्थापितको कारण आवश्यक छ',
-        description: 'विस्थापितको कारण लेख्नुहोस्।',
-        variant: 'destructive',
-      });
-      return;
-    }
     try {
       await tagDisplaced({
         vehicleId: record.vehicleId,
         vehicleNumber: record.vehicleNumber,
         vehicleResourceId: record.vehicleResourceId || record.cacheId,
-        reason: trimmedReason,
+        reason: '',
         taggedAt: new Date().toISOString(),
         performedBy: user?.email ?? null,
       });
       toast({ title: 'विस्थापित ट्याग लगाइयो।' });
-      setTagTarget(null);
-      await invalidateMemberQueries();
     } catch (error) {
       toast({
         title: 'विस्थापित ट्याग लगाउन सकिएन',
@@ -547,8 +534,6 @@ export function MembersPage() {
         vehicleResourceId: record.vehicleResourceId || record.cacheId,
       });
       toast({ title: 'विस्थापित ट्याग हटाइयो।' });
-      setRemoveTarget(null);
-      await invalidateMemberQueries();
     } catch (error) {
       toast({
         title: 'विस्थापित ट्याग हटाउन सकिएन',
@@ -659,8 +644,8 @@ export function MembersPage() {
             setPage(1);
           }}
           onView={setDetail}
-          onTagDisplaced={setTagTarget}
-          onRemoveDisplaced={setRemoveTarget}
+          onTagDisplaced={(record) => { void handleTagDisplaced(record); }}
+          onRemoveDisplaced={(record) => { void handleRemoveDisplaced(record); }}
           onTagBlacklist={setBlacklistTarget}
           onRemoveBlacklist={setRemoveBlacklistTarget}
           onLoadTags={handleLoadMemberTags}
@@ -671,22 +656,16 @@ export function MembersPage() {
         />
       </Card>
       <MembersDialogs
-        key={`${displacedTaggingEnabled}:${tagTarget?.vehicleId ?? ''}:${blacklistTarget?.vehicleId ?? ''}:${removeBlacklistTarget?.vehicleId ?? ''}`}
+        key={`${displacedTaggingEnabled}:${blacklistTarget?.vehicleId ?? ''}:${removeBlacklistTarget?.vehicleId ?? ''}`}
         detail={resolvedDetail}
-        tagTarget={displacedTaggingEnabled ? tagTarget : null}
         blacklistTarget={blacklistTarget}
         removeBlacklistTarget={removeBlacklistTarget}
-        removeTarget={displacedTaggingEnabled ? removeTarget : null}
         isSaving={memberSaving || blacklistSaving}
         onCloseDetail={() => setDetail(null)}
-        onCloseTag={() => setTagTarget(null)}
         onCloseBlacklist={() => setBlacklistTarget(null)}
         onCloseRemoveBlacklist={() => setRemoveBlacklistTarget(null)}
-        onCloseRemove={() => setRemoveTarget(null)}
-        onConfirmTag={handleTagDisplaced}
         onConfirmBlacklist={handleTagBlacklist}
         onConfirmRemoveBlacklist={handleRemoveBlacklist}
-        onConfirmRemove={handleRemoveDisplaced}
         onRequestRemoveBlacklist={(record) => {
           setDetail(null);
           setRemoveBlacklistTarget(record);

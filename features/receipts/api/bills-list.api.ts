@@ -189,6 +189,43 @@ function summaryRowToReceiptRecord(row: JsonRecord): ReceiptRecord | null {
     || readText(row, ['createdByName', 'created_by_name', 'userName', 'user_name']);
   const userName = creatorName || creatorUsername || '—';
   const printedCopyCount = readNumber(row, ['printedCopyCount', 'printed_copy_count'], 0);
+  const repairActions = new Set(['CORRECTED', 'REPAIRED', 'REPAIR', 'REPAIR_INVOICE']);
+  const rawAuditHistory = Array.isArray(row.auditHistory)
+    ? row.auditHistory
+    : Array.isArray(row.audit_history)
+      ? row.audit_history
+      : [];
+  const lastAuditRepair = rawAuditHistory
+    .map((entry) => asRecord(entry))
+    .filter((entry): entry is JsonRecord => (
+      entry !== null && repairActions.has(readText(entry, ['action']).toUpperCase())
+    ))
+    .at(-1);
+  const lastCorrectionRecord = asRecord(
+    parseJsonIfString(
+      row.lastCorrection
+      ?? row.last_correction
+      ?? row.lastRepair
+      ?? row.last_repair,
+    ),
+  );
+  const repairedReason = readText(lastAuditRepair ?? null, ['reason'])
+    || readText(lastCorrectionRecord, ['reason'])
+    || readText(row, ['repairReason', 'repair_reason']);
+  const repairedAt = readText(lastAuditRepair ?? null, ['at'])
+    || readText(lastCorrectionRecord, ['at', 'repairedAt', 'repaired_at'])
+    || readText(row, ['repairedAt', 'repaired_at']);
+  const isRepaired = Boolean(
+    lastAuditRepair
+    || lastCorrectionRecord
+    || row.isRepaired === true
+    || row.is_repaired === true
+    || row.repaired === true
+    || readText(row, ['archivedBillId', 'archived_bill_id'])
+    || readNumber(row, ['repairCount', 'repair_count'], 0) > 0
+    || repairedAt
+    || repairedReason,
+  );
 
   return {
     id,
@@ -215,6 +252,10 @@ function summaryRowToReceiptRecord(row: JsonRecord): ReceiptRecord | null {
     branchName,
     userName,
     printedCopyCount,
+    ...(isRepaired ? {
+      isRepaired: true,
+      lastCorrection: { reason: repairedReason, at: repairedAt },
+    } : {}),
     bill: {
       id,
       receiptNumber,

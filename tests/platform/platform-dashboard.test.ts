@@ -130,7 +130,7 @@ describe('Multi-tenant Platform Dashboard (Real API Aggregation & Clean Source)'
       smsSettings: { ...DEFAULT_GROUPED_SETTINGS.smsSettings, enabled: true, provider: 'samayasms' },
     });
 
-    assert.equal(features.length, 8);
+    assert.equal(features.length, 9);
     assert.equal(features.find((f) => f.id === 'vat')?.enabled, true);
     assert.equal(features.find((f) => f.id === 'vat')?.detail, '13% rate');
     assert.equal(features.find((f) => f.id === 'sms-gateway')?.enabled, true);
@@ -138,6 +138,17 @@ describe('Multi-tenant Platform Dashboard (Real API Aggregation & Clean Source)'
     assert.equal(features.find((f) => f.id === 'tqms-sync')?.enabled, true);
     assert.equal(features.find((f) => f.id === 'tqms-sync')?.detail, 'Hetauda');
     assert.equal(features.find((f) => f.id === 'linked-fee-rules')?.enabled, false);
+    assert.equal(features.find((f) => f.id === 'general-billing')?.enabled, false);
+
+    const enabledGeneralFeatures = derivePlatformFeatures({
+      ...DEFAULT_GROUPED_SETTINGS,
+      generalBilling: { enabled: true },
+    });
+    assert.equal(enabledGeneralFeatures.find((f) => f.id === 'general-billing')?.enabled, true);
+
+    const featureManagementSource = readWorkspaceFile('features', 'platform', 'components', 'PlatformFeatureManagement.tsx');
+    assert.ok(featureManagementSource.includes("'generalBilling'"));
+    assert.ok(featureManagementSource.includes("case 'generalBilling':"));
   });
 
   test('derivePlatformOrganizations links branches, users, and policies accurately and sorts primary first', () => {

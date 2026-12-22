@@ -19,6 +19,7 @@ export type PlatformFeatureCategory =
 export type PlatformSettingKey =
   | 'vat'
   | 'linkedFeeRules'
+  | 'generalBilling'
   | 'smsSettings'
   | 'insuranceEligibility'
   | 'receiptCancelWindow'

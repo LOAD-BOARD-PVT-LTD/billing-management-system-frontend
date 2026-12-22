@@ -763,28 +763,51 @@ export async function updateVehicleDisplacement(
 	const nextTags = input.isDisplaced
 		? [...tagsWithoutDisplaced, 'displaced']
 		: tagsWithoutDisplaced;
+	const dedupedTags = [...new Set(nextTags)];
+	const nextDisplacedReason = input.isDisplaced ? (input.reason?.trim() ?? '') : null;
+	const nextDisplacedAt = input.isDisplaced ? (input.taggedAt ?? new Date().toISOString()) : null;
+	const nextDisplacedBy = input.isDisplaced ? (input.performedBy?.trim() || null) : null;
 	const nextMetadata: Record<string, unknown> = {
 		...metadata,
-		tags: [...new Set(nextTags)],
+		tags: dedupedTags,
 		isDisplaced: input.isDisplaced,
 	};
 
 	if (input.isDisplaced) {
-		nextMetadata.displacedReason = input.reason?.trim() ?? '';
-		nextMetadata.displacedAt = input.taggedAt ?? new Date().toISOString();
-		nextMetadata.displacedBy = input.performedBy?.trim() || null;
+		nextMetadata.displacedReason = nextDisplacedReason;
+		nextMetadata.displacedAt = nextDisplacedAt;
+		nextMetadata.displacedBy = nextDisplacedBy;
 	} else {
 		delete nextMetadata.displacedReason;
 		delete nextMetadata.displacedAt;
 		delete nextMetadata.displacedBy;
 	}
 
+	const existingOperationalMetadata = asRecord(resource.innerContent.operationalMetadata);
+	const nextInnerContent: Record<string, unknown> = {
+		...resource.innerContent,
+		metadata: nextMetadata,
+		isDisplaced: input.isDisplaced,
+	};
+	if (Array.isArray(resource.innerContent.tags)) {
+		nextInnerContent.tags = dedupedTags;
+	}
+	if (existingOperationalMetadata) {
+		nextInnerContent.operationalMetadata = {
+			...existingOperationalMetadata,
+			isDisplaced: input.isDisplaced,
+			displacedReason: nextDisplacedReason,
+			displacedAt: nextDisplacedAt,
+			displacedBy: nextDisplacedBy,
+		};
+	}
+	if (!input.isDisplaced && typeof nextInnerContent.status === 'string' && nextInnerContent.status.trim().toUpperCase() === 'DISPLACED') {
+		delete nextInnerContent.status;
+	}
+
 	await updateVehicleResource(
 		resource,
-		{
-			...resource.innerContent,
-			metadata: nextMetadata,
-		},
+		nextInnerContent,
 		resource.externalContent,
 	);
 }

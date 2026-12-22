@@ -1,6 +1,6 @@
 import { dehydrate, HydrationBoundary } from '@tanstack/react-query';
 
-import { SmsProviderSettingsControl, SmsTemplatesControl } from '@/features/notifications';
+import { NotificationsPageClient } from '@/features/notifications/components/NotificationsPageClient';
 import {
   createServerQueryClient,
   type ServerSearchParamsRecord,
@@ -18,10 +18,7 @@ export default async function NotificationsRoute({
 
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>
-      <div className="mx-auto max-w-5xl space-y-4 py-2">
-        <SmsProviderSettingsControl />
-        <SmsTemplatesControl />
-      </div>
+      <NotificationsPageClient />
     </HydrationBoundary>
   );
 }

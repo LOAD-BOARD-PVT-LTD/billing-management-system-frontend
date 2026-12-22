@@ -1,5 +1,5 @@
 'use client';
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,7 @@ import {
 import { ReceiptColumnMenu } from '@/features/receipts/components/ReceiptColumnMenu';
 import { ReceiptFilters } from '@/features/receipts/components/ReceiptFilters';
 import { ReceiptHeader } from '@/features/receipts/components/ReceiptHeader';
+import { ReceiptRepairView } from '@/features/receipts/components/ReceiptRepairView';
 import { ReceiptTable } from '@/features/receipts/components/ReceiptTable';
 import { useBillDetailPrefetch, useBillsFilterOptions, useBillsList } from '@/features/receipts/hooks/use-bills-list';
 import { useReceiptColumns } from '@/features/receipts/hooks/use-receipt-columns';
@@ -60,6 +61,14 @@ import { usePrintReceipt } from '@/features/receipts/hooks/use-print-receipt';
 import { useFiscalYearManagement } from '@/features/settings/hooks/useFiscalYearManagement';
 import { useReceiptCancelWindow } from '@/features/settings/hooks/useReceiptCancelWindow';
 import { createReceiptsExportTemplate } from '@/features/receipts/utils/receipt-export';
+import {
+  applyRepairedReceiptOverlay,
+  parseRepairedReceiptsSnapshot,
+  readRepairedReceiptsSnapshot,
+  recordRepairedReceipt,
+  subscribeRepairedReceipts,
+  type RepairedReceiptMeta,
+} from '@/features/receipts/utils/repaired-receipts-store';
 import { useUrlQueryState } from '@/hooks/use-url-query-state';
 import { memberKeys } from '@/lib/query/member-keys';
 import { dashboardKeys, reportsKeys } from '@/lib/query/query-keys';
@@ -111,7 +120,18 @@ export function ReceiptList() {
 	const [copyCount, setCopyCount] = useState(1);
 	const [isManualRefreshing, setIsManualRefreshing] = useState(false);
 	const [isExportingExcel, setIsExportingExcel] = useState(false);
+	const [repairingReceipt, setRepairingReceipt] = useState<ReceiptRecord | null>(null);
 	const [cachedFilterOptionsByFy, setCachedFilterOptionsByFy] = useState<Record<string, BillsListFilterOptions>>({});
+	const tenantScope = tenantId?.trim() || sanghBranch?.trim() || 'default';
+	const repairedReceiptsRaw = useSyncExternalStore(
+		subscribeRepairedReceipts,
+		() => readRepairedReceiptsSnapshot(tenantScope),
+		() => '',
+	);
+	const repairedReceipts = useMemo(
+		() => parseRepairedReceiptsSnapshot(repairedReceiptsRaw),
+		[repairedReceiptsRaw],
+	);
 	const { records: branches, reload: reloadBranches } = useBranches({ requireCompleteDetails: false });
 	const { showBranchFilter, showUserFilter } = useFilterVisibility();
 	const canReadReceipts = !permissionsLoading && evaluatePermission(permissions, { resource: 'BillResource', action: 'READ' });
@@ -377,6 +397,10 @@ export function ReceiptList() {
 	const pageRecords = isServerSinglePage
 		? sortedRecords
 		: sortedRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+	const displayedPageRecords = useMemo(
+		() => applyRepairedReceiptOverlay(pageRecords, repairedReceipts),
+		[pageRecords, repairedReceipts],
+	);
 	const updateReceiptFilter = <K extends keyof typeof filters>(key: K, value: (typeof filters)[K]) => {
 		updateFilter(key, value);
 		if (key === 'branch') {
@@ -492,7 +516,7 @@ export function ReceiptList() {
 			throw cause;
 		}
 	};
-	const correctReceiptRecord = async (receipt: ReceiptRecord, correction: ReceiptCorrection) => {
+	const correctReceiptRecord = async (receipt: ReceiptRecord, correction: ReceiptCorrection, reason: string) => {
 		try {
 			const fullReceipt = await ensureFullReceipt(receipt);
 			const access = resolveReceiptActionPermissions({
@@ -508,12 +532,18 @@ export function ReceiptList() {
 						: 'तपाईंलाई यो शाखाको रसिद सुधार गर्ने अनुमति छैन।',
 				);
 			}
-			const result = await correctReceipt(fullReceipt, correction);
+			const result = await correctReceipt(fullReceipt, correction, reason);
+			const meta: RepairedReceiptMeta = {
+				reason: reason.trim(),
+				at: new Date().toISOString(),
+			};
+			recordRepairedReceipt(tenantScope, fullReceipt.id, meta);
 			const fieldLabels: Record<string, string> = {
 				paymentMethod: 'भुक्तानी प्रकार',
 				billingDate: 'भुक्तानी मिति',
 				periodEnd: 'सम्म मिति',
 				items: 'शुल्क शीर्षक रकम',
+				note: 'टिप्पणी',
 			};
 			const changedSummary = result.changedFields
 				.map((field) => fieldLabels[field] ?? field)
@@ -693,6 +723,19 @@ export function ReceiptList() {
 		return <ForbiddenState reason="तपाईंलाई रसिद हेर्ने अनुमति छैन।" />;
 	}
 
+	if (repairingReceipt) {
+		return (
+			<ReceiptRepairView
+				key={repairingReceipt.id}
+				receipt={repairingReceipt}
+				onBack={() => setRepairingReceipt(null)}
+				onSubmit={correctReceiptRecord}
+				onLoadReceipt={ensureFullReceipt}
+				paymentMethodOptions={activeServerFilterOptions?.paymentMethods}
+			/>
+		);
+	}
+
 	return (
 		<section className="space-y-4 pb-8">
 			<ReceiptHeader
@@ -764,7 +807,7 @@ export function ReceiptList() {
 					</div>
 				)}
 				<ReceiptTable
-					rows={pageRecords}
+					rows={displayedPageRecords}
 					visibleColumns={visibleColumns}
 					sortColumn={sortColumn}
 					sortDirection={sortDirection}
@@ -774,10 +817,8 @@ export function ReceiptList() {
 					onDownload={downloadReceipt}
 					onSendSms={sendReceiptSms}
 					onCancel={cancelReceiptRecord}
-					onCorrect={correctReceiptRecord}
+					onRepair={(receipt) => setRepairingReceipt(receipt)}
 					onDelete={deleteReceiptRecord}
-					onLoadReceipt={ensureFullReceipt}
-					paymentMethodOptions={activeServerFilterOptions?.paymentMethods}
 					resolveActionAccess={(receipt) => resolveReceiptActionPermissions({
 						receipt,
 						permissions,

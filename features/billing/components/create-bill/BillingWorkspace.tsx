@@ -70,7 +70,10 @@ import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-
 import { useVatSettings } from '@/features/settings/hooks/useVatSettings';
 import { useCan } from '@/features/permissions';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
-import { isBillingBranchAllowed } from '@/features/billing/utils/billing-branch-access';
+import {
+  isBillingBranchAllowed,
+  resolveBillingAssignedBranchRestriction,
+} from '@/features/billing/utils/billing-branch-access';
 
 import { getBillValidationMessages, vehicleMatchesActiveTenant } from '@/features/billing/utils/bill-validation';
 import { resolveFiscalYearEndPeriodToDateBs } from '@/lib/receipts/period';
@@ -225,7 +228,8 @@ export function BillingWorkspace() {
     () => users.find((user) => user.email.toLocaleLowerCase() === authUser?.email.toLocaleLowerCase()),
     [users, authUser?.email],
   );
-  const assignedBranchId = authUser?.branchId?.trim() || bootstrapBranchId || currentUserRecord?.branchId?.trim();
+  const userAssignedBranchId = authUser?.branchId?.trim() || bootstrapBranchId || currentUserRecord?.branchId?.trim();
+  const restrictedAssignedBranchId = resolveBillingAssignedBranchRestriction(userAssignedBranchId, authUser?.role);
   const billCreator = useMemo(() => (authUser ? {
     id: currentUserRecord?.id ?? authUser.id,
     name: currentUserRecord?.name.trim() || authUser.name?.trim() || bootstrapUserName || authUser.email,
@@ -596,7 +600,7 @@ export function BillingWorkspace() {
       return;
     }
     if (!selectedVehicle || !billingDetails) return;
-    if (!isBillingBranchAllowed(billingDetails.branchId, assignedBranchId)) {
+    if (!isBillingBranchAllowed(billingDetails.branchId, userAssignedBranchId, authUser?.role)) {
       const message = 'तपाईंलाई तोकिएको शाखाबाट मात्र बिल बनाउन मिल्छ।';
       setDuplicateCheckError(message);
       toast({
@@ -714,7 +718,7 @@ export function BillingWorkspace() {
 
   const handleDuplicateConfirmation = async () => {
     if (!pendingSubmit) return;
-    if (!isBillingBranchAllowed(pendingSubmit.details.branchId, assignedBranchId)) {
+    if (!isBillingBranchAllowed(pendingSubmit.details.branchId, userAssignedBranchId, authUser?.role)) {
       setDuplicateCheckError('तपाईंलाई तोकिएको शाखाबाट मात्र बिल बनाउन मिल्छ।');
       return;
     }
@@ -1089,7 +1093,8 @@ export function BillingWorkspace() {
                   saveError={createBill.error ?? duplicateCheckError}
                   selectedVehicleIsBlacklisted={selectedVehicleIsBlacklisted}
                   blacklistError={blacklistError}
-                  assignedBranchId={assignedBranchId ?? undefined}
+                  assignedBranchId={restrictedAssignedBranchId}
+                  defaultBranchId={userAssignedBranchId || undefined}
                   existingBills={existingBills}
                   existingBillsError={existingBillsError}
                   downloadingReceiptId={downloadingReceiptId}

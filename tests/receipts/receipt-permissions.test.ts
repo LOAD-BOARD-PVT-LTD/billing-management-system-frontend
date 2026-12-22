@@ -8,6 +8,7 @@ import type { BranchRecord } from '@/features/administration/branches/types/bran
 import type { VehicleResourceDocument } from '@/features/billing/api/vehicle-resource.api';
 import { normalizePermissionsResponse } from '@/features/permissions';
 import { ReceiptActions } from '@/features/receipts/components/ReceiptActions';
+import { ReceiptRepairView } from '@/features/receipts/components/ReceiptRepairView';
 import {
   canMutateReceiptInBranch,
   canViewReceiptByScope,
@@ -393,7 +394,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
               onDownload: async () => {},
               onSendSms: async () => {},
               onCancel: async () => {},
-              onCorrect: async () => {},
+              onRepair: () => {},
               actionAccess,
               canCancel: true,
             }),
@@ -443,6 +444,80 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
 
     const visibleSmsHtml = renderActions(ownBranchSmsAccess);
     assertContainsText(visibleSmsHtml, 'भुक्तानी प्राप्त SMS पठाउनुहोस्');
+    assertExcludesText(visibleSmsHtml, 'सुधार भयो');
+
+    const repairedHtml = renderComponentHtml(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(
+          AuthProvider,
+          null,
+          createElement(ReceiptActions, {
+            receipt: {
+              ...lalitpurReceipt,
+              isRepaired: true,
+              lastCorrection: { reason: 'भुक्तानी मिति गलत थियो', at: '2026-12-20T10:00:00Z' },
+            },
+            onPrint: async () => {},
+            printing: false,
+            onDownload: async () => {},
+            onSendSms: async () => {},
+            onCancel: async () => {},
+            onRepair: () => {},
+            actionAccess: noSmsAccess,
+            canCancel: true,
+          }),
+        ),
+      ),
+    );
+    assertContainsText(repairedHtml, 'सुधार भयो');
+    assertContainsText(repairedHtml, 'receipt-repaired-badge');
+  });
+
+  it('renders receipt repair inline on-page with optional टिप्पणी and compulsory कारण fields', () => {
+    const fs = require('node:fs') as typeof import('node:fs');
+    const path = require('node:path') as typeof import('node:path');
+    const repairSource = fs.readFileSync(
+      path.join(process.cwd(), 'features', 'receipts', 'components', 'ReceiptRepairView.tsx'),
+      'utf8',
+    );
+    const actionsSource = fs.readFileSync(
+      path.join(process.cwd(), 'features', 'receipts', 'components', 'ReceiptActions.tsx'),
+      'utf8',
+    );
+    const listSource = fs.readFileSync(
+      path.join(process.cwd(), 'features', 'receipts', 'components', 'ReceiptList.tsx'),
+      'utf8',
+    );
+
+    assert.equal(repairSource.includes('<Dialog'), false);
+    assert.ok(repairSource.includes('repair-reason-'));
+    assert.ok(repairSource.includes('उदाहरण: भुक्तानी मिति गलत थियो'));
+    assert.ok(repairSource.includes('सुधार गर्ने कारण अनिवार्य छ।'));
+    assert.ok(repairSource.includes('!trimmedReason'));
+    assert.ok(repairSource.includes('correction-note-'));
+    assert.ok(repairSource.includes('टिप्पणी (ऐच्छिक)'));
+    assert.ok(repairSource.includes('<Textarea'));
+    assert.ok(repairSource.includes("(current.note ?? '').trim() !== (original.note ?? '').trim()"));
+    assert.equal(actionsSource.includes('correctOpen'), false);
+    assert.ok(listSource.includes('<ReceiptRepairView'));
+
+    const repairHtml = renderComponentHtml(
+      createElement(ReceiptRepairView, {
+        receipt: {
+          ...lalitpurReceipt,
+          resourceContent: { ...lalitpurReceipt.bill.content },
+        },
+        onBack: () => {},
+        onSubmit: async () => {},
+      }),
+    );
+    assertContainsText(repairHtml, 'रसिद सुधार');
+    assertContainsText(repairHtml, 'रसिदमा फर्कनुहोस्');
+    assertContainsText(repairHtml, 'टिप्पणी (ऐच्छिक)');
+    assertContainsText(repairHtml, 'कारण');
+    assertContainsText(repairHtml, 'सुधार सुरक्षित गर्नुहोस्');
   });
 
   it('blocks vehicle number change confirmation in VehicleReconciliationView when permission is absent', () => {

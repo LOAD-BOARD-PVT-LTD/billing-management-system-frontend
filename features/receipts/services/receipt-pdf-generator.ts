@@ -442,7 +442,7 @@ function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
   const detailRows: ReadonlyArray<readonly [LabeledDetail, LabeledDetail | null, number, number]> = [
     ...(isGeneralBill
       ? [[
-          { label: 'ग्राहकको नाम:', value: `${customerName}${customerPhone ? ` (${customerPhone})` : ''}` },
+          { label: 'सदस्यको नाम:', value: `${customerName}${customerPhone ? ` (${customerPhone})` : ''}` },
           { label: 'ठेगाना:', value: customerAddress },
           leftDetailWidth,
           rightDetailWidth,

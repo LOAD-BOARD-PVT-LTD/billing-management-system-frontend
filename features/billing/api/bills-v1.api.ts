@@ -52,6 +52,8 @@ export interface RepairBillV1Payload {
   billingDate?: string;
   periodEnd?: string;
   items?: RepairBillV1ItemInput[];
+  note?: string;
+  reason: string;
 }
 
 export interface RepairBillV1Response {

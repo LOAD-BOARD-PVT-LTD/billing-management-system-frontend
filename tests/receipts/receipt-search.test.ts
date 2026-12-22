@@ -353,4 +353,74 @@ describe('Receipt search and general filtering', () => {
       false,
     );
   });
+
+  it('returns all 4 linked receipts when searching either old or new renamed vehicle number', () => {
+    const bill384 = createTestReceipt('384', {
+      receiptNumber: '05.384',
+      vehicleNumber: 'Ba Pra-23-78-GA-0877',
+      currentVehicleNumber: 'Ba Pra-23-78-GA-0870',
+      finalDigits: '0877',
+      customerName: 'aman test',
+    });
+    const bill287 = createTestReceipt('287', {
+      receiptNumber: 'MAIN.287',
+      vehicleNumber: 'Ba Pra-23-78-GA-0870',
+      currentVehicleNumber: 'Ba Pra-23-78-GA-0870',
+      finalDigits: '0870',
+      customerName: 'Anjana theeng Tamang',
+    });
+    const bill284 = createTestReceipt('284', {
+      receiptNumber: 'MAIN.284',
+      vehicleNumber: 'Ba Pra-23-78-GA-0870',
+      currentVehicleNumber: 'Ba Pra-23-78-GA-0870',
+      finalDigits: '0870',
+      customerName: 'Anjana theeng Tamang',
+    });
+    const bill281 = createTestReceipt('281', {
+      receiptNumber: 'MAIN.281',
+      vehicleNumber: 'Ba Pra-23-78-GA-0870',
+      currentVehicleNumber: 'Ba Pra-23-78-GA-0870',
+      finalDigits: '0870',
+      customerName: 'Anjana theeng Tamang',
+    });
+    const rows = [bill384, bill287, bill284, bill281];
+
+    assert.equal(
+      shouldRunProjectedSearchFallback({
+        query: 'Ba Pra-23-78-GA-0870',
+        apiSearch: 'Ba Pra-23-78-GA-0870',
+        rows,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldRunProjectedSearchFallback({
+        query: 'Ba Pra-23-78-GA-0877',
+        apiSearch: 'Ba Pra-23-78-GA-0877',
+        rows,
+      }),
+      false,
+    );
+
+    const matchByNew = filterReceiptRecords({
+      records: rows,
+      filters: { search: 'Ba Pra-23-78-GA-0870', dateFrom: '', dateTo: '', branch: 'all', user: 'all', status: 'all' },
+      fiscalYear: 'all',
+    });
+    assert.deepEqual(matchByNew.map((r) => r.id), ['384', '287', '284', '281']);
+
+    const matchByOld = filterReceiptRecords({
+      records: rows,
+      filters: { search: 'Ba Pra-23-78-GA-0877', dateFrom: '', dateTo: '', branch: 'all', user: 'all', status: 'all' },
+      fiscalYear: 'all',
+    });
+    assert.deepEqual(matchByOld.map((r) => r.id), ['384', '287', '284', '281']);
+
+    const matchSpecificReceipt = filterReceiptRecords({
+      records: rows,
+      filters: { search: 'MAIN.284', dateFrom: '', dateTo: '', branch: 'all', user: 'all', status: 'all' },
+      fiscalYear: 'all',
+    });
+    assert.deepEqual(matchSpecificReceipt.map((r) => r.id), ['284']);
+  });
 });

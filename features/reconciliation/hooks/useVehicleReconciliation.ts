@@ -266,8 +266,29 @@ export function useVehicleReconciliation() {
 						idempotencyKeysRef.current.delete(attemptKey);
 						const resolvedVehicle = committed.billingVehicle
 							?? (decision === 'UPDATE_TQMS' ? options.tqmsVehicle : options.billingVehicle);
+						const tqmsVehicleTypeId = (
+							resolvedVehicle.tqmsVehicleTypeId?.trim()
+							|| options.tqmsVehicle.tqmsVehicleTypeId?.trim()
+							|| options.billingVehicle.tqmsVehicleTypeId?.trim()
+							|| ''
+						);
+						const vehicleCategoryId = (
+							resolvedVehicle.vehicleCategoryId?.trim()
+							|| options.tqmsVehicle.vehicleCategoryId?.trim()
+							|| options.billingVehicle.vehicleCategoryId?.trim()
+							|| undefined
+						);
+						const vehicleCategoryName = (
+							resolvedVehicle.vehicleCategoryName?.trim()
+							|| options.tqmsVehicle.vehicleCategoryName?.trim()
+							|| options.billingVehicle.vehicleCategoryName?.trim()
+							|| undefined
+						);
 						return {
 							...resolvedVehicle,
+							tqmsVehicleTypeId,
+							...(vehicleCategoryId ? { vehicleCategoryId } : {}),
+							...(vehicleCategoryName ? { vehicleCategoryName } : {}),
 							vehicleResourceId: committed.vehicleResourceId || options.billingResource.id,
 							cacheId: options.billingVehicle.cacheId || committed.vehicleResourceId || options.billingResource.id,
 							...(committed.vehicleUid ? { vehicleUid: committed.vehicleUid } : {}),

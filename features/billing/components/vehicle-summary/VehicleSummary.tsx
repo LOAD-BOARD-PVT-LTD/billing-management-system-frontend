@@ -119,7 +119,7 @@ export const VehicleSummary = memo(function VehicleSummary({ vehicle }: { vehicl
 				<SummaryValue
 					label="ब्लुबुक अवधि (बाट/सम्म)"
 					value={formatBsPeriod(bluebook?.StartBs, bluebook?.StartAd, bluebook?.ExpiryBs, bluebook?.ExpiryAd)}
-					href={bluebook?.DownloadUrl || undefined}
+					href={bluebook?.DownloadUrl || (vehicleDetailsUrl ? `${vehicleDetailsUrl}#bluebookdetails` : undefined)}
 					detailsLabel="विवरण हेर्नुहोस्"
 				/>
 			</dl>

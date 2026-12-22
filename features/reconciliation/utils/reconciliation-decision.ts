@@ -162,10 +162,32 @@ function resolveUpdatedVehicleAndPayload(input: ReconciliationDecisionAttempt): 
 		diffs,
 	} = input;
 
+	const preservedTypeId = (
+		billingVehicle.tqmsVehicleTypeId?.trim()
+		|| tqmsVehicle.tqmsVehicleTypeId?.trim()
+		|| ''
+	);
+	const preservedCategoryId = (
+		billingVehicle.vehicleCategoryId?.trim()
+		|| tqmsVehicle.vehicleCategoryId?.trim()
+		|| undefined
+	);
+	const preservedCategoryName = (
+		billingVehicle.vehicleCategoryName?.trim()
+		|| tqmsVehicle.vehicleCategoryName?.trim()
+		|| undefined
+	);
+	const preservedCategoryFields = {
+		tqmsVehicleTypeId: preservedTypeId,
+		...(preservedCategoryId ? { vehicleCategoryId: preservedCategoryId } : {}),
+		...(preservedCategoryName ? { vehicleCategoryName: preservedCategoryName } : {}),
+	};
+
 	if ((option === null || option === 'KEEP_BILLING') && !ownerChangeType) {
 		return {
 			updatedVehicle: {
 				...billingVehicle,
+				...preservedCategoryFields,
 				vehicleResourceId: billingResource.id,
 				cacheId: billingVehicle.cacheId?.trim() || billingResource.id,
 			},
@@ -177,6 +199,7 @@ function resolveUpdatedVehicleAndPayload(input: ReconciliationDecisionAttempt): 
 			return {
 				updatedVehicle: {
 					...billingVehicle,
+					...preservedCategoryFields,
 					vehicleResourceId: billingResource.id,
 					cacheId: billingVehicle.cacheId?.trim() || billingResource.id,
 				},
@@ -194,6 +217,7 @@ function resolveUpdatedVehicleAndPayload(input: ReconciliationDecisionAttempt): 
 			preparedPayload,
 			updatedVehicle: {
 				...billingVehicle,
+				...preservedCategoryFields,
 				vehicleResourceId: billingResource.id,
 				cacheId: billingVehicle.cacheId?.trim() || billingResource.id,
 				ownerName: tqmsVehicle.ownerName,

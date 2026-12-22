@@ -19,10 +19,8 @@ interface ReceiptTableProps {
 	onDownload: (receipt: ReceiptRecord) => Promise<void>;
 	onSendSms: (receipt: ReceiptRecord) => Promise<void>;
 	onCancel: (receipt: ReceiptRecord, reason: string) => Promise<void>;
-	onCorrect: (receipt: ReceiptRecord, correction: import('@/features/receipts/api/bill-resource.api').ReceiptCorrection) => Promise<void>;
+	onRepair?: (receipt: ReceiptRecord) => void;
 	onDelete?: (receipt: ReceiptRecord, reason: string) => Promise<void>;
-	onLoadReceipt?: (receipt: ReceiptRecord) => Promise<ReceiptRecord>;
-	paymentMethodOptions?: readonly string[];
 	resolveActionAccess?: (receipt: ReceiptRecord) => {
 		canUpdate: boolean;
 		canVoid: boolean;
@@ -39,7 +37,7 @@ function heading(label: string, id: string, sortColumn: string, sortDirection: S
 	return <DataTableColumnHeader label={label} sortDirection={sortColumn === id ? sortDirection : null} onSortChange={(direction) => onSort(id, direction)} />;
 }
 
-export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, onSort, onPrint, printingReceiptId, onDownload, onSendSms, onCancel, onCorrect, onDelete, onLoadReceipt, paymentMethodOptions, resolveActionAccess, canCancel, cancelUnavailableReason, onPrefetchReceipt, isLoading = false }: ReceiptTableProps) {
+export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, onSort, onPrint, printingReceiptId, onDownload, onSendSms, onCancel, onRepair, onDelete, resolveActionAccess, canCancel, cancelUnavailableReason, onPrefetchReceipt, isLoading = false }: ReceiptTableProps) {
 	const allColumns: Record<ReceiptColumnId, DataTableColumn<ReceiptRecord>> = {
 		receiptNumber: {
 			id: 'receiptNumber',
@@ -156,7 +154,7 @@ export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, 
 			header: heading('भु. मिति सम्म', 'validUntil', sortColumn, sortDirection, onSort),
 			cell: (receipt) => {
 				const formatted = formatReceiptDate(receipt.validUntil);
-				return <div className="space-y-1"><span className="block whitespace-nowrap">{formatted ? toNepaliDigits(formatted) : '—'}</span>{receipt.lastCorrection ? <span className="inline-flex rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] text-slate-600" title={`सुधार मिति: ${receipt.lastCorrection.at}; कारण: ${receipt.lastCorrection.reason}`}>सुधार भयो</span> : null}</div>;
+				return <span className="whitespace-nowrap">{formatted ? toNepaliDigits(formatted) : '—'}</span>;
 			},
 			cellClassName: 'whitespace-nowrap',
 		},
@@ -194,16 +192,14 @@ export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, 
 			onDownload={onDownload}
 			onSendSms={onSendSms}
 			onCancel={onCancel}
-			onCorrect={onCorrect}
+			onRepair={onRepair}
 			onDelete={onDelete}
-			onLoadReceipt={onLoadReceipt}
-			paymentMethodOptions={paymentMethodOptions}
 			actionAccess={resolveActionAccess?.(receipt)}
 			canCancel={canCancel(receipt)}
 			cancelUnavailableReason={cancelUnavailableReason(receipt)}
 		/>,
-		headerClassName: 'min-w-[220px] text-right',
-		cellClassName: 'min-w-[220px] text-right',
+		headerClassName: 'min-w-[260px] text-right',
+		cellClassName: 'min-w-[260px] text-right',
 	});
 
 	return (

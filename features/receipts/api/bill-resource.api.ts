@@ -363,7 +363,54 @@ export function parseBillResource(value: unknown): ReceiptRecord {
     return total + (Number.isInteger(copies) && copies > 0 ? copies : 1);
   }, 0);
   const lastPrintedAt = printHistory.map((entry) => text(entry.at)).filter(Boolean).at(-1);
-  const lastCorrection = history.filter((entry) => entry.action === 'CORRECTED').at(-1);
+  const repairActions = new Set(['CORRECTED', 'REPAIRED', 'REPAIR', 'REPAIR_INVOICE']);
+  const lastCorrectionEntry = history
+    .filter((entry) => repairActions.has(text(entry.action).toUpperCase()))
+    .at(-1);
+  const lastCorrectionRecord = asRecord(
+    content.lastCorrection
+    ?? content.last_correction
+    ?? content.lastRepair
+    ?? content.last_repair
+    ?? resource.lastCorrection
+    ?? resource.last_correction
+    ?? resource.lastRepair
+    ?? resource.last_repair,
+  );
+  const explicitRepairedFlag = Boolean(
+    content.isRepaired === true
+    || content.is_repaired === true
+    || content.repaired === true
+    || resource.isRepaired === true
+    || resource.is_repaired === true
+    || resource.repaired === true
+    || text(content.archivedBillId ?? content.archived_bill_id ?? resource.archivedBillId ?? resource.archived_bill_id)
+    || number(content.repairCount ?? content.repair_count ?? resource.repairCount ?? resource.repair_count, 0) > 0,
+  );
+  const repairedReason = text(
+    lastCorrectionEntry?.reason
+    ?? lastCorrectionRecord?.reason
+    ?? content.repairReason
+    ?? content.repair_reason
+    ?? resource.repairReason
+    ?? resource.repair_reason,
+  );
+  const repairedAt = text(
+    lastCorrectionEntry?.at
+    ?? lastCorrectionRecord?.at
+    ?? lastCorrectionRecord?.repairedAt
+    ?? content.repairedAt
+    ?? content.repaired_at
+    ?? resource.repairedAt
+    ?? resource.repaired_at,
+  );
+  const isRepaired = Boolean(
+    lastCorrectionEntry
+    || lastCorrectionRecord
+    || explicitRepairedFlag
+    || repairedAt
+    || repairedReason,
+  );
 
   const memberNumber = text(
     vehicle.memberNumber
@@ -418,9 +465,10 @@ export function parseBillResource(value: unknown): ReceiptRecord {
     externalContent: resource.external_content ?? resource.externalContent ?? null,
     printedCopyCount,
     lastPrintedAt,
-    lastCorrection: lastCorrection
-      ? { reason: text(lastCorrection.reason), at: text(lastCorrection.at) }
-      : undefined,
+    ...(isRepaired ? {
+      isRepaired: true,
+      lastCorrection: { reason: repairedReason, at: repairedAt },
+    } : {}),
   };
   if (typeof value === 'object' && value !== null) {
     parsedBillResourceCache.set(value, parsedRecord);
@@ -555,7 +603,13 @@ function normalizeRepairItem(item: BillResourceContent['items'][number]): Repair
 export function buildReceiptRepairPayload(
   receipt: ReceiptRecord,
   correction: ReceiptCorrection,
+  reason: string,
 ): RepairBillV1Payload {
+  const normalizedReason = reason.trim();
+  if (!normalizedReason) {
+    throw new Error('सुधार गर्ने कारण अनिवार्य छ।');
+  }
+
   const billingDate = correction.billingDate.trim();
   const periodStart = (correction.periodStart ?? receipt.bill.content.periodStart ?? '').trim();
   const periodEnd = correction.periodEnd.trim();
@@ -591,8 +645,10 @@ export function buildReceiptRepairPayload(
   const originalPaymentMethod = (receipt.bill.content.paymentMethod || receipt.paymentMethod || '').trim();
   const originalBillingDate = (receipt.bill.content.billingDate || receipt.billingDate || '').trim();
   const originalItems = receipt.bill.content.items.map(normalizeRepairItem);
+  const originalNote = (receipt.bill.content.note ?? '').trim();
+  const normalizedNote = (correction.note ?? '').trim();
 
-  const payload: RepairBillV1Payload = {};
+  const payload: Omit<RepairBillV1Payload, 'reason'> = {};
   if (paymentMethod !== originalPaymentMethod) {
     payload.paymentMethod = paymentMethod;
   }
@@ -605,21 +661,26 @@ export function buildReceiptRepairPayload(
   if (JSON.stringify(items) !== JSON.stringify(originalItems)) {
     payload.items = items;
   }
+  if (correction.note !== undefined && normalizedNote !== originalNote) {
+    payload.note = normalizedNote;
+  }
 
   if (Object.keys(payload).length === 0) {
     throw new Error('सुधार गर्न कम्तीमा एउटा विवरण परिवर्तन गर्नुहोस्।');
   }
 
-  return payload;
+  return {
+    ...payload,
+    reason: normalizedReason,
+  };
 }
 
 export async function correctReceipt(
   receipt: ReceiptRecord,
   correction: ReceiptCorrection,
-  _reason?: string,
+  reason: string,
 ): Promise<RepairBillV1Response> {
-  void _reason;
-  const payload = buildReceiptRepairPayload(receipt, correction);
+  const payload = buildReceiptRepairPayload(receipt, correction, reason);
   const response = await repairBillV1(receipt.id, payload);
   if (response?.success === false) {
     throw new Error('रसिद सुधार गर्न सकिएन।');
@@ -630,7 +691,7 @@ export async function correctReceipt(
     archivedBillId: response?.archivedBillId ?? null,
     changedFields: Array.isArray(response?.changedFields)
       ? response.changedFields
-      : Object.keys(payload),
+      : Object.keys(payload).filter((key) => key !== 'reason'),
     bill: response?.bill,
     archivedBill: response?.archivedBill,
   };

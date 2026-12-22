@@ -10,6 +10,7 @@ import {
   Edit3,
   GitBranch,
   Link2,
+  RefreshCw,
   ShieldCheck,
   Users,
 } from 'lucide-react';
@@ -309,6 +310,12 @@ function OrganizationConfigSection({ settings }: { settings?: GroupedSettingsCon
             {settings?.displacedTagging.enabled ? 'Enabled' : 'Disabled'}
           </dd>
         </div>
+        <div className="rounded-lg bg-slate-50 p-3">
+          <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">General Billing</dt>
+          <dd className="mt-1 text-sm font-medium">
+            {settings?.generalBilling?.enabled ? 'Enabled' : 'Disabled'}
+          </dd>
+        </div>
       </dl>
     </Card>
   );
@@ -373,7 +380,9 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
     features,
     groupedSettings,
     isLoading,
+    isRefreshing,
     isSavingOrganization,
+    reloadAll,
     updateOrganization,
   } = usePlatformOverview();
   const [editOpen, setEditOpen] = useState(false);
@@ -459,6 +468,17 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => void reloadAll()}
+              disabled={isRefreshing}
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5', isRefreshing && 'animate-spin')} aria-hidden="true" />
+              Refresh
+            </Button>
             <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={handleApplyContext}>
               Use Active Context
             </Button>

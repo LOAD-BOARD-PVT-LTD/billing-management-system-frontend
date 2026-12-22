@@ -215,13 +215,22 @@ export function mapEvaluatedVehicleToBillingVehicle(
 	const vehicleUid = asText(raw.vehicleUid) || fallbackVehicle?.vehicleUid || undefined;
 	const version = asNumber(raw.version) ?? fallbackVehicle?.vehicleResourceVersion ?? undefined;
 
+	const tqmsSnapshot = asRecord(resourceContent.tqmsSnapshot ?? resourceContent.tqms_snapshot);
 	const tqmsVehicleTypeId = asText(raw.tqmsVehicleTypeId)
 		|| asText(resourceContent.VehicleTypeId ?? resourceContent.VehicleTypeID ?? resourceContent.TQMSVehicleTypeId)
+		|| asText(tqmsSnapshot?.VehicleTypeId ?? tqmsSnapshot?.VehicleTypeID ?? tqmsSnapshot?.TQMSVehicleTypeId)
 		|| fallbackVehicle?.tqmsVehicleTypeId
 		|| '';
 	const vehicleCategoryId = asText(raw.vehicleCategoryId ?? resourceContent.vehicleCategoryId ?? resourceContent.VehicleCategoryId)
+		|| asText(tqmsSnapshot?.vehicleCategoryId ?? tqmsSnapshot?.VehicleCategoryId ?? tqmsSnapshot?.vehicle_category_id)
 		|| fallbackVehicle?.vehicleCategoryId;
 	const vehicleCategoryName = asText(raw.vehicleCategoryName ?? resourceContent.vehicleCategoryName ?? resourceContent.VehicleCategoryName)
+		|| asText(
+			tqmsSnapshot?.vehicleCategoryName
+			?? tqmsSnapshot?.VehicleCategoryName
+			?? tqmsSnapshot?.vehicle_category_name
+			?? tqmsSnapshot?.billingCategory,
+		)
 		|| fallbackVehicle?.vehicleCategoryName;
 
 	const metadata = asRecord(resourceContent.metadata);

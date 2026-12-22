@@ -8,6 +8,7 @@ import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { deriveOrganizationConfigFromTenantData, useOrganization } from '@/contexts/organization-context';
 import { fetchBillingEntities } from '@/features/administration/billing-entities/api/billing-entities.api';
 import { fetchBranches } from '@/features/administration/branches/api/branches.api';
+import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
 import { administrationKeys } from '@/lib/query/query-keys';
 
 export function TenantOrganizationSync() {
@@ -32,21 +33,39 @@ export function TenantOrganizationSync() {
   });
 
   const tenantId = user?.tenantId?.trim() || null;
-  const billingEntities = hasBootstrapBillingEntities
-    ? (bootstrap?.billingEntities ?? [])
-    : (entitiesQuery.data ?? []);
-  const branches = hasBootstrapBranches
-    ? (bootstrap?.branches ?? [])
-    : (branchesQuery.data ?? []);
-
-  const derivedConfig = useMemo(
-    () => deriveOrganizationConfigFromTenantData(
-      tenantId,
-      billingEntities,
-      branches,
-    ),
-    [billingEntities, branches, tenantId],
+  const generalBillingEnabled = useMemo(
+    () => buildGroupedSettingsDocumentFromResolved(bootstrap?.settingsResolved)?.settings.generalBilling.enabled === true,
+    [bootstrap?.settingsResolved],
   );
+
+  const derivedConfig = useMemo(() => {
+    const billingEntities = hasBootstrapBillingEntities
+      ? (bootstrap?.billingEntities ?? [])
+      : (entitiesQuery.data ?? []);
+    const branches = hasBootstrapBranches
+      ? (bootstrap?.branches ?? [])
+      : (branchesQuery.data ?? []);
+
+    return {
+      ...deriveOrganizationConfigFromTenantData(
+        tenantId,
+        billingEntities,
+        branches,
+      ),
+      featureFlags: {
+        generalBilling: generalBillingEnabled,
+      },
+    };
+  }, [
+    bootstrap?.billingEntities,
+    bootstrap?.branches,
+    branchesQuery.data,
+    entitiesQuery.data,
+    generalBillingEnabled,
+    hasBootstrapBillingEntities,
+    hasBootstrapBranches,
+    tenantId,
+  ]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -70,7 +89,7 @@ export function TenantOrganizationSync() {
 
     lastSignatureRef.current = signature;
     setActiveOrganization(tenantId, derivedConfig);
-  }, [derivedConfig, isAuthenticated, setActiveOrganization, tenantId]);
+  }, [derivedConfig, isAuthenticated, setActiveOrganization, tenantId, user?.id]);
 
   return null;
 }

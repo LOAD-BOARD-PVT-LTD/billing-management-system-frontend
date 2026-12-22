@@ -3,13 +3,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Search, Settings2, X } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { RefreshCw, Search, Settings2, X } from 'lucide-react';
 
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { SETTINGS_CATEGORIES, SETTINGS_ENTRIES, type SettingsCategoryId } from '@/features/settings/model/settings-catalog';
 import { SettingsEntryCard } from '@/features/settings/components/SettingsEntryCard';
+import {
+  administrationKeys,
+  billingRulesKeys,
+  bootstrapKeys,
+  settingsKeys,
+  smsKeys,
+} from '@/lib/query/query-keys';
 
 function SettingsTabFallback() {
   return <LoadingSpinner size="sm" label="सेटिङ लोड हुँदैछ..." className="py-8" />;
@@ -67,6 +76,7 @@ const SmsTemplatesControl = dynamic(
 const DEFAULT_CATEGORY: SettingsCategoryId = 'billing-receipts';
 
 export function AdminSettingsPage() {
+  const queryClient = useQueryClient();
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -75,7 +85,24 @@ export function AdminSettingsPage() {
     ? queryCategory as SettingsCategoryId
     : DEFAULT_CATEGORY;
   const [search, setSearch] = useState('');
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [pendingFocus, setPendingFocus] = useState<{ category: SettingsCategoryId; entryId: string } | null>(null);
+
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
+        queryClient.invalidateQueries({ queryKey: settingsKeys.all }),
+        queryClient.invalidateQueries({ queryKey: billingRulesKeys.all }),
+        queryClient.invalidateQueries({ queryKey: administrationKeys.all }),
+        queryClient.invalidateQueries({ queryKey: smsKeys.all }),
+      ]);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
   const filteredEntries = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -110,12 +137,25 @@ export function AdminSettingsPage() {
 
   return (
     <div className="space-y-5 pb-8">
-      <header className="flex items-start gap-3">
-        <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><Settings2 className="h-5 w-5" aria-hidden="true" /></span>
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">एडमिन सेटिङ्स</h1>
-          <p className="mt-1 text-sm text-muted-foreground">प्रणालीका सेटिङ्स, बिलिङ नीतिहरू तथा एकीकृत सेवाहरू व्यवस्थापन गर्नुहोस्।</p>
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><Settings2 className="h-5 w-5" aria-hidden="true" /></span>
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">एडमिन सेटिङ्स</h1>
+            <p className="mt-1 text-sm text-muted-foreground">प्रणालीका सेटिङ्स, बिलिङ नीतिहरू तथा एकीकृत सेवाहरू व्यवस्थापन गर्नुहोस्।</p>
+          </div>
         </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void handleRefresh()}
+          disabled={isRefreshing}
+          className="self-start gap-2 sm:self-auto"
+        >
+          <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+          ताजा गर्नुहोस्
+        </Button>
       </header>
 
       <div className="relative max-w-lg">

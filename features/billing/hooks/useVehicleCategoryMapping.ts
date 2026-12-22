@@ -4,7 +4,10 @@ import { useMemo } from 'react';
 import { useTqmsVehicleTypes } from '@/features/vehicle/mappings/tqms-vehicle-type/hooks/useTqmsVehicleTypes';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
 import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
-import { findMappedVehicleCategory } from '@/features/billing/utils/vehicle-category-mapping';
+import {
+	findMappedVehicleCategory,
+	resolveVehicleCategoryMapping,
+} from '@/features/billing/utils/vehicle-category-mapping';
 import type { BillingVehicle } from '../model/types';
 
 export type VehicleCategoryMappingState = 'checking' | 'mapped' | 'not_mapped' | 'error';
@@ -24,18 +27,18 @@ export function useVehicleCategoryMapping(vehicle: BillingVehicle) {
 		reload: reloadCategories,
 		update,
 	} = useVehicleTypes();
-	const directlyMappedCategory = useMemo(
-		() => (
-			findMappedVehicleCategory(categories, vehicleTypeId)
-			?? (directCategoryId ? categories.find((category) => category.id === directCategoryId) ?? null : null)
-		),
-		[categories, directCategoryId, vehicleTypeId],
+	const resolution = useMemo(
+		() => resolveVehicleCategoryMapping({
+			categories,
+			directCategoryId,
+			vehicleType: vehicle.vehicleType,
+			vehicleTypeId,
+			vehicleCategoryName: vehicle.vehicleCategoryName,
+			isLoadingCategories,
+		}),
+		[categories, directCategoryId, isLoadingCategories, vehicle.vehicleCategoryName, vehicle.vehicleType, vehicleTypeId],
 	);
-	const nameMappedCategory = useMemo(
-		() => findMappedVehicleCategory(categories, '', [vehicle.vehicleType]),
-		[categories, vehicle.vehicleType],
-	);
-	const needsTqmsLookup = !vehicleTypeId || (!directlyMappedCategory && !nameMappedCategory);
+	const needsTqmsLookup = resolution.needsTqmsLookup;
 	const {
 		data: tqmsTypes,
 		isLoading: isLoadingTqmsTypes,
@@ -57,18 +60,18 @@ export function useVehicleCategoryMapping(vehicle: BillingVehicle) {
 
 	const mappedCategory = useMemo(
 		() => (
-			directlyMappedCategory
-			?? nameMappedCategory
+			resolution.resolvedCategory
 			?? findMappedVehicleCategory(
 				categories,
 				resolvedVehicleTypeId,
 				[tqmsType?.code ?? '', tqmsType?.name ?? '', vehicle.vehicleType],
 			)
 		),
-		[categories, directlyMappedCategory, nameMappedCategory, resolvedVehicleTypeId, tqmsType, vehicle.vehicleType],
+		[categories, resolution.resolvedCategory, resolvedVehicleTypeId, tqmsType, vehicle.vehicleType],
 	);
 
-	const isChecking = isLoadingCategories || (needsTqmsLookup && isLoadingTqmsTypes);
+	const isChecking = (isLoadingCategories && !resolution.provisionalCategory)
+		|| (needsTqmsLookup && isLoadingTqmsTypes);
 	const error = categoryLoadError
 		? `बिलिङ सवारी श्रेणी लोड गर्न सकिएन: ${categoryLoadError}`
 		: needsTqmsLookup && tqmsLoadError

@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { FileText, Plus, Trash2 } from 'lucide-react';
 
-import { SearchableCombobox } from '@/components/ui/SearchableCombobox';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
@@ -17,13 +16,13 @@ import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { useFiscalYearManagement } from '@/features/settings/hooks/useFiscalYearManagement';
 import { useVatSettings } from '@/features/settings/hooks/useVatSettings';
 import { useCreateBill } from '@/features/billing/hooks/useCreateBill';
-import { filterBranchesByAssignedBranch, isBillingBranchAllowed } from '@/features/billing/utils/billing-branch-access';
+import {
+  filterBranchesByAssignedBranch,
+  isBillingBranchAllowed,
+  resolveBillingAssignedBranchRestriction,
+} from '@/features/billing/utils/billing-branch-access';
 import type { BillCustomer, BillDetails, SavedBill } from '@/features/billing/model/bill.types';
 import { PrintableBillReceipt } from '@/features/receipts/components/PrintableBillReceipt';
-import { useBillsList } from '@/features/receipts/hooks/use-bills-list';
-import { useReceipts } from '@/features/receipts/hooks/use-receipts';
-import type { ReceiptRecord } from '@/features/receipts/model/receipt';
-import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
 import { BillingTotalsSummary } from '@/features/billing/components/create-bill/BillingTotalsSummary';
@@ -34,7 +33,6 @@ type ChargeDraft = {
   id: string;
   description: string;
   amount: string;
-  note: string;
 };
 
 function dateToIso(date: Date) {
@@ -44,7 +42,7 @@ function dateToIso(date: Date) {
 export function GeneralBillingWorkspace() {
   const { user: authUser } = useAuth();
   const { organization } = useOrganization();
-  const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
+  const { bootstrap, isLoading: bootstrapLoading } = useBootstrapContext();
   const rawBootstrapBranchId = bootstrap?.user?.branchId ?? bootstrap?.user?.branch_id;
   const bootstrapBranchId = typeof rawBootstrapBranchId === 'string' || typeof rawBootstrapBranchId === 'number'
     ? String(rawBootstrapBranchId).trim()
@@ -57,39 +55,6 @@ export function GeneralBillingWorkspace() {
   const { records: branches, isLoading: isLoadingBranches, loadError: branchError } = useBranches();
   const { records: billingEntities, isLoading: isLoadingEntities, error: entityError } = useBillingEntities();
   const createBill = useCreateBill();
-  const [customerSearch, setCustomerSearch] = useState('');
-  const [isCustomerSearchOpen, setIsCustomerSearchOpen] = useState(false);
-  const debouncedCustomerSearch = useDebouncedValue(customerSearch, 250);
-  const customerLookupEnabled = isCustomerSearchOpen || customerSearch.trim().length > 0;
-  const projectedCustomerBillsQuery = useBillsList(
-    {
-      page: 1,
-      pageSize: 15,
-      search: debouncedCustomerSearch.trim() || undefined,
-      includeFilterOptions: false,
-    },
-    isProjectedApiEnabled && customerLookupEnabled,
-  );
-  const shouldRunLegacyReceipts = !bootstrapLoading && customerLookupEnabled && (
-    !isProjectedApiEnabled || (!projectedCustomerBillsQuery.isLoading && !projectedCustomerBillsQuery.data)
-  );
-  const {
-    records: legacyReceiptRecords,
-    isLoading: isLoadingLegacyReceipts,
-    error: legacyReceiptError,
-  } = useReceipts({
-    enabled: shouldRunLegacyReceipts,
-  });
-  const useProjectedCustomerLookup = Boolean(isProjectedApiEnabled && projectedCustomerBillsQuery.data);
-  const receiptRecords = useProjectedCustomerLookup
-    ? (projectedCustomerBillsQuery.data?.rows ?? [])
-    : legacyReceiptRecords;
-  const isLoadingReceipts = useProjectedCustomerLookup
-    ? (projectedCustomerBillsQuery.isLoading || projectedCustomerBillsQuery.isFetching)
-    : ((isProjectedApiEnabled && customerLookupEnabled && projectedCustomerBillsQuery.isLoading) || isLoadingLegacyReceipts);
-  const receiptError = useProjectedCustomerLookup
-    ? (projectedCustomerBillsQuery.error instanceof Error ? projectedCustomerBillsQuery.error.message : null)
-    : legacyReceiptError;
 
   const activeBranches = branches.filter((branch) => branch.status === 'ACTIVE');
   const activeEntities = billingEntities.filter((entity) => entity.status === 'ACTIVE');
@@ -110,21 +75,22 @@ export function GeneralBillingWorkspace() {
     ?? defaultFiscalYear;
   const [billingDate] = useState<Date>(() => new Date());
   const [charges, setCharges] = useState<ChargeDraft[]>([
-    { id: 'general-charge-1', description: '', amount: '', note: '' },
+    { id: 'general-charge-1', description: '', amount: '' },
   ]);
   const [paymentMethod, setPaymentMethod] = useState('नगद');
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [savedBill, setSavedBill] = useState<SavedBill | null>(null);
 
-  const assignedBranchId = authUser?.branchId?.trim() || bootstrapBranchId || currentUser?.branchId?.trim() || '';
-  const billingBranches = filterBranchesByAssignedBranch(activeBranches, assignedBranchId);
-  const assignedBranch = billingBranches[0];
-  const effectiveBranchId = assignedBranchId
-    ? assignedBranch?.id ?? ''
+  const userAssignedBranchId = authUser?.branchId?.trim() || bootstrapBranchId || currentUser?.branchId?.trim() || '';
+  const restrictedAssignedBranchId = resolveBillingAssignedBranchRestriction(userAssignedBranchId, authUser?.role) ?? '';
+  const billingBranches = filterBranchesByAssignedBranch(activeBranches, restrictedAssignedBranchId);
+  const defaultBranch = billingBranches.find((branch) => branch.id === userAssignedBranchId) ?? billingBranches[0];
+  const effectiveBranchId = restrictedAssignedBranchId
+    ? billingBranches[0]?.id ?? ''
     : billingBranches.some((branch) => branch.id === selectedBranchId)
       ? selectedBranchId
-      : billingBranches[0]?.id ?? '';
+      : defaultBranch?.id ?? '';
   const selectedBranch = billingBranches.find((branch) => branch.id === effectiveBranchId);
   const branchMatchedEntities = selectedBranch?.billingEntityIds.length
     ? activeEntities.filter((entity) => selectedBranch.billingEntityIds.includes(entity.id))
@@ -156,8 +122,7 @@ export function GeneralBillingWorkspace() {
         onBack={() => {
           setSavedBill(null);
           setCustomer({ name: '', phone: '', address: '', panNumber: '' });
-          setCustomerSearch('');
-          setCharges([{ id: 'general-charge-1', description: '', amount: '', note: '' }]);
+          setCharges([{ id: 'general-charge-1', description: '', amount: '' }]);
           setNote('');
           setFormError(null);
         }}
@@ -172,18 +137,6 @@ export function GeneralBillingWorkspace() {
     setFormError(null);
   };
 
-  const selectPreviousCustomer = (receipt: ReceiptRecord) => {
-    setCustomer({
-      name: receipt.customerName === '—' ? '' : receipt.customerName,
-      phone: receipt.customerPhone ?? receipt.bill.content.vehicle.phone,
-      address: receipt.bill.content.customer?.address ?? receipt.bill.content.vehicle.address,
-      panNumber: receipt.customerPanNumber ?? '',
-    });
-    setCustomerSearch(receipt.customerName);
-    setIsCustomerSearchOpen(false);
-    setFormError(null);
-  };
-
   const updateCharge = (id: string, changes: Partial<ChargeDraft>) => {
     setCharges((current) => current.map((charge) => charge.id === id ? { ...charge, ...changes } : charge));
     setFormError(null);
@@ -191,7 +144,7 @@ export function GeneralBillingWorkspace() {
 
   const handleCreateBill = async () => {
     const name = customer.name.trim();
-    if (!isBillingBranchAllowed(effectiveBranchId, assignedBranchId)) {
+    if (!isBillingBranchAllowed(effectiveBranchId, userAssignedBranchId, authUser?.role)) {
       setFormError('तपाईंलाई तोकिएको शाखाबाट मात्र बिल बनाउन मिल्छ।');
       return;
     }
@@ -202,7 +155,6 @@ export function GeneralBillingWorkspace() {
       ...charge,
       description: charge.description.trim(),
       amount: Number(charge.amount),
-      note: charge.note.trim(),
     }));
 
     if (!name) {
@@ -272,7 +224,6 @@ export function GeneralBillingWorkspace() {
           entity: entity.entity,
           entityId: entity.id,
           feeHeadId: '',
-          ...(charge.note ? { note: charge.note } : {}),
           isManual: true,
         })),
         subtotal,
@@ -304,36 +255,6 @@ export function GeneralBillingWorkspace() {
       <section className="space-y-5 rounded-xl border border-border bg-card p-4 shadow-sm sm:p-6">
         <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-4">
           <h2 className="text-base font-semibold">ग्राहक विवरण</h2>
-          <label htmlFor="general-billing-customer-search" className="block space-y-1 text-sm font-medium">
-            ग्राहक खोज्नुहोस्
-            <SearchableCombobox
-              id="general-billing-customer-search"
-              value={customerSearch}
-              open={isCustomerSearchOpen}
-              items={receiptRecords}
-              isLoading={isLoadingReceipts}
-              errorMessage={receiptError}
-              filterItems
-              placeholder="नाम, सम्पर्क वा PAN बाट खोज्नुहोस्..."
-              emptyMessage="अघिल्लो रसिदमा ग्राहक भेटिएन। तल नयाँ ग्राहक विवरण भर्नुहोस्।"
-              getKey={(receipt) => receipt.id}
-              getSearchText={(receipt) => `${receipt.customerName} ${receipt.customerPhone ?? ''} ${receipt.customerPanNumber ?? ''}`}
-              onValueChange={(value) => {
-                setCustomerSearch(value);
-                setIsCustomerSearchOpen(true);
-              }}
-              onOpenChange={setIsCustomerSearchOpen}
-              onSelect={selectPreviousCustomer}
-              renderItem={(receipt) => (
-                <span className="min-w-0">
-                  <span className="block truncate font-medium">{receipt.customerName}</span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {[receipt.customerPhone, receipt.customerPanNumber].filter(Boolean).join(' · ') || receipt.organizationName}
-                  </span>
-                </span>
-              )}
-            />
-          </label>
           <div className="grid gap-3 md:grid-cols-2">
             <label className="space-y-1 text-sm font-medium">
               ग्राहकको नाम <span className="text-destructive">*</span>
@@ -370,14 +291,14 @@ export function GeneralBillingWorkspace() {
         <div className="grid gap-4 md:grid-cols-3">
           <label className="space-y-1 text-sm font-medium">
             शाखा <span className="text-destructive">*</span>
-            <Select value={effectiveBranchId} onValueChange={(value) => { setSelectedBranchId(value); setSelectedEntityId(''); setFormError(null); }} disabled={isLoadingBranches || Boolean(branchError) || billingBranches.length === 0 || Boolean(assignedBranchId)}>
+            <Select value={effectiveBranchId} onValueChange={(value) => { setSelectedBranchId(value); setSelectedEntityId(''); setFormError(null); }} disabled={isLoadingBranches || Boolean(branchError) || billingBranches.length === 0 || Boolean(restrictedAssignedBranchId)}>
               <SelectTrigger><SelectValue placeholder={isLoadingBranches ? 'शाखा लोड हुँदैछ...' : 'बिलिङ शाखा छान्नुहोस्'} /></SelectTrigger>
               <SelectContent>
                 {billingBranches.map((branch) => <SelectItem key={branch.id} value={branch.id}>{branch.name} ({branch.code})</SelectItem>)}
               </SelectContent>
             </Select>
             {branchError ? <span role="alert" className="block text-xs text-destructive">{branchError}</span> : null}
-            {!branchError && !isLoadingBranches && assignedBranchId && billingBranches.length === 0
+            {!branchError && !isLoadingBranches && restrictedAssignedBranchId && billingBranches.length === 0
               ? <span role="alert" className="block text-xs text-destructive">तपाईंलाई तोकिएको सक्रिय शाखा उपलब्ध छैन। बिलिङ गर्न प्रशासकसँग सम्पर्क गर्नुहोस्।</span>
               : null}
           </label>
@@ -419,14 +340,13 @@ export function GeneralBillingWorkspace() {
           </label>
 
           <div className="space-y-3">
-            <div className="hidden gap-2 text-sm font-medium text-muted-foreground md:grid md:grid-cols-[minmax(0,1.2fr)_minmax(9rem,0.55fr)_minmax(0,1.1fr)_2.5rem]">
-              <span>शुल्क विवरण</span><span>रकम (रु.)</span><span>टिप्पणी</span><span className="sr-only">कार्य</span>
+            <div className="hidden gap-2 text-sm font-medium text-muted-foreground md:grid md:grid-cols-[minmax(0,1fr)_minmax(10rem,0.45fr)_2.5rem]">
+              <span>शुल्क विवरण</span><span>रकम (रु.)</span><span className="sr-only">कार्य</span>
             </div>
             {charges.map((charge) => (
-              <div key={charge.id} className="grid items-start gap-2 md:grid-cols-[minmax(0,1.2fr)_minmax(9rem,0.55fr)_minmax(0,1.1fr)_2.5rem]">
+              <div key={charge.id} className="grid items-start gap-2 md:grid-cols-[minmax(0,1fr)_minmax(10rem,0.45fr)_2.5rem]">
                 <Input aria-label="शुल्क विवरण" value={charge.description} onChange={(event) => updateCharge(charge.id, { description: event.target.value })} placeholder="शुल्क विवरण लेख्नुहोस्" maxLength={200} />
                 <Input aria-label="शुल्क रकम" type="number" min="0" step="0.01" value={charge.amount} onChange={(event) => updateCharge(charge.id, { amount: event.target.value })} placeholder="रकम लेख्नुहोस्" />
-                <Input aria-label="टिप्पणी" value={charge.note} onChange={(event) => updateCharge(charge.id, { note: event.target.value })} placeholder="टिप्पणी लेख्नुहोस् (ऐच्छिक)" maxLength={300} />
                 <Button type="button" variant="outline" size="icon" aria-label="शुल्क हटाउनुहोस्" disabled={charges.length === 1} onClick={() => setCharges((current) => current.filter((item) => item.id !== charge.id))}>
                   <Trash2 aria-hidden="true" className="size-4" />
                 </Button>
@@ -434,7 +354,7 @@ export function GeneralBillingWorkspace() {
             ))}
             <Button type="button" variant="outline" onClick={() => setCharges((current) => [
               ...current,
-              { id: crypto.randomUUID(), description: '', amount: '', note: '' },
+              { id: crypto.randomUUID(), description: '', amount: '' },
             ])} leftIcon={<Plus className="size-4" />}>
               शुल्क थप्नुहोस्
             </Button>

@@ -137,6 +137,36 @@ describe('V2 Vehicle Reconciliation & Phase 0 Optimizations', () => {
 		assert.deepEqual(mapped.managementTags, ['swoyam']);
 	});
 
+	test('mapEvaluatedVehicleToBillingVehicle falls back to resourceContent.tqmsSnapshot for category and type IDs', () => {
+		const mapped = mapEvaluatedVehicleToBillingVehicle({
+			id: '8603',
+			vehicleResourceId: '8603',
+			version: 2,
+			tqmsVehicleId: '23492',
+			vehicleNumber: 'BA-12-JHA-1123',
+			vehicleType: 'ABC',
+			tqmsVehicleTypeId: null,
+			ownerName: 'sita devi nepli',
+			resourceContent: {
+				VehicleId: 23492,
+				VehicleNumber: 'BA-12-JHA-1123',
+				VehicleType: 'ABC',
+				tqmsSnapshot: {
+					VehicleId: 23492,
+					VehicleTypeId: 3,
+					vehicleCategoryId: 3,
+					vehicleCategoryName: 'Tipper',
+					billingCategory: 'Tipper',
+				},
+			},
+		});
+
+		assert.ok(mapped);
+		assert.equal(mapped.tqmsVehicleTypeId, '3');
+		assert.equal(mapped.vehicleCategoryId, '3');
+		assert.equal(mapped.vehicleCategoryName, 'Tipper');
+	});
+
 	test('evaluateVehicleReconciliation stringifies tqmsVehicleId and maps NEW_VEHICLE / RECONCILIATION_REQUIRED cleanly', async () => {
 		const capturedBodies: unknown[] = [];
 		const fallback = createVehicle();

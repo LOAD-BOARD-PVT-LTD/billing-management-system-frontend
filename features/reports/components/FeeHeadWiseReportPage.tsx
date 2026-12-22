@@ -3,7 +3,9 @@
 import { useMemo, useState } from 'react';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { DataTableColumnHeader } from '@/components/data-tables/DataTableColumnHeader';
 import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
 import { FeeHeadWiseReportColumnMenu } from '@/features/reports/components/FeeHeadWiseReportColumnMenu';
 import { ReportExportActions } from '@/features/reports/components/ReportExportActions';
@@ -40,6 +42,11 @@ import {
   buildReportFiscalYearOptions,
 } from '@/features/reports/utils/report-filter-options';
 import { formatReportAmount, formatReportDate, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
+import {
+  groupFeeHeadReportRowsByDate,
+  sortFeeHeadReportRows,
+  type FeeHeadReceiptSortDirection,
+} from '@/features/reports/utils/fee-head-report-sort';
 import { toNepaliDigits } from '@/utils/numbers';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
@@ -187,8 +194,13 @@ export function FeeHeadWiseReportPage() {
   const [includeHeader, setIncludeHeader] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [tableSearch, setTableSearch] = useState('');
+  const [receiptNumberSort, setReceiptNumberSort] = useState<FeeHeadReceiptSortDirection>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const handleReceiptNumberSortChange = (next: FeeHeadReceiptSortDirection) => {
+    setReceiptNumberSort(next);
+    setPage(1);
+  };
   const { visibleColumns, applyColumns } = useFeeHeadWiseReportColumns();
   const visibleColumnSet = useMemo(() => new Set(visibleColumns), [visibleColumns]);
   const showReceiptNumber = visibleColumnSet.has('receiptNumber');
@@ -264,9 +276,7 @@ export function FeeHeadWiseReportPage() {
         || receipt.bill.content.fiscalYear === selectedFiscalYear.id
         || receipt.bill.content.fiscalYearName === selectedFiscalYear.name
         || receipt.fiscalYear === selectedFiscalYear.name
-      ))
-      .sort((first, second) => second.billingDate.localeCompare(first.billingDate)
-        || second.receiptNumber.localeCompare(first.receiptNumber, 'ne'));
+      ));
   }, [rawRows, reportFilters, scopedReceipts, selectedFiscalYear, validDateRange]);
 
   const serverRows = useMemo(() => {
@@ -275,8 +285,6 @@ export function FeeHeadWiseReportPage() {
     return normalizeServerFeeHeadRows(serverQuery.data?.rows ?? [], fallbackBranch)
       .filter((row) => !isFeeHeadWiseBillExcluded(row.receipt))
       .filter((row) => (!row.branchId && !row.branchName) || branchScope.matchesBranch(row.branchId, row.branchName))
-      .sort((first, second) => second.receipt.billingDate.localeCompare(first.receipt.billingDate)
-        || second.receipt.receiptNumber.localeCompare(first.receipt.receiptNumber, 'ne'))
       .map((row, index) => ({
         receipt: row.receipt,
         rowNumber: index + 1,
@@ -288,7 +296,13 @@ export function FeeHeadWiseReportPage() {
     () => (canUseServerRows ? [] : makeReportRows(filteredReceipts, configuredFeeHeads)),
     [canUseServerRows, configuredFeeHeads, filteredReceipts],
   );
-  const allRows = canUseServerRows ? serverRows : legacyRows;
+  const allRows = useMemo(
+    () => sortFeeHeadReportRows(
+      canUseServerRows ? serverRows : legacyRows,
+      receiptNumberSort,
+    ).map((row, index) => ({ ...row, rowNumber: index + 1 })),
+    [canUseServerRows, legacyRows, receiptNumberSort, serverRows],
+  );
   const { searchedRows, exactMatchRowIds } = useMemo(() => {
     if (!tableSearch.trim()) {
       return { searchedRows: allRows, exactMatchRowIds: new Set<string>() };
@@ -476,7 +490,7 @@ export function FeeHeadWiseReportPage() {
         showUserFilter={false}
         showFeeHeadFilter={false}
         onUpdate={updateReportFilter}
-        onClear={() => { clearFilters(); setTableSearch(''); setPage(1); }}
+        onClear={() => { clearFilters(); setTableSearch(''); setReceiptNumberSort(null); setPage(1); }}
         actions={(
           <ReportExportActions
             onRefresh={() => void retry()}
@@ -527,6 +541,23 @@ export function FeeHeadWiseReportPage() {
               isLoading={isLoading || Boolean(error)}
               countLabel="जम्मा रेकर्ड"
             />
+            <Select
+              value={receiptNumberSort ?? 'default'}
+              onValueChange={(value) => {
+                handleReceiptNumberSortChange(
+                  value === 'asc' || value === 'desc' ? value : null,
+                );
+              }}
+            >
+              <SelectTrigger className="h-8 w-auto min-w-44 text-xs" aria-label="रसिद नं. क्रम">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="default">क्रम: पूर्वनिर्धारित</SelectItem>
+                <SelectItem value="asc">रसिद नं.: बढ्दो क्रम</SelectItem>
+                <SelectItem value="desc">रसिद नं.: घट्दो क्रम</SelectItem>
+              </SelectContent>
+            </Select>
             <FeeHeadWiseReportColumnMenu
               visibleColumns={visibleColumns}
               onApply={applyColumns}
@@ -538,7 +569,15 @@ export function FeeHeadWiseReportPage() {
             <TableHeader>
               <TableRow>
                 <TableHead className="min-w-14 text-center">सि.नं.</TableHead>
-                {showReceiptNumber ? <TableHead className="min-w-28">रसिद नं.</TableHead> : null}
+                {showReceiptNumber ? (
+                  <TableHead className="min-w-28">
+                    <DataTableColumnHeader
+                      label="रसिद नं."
+                      sortDirection={receiptNumberSort}
+                      onSortChange={handleReceiptNumberSortChange}
+                    />
+                  </TableHead>
+                ) : null}
                 {showVehicleNumber ? <TableHead className="min-w-32">गाडी नं.</TableHead> : null}
                 {showFinalDigits ? <TableHead className="min-w-24 text-center">अन्तिम अंक</TableHead> : null}
                 {showVehicleType ? <TableHead className="min-w-28">सवारी प्रकार</TableHead> : null}
@@ -564,15 +603,11 @@ export function FeeHeadWiseReportPage() {
                 <TableRow><TableCell colSpan={headerColumns} className="py-10 text-center text-sm text-muted-foreground">छानिएका फिल्टरसँग मिल्ने विवरण भेटिएन।</TableCell></TableRow>
               ) : (
                 (() => {
-                  const groups = new Map<string, FeeHeadReportRow[]>();
-                  pageRows.forEach((row) => {
-                    const date = row.receipt.billingDate || '';
-                    groups.set(date, [...(groups.get(date) ?? []), row]);
-                  });
-                  return Array.from(groups.entries()).map(([date, dateRows]) => {
+                  const dateGroups = groupFeeHeadReportRowsByDate(pageRows, receiptNumberSort !== null);
+                  return dateGroups.map(({ date, rows: dateRows }, groupIndex) => {
                     const dateTotals = totalsForRows(dateRows, visibleFeeHeads);
                     return [
-                      <TableRow key={`date-${date}`} className="bg-muted/60">
+                      <TableRow key={`date-${date}-${groupIndex}`} className="bg-muted/60">
                         <TableCell colSpan={headerColumns} className="py-2 font-semibold">
                           बिलिङ मिति: {formatReportDate(date)}
                         </TableCell>
@@ -645,7 +680,7 @@ export function FeeHeadWiseReportPage() {
                           </TableRow>
                         );
                       }),
-                      renderSummaryRow(`subtotal-${date}`, 'मिति जम्मा', dateTotals, 'bg-muted/30 font-medium'),
+                      renderSummaryRow(`subtotal-${date}-${groupIndex}`, 'मिति जम्मा', dateTotals, 'bg-muted/30 font-medium'),
                     ];
                   });
                 })()
