@@ -4,17 +4,20 @@ import {
 	removeMemberDisplaced,
 	tagMemberDisplaced,
 } from '@/features/members/api/member-resource.api';
+import { normalizeMembersProjectedListPayload } from '@/features/members/api/members-projected.api';
 import { isSystemVehicleTag } from '@/features/billing/api/vehicle-resource.api';
 import { fetchMemberVehicleDetails, parseMemberVehicleResource } from '@/features/members/api/member-vehicle.api';
 import { apiClient } from '@/lib/api/client';
 
-describe('Member displacement is stored in VehicleResource metadata', () => {
+describe('Member displacement uses PATCH /api/v1/vehicles/{id}/displacement', () => {
 	const originalGet = apiClient.get;
 	const originalPut = apiClient.put;
+	const originalPatch = apiClient.patch;
 
 	afterEach(() => {
 		apiClient.get = originalGet;
 		apiClient.put = originalPut;
+		apiClient.patch = originalPatch;
 	});
 
 	const vehicle = {
@@ -22,10 +25,10 @@ describe('Member displacement is stored in VehicleResource metadata', () => {
 		vehicleNumber: 'Ba 1 Ja 1234',
 	};
 
-	it('tags displacement in VehicleResource metadata without writing a MemberResource', async () => {
+	it('tags displacement via PATCH /vehicles/{id}/displacement after resolving resource id when omitted', async () => {
 		let readPath = '';
-		let updatedPath = '';
-		let updatedBody: Record<string, unknown> | undefined;
+		let patchedPath = '';
+		let patchedBody: Record<string, unknown> | undefined;
 		apiClient.get = async <T>(path: string): Promise<T> => {
 			readPath = path;
 			return [{
@@ -34,14 +37,15 @@ describe('Member displacement is stored in VehicleResource metadata', () => {
 				inner_content: {
 					VehicleId: 'V1',
 					VehicleNumber: 'Ba 1 Ja 1234',
+					version: 4,
 					metadata: { tags: ['swoyam', 'sangh'] },
 				},
 			}] as T;
 		};
-		apiClient.put = async <T>(path: string, body?: unknown): Promise<T> => {
-			updatedPath = path;
-			updatedBody = body as Record<string, unknown>;
-			return undefined as T;
+		apiClient.patch = async <T>(path: string, body?: unknown): Promise<T> => {
+			patchedPath = path;
+			patchedBody = body as Record<string, unknown>;
+			return { success: true, version: 5 } as T;
 		};
 
 		await tagMemberDisplaced({
@@ -52,81 +56,121 @@ describe('Member displacement is stored in VehicleResource metadata', () => {
 		});
 
 		assert.equal(readPath, 'search/VehicleResource/VehicleId/V1/20');
-		assert.equal(updatedPath, 'update/VehicleResource/vehicle-resource-1');
-		const innerContent = updatedBody?.inner_content as Record<string, unknown>;
-		const metadata = innerContent.metadata as Record<string, unknown>;
-		assert.deepEqual(metadata.tags, ['swoyam', 'sangh', 'displaced']);
-		assert.equal(metadata.isDisplaced, true);
-		assert.equal(metadata.displacedReason, 'Route moved');
-		assert.equal(metadata.displacedAt, '2026-11-16T10:00:00.000Z');
-		assert.equal(metadata.displacedBy, 'admin@example.com');
+		assert.equal(patchedPath, 'vehicles/vehicle-resource-1/displacement');
+		assert.deepEqual(patchedBody, {
+			isDisplaced: true,
+			reason: 'Route moved',
+			expectedVersion: 4,
+		});
 	});
 
-	it('allows displacing a vehicle without a reason and reserves Nepali displacement tag names', async () => {
-		let updatedBody: Record<string, unknown> | undefined;
-		apiClient.get = async <T>(): Promise<T> => ([{
-			id: 'vehicle-resource-1',
-			resource_name: 'VehicleResource',
-			inner_content: {
-				VehicleId: 'V1',
-				VehicleNumber: 'Ba 1 Ja 1234',
-				metadata: {
-					tags: ['swoyam'],
-				},
-			},
-		}] as T);
-		apiClient.put = async <T>(_path: string, body?: unknown): Promise<T> => {
-			updatedBody = body as Record<string, unknown>;
+	it('requires a non-empty reason when displacing and reserves Nepali displacement tag names', async () => {
+		let patchCalls = 0;
+		apiClient.patch = async <T>(): Promise<T> => {
+			patchCalls += 1;
 			return undefined as T;
 		};
 
-		await tagMemberDisplaced({
-			...vehicle,
-			reason: '   \n\t ',
-			taggedAt: '2026-11-16T10:00:00.000Z',
-			performedBy: 'admin@example.com',
-		});
-
-		const innerContent = updatedBody?.inner_content as Record<string, unknown>;
-		const metadata = innerContent.metadata as Record<string, unknown>;
-		assert.deepEqual(metadata.tags, ['swoyam', 'displaced']);
-		assert.equal(metadata.isDisplaced, true);
-		assert.equal(metadata.displacedReason, '');
+		await assert.rejects(
+			tagMemberDisplaced({
+				...vehicle,
+				vehicleResourceId: 'vehicle-resource-1',
+				reason: '   \n\t ',
+				taggedAt: '2026-11-16T10:00:00.000Z',
+				performedBy: 'admin@example.com',
+			}),
+			/reason is required/i,
+		);
+		assert.equal(patchCalls, 0);
 		assert.equal(isSystemVehicleTag('विस्थापित'), true);
 		assert.equal(isSystemVehicleTag('कालोसूची'), true);
 	});
 
-	it('removes only the displaced metadata and tag from VehicleResource', async () => {
-		let updatedBody: Record<string, unknown> | undefined;
-		apiClient.get = async <T>(): Promise<T> => ([{
-			id: 'vehicle-resource-1',
-			resource_name: 'VehicleResource',
-			inner_content: {
-				VehicleId: 'V1',
-				VehicleNumber: 'Ba 1 Ja 1234',
-				metadata: {
-					tags: ['custom', 'displaced'],
-					isDisplaced: true,
-					displacedReason: 'Route moved',
-					displacedAt: '2026-11-16T10:00:00.000Z',
-					displacedBy: 'admin@example.com',
-				},
-			},
-		}] as T);
-		apiClient.put = async <T>(_path: string, body?: unknown): Promise<T> => {
-			updatedBody = body as Record<string, unknown>;
-			return undefined as T;
+	it('removes displacement directly via PATCH when vehicleResourceId is supplied', async () => {
+		let getCalls = 0;
+		let patchedPath = '';
+		let patchedBody: Record<string, unknown> | undefined;
+		apiClient.get = async <T>(): Promise<T> => {
+			getCalls += 1;
+			return [] as T;
+		};
+		apiClient.patch = async <T>(path: string, body?: unknown): Promise<T> => {
+			patchedPath = path;
+			patchedBody = body as Record<string, unknown>;
+			return { success: true, version: 6 } as T;
 		};
 
-		await removeMemberDisplaced(vehicle);
+		await removeMemberDisplaced({
+			...vehicle,
+			vehicleResourceId: 'vehicle-resource-1',
+		});
 
-		const innerContent = updatedBody?.inner_content as Record<string, unknown>;
-		const metadata = innerContent.metadata as Record<string, unknown>;
-		assert.deepEqual(metadata.tags, ['custom']);
-		assert.equal(metadata.isDisplaced, false);
-		assert.equal('displacedReason' in metadata, false);
-		assert.equal('displacedAt' in metadata, false);
-		assert.equal('displacedBy' in metadata, false);
+		assert.equal(getCalls, 0);
+		assert.equal(patchedPath, 'vehicles/vehicle-resource-1/displacement');
+		assert.deepEqual(patchedBody, { isDisplaced: false });
+	});
+
+	it('falls back vehicleResourceId to row.id and parses enriched member fields in members-projected.api', () => {
+		const normalized = normalizeMembersProjectedListPayload({
+			total: 1,
+			page: 1,
+			pageSize: 25,
+			rows: [
+				{
+					id: 4201,
+					memberNumber: 'BRG-4201',
+					vehicleId: 'V4201',
+					vehicleNumber: 'NA-6-KHA-4201',
+					ownerName: 'Ram Bahadur',
+					sanchalakName: 'Shyam Sanchalak',
+					paperOwnerName: 'Hari Paper Owner',
+					citizenshipNumber: '12-34-56-789',
+					ownerCount: 2,
+					branchName: 'Birgunj',
+					fiscalYear: '2083/84',
+					fiscalYearName: 'आ.व. २०८३/८४',
+					billNumber: 'BRG-0099',
+					billingDate: '2026-08-01',
+					periodStart: '2026-07-17',
+					expiryDate: '2027-07-16',
+					billIssuer: 'Cashier Sita',
+					status: 'DISPLACED',
+					isDisplaced: true,
+					isActive: true,
+					displacedReason: 'Sold outside district',
+					displacedAt: '2026-11-20T09:00:00Z',
+					displacedBy: 'admin@sangh.org',
+					blacklistedReason: 'Audit hold',
+					blacklistedAt: '2026-11-21T09:00:00Z',
+					blacklistedBy: 'super@sangh.org',
+					blacklistSource: 'billing-member',
+					blacklistRemovalReason: 'Cleared earlier',
+				},
+			],
+		});
+
+		assert.ok(normalized);
+		const row = normalized.rows[0];
+		assert.equal(row.vehicleResourceId, '4201');
+		assert.equal(row.cacheId, '4201');
+		assert.equal(row.ownerCount, 2);
+		assert.equal(row.sanchalakName, 'Shyam Sanchalak');
+		assert.equal(row.paperOwnerName, 'Hari Paper Owner');
+		assert.equal(row.citizenshipNumber, '12-34-56-789');
+		assert.equal(row.branchName, 'Birgunj');
+		assert.equal(row.fiscalYearName, 'आ.व. २०८३/८४');
+		assert.equal(row.billNumber, 'BRG-0099');
+		assert.equal(row.billingDate, '2026-08-01');
+		assert.equal(row.periodStart, '2026-07-17');
+		assert.equal(row.billIssuer, 'Cashier Sita');
+		assert.equal(row.displacedReason, 'Sold outside district');
+		assert.equal(row.displacedAt, '2026-11-20T09:00:00Z');
+		assert.equal(row.displacedBy, 'admin@sangh.org');
+		assert.equal(row.blacklistedReason, 'Audit hold');
+		assert.equal(row.blacklistedAt, '2026-11-21T09:00:00Z');
+		assert.equal(row.blacklistedBy, 'super@sangh.org');
+		assert.equal(row.blacklistSource, 'billing-member');
+		assert.equal(row.blacklistRemovalReason, 'Cleared earlier');
 	});
 
 	it('reads displaced status from the latest VehicleResource snapshot', async () => {

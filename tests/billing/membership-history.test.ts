@@ -179,7 +179,28 @@ test('membership history shows bills matched by vehicleNumber and linked rename-
     },
     [records[1]],
   );
-  assertContainsText(duplicates[0]?.receiptNumber ?? '', '05.440');
+  // Item 9: distinct non-empty vehicleIds ('36151' vs '36129') on a reused plate must NOT false-duplicate.
+  assert.equal(duplicates.length, 0);
+
+  const sameVehicleDuplicates = findDuplicateBillItems(
+    {
+      vehicle: {
+        id: '36129',
+        vehicleNumber: 'KA-9-BA-0204',
+        vehicleType: '22 dimensional',
+        ownerName: 'akash company test',
+        phone: '9874563210',
+        address: 'Jhapa',
+      },
+      branch: records[1].bill.content.branch,
+      fiscalYear: '2083/84',
+      periodStart: '2026-12-08',
+      periodEnd: '2026-12-08',
+      items: records[1].bill.content.items,
+    },
+    [records[1]],
+  );
+  assertContainsText(sameVehicleDuplicates[0]?.receiptNumber ?? '', '05.440');
 });
 
 test('KA-09-PHA-9010 by-vehicle payload preserves currentVehicleNumber, recovers malformed billingDate, and displays latest 5 active bills', () => {
@@ -355,10 +376,31 @@ test('KA-09-PHA-9010 by-vehicle payload preserves currentVehicleNumber, recovers
   const coveredFeeHeads = getCoveredLinkedFeeHeadIds(records, '36059', '2082/83', 'KA-09-PHA-9010');
   assert.ok(coveredFeeHeads.has('148'));
 
-  const duplicates = findDuplicateBillItems(
+  const distinctIdDuplicates = findDuplicateBillItems(
     {
       vehicle: {
         id: '36059',
+        vehicleNumber: 'KA-09-PHA-9010',
+        vehicleType: '20 chakkey truck malbahak',
+        ownerName: 'Basanti Devi Khatri',
+        phone: '9870932167',
+        address: 'Mustang',
+      },
+      branch: records[2].bill.content.branch,
+      fiscalYear: '2082/83',
+      periodStart: '2026-11-19',
+      periodEnd: '2026-11-19',
+      items: records[2].bill.content.items,
+    },
+    [records[2]],
+  );
+  // Item 9: distinct non-empty vehicleIds ('36059' vs '36039') do not collide on currentVehicleNumber.
+  assert.equal(distinctIdDuplicates.length, 0);
+
+  const duplicates = findDuplicateBillItems(
+    {
+      vehicle: {
+        id: '36039',
         vehicleNumber: 'KA-09-PHA-9010',
         vehicleType: '20 chakkey truck malbahak',
         ownerName: 'Basanti Devi Khatri',

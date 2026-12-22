@@ -28,6 +28,7 @@ export interface BillingCheckoutPanelProps {
   isSavingBill: boolean;
   isCheckingDuplicates: boolean;
   isLoadingExistingBills: boolean;
+  disableSubmit?: boolean;
   saveError: string | null;
   selectedVehicleIsBlacklisted: boolean;
   blacklistError: string | null;
@@ -64,6 +65,7 @@ export function BillingCheckoutPanel({
   isSavingBill,
   isCheckingDuplicates,
   isLoadingExistingBills,
+  disableSubmit = false,
   saveError,
   selectedVehicleIsBlacklisted,
   blacklistError,
@@ -147,6 +149,7 @@ export function BillingCheckoutPanel({
             onSave={onSaveBill}
             isSaving={isSavingBill}
             isCheckingDuplicate={isCheckingDuplicates || isLoadingExistingBills}
+            disableSubmit={disableSubmit}
             disabledReason={summary.saveValidationMessages.length ? summary.saveValidationMessages.join(' ') : null}
             error={saveError}
           />

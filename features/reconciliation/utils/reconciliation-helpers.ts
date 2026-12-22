@@ -18,6 +18,7 @@ import type {
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { getRelatedMembershipBills, hasVehicleBillingHistory } from './reconciliation-history';
 import { resolveTqmsVehicleOwners } from '@/features/billing/utils/resolve-tqms-vehicle-owners';
+import { canonicalizeVehicleNumber } from '@/features/vehicle/identity/utils/vehicle-identity-matcher';
 
 type ReconciledSnapshotRecord = {
 	innerContent: Record<string, unknown>;
@@ -64,8 +65,8 @@ export function buildReconciliationFingerprint(innerContent: Record<string, unkn
 	const owners = normalizeReconciliationOwnersForFingerprint(innerContent.Owners ?? innerContent.owners);
 
 	return JSON.stringify({
-		vehicleNumber: normalizeReconciliationText(
-			innerContent.VehicleNumber ?? innerContent.NormalizedVehicleNumber ?? innerContent.vehicleNumber,
+		vehicleNumber: canonicalizeVehicleNumber(
+			String(innerContent.VehicleNumber ?? innerContent.NormalizedVehicleNumber ?? innerContent.vehicleNumber ?? ''),
 		),
 		vehicleId: normalizeReconciliationText(innerContent.VehicleId ?? innerContent.vehicleId),
 		vehicleType: normalizeReconciliationText(innerContent.VehicleType ?? innerContent.vehicleType),
@@ -484,8 +485,8 @@ export function compareVehiclesForReconciliation(
 			billingValue: billing.vehicleNumber.trim() || '—',
 			tqmsValue: tqms.vehicleNumber.trim() || '—',
 			isChanged:
-				normalizeReconciliationText(billing.vehicleNumber) !==
-				normalizeReconciliationText(tqms.vehicleNumber),
+				canonicalizeVehicleNumber(billing.vehicleNumber) !==
+				canonicalizeVehicleNumber(tqms.vehicleNumber),
 		},
 		{
 			key: 'tqmsVehicleId',
@@ -566,7 +567,17 @@ export function compareVehiclesForReconciliation(
 }
 
 export function isOwnerReconciliationDiff(diff: ReconciliationFieldDiff): boolean {
-	return ['ownerName', 'operatorName', 'phone', 'ownerAddress', 'owners'].includes(diff.key);
+	return [
+		'ownerName',
+		'operatorName',
+		'phone',
+		'ownerPhone',
+		'ownerAddress',
+		'owners',
+		'sanchalak',
+		'ownerIdentity',
+		'paperOwner',
+	].includes(diff.key);
 }
 
 export function isOwnerIdentityReconciliationDiff(
@@ -574,7 +585,13 @@ export function isOwnerIdentityReconciliationDiff(
 	billingVehicle?: BillingVehicle | null,
 	tqmsVehicle?: BillingVehicle | null,
 ): boolean {
-	if (diff.key === 'ownerName' || diff.key === 'operatorName') {
+	if (
+		diff.key === 'ownerName'
+		|| diff.key === 'operatorName'
+		|| diff.key === 'sanchalak'
+		|| diff.key === 'ownerIdentity'
+		|| diff.key === 'paperOwner'
+	) {
 		return true;
 	}
 	if (diff.key !== 'owners') {
@@ -692,10 +709,10 @@ function hasUnreconciledLatestBillMismatch(
 	tqmsVehicle: BillingVehicle,
 ): boolean {
 	const latestVehicle = latestBill.bill.content.vehicle;
-	const billVehicleNumber = normalizeReconciliationText(
+	const billVehicleNumber = canonicalizeVehicleNumber(
 		latestVehicle.vehicleNumber || latestBill.vehicleNumber,
 	);
-	const tqmsVehicleNumber = normalizeReconciliationText(tqmsVehicle.vehicleNumber);
+	const tqmsVehicleNumber = canonicalizeVehicleNumber(tqmsVehicle.vehicleNumber);
 	if (billVehicleNumber && tqmsVehicleNumber && billVehicleNumber !== tqmsVehicleNumber) {
 		return true;
 	}
@@ -841,9 +858,9 @@ export async function reconcileVehicleLookup(
 	const matches = options?.preloadedMatch
 		? [options.preloadedMatch]
 		: await searchTqmsVehicleMatches(query, options?.signal);
-	const normalizedQuery = normalizeReconciliationText(query);
+	const normalizedQuery = canonicalizeVehicleNumber(query);
 	const match = matches.find((candidate) => (
-		normalizeReconciliationText(candidate.tqmsVehicle.vehicleNumber) === normalizedQuery
+		canonicalizeVehicleNumber(candidate.tqmsVehicle.vehicleNumber) === normalizedQuery
 	)) ?? matches[0];
 	const tqmsVehicle = match?.tqmsVehicle ?? null;
 	if (!tqmsVehicle) {

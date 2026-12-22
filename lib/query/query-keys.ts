@@ -142,10 +142,14 @@ export const globalSearchKeys = {
 
 export const reportsKeys = {
   all: ['reports'] as const,
-  filterOptions: (reportType?: string) => (
+  filterOptions: (reportType?: string, fiscalYear?: string) => (
     reportType
-      ? [...reportsKeys.all, 'filter-options', reportType] as const
-      : [...reportsKeys.all, 'filter-options'] as const
+      ? (fiscalYear
+        ? [...reportsKeys.all, 'filter-options', reportType, fiscalYear] as const
+        : [...reportsKeys.all, 'filter-options', reportType] as const)
+      : (fiscalYear
+        ? [...reportsKeys.all, 'filter-options', 'default', fiscalYear] as const
+        : [...reportsKeys.all, 'filter-options'] as const)
   ),
   income: (params?: Record<string, unknown>) => [...reportsKeys.all, 'income', params ?? {}] as const,
   feeHeadWise: (params?: Record<string, unknown>) => [...reportsKeys.all, 'fee-head-wise', params ?? {}] as const,

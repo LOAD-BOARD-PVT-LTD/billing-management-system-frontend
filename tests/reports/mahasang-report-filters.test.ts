@@ -5,6 +5,13 @@ import { QueryClientProvider } from '@tanstack/react-query';
 
 import { ReportFiltersCard } from '@/features/reports/components/ReportFiltersCard';
 import { VehicleTypeMultiSelect } from '@/features/reports/components/VehicleTypeMultiSelect';
+import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
+import { normalizeMahasangPostBody, exportServerMahasangReport } from '@/features/reports/api/reports-v1.api';
+import { normalizeServerMahasangRow } from '@/features/reports/components/MahasangReportPage';
+import {
+  buildUpdatedIncomeReportSearchParams,
+  CLEARED_DATE_FILTER_PARAM,
+} from '@/features/reports/utils/income-report-filters';
 import type { IncomeReportFilters } from '@/features/reports/types/income-report';
 import {
   buildMahasangFilterOptions,
@@ -14,6 +21,7 @@ import {
 import { createQueryClient } from '@/lib/query/query-client';
 import { createTestReceipt } from '@/tests/helpers/fixtures';
 import { assertContainsText, assertExcludesText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
+import { bikramSambatStringToGregorianIsoDate } from '@/utils/nepali-calender-dates/nepali-date';
 
 function makeFilters(overrides: Partial<MahasangReportFilterValues> = {}): MahasangReportFilterValues {
   return {
@@ -187,5 +195,145 @@ describe('Mahasangh Report Filters & Reusable ReportFiltersCard', () => {
     assertContainsText(renderTrigger([]), 'सबै प्रकार');
     assertContainsText(renderTrigger(['Tipper']), 'Tipper');
     assertContainsText(renderTrigger(['Truck', 'Tipper', 'Container']), '३ प्रकार छानिएको');
+  });
+
+  it('sends explicit empty vehicleTypes[] and fiscalYear=all in normalizeMahasangPostBody and wraps export body under filters', async () => {
+    const clearedBody = normalizeMahasangPostBody({
+      page: 1,
+      pageSize: 200,
+      fiscalYear: 'all',
+      vehicleTypes: [],
+    });
+    assert.deepEqual(clearedBody, {
+      page: 1,
+      pageSize: 200,
+      fiscalYear: 'all',
+      vehicleTypes: [],
+    });
+    assert.ok(Object.prototype.hasOwnProperty.call(clearedBody, 'vehicleTypes'));
+
+    const omittedBody = normalizeMahasangPostBody({ page: 1, pageSize: 200 });
+    assert.equal(Object.prototype.hasOwnProperty.call(omittedBody, 'vehicleTypes'), false);
+
+    const specificBody = normalizeMahasangPostBody({ vehicleTypes: [' Truck ', '', 'Tipper'] });
+    assert.deepEqual(specificBody, { vehicleTypes: ['Truck', 'Tipper'] });
+
+    const originalFetch = globalThis.fetch;
+    let capturedBody: Record<string, unknown> | null = null;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response('ok', {
+        status: 200,
+        headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+      });
+    }) as typeof fetch;
+
+    try {
+      await exportServerMahasangReport(
+        { fiscalYear: 'all', vehicleTypes: [], pageSize: 200 },
+        'xlsx',
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    assert.deepEqual(capturedBody, {
+      filters: {
+        fiscalYear: 'all',
+        vehicleTypes: [],
+        pageSize: 200,
+      },
+      format: 'xlsx',
+    });
+  });
+
+  it('clears pinned today dates when switching to a past or all fiscal year, preserves custom dates, and supports preserveFeeHeadOnFiscalYearChange', () => {
+    const fixedToday = new Date(2026, 11, 22, 12, 0, 0); // 2026-12-22 -> FY 2083/84
+    const switchedPast = buildUpdatedIncomeReportSearchParams(
+      new URLSearchParams('billingTitle=fh-renew'),
+      'fiscalYear',
+      '2082/83',
+      fixedToday,
+      { preserveFeeHeadOnFiscalYearChange: true },
+    );
+    assert.equal(switchedPast.get('fiscalYear'), '2082/83');
+    assert.equal(switchedPast.get('dateFrom'), CLEARED_DATE_FILTER_PARAM);
+    assert.equal(switchedPast.get('dateTo'), CLEARED_DATE_FILTER_PARAM);
+    assert.equal(switchedPast.get('billingTitle'), 'fh-renew');
+
+    const switchedAll = buildUpdatedIncomeReportSearchParams(
+      new URLSearchParams(),
+      'fiscalYear',
+      'all',
+      fixedToday,
+    );
+    assert.equal(switchedAll.get('fiscalYear'), 'all');
+    assert.equal(switchedAll.get('dateFrom'), CLEARED_DATE_FILTER_PARAM);
+    assert.equal(switchedAll.get('dateTo'), CLEARED_DATE_FILTER_PARAM);
+
+    const preservedCustomDates = buildUpdatedIncomeReportSearchParams(
+      new URLSearchParams('dateFrom=2025-08-01&dateTo=2025-08-31'),
+      'fiscalYear',
+      '2082/83',
+      fixedToday,
+    );
+    assert.equal(preservedCustomDates.get('dateFrom'), '2025-08-01');
+    assert.equal(preservedCustomDates.get('dateTo'), '2025-08-31');
+  });
+
+  it('canonicalizes fiscal years and compares BS/AD dates cleanly in legacy filterMahasangReceipts', () => {
+    const bsDate = '2083-08-10';
+    const adDate = bikramSambatStringToGregorianIsoDate(bsDate);
+    const r = createTestReceipt('bs-1', {
+      fiscalYear: '२०८३/२०८४',
+      paymentDate: bsDate,
+      billingDate: bsDate,
+    });
+    r.bill.content.vehicle.vehicleType = 'Truck';
+
+    assert.equal(
+      filterMahasangReceipts([r], makeFilters({ fiscalYear: '2083/84' })).length,
+      1,
+    );
+    assert.equal(
+      filterMahasangReceipts([r], makeFilters({ dateFrom: adDate, dateTo: adDate, dateBasis: 'paymentDate' })).length,
+      1,
+    );
+    assert.equal(
+      filterMahasangReceipts([r], makeFilters({ dateFrom: '2026-01-01', dateTo: '2026-01-02', dateBasis: 'paymentDate' })).length,
+      0,
+    );
+  });
+
+  it('reads distinct paymentDate from server MahasangRow and renders NepaliDatePicker clear button only when clearable and set', () => {
+    const row = normalizeServerMahasangRow({
+      id: 'm1',
+      receiptNumber: 'R-1',
+      vehicleNumber: 'NA-1-KHA-100',
+      billingDate: '2026-11-01',
+      paymentDate: '2026-11-15',
+      membershipIncome: 500,
+      otherIncome: 100,
+      total: 600,
+    }, 0);
+    assert.ok(row);
+    assert.equal(row.billingDate, '2026-11-01');
+    assert.equal(row.paymentDate, '2026-11-15');
+
+    const withDateHtml = renderComponentHtml(
+      createElement(NepaliDatePicker, {
+        value: new Date(2026, 10, 15),
+        onChange: () => {},
+      }),
+    );
+    assertContainsText(withDateHtml, 'aria-label="मिति हटाउनुहोस्"');
+
+    const emptyHtml = renderComponentHtml(
+      createElement(NepaliDatePicker, {
+        value: undefined,
+        onChange: () => {},
+      }),
+    );
+    assertExcludesText(emptyHtml, 'aria-label="मिति हटाउनुहोस्"');
   });
 });

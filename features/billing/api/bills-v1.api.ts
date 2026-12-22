@@ -44,6 +44,10 @@ export interface RepairBillV1ItemInput {
   period?: 'FISCAL_YEAR' | 'MONTH' | null;
   validity?: 'SAME_DAY' | 'END_OF_MONTH' | 'END_OF_FISCAL_YEAR';
   validUntil?: string;
+  periodId?: string;
+  billingPeriodType?: string;
+  fiscalYear?: string;
+  remarks?: string;
   note?: string;
 }
 
@@ -52,6 +56,8 @@ export interface RepairBillV1Payload {
   billingDate?: string;
   periodEnd?: string;
   items?: RepairBillV1ItemInput[];
+  note?: string;
+  reason: string;
 }
 
 export interface RepairBillV1Response {

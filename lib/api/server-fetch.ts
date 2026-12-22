@@ -35,6 +35,7 @@ import {
 } from '@/features/receipts/api/bills-list.api';
 import { resolveLockedReceiptBranchName } from '@/features/receipts/utils/receipt-permissions';
 import {
+  normalizeMahasangPostBody,
   normalizeServerReportPage,
   type ServerReportFilterOptions,
   type ServerReportQueryParams,
@@ -393,28 +394,6 @@ function normalizeServerFilterOptionsPayload(payload: unknown): ServerReportFilt
     feeHeadOptions: readOptionList(['feeHeads', 'fee_heads']),
     raw: data,
   };
-}
-
-function normalizeMahasangPostBody(params?: ServerReportQueryParams): Record<string, unknown> {
-  if (!params) return {};
-  const body: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(params)) {
-    if (key === 'vehicleTypes') {
-      const normalized = Array.isArray(value)
-        ? value.map((entry) => String(entry).trim()).filter(Boolean)
-        : typeof value === 'string'
-          ? value.split(',').map((entry) => entry.trim()).filter(Boolean)
-          : [];
-      if (normalized.length > 0) {
-        body.vehicleTypes = normalized;
-      }
-      continue;
-    }
-    if (value !== undefined && value !== null && value !== '') {
-      body[key] = value;
-    }
-  }
-  return body;
 }
 
 function buildBillingRuleDocumentFromRaw(
@@ -937,15 +916,21 @@ async function prefetchReportFilterOptions(
   queryClient: QueryClient,
   session: ServerSessionContext,
   reportType?: string,
+  fiscalYear?: string,
 ): Promise<void> {
   const normalizedReportType = reportType?.trim() || undefined;
-  const path = normalizedReportType
-    ? `${endpoints.reports.filterOptions}?reportType=${encodeURIComponent(normalizedReportType)}`
+  const normalizedFiscalYear = fiscalYear?.trim() || undefined;
+  const query = new URLSearchParams();
+  if (normalizedReportType) query.set('reportType', normalizedReportType);
+  if (normalizedFiscalYear) query.set('fiscalYear', normalizedFiscalYear);
+  const qs = query.toString();
+  const path = qs
+    ? `${endpoints.reports.filterOptions}?${qs}`
     : endpoints.reports.filterOptions;
   const payload = await serverFetchJson<unknown>(path, { session });
   const normalized = payload ? normalizeServerFilterOptionsPayload(payload) : null;
   if (normalized) {
-    queryClient.setQueryData(reportsKeys.filterOptions(normalizedReportType), normalized);
+    queryClient.setQueryData(reportsKeys.filterOptions(normalizedReportType, normalizedFiscalYear), normalized);
   }
 }
 
@@ -1105,14 +1090,14 @@ export async function prefetchServerMahasangReport(
   const defaultVehicleTypes = resolveDefaultMahasangVehicleTypes(mahasangSettings);
 
   const tasks: Promise<void>[] = [
-    prefetchReportFilterOptions(queryClient, session, 'mahasang'),
+    prefetchReportFilterOptions(queryClient, session, 'mahasang', filters.fiscalYear),
   ];
 
   if (hasValidIncomeReportDateRange(filters) && branchScope.status === 'ready') {
     const params: ServerReportQueryParams = {
       page: 1,
-      pageSize: 500,
-      fiscalYear: filters.fiscalYear !== 'all' ? filters.fiscalYear : undefined,
+      pageSize: 200,
+      fiscalYear: filters.fiscalYear || 'all',
       branch: branchScope.isAssignedBranchUser
         ? branchScope.branchId
         : filters.branch !== 'all' ? filters.branch : undefined,
@@ -1121,7 +1106,7 @@ export async function prefetchServerMahasangReport(
       dateFrom: filters.dateFrom || undefined,
       dateTo: filters.dateTo || undefined,
       dateBasis: filters.dateBasis,
-      vehicleTypes: defaultVehicleTypes.length > 0 ? defaultVehicleTypes : undefined,
+      vehicleTypes: defaultVehicleTypes,
     };
 
     tasks.push(

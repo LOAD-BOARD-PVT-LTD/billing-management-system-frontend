@@ -1,7 +1,7 @@
 import fontkit from '@pdf-lib/fontkit';
 import { degrees, PDFDocument, rgb, StandardFonts, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
-import type { SavedBill } from '@/features/billing/model/bill.types';
-import { toNepaliDigits } from '@/utils/numbers';
+import type { BillResourceContent, SavedBill } from '@/features/billing/model/bill.types';
+import { toEnglishDigits, toNepaliDigits } from '@/utils/numbers';
 import { fontasyFromUnicode } from '@/utils/fontasy-himali/fromUnicode';
 import { formatAmountInNepaliWords, formatDocumentCurrency, formatReceiptSerialNumber } from '@/shared/document-generation/utils/format-currency';
 import { DEFAULT_COMPANY_BRANDING } from '@/shared/document-generation/utils/resolve-bill-branding';
@@ -10,7 +10,6 @@ import { organizationConfig, type OrganizationBranch } from '@/constants/organiz
 import { formatDocumentNepaliDate, formatDocumentTime } from '@/shared/document-generation/utils/format-date';
 import { BILL_FOOTER_LABELS, getBillFooterDetails } from '@/shared/document-generation/utils/bill-footer';
 import { getBillOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
-import { formatReceiptItemLabel } from '@/features/receipts/utils/receipt-item-label';
 import { resolveOrganizationBranch } from '@/features/receipts/utils/resolve-organization-branch';
 import {
   formatReceiptPaymentMethod,
@@ -18,6 +17,234 @@ import {
 } from '@/features/receipts/services/receipt-formatters';
 
 export { formatReceiptPaymentMethod, formatReceiptRemarks };
+
+export type ReceiptPdfItem = BillResourceContent['items'][number] & {
+  periodId?: string;
+  billingPeriodType?: string;
+  fiscalYear?: string;
+  remarks?: string;
+  billingYears?: number;
+  rate?: number;
+  quantity?: number;
+  count?: number;
+  periods?: ReadonlyArray<{ periodId?: string; amount?: number }>;
+};
+
+export interface ConsolidatedReceiptRow {
+  sn: string;
+  description: string;
+  unitRate: number;
+  totalAmount: number;
+  rateFormatted: string;
+  amountFormatted: string;
+  remarks: string;
+}
+
+type ReceiptPeriodKind = 'YEARLY' | 'MONTHLY' | 'ONE_TIME';
+
+function canonicalizeItemFiscalYear(raw?: string | null): string {
+  const trimmed = toEnglishDigits((raw ?? '').trim());
+  if (!trimmed) return '';
+  const fyMatch = /^(\d{4})\s*\/\s*(\d{2}|\d{4})$/u.exec(trimmed);
+  if (fyMatch) {
+    const startYear = fyMatch[1];
+    const endPart = fyMatch[2].slice(-2);
+    return `${startYear}/${endPart}`;
+  }
+  return trimmed;
+}
+
+function deriveFiscalYearFromPeriodId(periodId?: string | null): string {
+  const trimmed = toEnglishDigits((periodId ?? '').trim());
+  if (!trimmed) return '';
+  const fyMatch = /^(\d{4})\s*\/\s*(\d{2}|\d{4})$/u.exec(trimmed);
+  if (fyMatch) {
+    return `${fyMatch[1]}/${fyMatch[2].slice(-2)}`;
+  }
+  const monthMatch = /^(\d{4})\s*[-/]\s*(\d{1,2})$/u.exec(trimmed);
+  if (monthMatch) {
+    const year = Number.parseInt(monthMatch[1], 10);
+    const month = Number.parseInt(monthMatch[2], 10);
+    if (Number.isFinite(year) && year >= 2050 && month >= 1 && month <= 12) {
+      const startYear = month >= 4 ? year : year - 1;
+      return `${startYear}/${String((startYear + 1) % 100).padStart(2, '0')}`;
+    }
+  }
+  return '';
+}
+
+function detectReceiptPeriodKind(item: ReceiptPdfItem): ReceiptPeriodKind {
+  const periodType = (item.billingPeriodType ?? '').trim().toUpperCase();
+  const periodField = (item.period ?? '').toString().trim().toUpperCase();
+  const frequency = (item.frequency ?? '').trim().toUpperCase();
+  const billingMonths = Number.isFinite(item.billingMonths) && (item.billingMonths ?? 0) > 0
+    ? Math.floor(item.billingMonths ?? 0)
+    : 0;
+  const billingYears = Number.isFinite(item.billingYears) && (item.billingYears ?? 0) > 0
+    ? Math.floor(item.billingYears ?? 0)
+    : 0;
+  const hasPeriodsArr = Array.isArray(item.periods) && item.periods.length > 0;
+  const periodId = toEnglishDigits((item.periodId ?? '').trim());
+  const hasFyPeriodId = /^(\d{4})\s*\/\s*(\d{2}|\d{4})$/u.test(periodId);
+  const hasMonthPeriodId = /^(\d{4})\s*[-/]\s*(\d{1,2})$/u.test(periodId);
+  const title = item.title.trim();
+  const isExplicitMonthly = periodType === 'MONTH' || periodType === 'MONTHLY' || periodField === 'MONTH' || billingMonths >= 1;
+
+  if (
+    periodType === 'YEAR'
+    || periodType === 'YEARLY'
+    || periodType === 'ANNUAL'
+    || periodType === 'FISCAL_YEAR'
+    || periodField === 'FISCAL_YEAR'
+    || billingYears >= 1
+    || (!isExplicitMonthly && item.validity === 'END_OF_FISCAL_YEAR' && frequency !== 'ONE_TIME')
+    || (!isExplicitMonthly && hasFyPeriodId)
+    || (!isExplicitMonthly && frequency !== 'ONE_TIME' && (title.includes('वार्षिक') || title.includes('बार्षिक')))
+  ) {
+    return 'YEARLY';
+  }
+  if (
+    isExplicitMonthly
+    || (frequency !== 'ONE_TIME' && (hasMonthPeriodId || hasPeriodsArr))
+  ) {
+    return 'MONTHLY';
+  }
+  return 'ONE_TIME';
+}
+
+export function consolidateReceiptItems(
+  items: readonly ReceiptPdfItem[],
+  billFiscalYear?: string,
+): ConsolidatedReceiptRow[] {
+  const canonicalBillFy = canonicalizeItemFiscalYear(billFiscalYear);
+  const groups: Array<{
+    baseTitle: string;
+    kind: ReceiptPeriodKind;
+    unitRate: number;
+    totalUnits: number;
+    totalAmount: number;
+    fiscalYear: string;
+    remarks: string[];
+  }> = [];
+  const indexByKey = new Map<string, number>();
+
+  for (const item of items) {
+    const baseTitle = item.title.trim().replace(/\s+/gu, ' ') || '—';
+    const normalizedTitle = baseTitle.toLocaleLowerCase();
+    const identityKey = (item.feeHeadId ?? '').trim().toLocaleLowerCase() || normalizedTitle;
+    const kind = detectReceiptPeriodKind(item);
+    const periodsLen = Array.isArray(item.periods) && item.periods.length > 0 ? item.periods.length : 0;
+    const billingMonths = Number.isFinite(item.billingMonths) && (item.billingMonths ?? 0) > 0
+      ? Math.floor(item.billingMonths ?? 0)
+      : 0;
+    const billingYears = Number.isFinite(item.billingYears) && (item.billingYears ?? 0) > 0
+      ? Math.floor(item.billingYears ?? 0)
+      : 0;
+    const rawCount = item.quantity ?? item.count;
+    const oneTimeCount = Number.isFinite(rawCount) && (rawCount ?? 0) >= 1
+      ? Math.floor(rawCount ?? 1)
+      : 1;
+    const units = kind === 'MONTHLY'
+      ? (billingMonths >= 1 ? billingMonths : (periodsLen >= 1 ? periodsLen : 1))
+      : kind === 'YEARLY'
+        ? (billingYears >= 1 ? billingYears : (periodsLen >= 1 ? periodsLen : 1))
+        : oneTimeCount;
+
+    const itemAmount = Number.isFinite(item.amount)
+      ? item.amount
+      : Array.isArray(item.periods)
+        ? item.periods.reduce((sum, period) => sum + (Number.isFinite(period.amount) ? (period.amount ?? 0) : 0), 0)
+        : 0;
+    const unitRate = Number.isFinite(item.rate)
+      ? (item.rate ?? 0)
+      : (units > 1 ? itemAmount / units : itemAmount);
+    const unitRatePaisa = Math.round(unitRate * 100);
+    const itemFiscalYear = canonicalizeItemFiscalYear(item.fiscalYear)
+      || deriveFiscalYearFromPeriodId(item.periodId)
+      || canonicalBillFy;
+    const remark = (item.remarks ?? item.note ?? '').trim();
+
+    const key = `${identityKey}|${kind}|${unitRatePaisa}|${itemFiscalYear}`;
+    const existingIndex = indexByKey.get(key);
+    if (existingIndex !== undefined) {
+      const existing = groups[existingIndex];
+      existing.totalUnits += units;
+      existing.totalAmount += itemAmount;
+      if (remark && !existing.remarks.includes(remark)) {
+        existing.remarks.push(remark);
+      }
+    } else {
+      indexByKey.set(key, groups.length);
+      groups.push({
+        baseTitle,
+        kind,
+        unitRate,
+        totalUnits: units,
+        totalAmount: itemAmount,
+        fiscalYear: itemFiscalYear,
+        remarks: remark ? [remark] : [],
+      });
+    }
+  }
+
+  const distinctFiscalYears = new Set(groups.map((group) => group.fiscalYear).filter(Boolean));
+  const hasMultipleFiscalYears = distinctFiscalYears.size > 1;
+
+  return groups.map((group, index) => {
+    const unitCountNp = toNepaliDigits(String(group.totalUnits));
+    let description = group.baseTitle;
+    if (group.kind === 'YEARLY') {
+      if (group.totalUnits > 1) {
+        const suffix = `(${unitCountNp} वर्ष)`;
+        description = group.baseTitle.includes(suffix) ? group.baseTitle : `${group.baseTitle} ${suffix}`;
+      } else if (!/\(\s*(?:बार्षिक|वार्षिक)\s*\)/u.test(group.baseTitle)) {
+        description = `${group.baseTitle} (बार्षिक)`;
+      }
+    } else if (group.kind === 'MONTHLY') {
+      const suffix = `(${unitCountNp} महिना)`;
+      description = group.baseTitle.includes(suffix) ? group.baseTitle : `${group.baseTitle} ${suffix}`;
+    } else if (group.totalUnits > 1) {
+      const suffix = `(${unitCountNp})`;
+      description = group.baseTitle.includes(suffix) ? group.baseTitle : `${group.baseTitle} ${suffix} (० महिना)`;
+    } else if (!/\(\s*[०0]\s*महिना\s*\)/u.test(group.baseTitle)) {
+      description = `${group.baseTitle} (० महिना)`;
+    }
+
+    const fyLabel = group.fiscalYear ? toNepaliDigits(group.fiscalYear) : '';
+    const includeFy = Boolean(
+      fyLabel
+      && (group.kind === 'YEARLY' || hasMultipleFiscalYears || (canonicalBillFy && group.fiscalYear !== canonicalBillFy)),
+    );
+    const remarkParts: string[] = [];
+    if (includeFy && !group.remarks.includes(fyLabel)) {
+      remarkParts.push(fyLabel);
+    }
+    remarkParts.push(...group.remarks);
+
+    return {
+      sn: formatReceiptSerialNumber(index + 1),
+      description,
+      unitRate: group.unitRate,
+      totalAmount: group.totalAmount,
+      rateFormatted: formatDocumentCurrency(group.unitRate),
+      amountFormatted: formatDocumentCurrency(group.totalAmount),
+      remarks: remarkParts.join(', '),
+    };
+  });
+}
+
+export function formatReceiptCombinedRemarks(
+  paymentMethod?: string | null,
+  note?: string | null,
+): string {
+  const paymentLabel = formatReceiptPaymentMethod(paymentMethod);
+  const rawNote = formatReceiptRemarks(note);
+  const notePart = rawNote === '—' ? '' : rawNote;
+  if (paymentLabel && notePart) {
+    return paymentLabel === notePart ? paymentLabel : `${paymentLabel} | ${notePart}`;
+  }
+  return paymentLabel || notePart || '—';
+}
 
 const PAGE_WIDTH = 841.89;
 const PAGE_HEIGHT = 595.28;
@@ -494,32 +721,36 @@ function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
   }
   const tableTop = top + 1;
   const widths = [42, innerWidth - 42 - 95 - 95 - 110, 95, 95, 110];
+  const consolidatedItems = consolidateReceiptItems(
+    bill.content.items as readonly ReceiptPdfItem[],
+    bill.content.fiscalYearName || bill.content.fiscalYear,
+  );
+  const vatAmount = Number.isFinite(bill.content.vatAmount) ? (bill.content.vatAmount ?? 0) : 0;
+  const vatRatePct = Number.isFinite(bill.content.vatRatePct) ? (bill.content.vatRatePct ?? 0) : 0;
+  const vatLabel = vatRatePct > 0
+    ? `मू.अ.कर (${toNepaliDigits(String(vatRatePct))}%)`
+    : 'मू.अ.कर';
   const totalRowHeight = Math.max(
     24,
     bill.content.billingType !== 'GENERAL' && bill.content.vehicle.route
       ? wrapText(bill.content.vehicle.route, widths[1] - 12, 9.5, fonts).length * 13 + 6
       : 24,
   );
-  const itemRows = bill.content.items.map((item) => Math.max(
+  const itemRows = consolidatedItems.map((item) => Math.max(
     23,
-    wrapText(formatReceiptItemLabel(item), widths[1] - 12, 10, fonts).length * 14 + 8,
+    wrapText(item.description, widths[1] - 12, 10, fonts).length * 14 + 8,
+    item.remarks ? wrapText(item.remarks, widths[4] - 12, 10, fonts).length * 14 + 8 : 23,
   ));
   const tableEnd = tableTop + 22
     + itemRows.reduce((sum, height) => sum + height, 0)
     + (bill.content.discount > 0 ? 23 : 0)
+    + (vatAmount > 0 ? 23 : 0)
     + totalRowHeight;
   const amountWordsText = `अक्षरेपी: ${formatAmountInNepaliWords(bill.content.total)} ।`;
-  const remarksLabelText = `कैफियत: ${formatReceiptRemarks(bill.content.note)}`;
-  const paymentMethodText = `भुक्तानी प्रकार: ${formatReceiptPaymentMethod(bill.content.paymentMethod)}`;
-  const paymentColWidth = Math.max(150, textWidth(paymentMethodText, 10, fonts, true) + 20);
-  const remarksLeftWidth = Math.max(180, innerWidth - paymentColWidth);
+  const remarksLabelText = `कैफियत: ${formatReceiptCombinedRemarks(bill.content.paymentMethod, bill.content.note)}`;
   const remarkRows = [
     Math.max(20, wrapText(amountWordsText, innerWidth - 12, 10, fonts, true).length * 14 + 6),
-    Math.max(
-      20,
-      wrapText(remarksLabelText, remarksLeftWidth - 12, 10, fonts).length * 14 + 6,
-      wrapText(paymentMethodText, paymentColWidth - 12, 10, fonts, true).length * 14 + 6,
-    ),
+    Math.max(20, wrapText(remarksLabelText, innerWidth - 12, 10, fonts).length * 14 + 6),
   ];
   const remarksEnd = tableEnd + SUMMARY_BOX_GAP + remarkRows.reduce((sum, height) => sum + height, 0);
   const signatureTop = Math.max(remarksEnd + 70, PAGE_HEIGHT - 145);
@@ -529,14 +760,14 @@ function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
     leftLabelOffset,
     tableTop,
     tableEnd,
+    consolidatedItems,
     itemRows,
+    vatAmount,
+    vatLabel,
     totalRowHeight,
     remarkRows,
     amountWordsText,
     remarksLabelText,
-    paymentMethodText,
-    remarksLeftWidth,
-    paymentColWidth,
     signatureTop,
     pageHeight: Math.max(PAGE_HEIGHT, signatureTop + 74),
   };
@@ -651,14 +882,14 @@ function drawReceipt(
     align: 'center',
   })), fonts, true);
 
-  content.items.forEach((item, index) => {
+  layout.consolidatedItems.forEach((item, index) => {
     const rowHeight = layout.itemRows[index];
     top = drawTableRow(page, top, rowHeight, layout.widths, [
-      { text: formatReceiptSerialNumber(index + 1), align: 'center' },
-      { text: formatReceiptItemLabel(item) },
-      { text: formatDocumentCurrency(item.amount), align: 'right' },
-      { text: formatDocumentCurrency(item.amount), align: 'right' },
-      { text: '' },
+      { text: item.sn, align: 'center' },
+      { text: item.description },
+      { text: item.rateFormatted, align: 'right' },
+      { text: item.amountFormatted, align: 'right' },
+      { text: item.remarks, align: 'center' },
     ], fonts, false, true);
   });
 
@@ -668,6 +899,15 @@ function drawReceipt(
       { text: '' },
       { text: `-${formatDocumentCurrency(content.discount)}`, align: 'right' },
       { text: `-${formatDocumentCurrency(content.discount)}`, align: 'right' },
+      { text: '' },
+    ], fonts);
+  }
+  if (layout.vatAmount > 0) {
+    top = drawTableRow(page, top, 23, layout.widths, [
+      { text: '', align: 'center' },
+      { text: layout.vatLabel },
+      { text: '', align: 'right' },
+      { text: formatDocumentCurrency(layout.vatAmount), align: 'right' },
       { text: '' },
     ], fonts);
   }
@@ -702,19 +942,7 @@ function drawReceipt(
     borderColor: LINE_COLOR,
     borderWidth: BOX_BORDER_THICKNESS,
   });
-  drawCellText(page, layout.remarksLabelText, MARGIN, top, layout.remarksLeftWidth, secondRowHeight, 10, fonts, 'left', false);
-  drawCellText(
-    page,
-    layout.paymentMethodText,
-    MARGIN + layout.remarksLeftWidth,
-    top,
-    layout.paymentColWidth,
-    secondRowHeight,
-    10,
-    fonts,
-    'right',
-    true,
-  );
+  drawCellText(page, layout.remarksLabelText, MARGIN, top, innerWidth, secondRowHeight, 10, fonts, 'left', false);
 
   drawReceiptFooter(page, bill, fonts, layout.signatureTop, viewedAt);
   if (voided) {

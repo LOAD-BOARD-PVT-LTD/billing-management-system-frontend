@@ -33,6 +33,13 @@ export function formatCreateBillError(error: unknown): string | null {
         : ''
   );
   const combined = `${apiError?.code ?? ''} ${payloadCode} ${apiError?.detail ?? ''} ${rawMessage}`.toUpperCase();
+  if (combined.includes('VALIDITY_PERIOD_OVERLAP')) {
+    const cleanDetail = (apiError?.detail || rawMessage || '').trim();
+    const hasUsefulDetail = cleanDetail && !cleanDetail.toUpperCase().startsWith('REQUEST FAILED');
+    return hasUsefulDetail
+      ? `यो सवारीको पहिले नै भुक्तानी भइसकेको आवधिक म्यादसँग नयाँ आवधिक शुल्कको अवधि खप्टिएको वा कम छ। (${cleanDetail}) [VALIDITY_PERIOD_OVERLAP]`
+      : 'यो सवारीको पहिले नै भुक्तानी भइसकेको आवधिक म्यादसँग नयाँ आवधिक शुल्कको अवधि खप्टिएको वा कम छ। आवधिक म्याद पहिलेको म्यादभन्दा पछि हुनुपर्छ। (VALIDITY_PERIOD_OVERLAP)';
+  }
   if (combined.includes('VEHICLE_NOT_IN_TENANT_LIST')) {
     return 'यो सवारी हालको संघ शाखाको सूचीमा दर्ता छैन। बिल बनाउन मिल्दैन। (VEHICLE_NOT_IN_TENANT_LIST)';
   }

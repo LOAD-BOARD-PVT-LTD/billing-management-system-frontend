@@ -3,6 +3,7 @@
 import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
+import { useAuth } from '@/contexts/auth-context';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import type { BillingEntityFields } from '@/features/administration/billing-entities/types/billing-entity.types';
@@ -23,16 +24,19 @@ import {
 import { useGroupedSettingsQuery } from '@/features/settings/hooks/useGroupedSettings';
 import { isApiError } from '@/lib/api/errors';
 import { platformKeys } from '@/lib/query/query-keys';
+import { Role } from '@/types/auth';
 
 export function usePlatformOverview(auditLimit = 12) {
+  const { user, hasRole } = useAuth();
   const { isProjectedApiEnabled } = useBootstrapContext();
   const { can } = usePermissions();
-  const canReadAudit = can('AuditTrailResource', 'READ');
+  const isSuperAdmin = hasRole(Role.SuperAdmin) || user?.role?.trim().toLowerCase() === 'superadmin';
+  const canReadAudit = isSuperAdmin && can('AuditTrailResource', 'READ');
 
   const overviewQuery = useQuery({
     queryKey: platformKeys.overview(),
     queryFn: ({ signal }) => fetchPlatformOverview(signal),
-    enabled: isProjectedApiEnabled,
+    enabled: isProjectedApiEnabled && isSuperAdmin,
     retry: false,
   });
 
@@ -85,6 +89,7 @@ export function usePlatformOverview(auditLimit = 12) {
       totalOrganizations: overviewQuery.data.tenantCount || derived.totalOrganizations,
       totalBranches: overviewQuery.data.branchCount || derived.totalBranches,
       totalUsers: overviewQuery.data.userCount || derived.totalUsers,
+      totalAuditEvents: derived.totalAuditEvents || overviewQuery.data.activity.totalAuditEntries,
     };
   }, [
     auditSummaryQuery.data,
@@ -144,7 +149,7 @@ export function usePlatformOverview(auditLimit = 12) {
 
   const reloadAll = useCallback(async () => {
     await Promise.allSettled([
-      ...(isProjectedApiEnabled ? [overviewQuery.refetch()] : []),
+      ...(isProjectedApiEnabled && isSuperAdmin ? [overviewQuery.refetch()] : []),
       entitiesQuery.reload(),
       branchesQuery.reload(),
       usersQuery.reload(),
@@ -160,6 +165,7 @@ export function usePlatformOverview(auditLimit = 12) {
     canReadAudit,
     entitiesQuery,
     isProjectedApiEnabled,
+    isSuperAdmin,
     overviewQuery,
     permissionsQuery,
     settingsQuery,
@@ -199,8 +205,10 @@ export function usePlatformOverview(auditLimit = 12) {
     kpis,
     recentActivity,
     groupedSettings: settingsQuery.data ?? null,
+    platformOverview: overviewQuery.data ?? null,
     auditSummary: auditSummaryQuery.data ?? null,
     dashboardStats: statsQuery.statistics,
+    isSuperAdmin,
     isLoading,
     isLoadingActivity: auditTrailQuery.isLoading,
     isRefreshing,

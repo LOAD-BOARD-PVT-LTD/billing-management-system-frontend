@@ -29,6 +29,8 @@ export interface MemberListRecord {
   ownerName: string;
   sanchalakName: string;
   sawariDhaniName: string;
+  paperOwnerName?: string;
+  citizenshipNumber?: string;
   ownerCount: number;
   phone: string;
   email?: string;
@@ -50,6 +52,14 @@ export interface MemberListRecord {
   isNew: boolean;
   isDisplaced: boolean;
   isBlacklisted: boolean;
+  displacedReason?: string | null;
+  displacedAt?: string | null;
+  displacedBy?: string | null;
+  blacklistedReason?: string | null;
+  blacklistedAt?: string | null;
+  blacklistedBy?: string | null;
+  blacklistSource?: string | null;
+  blacklistRemovalReason?: string | null;
   billingStatus: MemberStatus;
   status: MemberStatus;
   tags?: string[];

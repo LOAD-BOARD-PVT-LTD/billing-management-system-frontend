@@ -50,10 +50,13 @@ export function VehicleBlacklistEditDialog({ record, isSaving, onClose, onSave }
       blacklistedAt: isBlacklisted
         ? toUtcDate(blacklistedAt) ?? (record.blacklistedAt || new Date().toISOString())
         : null,
+      blacklistedBy: record.blacklistedBy ?? record.performedBy,
+      blacklistSource: record.blacklistSource,
       blacklistRemovalReason: record.isBlacklisted && !isBlacklisted
         ? blacklistRemovalReason.trim()
         : record.blacklistRemovalReason,
       tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean),
+      ...(record.expectedVersion !== undefined ? { expectedVersion: record.expectedVersion } : {}),
     };
     try {
       await onSave(record, metadata);
@@ -61,6 +64,10 @@ export function VehicleBlacklistEditDialog({ record, isSaving, onClose, onSave }
       setError(cause instanceof Error ? cause.message : t('vehicleBlacklist.saveFailed'));
     }
   };
+
+  const sourceLabel = record.blacklistSource === 'billing-member'
+    ? t('vehicleBlacklist.membershipBillingMember')
+    : t('vehicleBlacklist.membershipNoBilling');
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !isSaving) onClose(); }}>
@@ -70,6 +77,26 @@ export function VehicleBlacklistEditDialog({ record, isSaving, onClose, onSave }
           <DialogDescription>{record.vehicleNumber} · {record.vehicleType}</DialogDescription>
         </DialogHeader>
         <div className="space-y-5">
+          <dl className="grid gap-2 rounded-md border bg-muted/30 p-3 text-xs sm:grid-cols-2">
+            <div>
+              <dt className="text-muted-foreground">{t('vehicleBlacklist.branchLabel')}</dt>
+              <dd className="font-medium">{record.branch || '—'}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">{t('vehicleBlacklist.sourceLabel')}</dt>
+              <dd className="font-medium">{sourceLabel}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">{t('vehicleBlacklist.performedByLabel')}</dt>
+              <dd className="break-words font-medium">{record.blacklistedBy || record.performedBy || '—'}</dd>
+            </div>
+            {record.blacklistRemovalReason ? (
+              <div>
+                <dt className="text-muted-foreground">{t('vehicleBlacklist.removeReasonLabel')}</dt>
+                <dd className="break-words font-medium">{record.blacklistRemovalReason}</dd>
+              </div>
+            ) : null}
+          </dl>
           <section className="space-y-3 rounded-md border p-3">
             <div className="flex items-center gap-2">
               <Checkbox id="vehicle-is-blacklisted" checked={isBlacklisted} onCheckedChange={(checked) => setIsBlacklisted(checked === true)} />

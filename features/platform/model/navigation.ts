@@ -7,6 +7,7 @@ import {
   Layers3,
   Link2,
   Rocket,
+  ScrollText,
   Settings2,
   ShieldCheck,
   Users,
@@ -42,6 +43,7 @@ export const PLATFORM_NAVIGATION: PlatformNavGroup[] = [
   { label: 'System', items: [
     { label: 'Integrations', href: '/platform/integrations', icon: Link2 },
     { label: 'System Jobs', href: '/platform/system/jobs', icon: Wrench },
+    { label: 'Activity Logs', href: '/platform/system/activity', icon: ScrollText },
     { label: 'Audit Logs', href: '/platform/audit-logs', icon: FileClock },
     { label: 'System Health', href: '/platform/system/health', icon: Activity },
   ] },

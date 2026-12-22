@@ -1,23 +1,30 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FileDown, RefreshCw, Search } from 'lucide-react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { Download, FileDown, Flag, RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import { DataTable, type DataTableColumn } from '@/components/data-tables/DataTable';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { ErrorState } from '@/components/feedback/ErrorState';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useOrganization } from '@/contexts/organization-context';
 import {
-  useVehiclesProjectedList,
-} from '@/features/vehicle/hooks/useVehiclesProjected';
-import { isEligibleTqmsRegistryVehicle } from '@/features/vehicle/tqms/api/tqms-member-registry.api';
+  extractEditableVehicleTags,
+  formatVehicleTagLabel,
+} from '@/features/billing/api/vehicle-resource.api';
+import {
+  fetchProjectedTqmsMemberRegistry,
+  isEligibleTqmsRegistryVehicle,
+} from '@/features/vehicle/tqms/api/tqms-member-registry.api';
 import { useTqmsMemberRegistry } from '@/features/vehicle/tqms/hooks/useTqmsMemberRegistry';
 import type { TqmsRegistryVehicle } from '@/features/vehicle/tqms/model/tqms-member-registry';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useUrlQueryState } from '@/hooks/use-url-query-state';
+import { vehicleResourceKeys } from '@/lib/query/query-keys';
 import { exportReportExcel, exportReportPdf, type ReportExportTemplate } from '@/shared/report-export';
 import { toNepaliDigits } from '@/utils/numbers';
 
@@ -60,9 +67,11 @@ function downloadCsv(rows: TqmsRegistryVehicle[], organizationName: string) {
       { id: 'vehicleType', label: 'सवारी प्रकार', width: 65, pdfValue: (r) => r.vehicleType || '-' },
       { id: 'operator', label: 'संचालक', width: 95, pdfValue: (r) => r.operatorName ?? r.vehicleOwnerName ?? '-' },
       { id: 'owner', label: 'सवारी धनी', width: 95, pdfValue: (r) => r.vehicleOwnerName || '-' },
+      { id: 'paperOwner', label: 'कागजी धनी', width: 85, pdfValue: (r) => r.paperOwnerName || '-' },
       { id: 'phone', label: 'फोन नम्बर', width: 65, pdfValue: (r) => r.phone || '-' },
       { id: 'branch', label: 'संघ शाखा', width: 65, pdfValue: (r) => r.branch || '-' },
       { id: 'status', label: 'स्थिति', width: 50, align: 'center', pdfValue: (r) => r.status || '-' },
+      { id: 'flags', label: 'कालोसूची / विस्थापित', width: 70, pdfValue: (r) => [r.isBlacklisted ? 'कालोसूची' : '', r.isDisplaced ? 'विस्थापित' : ''].filter(Boolean).join(', ') || '-' },
       { id: 'address', label: 'ठेगाना', width: 85, pdfValue: (r) => r.address || '-' },
       { id: 'citizenship', label: 'नागरिकता नम्बर', width: 70, pdfValue: (r) => r.citizenshipNumber || '-' },
     ],
@@ -102,12 +111,18 @@ export function TqmsMemberRegistryPage() {
   }, [debouncedInputSearch, setQueryValues]);
 
   const debouncedSearch = debouncedInputSearch.trim().toLocaleLowerCase();
-  const projectedQuery = useVehiclesProjectedList({
+  const projectedParams = useMemo(() => ({
     page,
     pageSize,
-    status: 'ACTIVE',
-    search: debouncedInputSearch.trim() || undefined,
-  }, isProjectedApiEnabled);
+    ...(debouncedInputSearch.trim() ? { search: debouncedInputSearch.trim() } : {}),
+  }), [debouncedInputSearch, page, pageSize]);
+  const projectedQuery = useQuery({
+    queryKey: [...vehicleResourceKeys.all, 'tqms-member-registry-projected', projectedParams],
+    queryFn: ({ signal }) => fetchProjectedTqmsMemberRegistry(projectedParams, signal),
+    enabled: isProjectedApiEnabled,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
   const useProjected = Boolean(isProjectedApiEnabled && projectedQuery.data);
   const shouldRunLegacy = !bootstrapLoading && (!isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data));
 
@@ -126,7 +141,7 @@ export function TqmsMemberRegistryPage() {
   const indexedActiveVehicles = useMemo(
     () => (shouldRunLegacy
       ? vehicles
-          .filter((vehicle) => isEligibleTqmsRegistryVehicle(vehicle, { requireActiveStatus: true }))
+          .filter((vehicle) => isEligibleTqmsRegistryVehicle(vehicle, { requireActiveStatus: false }))
           .map((vehicle) => ({
             vehicle,
             searchText: [
@@ -135,9 +150,14 @@ export function TqmsMemberRegistryPage() {
               vehicle.vehicleType,
               vehicle.vehicleOwnerName,
               vehicle.operatorName ?? '',
+              vehicle.paperOwnerName ?? '',
+              vehicle.citizenshipNumber,
               vehicle.phone,
               vehicle.branch,
               vehicle.status,
+              vehicle.blacklistedReason ?? '',
+              vehicle.displacedReason ?? '',
+              ...(vehicle.tags ?? []),
             ].join(' ').toLocaleLowerCase(),
           }))
       : []),
@@ -176,7 +196,14 @@ export function TqmsMemberRegistryPage() {
     {
       id: 'vehicleNumber',
       header: 'सवारी नम्बर',
-      cell: (vehicle) => <span className="font-medium">{vehicle.vehicleNumber}</span>,
+      cell: (vehicle) => (
+        <div className="space-y-0.5">
+          <p className="font-medium">{vehicle.vehicleNumber}</p>
+          {vehicle.memberNumber ? (
+            <p className="text-[11px] text-muted-foreground">सदस्य: {vehicle.memberNumber}</p>
+          ) : null}
+        </div>
+      ),
       headerClassName: 'min-w-44',
     },
     {
@@ -188,14 +215,37 @@ export function TqmsMemberRegistryPage() {
     {
       id: 'owner',
       header: 'सवारी धनी / संचालक',
-      cell: (vehicle) => (
-        <div className="max-w-64 space-y-0.5">
-          <p className="break-words">{vehicle.vehicleOwnerName}</p>
-          {vehicle.operatorName && vehicle.operatorName !== vehicle.vehicleOwnerName ? <p className="break-words text-xs text-muted-foreground">संचालक: {vehicle.operatorName}</p> : null}
-          {vehicle.address ? <p className="line-clamp-2 break-words text-[11px] text-muted-foreground">{vehicle.address}</p> : null}
-        </div>
-      ),
+      cell: (vehicle) => {
+        const showOperator = Boolean(
+          vehicle.operatorName && vehicle.operatorName.trim() !== vehicle.vehicleOwnerName.trim(),
+        );
+        const showPaperOwner = Boolean(
+          vehicle.paperOwnerName
+          && vehicle.paperOwnerName.trim() !== vehicle.vehicleOwnerName.trim()
+          && vehicle.paperOwnerName.trim() !== (vehicle.operatorName ?? '').trim(),
+        );
+        return (
+          <div className="max-w-64 space-y-0.5">
+            <p className="break-words">{vehicle.vehicleOwnerName}</p>
+            {showOperator ? (
+              <p className="break-words text-xs text-muted-foreground">संचालक: {vehicle.operatorName}</p>
+            ) : null}
+            {showPaperOwner ? (
+              <p className="break-words text-xs text-muted-foreground">कागजी धनी: {vehicle.paperOwnerName}</p>
+            ) : null}
+            {vehicle.address ? (
+              <p className="line-clamp-2 break-words text-[11px] text-muted-foreground">{vehicle.address}</p>
+            ) : null}
+          </div>
+        );
+      },
       headerClassName: 'min-w-52',
+    },
+    {
+      id: 'citizenshipNumber',
+      header: 'नागरिकता नं.',
+      cell: (vehicle) => <span className="whitespace-nowrap">{vehicle.citizenshipNumber || '—'}</span>,
+      headerClassName: 'min-w-32',
     },
     {
       id: 'phone',
@@ -211,9 +261,51 @@ export function TqmsMemberRegistryPage() {
     },
     {
       id: 'status',
-      header: 'स्थिति',
-      cell: (vehicle) => <span className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${vehicle.status.toUpperCase() === 'ACTIVE' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-700'}`}>{vehicle.status}</span>,
-      headerClassName: 'min-w-24',
+      header: 'स्थिति / ट्याग',
+      cell: (vehicle) => {
+        const statusUpper = vehicle.status.trim().toUpperCase();
+        const editableTags = extractEditableVehicleTags(vehicle.tags ?? []).allTags;
+        const statusClassName = statusUpper === 'ACTIVE'
+          ? 'bg-emerald-50 text-emerald-700'
+          : statusUpper === 'BLACKLISTED'
+            ? 'bg-destructive/10 text-destructive'
+            : statusUpper === 'DISPLACED'
+              ? 'bg-amber-50 text-amber-800'
+              : 'bg-slate-100 text-slate-700';
+        return (
+          <div className="flex flex-wrap items-center gap-1">
+            <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${statusClassName}`}>
+              {vehicle.status || '—'}
+            </span>
+            {vehicle.isBlacklisted ? (
+              <Badge
+                variant="destructive"
+                className="whitespace-nowrap rounded-full text-[11px]"
+                title={vehicle.blacklistedReason ?? undefined}
+                icon={<ShieldAlert className="size-3" aria-hidden="true" />}
+              >
+                कालोसूची
+              </Badge>
+            ) : null}
+            {vehicle.isDisplaced ? (
+              <Badge
+                variant="outline"
+                className="whitespace-nowrap rounded-full border-amber-300 bg-amber-50 text-[11px] text-amber-800"
+                title={vehicle.displacedReason ?? undefined}
+                icon={<Flag className="size-3 fill-current" aria-hidden="true" />}
+              >
+                विस्थापित
+              </Badge>
+            ) : null}
+            {editableTags.map((tag) => (
+              <Badge key={tag} variant="outline" className="text-[11px] font-normal">
+                {formatVehicleTagLabel(tag)}
+              </Badge>
+            ))}
+          </div>
+        );
+      },
+      headerClassName: 'min-w-44',
     },
   ], []);
 

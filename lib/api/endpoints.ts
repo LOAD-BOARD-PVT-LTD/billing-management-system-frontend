@@ -193,7 +193,7 @@ export const endpoints = {
     ),
   },
   audit: {
-    list: (params?: { limit?: number; offset?: number }) => `audit${buildQueryString(params)}`,
+    list: (params?: QueryParamsRecord) => `audit${buildQueryString(params)}`,
     entity: (resourceName: string, resourceId: ResourceId) => (
       `audit/entity/${encodeURIComponent(resourceName)}/${encodeURIComponent(String(resourceId))}`
     ),

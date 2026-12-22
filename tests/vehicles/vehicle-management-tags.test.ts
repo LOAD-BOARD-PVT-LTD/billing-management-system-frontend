@@ -18,10 +18,12 @@ import { apiClient } from '@/lib/api/client';
 describe('VehicleResource management tags', () => {
 	const originalGet = apiClient.get;
 	const originalPut = apiClient.put;
+	const originalPatch = apiClient.patch;
 
 	afterEach(() => {
 		apiClient.get = originalGet;
 		apiClient.put = originalPut;
+		apiClient.patch = originalPatch;
 	});
 
 	const vehicle = {
@@ -140,42 +142,28 @@ describe('VehicleResource management tags', () => {
 		assert.equal(metadata.smsPhone, '9841000000');
 	});
 
-	it('removes member blacklist status while preserving management and custom tags', async () => {
-		let updatedBody: Record<string, unknown> | undefined;
-		apiClient.get = async <T>(): Promise<T> => ([{
-			id: 'resource-1',
-			resource_name: 'VehicleResource',
-			inner_content: {
-				VehicleId: 'V1',
-				VehicleNumber: 'Ba 1 Ja 1234',
-				isBlacklisted: true,
-				metadata: {
-					tags: ['blacklisted', 'swoyam', 'VIP'],
-					blacklistedReason: 'Due check',
-					blacklistedAt: '2026-01-01T00:00:00Z',
-				},
-			},
-		}] as T);
-		apiClient.put = async <T>(_path: string, body?: unknown): Promise<T> => {
-			updatedBody = body as Record<string, unknown>;
-			return undefined as T;
+	it('removes member blacklist status via PATCH /vehicles/{id}/blacklist with removal reason', async () => {
+		let patchedPath = '';
+		let patchedBody: Record<string, unknown> | undefined;
+		apiClient.patch = async <T>(path: string, body?: unknown): Promise<T> => {
+			patchedPath = path;
+			patchedBody = body as Record<string, unknown>;
+			return { success: true, version: 2 } as T;
 		};
 
 		await removeMemberVehicleBlacklist({
 			vehicleId: 'V1',
 			vehicleNumber: 'Ba 1 Ja 1234',
+			vehicleResourceId: 'resource-1',
 			blacklistRemovalReason: 'Membership dues settled',
 			performedBy: 'admin@example.com',
 		});
 
-		const innerContent = updatedBody?.inner_content as Record<string, unknown>;
-		const metadata = innerContent.metadata as Record<string, unknown>;
-		assert.equal(innerContent.isBlacklisted, false);
-		assert.deepEqual(metadata.tags, ['swoyam', 'VIP']);
-		assert.equal(metadata.blacklistedReason, null);
-		assert.equal(metadata.blacklistedAt, null);
-		assert.equal(metadata.blacklistRemovalReason, 'Membership dues settled');
-		assert.equal(metadata.performedBy, 'admin@example.com');
+		assert.equal(patchedPath, 'vehicles/resource-1/blacklist');
+		assert.deepEqual(patchedBody, {
+			isBlacklisted: false,
+			reason: 'Membership dues settled',
+		});
 	});
 
 	it('requires a removal reason before updating the vehicle resource', async () => {

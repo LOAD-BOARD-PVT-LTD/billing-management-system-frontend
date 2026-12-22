@@ -1,13 +1,16 @@
 import { test, describe, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildReceiptRepairPayload,
   fetchReceipts,
   parseBillResource,
   recordReceiptPrint,
   cancelReceipt,
   correctReceipt,
+  type ReceiptBillItem,
   type ReceiptCorrection,
 } from '@/features/receipts/api/bill-resource.api';
+import { hasRepairChanges } from '@/features/receipts/components/ReceiptActions';
 import {
   formatBranchReceiptNumber,
   getReceiptBillIdSortValue,
@@ -127,6 +130,52 @@ describe('4. Bill API, Receipts, and Numbering', () => {
       assert.equal(record.totalAmount, 1100);
       assert.equal(record.status, 'PAID');
       assert.equal(record.bill.content.items[0].billingMonths, 2);
+    });
+
+    test('preserves periodId, feeHeadId, billingPeriodType, fiscalYear, and remarks on parsed bill items', () => {
+      const record = parseBillResource({
+        ...validRawResource,
+        inner_content: {
+          ...validRawResource.inner_content,
+          items: [
+            {
+              fee_head_id: 'FH-ANNUAL',
+              title: 'सदस्यता नविकरण शूल्क',
+              billing_entity_id: 'E1',
+              billing_entity: 'Sangh',
+              amount: 0,
+              period_id: '2083/84',
+              billing_period_type: 'YEAR',
+              fiscal_year: '२०८३/२०८४',
+              remarks: 'वार्षिक सदस्यता',
+            },
+            {
+              feeHeadId: 'FH-HITKOSH',
+              title: 'स दू हितकोष सहयोग',
+              billingEntityId: 'E1',
+              amount: 2000,
+              periodId: '2083-10',
+              billingPeriodType: 'MONTH',
+              fiscalYear: '2083/84',
+              remarks: 'मासिक किस्ता',
+            },
+          ],
+        },
+      });
+
+      const [first, second] = record.bill.content.items as ReceiptBillItem[];
+      assert.equal(first.feeHeadId, 'FH-ANNUAL');
+      assert.equal(first.periodId, '2083/84');
+      assert.equal(first.billingPeriodType, 'YEAR');
+      assert.equal(first.fiscalYear, '2083/84');
+      assert.equal(first.remarks, 'वार्षिक सदस्यता');
+      assert.equal(first.note, 'वार्षिक सदस्यता');
+
+      assert.equal(second.feeHeadId, 'FH-HITKOSH');
+      assert.equal(second.periodId, '2083-10');
+      assert.equal(second.billingPeriodType, 'MONTH');
+      assert.equal(second.fiscalYear, '2083/84');
+      assert.equal(second.remarks, 'मासिक किस्ता');
     });
 
     test('preserves the vehicle route on the receipt', () => {
@@ -454,37 +503,92 @@ describe('4. Bill API, Receipts, and Numbering', () => {
       };
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, baseCorrection),
+        () => correctReceipt(baseReceipt, baseCorrection, ''),
+        /रसिद सुधारको कारण आवश्यक छ।/,
+      );
+
+      await assert.rejects(
+        () => correctReceipt(baseReceipt, baseCorrection, '   '),
+        /रसिद सुधारको कारण आवश्यक छ।/,
+      );
+
+      await assert.rejects(
+        () => correctReceipt(baseReceipt, baseCorrection, 'कुनै कारण'),
         /सुधार गर्न कम्तीमा एउटा विवरण परिवर्तन गर्नुहोस्।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...baseCorrection, billingDate: '' }),
+        () => correctReceipt(baseReceipt, { ...baseCorrection, billingDate: '' }, 'मिति सुधार'),
         /भुक्तानी विधि र आवश्यक मितिहरू आवश्यक छन्।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...baseCorrection, periodEnd: '' }),
+        () => correctReceipt(baseReceipt, { ...baseCorrection, periodEnd: '' }, 'मिति सुधार'),
         /भुक्तानी विधि र आवश्यक मितिहरू आवश्यक छन्।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...baseCorrection, periodStart: '2081-05-01', periodEnd: '2081-04-01' }),
+        () => correctReceipt(baseReceipt, { ...baseCorrection, periodStart: '2081-05-01', periodEnd: '2081-04-01' }, 'मिति सुधार'),
         /सेवा सुरु मिति समाप्ति मितिभन्दा पछि हुन मिल्दैन।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...baseCorrection, items: [] }),
+        () => correctReceipt(baseReceipt, { ...baseCorrection, items: [] }, 'रकम सुधार'),
         /कम्तीमा एउटा शुल्क शीर्षक आवश्यक छ।/,
       );
 
       await assert.rejects(
-        () => correctReceipt(baseReceipt, { ...baseCorrection, items: [{ ...baseCorrection.items[0], amount: -10 }] }),
+        () => correctReceipt(baseReceipt, { ...baseCorrection, items: [{ ...baseCorrection.items[0], amount: -10 }] }, 'रकम सुधार'),
         /शुल्क शीर्षक र मान्य रकम आवश्यक छन्।/,
       );
     });
 
-    test('sends changed fields and edited शुल्क शीर्षक amounts to PUT bills/repair/{id}', async () => {
+    test('includes note when changed and requires compulsory reason in buildReceiptRepairPayload and hasRepairChanges', () => {
+      const original: ReceiptCorrection = {
+        billingDate: '2081-04-01',
+        periodStart: '2081-04-01',
+        periodEnd: '2081-04-30',
+        paymentMethod: 'नगद',
+        items: [{ title: 'Dues', amount: 500, feeHeadId: '1', billingEntityId: '1', billingEntity: 'E', ruleId: null }],
+        note: '',
+      };
+
+      assert.equal(hasRepairChanges(original, original), false);
+      assert.equal(hasRepairChanges({ ...original, note: '   ' }, original), false);
+      assert.equal(hasRepairChanges({ ...original, note: 'बा.प्र०१।००६ख १९०२ बाट नं परिवर्तन भएको ।' }, original), true);
+
+      const notePayload = buildReceiptRepairPayload(
+        baseReceipt,
+        { ...original, note: '  टिप्पणी थपियो  ' },
+        '  कैफियत सच्याइएको  ',
+      );
+      assert.deepEqual(notePayload, {
+        note: 'टिप्पणी थपियो',
+        reason: 'कैफियत सच्याइएको',
+      });
+
+      const receiptWithNote: ReceiptRecord = {
+        ...baseReceipt,
+        bill: {
+          ...baseReceipt.bill,
+          content: { ...baseReceipt.bill.content, note: 'पुरानो टिप्पणी' },
+        },
+      };
+      assert.throws(
+        () => buildReceiptRepairPayload(
+          receiptWithNote,
+          { ...original, note: undefined },
+          'कारण',
+        ),
+        /सुधार गर्न कम्तीमा एउटा विवरण परिवर्तन गर्नुहोस्।/,
+      );
+      assert.deepEqual(
+        buildReceiptRepairPayload(receiptWithNote, { ...original, note: '' }, 'टिप्पणी हटाइयो'),
+        { note: '', reason: 'टिप्पणी हटाइयो' },
+      );
+    });
+
+    test('sends changed fields, note, reason, and edited शुल्क शीर्षक amounts to PUT bills/repair/{id}', async () => {
       let calledPath = '';
       let sentBody: Record<string, unknown> | undefined;
 
@@ -495,7 +599,7 @@ describe('4. Bill API, Receipts, and Numbering', () => {
           success: true,
           billId: 10,
           archivedBillId: 99,
-          changedFields: ['paymentMethod', 'billingDate', 'periodEnd', 'items'],
+          changedFields: ['paymentMethod', 'billingDate', 'periodEnd', 'items', 'note'],
           bill: [],
           archivedBill: [],
         } as unknown as T;
@@ -507,17 +611,30 @@ describe('4. Bill API, Receipts, and Numbering', () => {
         periodEnd: '2027-02-10',
         paymentMethod: 'eSewa',
         items: [
-          { title: 'Updated Fee', amount: 2000, feeHeadId: '1', billingEntityId: '1', billingEntity: 'E', ruleId: null },
+          {
+            title: 'Updated Fee',
+            amount: 2000,
+            feeHeadId: '1',
+            billingEntityId: '1',
+            billingEntity: 'E',
+            ruleId: null,
+            periodId: '2083-10',
+            billingPeriodType: 'MONTH',
+            fiscalYear: '2083/84',
+            remarks: 'संशोधित',
+          } as ReceiptBillItem,
         ],
-        note: '',
+        note: 'नयाँ टिप्पणी',
       };
 
-      const response = await correctReceipt(baseReceipt, correction);
+      const response = await correctReceipt(baseReceipt, correction, 'रकम तथा टिप्पणी सुधार');
       assert.equal(calledPath, 'bills/repair/B10');
       assert.deepEqual(sentBody, {
         paymentMethod: 'eSewa',
         billingDate: '2026-12-13',
         periodEnd: '2027-02-10',
+        note: 'नयाँ टिप्पणी',
+        reason: 'रकम तथा टिप्पणी सुधार',
         items: [
           {
             title: 'Updated Fee',
@@ -525,12 +642,16 @@ describe('4. Bill API, Receipts, and Numbering', () => {
             feeHeadId: '1',
             billingEntityId: '1',
             billingEntity: 'E',
+            periodId: '2083-10',
+            billingPeriodType: 'MONTH',
+            fiscalYear: '2083/84',
+            remarks: 'संशोधित',
           },
         ],
       });
       assert.equal(response.success, true);
       assert.equal(response.archivedBillId, 99);
-      assert.deepEqual(response.changedFields, ['paymentMethod', 'billingDate', 'periodEnd', 'items']);
+      assert.deepEqual(response.changedFields, ['paymentMethod', 'billingDate', 'periodEnd', 'items', 'note']);
     });
 
     test('repairs GENERAL receipts without requiring periodEnd when only paymentMethod or item amount changed', async () => {
@@ -541,7 +662,6 @@ describe('4. Bill API, Receipts, and Numbering', () => {
           success: true,
           billId: 11,
           archivedBillId: 100,
-          changedFields: ['items'],
         } as unknown as T;
       };
 
@@ -564,14 +684,15 @@ describe('4. Bill API, Receipts, and Numbering', () => {
         },
       };
 
-      await correctReceipt(generalReceipt, {
+      const response = await correctReceipt(generalReceipt, {
         billingDate: '2026-12-10',
         periodEnd: '',
         paymentMethod: 'नगद',
         items: [{ feeHeadId: '', title: 'General Service', billingEntityId: '1', billingEntity: 'E', ruleId: null, amount: 1250 }],
-      });
+      }, 'रकम सुधार');
 
       assert.deepEqual(sentBody, {
+        reason: 'रकम सुधार',
         items: [
           {
             title: 'General Service',
@@ -581,6 +702,7 @@ describe('4. Bill API, Receipts, and Numbering', () => {
           },
         ],
       });
+      assert.deepEqual(response.changedFields, ['items']);
     });
   });
 

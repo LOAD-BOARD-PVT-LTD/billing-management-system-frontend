@@ -492,7 +492,7 @@ export function ReceiptList() {
 			throw cause;
 		}
 	};
-	const correctReceiptRecord = async (receipt: ReceiptRecord, correction: ReceiptCorrection) => {
+	const correctReceiptRecord = async (receipt: ReceiptRecord, correction: ReceiptCorrection, reason: string) => {
 		try {
 			const fullReceipt = await ensureFullReceipt(receipt);
 			const access = resolveReceiptActionPermissions({
@@ -508,12 +508,13 @@ export function ReceiptList() {
 						: 'तपाईंलाई यो शाखाको रसिद सुधार गर्ने अनुमति छैन।',
 				);
 			}
-			const result = await correctReceipt(fullReceipt, correction);
+			const result = await correctReceipt(fullReceipt, correction, reason);
 			const fieldLabels: Record<string, string> = {
 				paymentMethod: 'भुक्तानी प्रकार',
 				billingDate: 'भुक्तानी मिति',
 				periodEnd: 'सम्म मिति',
 				items: 'शुल्क शीर्षक रकम',
+				note: 'टिप्पणी',
 			};
 			const changedSummary = result.changedFields
 				.map((field) => fieldLabels[field] ?? field)

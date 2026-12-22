@@ -44,10 +44,11 @@ function createReceiptCorrection(receipt: ReceiptRecord): ReceiptCorrection {
 	};
 }
 
-function hasRepairChanges(current: ReceiptCorrection, original: ReceiptCorrection): boolean {
+export function hasRepairChanges(current: ReceiptCorrection, original: ReceiptCorrection): boolean {
 	if (current.paymentMethod.trim() !== original.paymentMethod.trim()) return true;
 	if (current.billingDate.trim() !== original.billingDate.trim()) return true;
 	if (current.periodEnd.trim() !== original.periodEnd.trim()) return true;
+	if ((current.note ?? '').trim() !== (original.note ?? '').trim()) return true;
 	if (current.items.length !== original.items.length) return true;
 	return current.items.some((item, index) => {
 		const prev = original.items[index];
@@ -80,7 +81,7 @@ interface ReceiptActionsProps {
 	onDownload: (receipt: ReceiptRecord) => Promise<void>;
 	onSendSms: (receipt: ReceiptRecord) => Promise<void>;
 	onCancel: (receipt: ReceiptRecord, reason: string) => Promise<void>;
-	onCorrect: (receipt: ReceiptRecord, correction: ReceiptCorrection) => Promise<void>;
+	onCorrect: (receipt: ReceiptRecord, correction: ReceiptCorrection, reason: string) => Promise<void>;
 	onDelete?: (receipt: ReceiptRecord, reason: string) => Promise<void>;
 	onLoadReceipt?: (receipt: ReceiptRecord) => Promise<ReceiptRecord>;
 	paymentMethodOptions?: readonly string[];
@@ -172,12 +173,14 @@ export function ReceiptActions({
 	const allowDelete = actionAccess ? actionAccess.canDelete : fallbackCanDelete;
 	const allowSendSms = actionAccess?.canSendSms !== undefined ? actionAccess.canSendSms : fallbackCanSendSms;
 	const [reason, setReason] = useState('');
+	const [repairReason, setRepairReason] = useState('');
 	const [formError, setFormError] = useState('');
 	const [correction, setCorrection] = useState<ReceiptCorrection | null>(null);
 	const activeReceipt = loadedReceipt ?? receipt;
 	const correctionValues = correction ?? createReceiptCorrection(activeReceipt);
 	const originalValues = createReceiptCorrection(activeReceipt);
 	const hasChanges = hasRepairChanges(correctionValues, originalValues);
+	const hasRepairReason = repairReason.trim().length > 0;
 	const invalidAmountRow = correctionValues.items.some((_, index) => (
 		!parseAmountDraft(amountDrafts[index] ?? String(correctionValues.items[index]?.amount ?? '')).valid
 	));
@@ -227,6 +230,7 @@ export function ReceiptActions({
 
 	const openRepairDialog = () => {
 		setReason('');
+		setRepairReason('');
 		setCorrectOpen(true);
 		void loadRepairDetails();
 	};
@@ -266,10 +270,16 @@ export function ReceiptActions({
 			setFormError('सुधार गर्न कम्तीमा एउटा विवरण परिवर्तन गर्नुहोस्।');
 			return;
 		}
+		const trimmedReason = repairReason.trim();
+		if (!trimmedReason) {
+			setFormError('रसिद सुधारको कारण आवश्यक छ।');
+			return;
+		}
 		setPending('correct');
 		try {
-			await onCorrect(activeReceipt, correctionValues);
+			await onCorrect(activeReceipt, correctionValues, trimmedReason);
 			setCorrectOpen(false);
+			setRepairReason('');
 		} catch (error) {
 			setFormError(error instanceof Error ? error.message : 'रसिद सुधार गर्न सकिएन।');
 		} finally {
@@ -386,7 +396,7 @@ export function ReceiptActions({
 						<div className="flex items-start justify-between gap-4">
 							<DialogHeader>
 								<DialogTitle className="text-2xl">रसिद सुधार</DialogTitle>
-								<DialogDescription>रसिदको भुक्तानी प्रकार, भुक्तानी मिति, समाप्ति मिति र शुल्क शीर्षक रकम सच्याउनुहोस्।</DialogDescription>
+								<DialogDescription>रसिदको भुक्तानी प्रकार, भुक्तानी मिति, समाप्ति मिति, टिप्पणी र शुल्क शीर्षक रकम सच्याउनुहोस्।</DialogDescription>
 							</DialogHeader>
 							<Button type="button" variant="outline" className="shrink-0" disabled={pending === 'correct'} onClick={() => setCorrectOpen(false)}>
 								<ArrowLeft aria-hidden="true" className="mr-2 size-4" /> रसिदमा फर्कनुहोस्
@@ -543,16 +553,49 @@ export function ReceiptActions({
 								</dl>
 							</div>
 
+							<div className="grid gap-3 md:grid-cols-2">
+								<div className="space-y-1.5">
+									<label htmlFor={`correction-note-${activeReceipt.id}`} className="text-sm font-medium">टिप्पणी (Note)</label>
+									<textarea
+										id={`correction-note-${activeReceipt.id}`}
+										rows={3}
+										maxLength={500}
+										value={correctionValues.note ?? ''}
+										onChange={(event) => setCorrection({ ...correctionValues, note: event.target.value })}
+										placeholder="उदाहरण: बा.प्र०१।००६ख १९०२ बाट नं परिवर्तन भएको ।"
+										className="flex min-h-20 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+									/>
+								</div>
+								<div className="space-y-1.5">
+									<label htmlFor={`correction-reason-${activeReceipt.id}`} className="text-sm font-medium">
+										सुधारको कारण (Reason) <span className="text-destructive" aria-hidden="true">*</span>
+									</label>
+									<Input
+										id={`correction-reason-${activeReceipt.id}`}
+										required
+										maxLength={500}
+										value={repairReason}
+										onChange={(event) => setRepairReason(event.target.value)}
+										placeholder="उदाहरण: भुक्तानी मिति/रकम/टिप्पणी सच्याइएको"
+									/>
+									<p className="text-[11px] text-muted-foreground">
+										अभिलेख र लेखापरीक्षणका लागि सुधारको कारण अनिवार्य छ।
+									</p>
+								</div>
+							</div>
+
 							{formError ? <p role="alert" className="text-sm text-destructive">{formError}</p> : null}
 							<DialogFooter className="border-t pt-4 sm:justify-between">
 								<p className="self-center text-sm text-muted-foreground">
 									{invalidAmountRow
 										? 'सबै शुल्क शीर्षकमा मान्य रकम लेख्नुहोस्।'
-										: hasChanges
-											? 'परिवर्तन सुरक्षित गर्न तयार छ।'
-											: 'सुरक्षित गर्न कुनै परिवर्तन छैन।'}
+										: !hasChanges
+											? 'सुरक्षित गर्न कुनै परिवर्तन छैन।'
+											: !hasRepairReason
+												? 'सुरक्षित गर्न सुधारको कारण अनिवार्य छ।'
+												: 'परिवर्तन सुरक्षित गर्न तयार छ।'}
 								</p>
-								<Button type="submit" loading={pending === 'correct'} disabled={invalidAmountRow || !hasChanges || correctionValues.items.length === 0}>
+								<Button type="submit" loading={pending === 'correct'} disabled={invalidAmountRow || !hasChanges || !hasRepairReason || correctionValues.items.length === 0}>
 									सुधार सुरक्षित गर्नुहोस्
 								</Button>
 							</DialogFooter>

@@ -15,7 +15,7 @@ export function useTqmsMemberRegistry(enabled = true) {
   const selectRegistry = useCallback(
     (payload: unknown) => parseTqmsMemberRegistry(payload, branchFilter.branchName)
       .filter((vehicle) => matchesTqmsSanghBranch(vehicle.branch, branchFilter.branchName))
-      .filter((vehicle) => isEligibleTqmsRegistryVehicle(vehicle, { requireActiveStatus: true })),
+      .filter((vehicle) => isEligibleTqmsRegistryVehicle(vehicle, { requireActiveStatus: false })),
     [branchFilter.branchName],
   );
   const query = useVehicleResourceList(selectRegistry, {

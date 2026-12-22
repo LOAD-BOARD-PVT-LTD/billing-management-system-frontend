@@ -231,6 +231,8 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
           tags: ['swoyam', 'VIP'],
           ownerName: longMemberName,
           sawariDhaniName: longMemberName,
+          sanchalakName: 'Sanchalak Person',
+          paperOwnerName: 'Paper Owner Person',
         })],
         isLoading: false,
         isSaving: false,
@@ -268,6 +270,11 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assertContainsText(tableHtml, 'कालोसूची');
     assertContainsText(tableHtml, '9845000001');
     assertContainsText(tableHtml, longMemberName);
+    assertContainsText(tableHtml, 'Sanchalak Person');
+    assertContainsText(tableHtml, 'Paper Owner Person');
+    assertContainsText(tableHtml, 'Main Branch');
+    assertContainsText(tableHtml, 'MAIN.001');
+    assertContainsText(tableHtml, 'Admin');
     assertContainsText(tableHtml, 'Hetauda-4');
     assertContainsText(tableHtml, 'break-words');
     assertContainsText(tableHtml, '[overflow-wrap:anywhere]');
@@ -275,7 +282,6 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assertExcludesText(tableHtml, 'ram@example.org');
     assertExcludesText(tableHtml, '>शाखा<');
     assertExcludesText(tableHtml, '>अन्तिम बिल<');
-    assertExcludesText(tableHtml, 'Main Branch');
   });
 
   test('fetchMembersSummary and fetchMembersByCategory call /api/v1/members/* routes and handle 404 alias fallthrough', async () => {

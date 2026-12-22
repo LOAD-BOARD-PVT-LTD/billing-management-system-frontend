@@ -23,6 +23,7 @@ type SidebarHref = `/${string}`;
 
 export type NavItemConfig = {
   key: string;
+  label?: string;
   href: SidebarHref;
   icon: LucideIcon;
   adminOnly?: boolean;
@@ -81,6 +82,16 @@ export const NAV_ITEMS: NavItemConfig[] = [
     href: '/dashboard/vehicle-blacklist',
     icon: ShieldAlert,
     permission: [{ resource: 'VehicleResource', action: 'READ' }],
+  },
+  {
+    key: 'navigation.vehicleInformation',
+    label: 'सवारी जानकारी',
+    href: '/dashboard/vehicle-information',
+    icon: Car,
+    permission: [
+      { resource: 'VehicleResource', action: 'READ' },
+      { resource: 'MemberResource', action: 'READ' },
+    ],
   },
   {
     key: 'navigation.unpaidExpiry',
@@ -194,7 +205,7 @@ export function buildPrimaryNav(t: (key: string) => string, isAdmin: boolean) {
     key: item.key,
     href: item.href,
     icon: item.icon,
-    label: t(item.key),
+    label: item.label ?? t(item.key),
   });
 
   return {
@@ -214,7 +225,7 @@ export function buildPermissionNav(
     key: item.key,
     href: item.href,
     icon: item.icon,
-    label: t(item.key),
+    label: item.label ?? t(item.key),
   });
 
   return {

@@ -108,6 +108,7 @@ export function PlatformDashboard() {
     features,
     kpis,
     recentActivity,
+    platformOverview,
     isLoading,
     isLoadingActivity,
     isRefreshing,
@@ -674,7 +675,9 @@ export function PlatformDashboard() {
           <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1.5 text-emerald-700">
               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              v1 API proxy operational
+              {platformOverview
+                ? `${platformOverview.activity.recent24hActionLogs} actions · ${platformOverview.activity.recent24hAuditEntries} audits (24h)`
+                : 'v1 API proxy operational'}
             </span>
             <Link href="/platform/system/health" className="group inline-flex items-center gap-1 font-medium text-[#EA5A29] hover:text-[#CE4522]">
               Diagnostics <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />

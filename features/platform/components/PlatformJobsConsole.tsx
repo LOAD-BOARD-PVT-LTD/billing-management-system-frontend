@@ -21,7 +21,6 @@ import { useAuth } from '@/contexts/auth-context';
 import { useTenantContext } from '@/contexts/tenant-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useActionLogs } from '@/features/audit/hooks/useAuditLogs';
-import { usePermissions } from '@/features/permissions';
 import { usePermissionResources } from '@/features/permissions/hooks/usePermissionResources';
 import { runBackendMigrations } from '@/features/platform/api/platform-migrations.api';
 import { triggerTqmsVehicleSync } from '@/features/platform/api/platform-tenants.api';
@@ -41,8 +40,8 @@ interface JobRunStatus {
 export function PlatformJobsConsole() {
   const { user, hasRole } = useAuth();
   const { tenantId, sanghBranch } = useTenantContext();
-  const { can } = usePermissions();
-  const canReadActionLogs = can('ActionLogsResource', 'READ') || hasRole(Role.SuperAdmin);
+  const isSuperAdmin = hasRole(Role.SuperAdmin) || user?.role?.trim().toLowerCase() === 'superadmin';
+  const canReadActionLogs = isSuperAdmin;
   const { records: branches } = useBranches();
   const permissionResources = usePermissionResources(tenantId ?? undefined);
   const actionLogsQuery = useActionLogs('ALL', 25, 0, canReadActionLogs);
@@ -52,7 +51,6 @@ export function PlatformJobsConsole() {
   const [runningJob, setRunningJob] = useState<JobKey | null>(null);
   const [jobStatuses, setJobStatuses] = useState<Partial<Record<JobKey, JobRunStatus>>>({});
 
-  const isSuperAdmin = hasRole(Role.SuperAdmin) || user?.role === Role.SuperAdmin;
   const activeSanghLabel = sanghBranch || tenantId || 'default';
   const rbacTenantSlug = slugifyTenantId(sanghBranch || tenantId || 'default');
 
@@ -271,51 +269,83 @@ export function PlatformJobsConsole() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[680px] text-left text-xs">
+          <table className="w-full min-w-[780px] text-left text-xs">
             <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-muted-foreground">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Action</th>
                 <th className="px-3 py-2.5 font-medium">Resource</th>
-                <th className="px-3 py-2.5 font-medium">Actor</th>
+                <th className="px-3 py-2.5 font-medium">Actor / Role</th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
+                <th className="px-3 py-2.5 font-medium">Latency</th>
+                <th className="px-3 py-2.5 font-medium">Details</th>
                 <th className="px-3 py-2.5 font-medium">Timestamp</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {!canReadActionLogs ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">
-                    SuperAdmin or <code className="font-mono">ActionLogsResource:READ</code> permission is required to view action logs.
+                  <td colSpan={7} className="px-4 py-8 text-center text-muted-foreground">
+                    SuperAdmin access is required to view backend action logs (<code className="font-mono">/api/v1/logs/actions</code>).
                   </td>
                 </tr>
               ) : actionLogsQuery.isLoading ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">
+                  <td colSpan={7} className="px-4 py-8 text-center text-muted-foreground">
                     Loading action logs...
                   </td>
                 </tr>
               ) : actionLogs.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">
+                  <td colSpan={7} className="px-4 py-8 text-center text-muted-foreground">
                     No action logs recorded yet.
                   </td>
                 </tr>
               ) : (
-                actionLogs.map((entry, idx) => (
-                  <tr key={entry.id || idx} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-2.5 font-medium text-[#111215]">{entry.action}</td>
-                    <td className="px-3 py-2.5 text-muted-foreground">
-                      {entry.resourceName}{entry.resourceId ? ` #${entry.resourceId}` : ''}
-                    </td>
-                    <td className="px-3 py-2.5 text-muted-foreground">
-                      {entry.actorName || entry.actorId || 'System'}
-                    </td>
-                    <td className="px-3 py-2.5 text-muted-foreground">
-                      {entry.status || entry.message || '—'}
-                    </td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{entry.timestamp || '—'}</td>
-                  </tr>
-                ))
+                actionLogs.map((entry, idx) => {
+                  const isFailure = /FAIL|ERROR|DENI/iu.test(entry.status);
+                  const isSuccess = /SUCCESS|^OK$/iu.test(entry.status);
+                  const hasResourceId = Boolean(entry.resourceId && entry.resourceId !== '—');
+                  const formattedTime = entry.timestamp
+                    ? (() => {
+                      const parsed = new Date(entry.timestamp);
+                      return Number.isNaN(parsed.getTime()) ? entry.timestamp : parsed.toLocaleString('en-US', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                    })()
+                    : '—';
+                  return (
+                    <tr key={entry.id || idx} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-2.5 font-medium text-[#111215]">{entry.action}</td>
+                      <td className="px-3 py-2.5 text-muted-foreground">
+                        {entry.resourceName}{hasResourceId ? ` #${entry.resourceId}` : ''}
+                      </td>
+                      <td className="px-3 py-2.5 text-muted-foreground">
+                        <div>{entry.actorName || entry.actorId || 'System'}</div>
+                        {entry.role ? <div className="text-[10px] opacity-80">{entry.role}</div> : null}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <Badge
+                          variant={isFailure ? 'destructive' : isSuccess ? 'default' : 'outline'}
+                          size="sm"
+                        >
+                          {entry.status || 'UNKNOWN'}
+                        </Badge>
+                        {entry.statusCode !== null && !entry.status.includes(String(entry.statusCode)) ? (
+                          <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">
+                            {entry.statusCode}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                        {entry.durationMs !== null ? `${entry.durationMs}ms` : '—'}
+                      </td>
+                      <td className="max-w-52 truncate px-3 py-2.5 text-muted-foreground" title={entry.message}>
+                        {entry.message || '—'}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground tabular-nums">
+                        {formattedTime}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

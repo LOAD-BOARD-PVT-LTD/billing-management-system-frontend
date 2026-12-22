@@ -18,14 +18,22 @@ type VehicleBlacklistDetailDialogProps = {
 
 export function VehicleBlacklistDetailDialog({ record, onClose }: VehicleBlacklistDetailDialogProps) {
   const { t } = useTranslations();
+  const sourceLabel = record.blacklistSource === 'billing-member'
+    ? t('vehicleBlacklist.membershipBillingMember')
+    : t('vehicleBlacklist.membershipNoBilling');
   const items: Array<[string, string]> = [
     [t('vehicleBlacklist.ownerLabel'), record.ownerName],
     [t('vehicleBlacklist.vehicleTypeLabel'), record.vehicleType],
     [t('vehicleBlacklist.phoneLabel'), record.phone],
     [t('vehicleBlacklist.branchLabel'), record.branch],
-    ['कालोसूची', 'हो'],
+    ['कालोसूची', record.isBlacklisted ? 'हो' : 'होइन'],
+    [t('vehicleBlacklist.sourceLabel'), sourceLabel],
     ['कालोसूची कारण', record.blacklistedReason ?? ''],
     ['कालोसूची मिति', formatDate(record.blacklistedAt)],
+    [t('vehicleBlacklist.performedByLabel'), record.blacklistedBy ?? record.performedBy ?? ''],
+    ...(record.blacklistRemovalReason
+      ? [[t('vehicleBlacklist.removeReasonLabel'), record.blacklistRemovalReason] as [string, string]]
+      : []),
     ['Tags', record.tags.join(', ')],
   ];
 

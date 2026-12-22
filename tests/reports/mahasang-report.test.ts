@@ -369,9 +369,10 @@ test('fetchServerMahasangReport sends vehicleTypes as string[] array and Mahasan
   assert.deepEqual(sentBodies[1], {
     page: 1,
     pageSize: 500,
+    vehicleTypes: [],
   });
 
   const pageSource = readWorkspaceFile('features', 'reports', 'components', 'MahasangReportPage.tsx');
   assert.equal(pageSource.includes("selectedVehicleTypes.join(',')"), false);
-  assert.ok(pageSource.includes('vehicleTypes: selectedVehicleTypes.length > 0 ? selectedVehicleTypes : undefined'));
+  assert.ok(pageSource.includes('vehicleTypes: selectedVehicleTypes,'));
 });

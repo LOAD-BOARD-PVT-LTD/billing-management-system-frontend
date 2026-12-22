@@ -5,7 +5,7 @@ import type {
   IncomeReportFilters,
   IncomeReportRow,
 } from '@/features/reports/types/income-report';
-import { matchesReportUserFilter } from '@/features/reports/utils/report-filter-options';
+import { canonicalizeReportFiscalYear, matchesReportUserFilter } from '@/features/reports/utils/report-filter-options';
 import { getNepaliFiscalYear } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
 export const CLEARED_DATE_FILTER_PARAM = 'none';
@@ -72,6 +72,7 @@ export function buildUpdatedIncomeReportSearchParams(
   key: keyof IncomeReportFilters,
   value: string | IncomeReportDateBasis,
   referenceDate: Date = new Date(),
+  options: { preserveFeeHeadOnFiscalYearChange?: boolean } = {},
 ): URLSearchParams {
   const next = new URLSearchParams(currentParams.toString());
   const normalizedValue = value.trim();
@@ -82,8 +83,25 @@ export function buildUpdatedIncomeReportSearchParams(
   }
 
   if (key === 'fiscalYear') {
-    next.delete('feeHead');
-    next.delete('billingTitle');
+    const defaultDate = getDefaultReportDate(referenceDate);
+    const defaultFiscalYear = getNepaliFiscalYear(referenceDate);
+    if (!options.preserveFeeHeadOnFiscalYearChange) {
+      next.delete('feeHead');
+      next.delete('billingTitle');
+    }
+    const isNonCurrentFiscalYear = Boolean(normalizedValue)
+      && canonicalizeReportFiscalYear(normalizedValue) !== canonicalizeReportFiscalYear(defaultFiscalYear);
+    if (isNonCurrentFiscalYear) {
+      // Clear pinned "today" defaults when switching to a past/other/all fiscal year so rows are not hidden.
+      const currentFrom = currentParams.get('dateFrom');
+      const currentTo = currentParams.get('dateTo');
+      if (currentFrom === null || currentFrom === defaultDate) {
+        next.set('dateFrom', CLEARED_DATE_FILTER_PARAM);
+      }
+      if (currentTo === null || currentTo === defaultDate) {
+        next.set('dateTo', CLEARED_DATE_FILTER_PARAM);
+      }
+    }
   }
   if (key === 'branch') {
     next.delete('user');

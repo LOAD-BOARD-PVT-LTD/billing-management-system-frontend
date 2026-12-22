@@ -340,22 +340,30 @@ export function mapEvaluatedSimilarCandidates(
 		const resourceId = asText(rec.resourceId ?? rec.vehicleResourceId) || undefined;
 		if (!vehicleId && !vehicleNumber && !resourceId) continue;
 		const rawSource = asText(rec.source);
-		const source = rawSource === 'blacklist' ? 'blacklist' : 'billing-resource';
-		const isBlacklisted = rec.isBlacklisted === true || source === 'blacklist';
+		const isBlacklisted = rec.isBlacklisted === true || rawSource === 'blacklist';
+		const source = rawSource === 'blacklist' || (!rawSource && isBlacklisted)
+			? 'blacklist'
+			: 'billing-resource';
+		const reasonsFromArray = asStringArray(rec.reasons);
+		const matchReason = asText(rec.matchReason ?? rec.match_reason);
+		const reasons = Array.from(new Set([
+			...reasonsFromArray,
+			...(matchReason ? [matchReason] : []),
+		]));
 		mapped.push({
 			key: asText(rec.key) || `${source === 'blacklist' ? 'bl' : 'vr'}:${resourceId || vehicleId}:${vehicleNumber.toLowerCase()}`,
 			source,
 			isBlacklisted,
-			blacklistedReason: asText(rec.blacklistedReason) || null,
+			blacklistedReason: asText(rec.blacklistedReason ?? rec.blacklisted_reason) || null,
 			vehicleId,
 			...(resourceId ? { resourceId } : {}),
 			vehicleNumber,
-			vehicleType: asText(rec.vehicleType),
-			ownerName: asText(rec.ownerName),
+			vehicleType: asText(rec.vehicleType ?? rec.vehicle_type),
+			ownerName: asText(rec.ownerName ?? rec.owner_name),
 			phone: asText(rec.phone),
-			branch: asText(rec.branch),
+			branch: asText(rec.branch ?? rec.branchName ?? rec.sanghBranch),
 			score: asNumber(rec.score) ?? 50,
-			reasons: asStringArray(rec.reasons),
+			reasons,
 		});
 	}
 	return mapped;

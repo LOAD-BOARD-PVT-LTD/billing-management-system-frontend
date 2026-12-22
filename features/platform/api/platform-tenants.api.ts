@@ -4,6 +4,7 @@ import { buildApiUrl } from '@/lib/api/request';
 import { asRecord, parseJsonIfString, unwrapResourceRows } from '@/lib/api/resource-utils';
 import { fetchPermissionCatalog } from '@/features/permissions/api/permission-resource.api';
 import { fetchTqmsVehicleTypes } from '@/features/vehicle/mappings/tqms-vehicle-type/api/tqms-vehicle-type.api';
+import { normalizePlatformOverviewPayload } from '@/features/platform/api/platform-overview.api';
 import { slugifyTenantId } from '@/features/platform/utils/platform-access';
 import {
   formatNepaliFiscalYearLabel,
@@ -447,10 +448,16 @@ export async function runTenantOnboardingPreFlight(): Promise<TenantOnboardingPr
   let tenantCount: number | null = null;
   let platformOverview: TenantOnboardingPreFlightResult['platformOverview'];
   if (overviewRes.status === 'fulfilled') {
-    const root = asRecord(parseJsonIfString(overviewRes.value));
-    const data = asRecord(parseJsonIfString(root?.data ?? root?.Data)) ?? root;
-    const countRaw = data?.tenantCount ?? data?.organizationsCount;
-    tenantCount = typeof countRaw === 'number' && Number.isFinite(countRaw) ? countRaw : null;
+    const normalized = normalizePlatformOverviewPayload(overviewRes.value);
+    const hasExplicitCount = Boolean(
+      normalized && (
+        normalized.tenantCount > 0
+        || 'tenantBranches' in normalized.raw
+        || 'tenantCount' in normalized.raw
+        || 'organizationsCount' in normalized.raw
+      ),
+    );
+    tenantCount = hasExplicitCount && normalized ? normalized.tenantCount : null;
     platformOverview = {
       ok: true,
       tenantCount,

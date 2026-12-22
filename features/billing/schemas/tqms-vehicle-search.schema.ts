@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { BillingVehicle } from '../model/types';
 import { resolveTqmsVehicleOwners } from '../utils/resolve-tqms-vehicle-owners';
+import { canonicalizeVehicleNumber } from '@/features/vehicle/identity/utils/vehicle-identity-matcher';
 import { toEnglishDigits } from '@/utils/numbers';
 
 const tqmsOwnerSchema = z.object({
@@ -101,6 +102,10 @@ function normalizedIdentity(value: unknown): string {
 	return text(value).toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
+function normalizedPlateKey(value: unknown): string {
+	return canonicalizeVehicleNumber(text(value));
+}
+
 function getVehicleResourceContent(value: JsonRecord): JsonRecord {
 	const content = { ...value };
 	delete content.cache_id;
@@ -173,7 +178,10 @@ function matchesVehicleQuery(vehicleNumber: string, query: string): boolean {
 	if (candidate.includes(trimmedQuery)) return true;
 	const normalizedCandidate = normalizedIdentity(toEnglishDigits(vehicleNumber));
 	const normalizedQuery = normalizedIdentity(toEnglishDigits(query));
-	return Boolean(normalizedQuery) && normalizedCandidate.includes(normalizedQuery);
+	if (normalizedQuery && normalizedCandidate.includes(normalizedQuery)) return true;
+	const canonicalCandidate = normalizedPlateKey(vehicleNumber);
+	const canonicalQuery = normalizedPlateKey(query);
+	return Boolean(canonicalQuery && canonicalCandidate && canonicalCandidate.includes(canonicalQuery));
 }
 
 function parseVehicleRows(rows: unknown[], vehicleNumber: string): {
@@ -242,11 +250,11 @@ function mergeTqmsRowWithSnapshot(
 	snapshot: JsonRecord,
 	cacheRecord: JsonRecord | null,
 ): JsonRecord {
-	const tqmsNumber = normalizedIdentity(tqmsRow.VehicleNumber ?? tqmsRow.NormalizedVehicleNumber);
+	const tqmsNumber = normalizedPlateKey(tqmsRow.VehicleNumber ?? tqmsRow.NormalizedVehicleNumber);
 	const cacheNumber = cacheRecord
-		? normalizedIdentity(cacheRecord.VehicleNumber ?? cacheRecord.NormalizedVehicleNumber)
+		? normalizedPlateKey(cacheRecord.VehicleNumber ?? cacheRecord.NormalizedVehicleNumber)
 		: '';
-	const snapshotNumber = normalizedIdentity(snapshot.VehicleNumber ?? snapshot.NormalizedVehicleNumber);
+	const snapshotNumber = normalizedPlateKey(snapshot.VehicleNumber ?? snapshot.NormalizedVehicleNumber);
 	const tqmsTimestamp = getCacheTimestamp(tqmsRow);
 	const snapshotTimestamp = getCacheTimestamp(snapshot);
 	const liveTqmsHasUpdatedPlate = Boolean(
@@ -378,7 +386,7 @@ export function parseTqmsVehicleSearchMatches(
 	const allMatches: TqmsVehicleSearchMatch[] = parsedTqmsEntries.map(({ raw, vehicle: baseTqmsVehicle }) => {
 		const matchedCacheId = text(raw.matchedCacheId ?? raw.matched_cache_id);
 		const tqmsId = normalizedIdentity(baseTqmsVehicle.tqmsVehicleId);
-		const tqmsNumber = normalizedIdentity(baseTqmsVehicle.vehicleNumber);
+		const tqmsNumber = normalizedPlateKey(baseTqmsVehicle.vehicleNumber);
 
 		const matchedByCacheId = matchedCacheId
 			? caches.filter(({ cacheId }) => cacheId && cacheId === matchedCacheId)
@@ -391,8 +399,8 @@ export function parseTqmsVehicleSearchMatches(
 		const numberMatches = idMatches.length > 0
 			? idMatches
 			: caches.filter(({ vehicle, tqmsSnapshot }) => (
-				normalizedIdentity(vehicle.vehicleNumber) === tqmsNumber
-				|| (tqmsSnapshot && normalizedIdentity(tqmsSnapshot.VehicleNumber ?? tqmsSnapshot.NormalizedVehicleNumber) === tqmsNumber)
+				normalizedPlateKey(vehicle.vehicleNumber) === tqmsNumber
+				|| (tqmsSnapshot && normalizedPlateKey(tqmsSnapshot.VehicleNumber ?? tqmsSnapshot.NormalizedVehicleNumber) === tqmsNumber)
 			));
 		const cache = selectLatestCacheEntry(numberMatches);
 		const effectiveRaw = cache?.tqmsSnapshot
@@ -413,7 +421,7 @@ export function parseTqmsVehicleSearchMatches(
 			|| (reconciliationHint === 'DIFF_DETECTED' ? tqmsVehicle.vehicleNumber : '')
 			|| null;
 		const previousVehicleNumber = text(raw.previousVehicleNumber ?? raw.previous_vehicle_number)
-			|| (cache && normalizedIdentity(cache.vehicle.vehicleNumber) !== normalizedIdentity(tqmsVehicle.vehicleNumber)
+			|| (cache && normalizedPlateKey(cache.vehicle.vehicleNumber) !== normalizedPlateKey(tqmsVehicle.vehicleNumber)
 				? cache.vehicle.vehicleNumber
 				: '')
 			|| null;

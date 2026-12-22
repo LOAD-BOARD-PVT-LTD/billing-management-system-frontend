@@ -600,6 +600,7 @@ describe('Centralized File Module', () => {
           items: [{ feeHeadId: 'fh-1', title: 'शुल्क', billingEntityId: '1', billingEntity: 'संघ', ruleId: null, amount: 600 }],
           note: 'सुधार',
         },
+        'रकम र टिप्पणी सुधार परीक्षण',
       );
       assert.equal(repairedUrl, '/backend-api/bills/repair/12');
       const repairedItems = (repairedPayload as { items?: Array<{ amount: number }> } | null)?.items;

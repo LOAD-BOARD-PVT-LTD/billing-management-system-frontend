@@ -1,8 +1,26 @@
+import { apiClient } from '@/lib/api/client';
+import { endpoints, type QueryParamsRecord } from '@/lib/api/endpoints';
+import { isApiError } from '@/lib/api/errors';
 import { fetchRawVehicleResources } from '@/features/vehicle/api/vehicle-resource-stream.api';
 import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
 import type { TqmsRegistryVehicle } from '@/features/vehicle/tqms/model/tqms-member-registry';
 
 type JsonRecord = Record<string, unknown>;
+
+export interface ProjectedTqmsMemberRegistryParams extends QueryParamsRecord {
+  page?: number;
+  pageSize?: number;
+  branch?: string;
+  search?: string;
+  status?: string;
+}
+
+export interface ProjectedTqmsMemberRegistryPage {
+  rows: TqmsRegistryVehicle[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
 
 function asRecord(value: unknown): JsonRecord | null {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -36,6 +54,11 @@ function getVehicles(payload: unknown): unknown[] {
 
 const parsedRegistryBaseCache = new WeakMap<object, { vehicle: TqmsRegistryVehicle; branches: string } | null>();
 
+function readStringTags(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.map((tag) => (typeof tag === 'string' ? tag.trim() : '')).filter(Boolean))];
+}
+
 function normalizeVehicleBase(value: unknown): { vehicle: TqmsRegistryVehicle; branches: string } | null {
   if (typeof value === 'object' && value !== null && parsedRegistryBaseCache.has(value)) {
     return parsedRegistryBaseCache.get(value) ?? null;
@@ -59,30 +82,68 @@ function normalizeVehicleBase(value: unknown): { vehicle: TqmsRegistryVehicle; b
   const vehicleOwner = owners.length > 1 ? owners[1] : owners[0];
   const operator = owners.length > 1 ? owners[0] : null;
   const registration = asRecord(content.Registration);
-  const citizenship = vehicleOwner?.CitizenshipNumber;
+  const metadata = asRecord(content.metadata);
+  const opMetadata = asRecord(content.operationalMetadata ?? content.operational_metadata);
+  const citizenship = content.citizenshipNumber ?? content.citizenship_number ?? vehicleOwner?.CitizenshipNumber;
   const branchNames = Array.from(new Set(
     owners
       .map((owner) => text(owner.SanghBranch))
       .filter(Boolean),
   ));
   const branches = branchNames.join(', ');
+  const tags = readStringTags(content.currentTags ?? content.current_tags ?? metadata?.tags ?? content.tags);
+  const lowerTags = new Set(tags.map((tag) => tag.toLowerCase()));
+  const rawStatus = text(registration?.Status ?? content.Status ?? content.status);
+  const statusUpper = rawStatus.toUpperCase();
+  const isBlacklisted = (
+    content.isBlacklisted === true
+    || content.is_blacklisted === true
+    || metadata?.isBlacklisted === true
+    || opMetadata?.isBlacklisted === true
+    || statusUpper === 'BLACKLISTED'
+    || lowerTags.has('blacklisted')
+  );
+  const isDisplaced = (
+    content.isDisplaced === true
+    || content.is_displaced === true
+    || metadata?.isDisplaced === true
+    || opMetadata?.isDisplaced === true
+    || statusUpper === 'DISPLACED'
+    || lowerTags.has('displaced')
+  );
+  const blacklistedReason = text(
+    content.blacklistedReason ?? content.blacklisted_reason ?? opMetadata?.blacklistedReason ?? metadata?.blacklistedReason,
+  ) || null;
+  const displacedReason = text(
+    content.displacedReason ?? content.displaced_reason ?? opMetadata?.displacedReason ?? metadata?.displacedReason,
+  ) || null;
+  const ownerName = text(vehicleOwner?.Name ?? content.ownerName) || '—';
+  const paperOwnerName = text(content.paperOwnerName ?? content.paper_owner_name ?? vehicleOwner?.Name) || null;
+  const memberNumber = text(content.memberNumber ?? content.member_number);
 
   const entry = {
     branches,
     vehicle: {
       id: text(resource?.id ?? resource?.ID ?? vehicleId ?? vehicleNumber),
       vehicleId,
+      ...(memberNumber ? { memberNumber } : {}),
       vehicleNumber: vehicleNumber || '—',
       normalizedVehicleNumber: text(content.NormalizedVehicleNumber),
       vehicleType: text(content.VehicleType ?? content.vehicleType) || '—',
-      vehicleOwnerName: text(vehicleOwner?.Name) || '—',
-      operatorName: operator ? text(operator.Name) || null : null,
-      phone: text(vehicleOwner?.Phone),
+      vehicleOwnerName: ownerName,
+      operatorName: operator ? text(operator.Name) || null : text(content.operatorName ?? content.sanchalakName) || null,
+      ...(paperOwnerName ? { paperOwnerName } : {}),
+      phone: text(vehicleOwner?.Phone ?? content.phone),
       branch: branches,
-      status: text(registration?.Status ?? content.Status) || '—',
-      address: text(vehicleOwner?.Address),
-      citizenshipNumber: typeof citizenship === 'string' || typeof citizenship === 'number' ? String(citizenship) : '',
-      isDummyPhoneUsed: vehicleOwner?.IsDummyPhoneUsed === true,
+      status: rawStatus || '—',
+      address: text(vehicleOwner?.Address ?? content.address),
+      citizenshipNumber: typeof citizenship === 'string' || typeof citizenship === 'number' ? String(citizenship).trim() : '',
+      isDummyPhoneUsed: vehicleOwner?.IsDummyPhoneUsed === true || content.isDummyPhoneUsed === true,
+      isBlacklisted,
+      isDisplaced,
+      ...(blacklistedReason ? { blacklistedReason } : {}),
+      ...(displacedReason ? { displacedReason } : {}),
+      tags,
     },
   };
   if (typeof value === 'object' && value !== null) {
@@ -160,6 +221,108 @@ export function parseTqmsMemberRegistry(payload: unknown, branchName = ''): Tqms
   return rows
     .map((row) => normalizeVehicle(row, branchName))
     .filter((vehicle): vehicle is TqmsRegistryVehicle => vehicle !== null);
+}
+
+export function normalizeProjectedTqmsMemberRegistryPayload(
+  payload: unknown,
+  params?: ProjectedTqmsMemberRegistryParams,
+): ProjectedTqmsMemberRegistryPage | null {
+  const root = asRecord(payload);
+  if (!root) return null;
+  const data = asRecord(root.data ?? root.Data) ?? root;
+  const rawRows = data.rows ?? data.items ?? root.rows;
+  if (!Array.isArray(rawRows) || typeof data.total !== 'number') return null;
+
+  const rows: TqmsRegistryVehicle[] = rawRows
+    .map((entry) => asRecord(entry))
+    .filter((entry): entry is JsonRecord => entry !== null)
+    .map((row) => {
+      const metadata = asRecord(row.metadata);
+      const opMetadata = asRecord(row.operationalMetadata ?? row.operational_metadata);
+      const tags = readStringTags(row.currentTags ?? row.current_tags ?? row.tags ?? metadata?.tags);
+      const lowerTags = new Set(tags.map((tag) => tag.toLowerCase()));
+      const rawStatus = text(row.status);
+      const statusUpper = rawStatus.toUpperCase();
+      const isBlacklisted = (
+        row.isBlacklisted === true
+        || row.is_blacklisted === true
+        || metadata?.isBlacklisted === true
+        || opMetadata?.isBlacklisted === true
+        || statusUpper === 'BLACKLISTED'
+        || lowerTags.has('blacklisted')
+      );
+      const isDisplaced = (
+        row.isDisplaced === true
+        || row.is_displaced === true
+        || metadata?.isDisplaced === true
+        || opMetadata?.isDisplaced === true
+        || statusUpper === 'DISPLACED'
+        || lowerTags.has('displaced')
+      );
+      const blacklistedReason = text(
+        row.blacklistedReason ?? row.blacklisted_reason ?? opMetadata?.blacklistedReason ?? metadata?.blacklistedReason,
+      ) || null;
+      const displacedReason = text(
+        row.displacedReason ?? row.displaced_reason ?? opMetadata?.displacedReason ?? metadata?.displacedReason,
+      ) || null;
+      const operatorName = text(row.operatorName ?? row.operator_name ?? row.sanchalakName ?? row.sanchalak_name) || null;
+      const ownerName = text(row.ownerName ?? row.owner_name ?? row.vehicleOwnerName ?? row.sawariDhaniName) || '—';
+      const paperOwnerName = text(row.paperOwnerName ?? row.paper_owner_name ?? row.sawariDhaniName) || null;
+      const memberNumber = text(row.memberNumber ?? row.member_number);
+      const billingCategory = text(row.billingCategory ?? row.billing_category);
+      const tqmsVehicleType = text(row.tqmsVehicleType ?? row.tqms_vehicle_type);
+      return {
+        id: text(row.id ?? row.vehicleResourceId ?? row.vehicleId),
+        vehicleId: text(row.vehicleId ?? row.vehicle_id ?? row.id),
+        ...(memberNumber ? { memberNumber } : {}),
+        vehicleNumber: text(row.vehicleNumber ?? row.vehicle_number) || '—',
+        normalizedVehicleNumber: text(row.normalizedVehicleNumber ?? row.vehicleNumber ?? row.vehicle_number),
+        vehicleType: text(row.vehicleType ?? row.vehicle_type) || '—',
+        ...(billingCategory ? { billingCategory } : {}),
+        ...(tqmsVehicleType ? { tqmsVehicleType } : {}),
+        vehicleOwnerName: ownerName,
+        operatorName,
+        ...(paperOwnerName ? { paperOwnerName } : {}),
+        phone: text(row.phone),
+        branch: text(row.branch ?? row.branchName ?? row.sanghBranch),
+        status: rawStatus || '—',
+        address: text(row.address),
+        citizenshipNumber: text(row.citizenshipNumber ?? row.citizenship_number ?? row.identityNumber),
+        isDummyPhoneUsed: Boolean(row.isDummyPhoneUsed ?? row.is_dummy_phone_used),
+        isBlacklisted,
+        isDisplaced,
+        ...(blacklistedReason ? { blacklistedReason } : {}),
+        ...(displacedReason ? { displacedReason } : {}),
+        tags,
+      };
+    });
+
+  const pageRaw = Number(data.page);
+  const pageSizeRaw = Number(data.pageSize ?? data.page_size);
+  return {
+    rows,
+    total: data.total,
+    page: Number.isFinite(pageRaw) && pageRaw > 0 ? pageRaw : (params?.page ?? 1),
+    pageSize: Number.isFinite(pageSizeRaw) && pageSizeRaw > 0 ? pageSizeRaw : (params?.pageSize ?? 25),
+  };
+}
+
+export async function fetchProjectedTqmsMemberRegistry(
+  params: ProjectedTqmsMemberRegistryParams = {},
+  signal?: AbortSignal,
+): Promise<ProjectedTqmsMemberRegistryPage | null> {
+  try {
+    const payload = await apiClient.get<unknown>(endpoints.vehicles.list(params), { signal });
+    return normalizeProjectedTqmsMemberRegistryPayload(payload, params);
+  } catch (error) {
+    if (isApiError(error) && (error.status === 404 || error.status === 405 || error.status === 501)) {
+      return null;
+    }
+    if (error instanceof Error && /Request failed \((?:404|405|501)\)/iu.test(error.message)) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 export async function fetchTqmsMemberRegistry(signal?: AbortSignal, branchName = ''): Promise<TqmsRegistryVehicle[]> {

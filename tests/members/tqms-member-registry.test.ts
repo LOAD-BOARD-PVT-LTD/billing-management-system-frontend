@@ -2,6 +2,7 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   fetchTqmsMemberRegistry,
+  normalizeProjectedTqmsMemberRegistryPayload,
   parseTqmsMemberRegistry,
 } from '@/features/vehicle/tqms/api/tqms-member-registry.api';
 import { apiClient } from '@/lib/api/client';
@@ -83,5 +84,56 @@ describe('TQMS member registry', () => {
     assert.equal(requestedUrl, 'read/VehicleResource/all');
     assert.equal(result.length, 1);
     assert.equal(result[0].branch, 'Birgunj');
+  });
+
+  it('normalizes projected registry rows without hardcoding status to ACTIVE and preserves badges/fields', () => {
+    const page = normalizeProjectedTqmsMemberRegistryPayload({
+      total: 2,
+      page: 1,
+      pageSize: 25,
+      rows: [
+        {
+          id: 501,
+          vehicleId: 'V501',
+          memberNumber: 'BRG-501',
+          vehicleNumber: 'NA-8-KHA-501',
+          vehicleType: 'Truck',
+          ownerName: 'Owner 501',
+          operatorName: 'Operator 501',
+          paperOwnerName: 'Paper 501',
+          citizenshipNumber: '45-01-70-001',
+          phone: '9800000501',
+          branch: 'Birgunj',
+          status: 'BLACKLISTED',
+          isBlacklisted: true,
+          blacklistedReason: 'Penalty pending',
+          isDisplaced: true,
+          displacedReason: 'Transferred',
+          currentTags: ['blacklisted', 'displaced', 'swoyam'],
+        },
+        {
+          id: 502,
+          vehicleId: 'V502',
+          vehicleNumber: 'NA-8-KHA-502',
+          vehicleType: 'Bus',
+          ownerName: 'Owner 502',
+          status: '',
+        },
+      ],
+    });
+
+    assert.ok(page);
+    assert.equal(page.total, 2);
+    assert.equal(page.rows[0].status, 'BLACKLISTED');
+    assert.equal(page.rows[0].citizenshipNumber, '45-01-70-001');
+    assert.equal(page.rows[0].operatorName, 'Operator 501');
+    assert.equal(page.rows[0].paperOwnerName, 'Paper 501');
+    assert.equal(page.rows[0].isBlacklisted, true);
+    assert.equal(page.rows[0].isDisplaced, true);
+    assert.equal(page.rows[0].blacklistedReason, 'Penalty pending');
+    assert.equal(page.rows[0].displacedReason, 'Transferred');
+    assert.deepEqual(page.rows[0].tags, ['blacklisted', 'displaced', 'swoyam']);
+    assert.equal(page.rows[1].status, '—');
+    assert.notEqual(page.rows[1].status, 'ACTIVE');
   });
 });

@@ -242,12 +242,15 @@ function extractFilenameFromDisposition(headerValue: string | null): string | nu
 
 export async function fetchReportFilterOptions(
   signal?: AbortSignal,
-  options?: { reportType?: string },
+  options?: { reportType?: string; fiscalYear?: string },
 ): Promise<ServerReportFilterOptions> {
+  const query = new URLSearchParams();
   const reportType = options?.reportType?.trim();
-  const path = reportType
-    ? `${endpoints.reports.filterOptions}?reportType=${encodeURIComponent(reportType)}`
-    : endpoints.reports.filterOptions;
+  const fiscalYear = options?.fiscalYear?.trim();
+  if (reportType) query.set('reportType', reportType);
+  if (fiscalYear) query.set('fiscalYear', fiscalYear);
+  const qs = query.toString();
+  const path = qs ? `${endpoints.reports.filterOptions}?${qs}` : endpoints.reports.filterOptions;
   const payload = await apiClient.get<unknown>(path, { signal });
   return normalizeFilterOptions(payload);
 }
@@ -287,18 +290,24 @@ export function extractServerReportRowId(row: unknown): string | null {
   return null;
 }
 
-function normalizeMahasangPostBody(params?: ServerReportQueryParams): Record<string, unknown> {
+export function normalizeMahasangPostBody(params?: ServerReportQueryParams): Record<string, unknown> {
   if (!params) return {};
   const body: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(params)) {
     if (key === 'vehicleTypes') {
+      if (value === undefined || value === null) continue;
       const normalized = Array.isArray(value)
         ? value.map((entry) => String(entry).trim()).filter(Boolean)
         : typeof value === 'string'
           ? value.split(',').map((entry) => entry.trim()).filter(Boolean)
           : [];
-      if (normalized.length > 0) {
-        body.vehicleTypes = normalized;
+      // Always send vehicleTypes (including []) when provided so backend does not re-apply tenant defaults.
+      body.vehicleTypes = normalized;
+      continue;
+    }
+    if (key === 'fiscalYear') {
+      if (typeof value === 'string' && value.trim()) {
+        body.fiscalYear = value.trim();
       }
       continue;
     }
@@ -325,7 +334,12 @@ export async function fetchServerMahasangReportGet(
   params?: ServerReportQueryParams,
   signal?: AbortSignal,
 ): Promise<ServerReportPage> {
-  const payload = await apiClient.get<unknown>(endpoints.reports.mahasang(params), { signal });
+  const basePath = endpoints.reports.mahasang(params);
+  const needsEmptyVehicleTypes = Array.isArray(params?.vehicleTypes) && params.vehicleTypes.length === 0;
+  const path = needsEmptyVehicleTypes
+    ? `${basePath}${basePath.includes('?') ? '&' : '?'}vehicleTypes=`
+    : basePath;
+  const payload = await apiClient.get<unknown>(path, { signal });
   return normalizeServerReportPage(payload, params);
 }
 
@@ -334,7 +348,7 @@ export async function fetchAllServerReportRows(
   params: ServerReportQueryParams = {},
   signal?: AbortSignal,
 ): Promise<unknown[]> {
-  const pageSize = 500;
+  const pageSize = params.pageSize ?? 200;
   const maxPages = 100;
   const rows: unknown[] = [];
   const seenRowIds = new Set<string>();
@@ -447,7 +461,7 @@ export function exportServerMahasangReport(
 ): Promise<ServerReportExportResult> {
   return downloadServerReportExport(endpoints.reports.mahasangExport, {
     method: 'POST',
-    body: { ...params, format },
+    body: { filters: normalizeMahasangPostBody(params), format },
     signal,
   });
 }

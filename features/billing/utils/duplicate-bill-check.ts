@@ -1,4 +1,5 @@
 import type { BillResourceContent } from '@/features/billing/model/bill.types';
+import { canonicalizeVehicleNumber } from '@/features/vehicle/identity/utils/vehicle-identity-matcher';
 
 export type DuplicateBillMatch = {
   existingBillId: string;
@@ -23,6 +24,7 @@ type ExistingBillLike = {
   status?: string;
   bill?: { content?: BillResourceContent };
   content?: BillResourceContent;
+  vehicleId?: string | number;
   vehicleNumber?: string;
   currentVehicleNumber?: string;
   branchName?: string;
@@ -38,7 +40,7 @@ function normalizeComparableId(value: unknown): string {
 }
 
 function normalizeVehicleNumberKey(value: unknown): string {
-  return String(value ?? '').trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  return canonicalizeVehicleNumber(String(value ?? ''));
 }
 
 function normalizeDateKey(value: unknown): string {
@@ -66,7 +68,7 @@ function shouldMatchVehicleAndFiscalYear(
   existingBill: ExistingBillLike,
 ): boolean {
   const newVehicleId = normalizeComparableId(newBill.vehicle?.id);
-  const existingVehicleId = normalizeComparableId(existingContent.vehicle?.id);
+  const existingVehicleId = normalizeComparableId(existingContent.vehicle?.id ?? existingBill.vehicleId);
   const newVehicleNumber = normalizeVehicleNumberKey(newBill.vehicle?.vehicleNumber);
   const existingVehicleNumbers = [
     existingContent.vehicle?.vehicleNumber,
@@ -77,9 +79,10 @@ function shouldMatchVehicleAndFiscalYear(
     .filter(Boolean);
   const hasComparableId = Boolean(newVehicleId && existingVehicleId);
   const hasComparableNumber = Boolean(newVehicleNumber && existingVehicleNumbers.length > 0);
-  const vehicleMatch = (!hasComparableId && !hasComparableNumber)
-    || (hasComparableId && newVehicleId === existingVehicleId)
-    || (hasComparableNumber && existingVehicleNumbers.includes(newVehicleNumber));
+  // Item 9: distinct non-empty vehicleIds always represent different physical vehicles, even on a reused plate.
+  const vehicleMatch = hasComparableId
+    ? newVehicleId === existingVehicleId
+    : (!hasComparableNumber || existingVehicleNumbers.includes(newVehicleNumber));
   const fiscalYearMatch = !normalizeComparableId(newBill.fiscalYear)
     || !normalizeComparableId(existingContent.fiscalYear)
     || normalizeComparableId(newBill.fiscalYear) === normalizeComparableId(existingContent.fiscalYear);

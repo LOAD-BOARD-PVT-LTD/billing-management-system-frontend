@@ -21,13 +21,250 @@ export function toAsciiDigits(value: string): string {
   return value.replace(/[०-९]/gu, (digit) => DEVANAGARI_DIGITS[digit] ?? digit);
 }
 
+const PROVINCIAL_ALIAS_MAP: Record<string, string> = (() => {
+  const entries: Array<[string, string[]]> = [
+    ['province1', ['p1', 'p01', 'pr1', 'pr01', 'pro1', 'pro01', 'pra1', 'pra01', 'pradesh1', 'pradesh01', 'province1', 'province01', 'state1', 'state01', 'no1', 'no01', 'pradeshno1', 'pradeshno01', 'provinceno1', 'provinceno01', 'stateno1', 'stateno01', 'kop', 'kopra', 'kopradesh', 'koship', 'koshipra', 'koshipradesh', 'koshiprovince', 'koshistate', 'koshi']],
+    ['province2', ['p2', 'p02', 'pr2', 'pr02', 'pro2', 'pro02', 'pra2', 'pra02', 'pradesh2', 'pradesh02', 'province2', 'province02', 'state2', 'state02', 'no2', 'no02', 'pradeshno2', 'pradeshno02', 'provinceno2', 'provinceno02', 'stateno2', 'stateno02', 'map', 'mapra', 'mapradesh', 'madheshp', 'madheshpra', 'madheshpradesh', 'madheshprovince', 'madheshstate', 'madhesh', 'madeshp', 'madeshpra', 'madeshpradesh', 'madeshprovince', 'madeshstate', 'madesh']],
+    ['province3', ['p3', 'p03', 'pr3', 'pr03', 'pro3', 'pro03', 'pra3', 'pra03', 'pradesh3', 'pradesh03', 'province3', 'province03', 'state3', 'state03', 'no3', 'no03', 'pradeshno3', 'pradeshno03', 'provinceno3', 'provinceno03', 'stateno3', 'stateno03', 'bap', 'bapra', 'bapradesh', 'bagmatip', 'bagmatipra', 'bagmatipradesh', 'bagmatiprovince', 'bagmatistate', 'bagmati']],
+    ['province4', ['p4', 'p04', 'pr4', 'pr04', 'pro4', 'pro04', 'pra4', 'pra04', 'pradesh4', 'pradesh04', 'province4', 'province04', 'state4', 'state04', 'no4', 'no04', 'pradeshno4', 'pradeshno04', 'provinceno4', 'provinceno04', 'stateno4', 'stateno04', 'gap', 'gapra', 'gapradesh', 'gandakip', 'gandakipra', 'gandakipradesh', 'gandakiprovince', 'gandakistate', 'gandaki']],
+    ['province5', ['p5', 'p05', 'pr5', 'pr05', 'pro5', 'pro05', 'pra5', 'pra05', 'pradesh5', 'pradesh05', 'province5', 'province05', 'state5', 'state05', 'no5', 'no05', 'pradeshno5', 'pradeshno05', 'provinceno5', 'provinceno05', 'stateno5', 'stateno05', 'lup', 'lupra', 'lupradesh', 'lumbinip', 'lumbinipra', 'lumbinipradesh', 'lumbiniprovince', 'lumbinistate', 'lumbini']],
+    ['province6', ['p6', 'p06', 'pr6', 'pr06', 'pro6', 'pro06', 'pra6', 'pra06', 'pradesh6', 'pradesh06', 'province6', 'province06', 'state6', 'state06', 'no6', 'no06', 'pradeshno6', 'pradeshno06', 'provinceno6', 'provinceno06', 'stateno6', 'stateno06', 'kap', 'kapra', 'kapradesh', 'karnalip', 'karnalipra', 'karnalipradesh', 'karnaliprovince', 'karnalistate', 'karnali']],
+    ['province7', ['p7', 'p07', 'pr7', 'pr07', 'pro7', 'pro07', 'pra7', 'pra07', 'pradesh7', 'pradesh07', 'province7', 'province07', 'state7', 'state07', 'no7', 'no07', 'pradeshno7', 'pradeshno07', 'provinceno7', 'provinceno07', 'stateno7', 'stateno07', 'sup', 'supa', 'supap', 'supra', 'supapra', 'supapradesh', 'sudurpashchimp', 'sudurpashchimpra', 'sudurpashchimpradesh', 'sudurpashchimprovince', 'sudurpashchimstate', 'sudurpashchim', 'sudurpaschimp', 'sudurpaschimpra', 'sudurpaschimpradesh', 'sudurpaschimprovince', 'sudurpaschimstate', 'sudurpaschim']],
+  ];
+  const map: Record<string, string> = {};
+  for (const [canonical, aliases] of entries) {
+    for (const alias of aliases) map[alias] = canonical;
+  }
+  return map;
+})();
+
+const ZONAL_ALIAS_MAP: Record<string, string> = {
+  me: 'me',
+  mechi: 'me',
+  ko: 'ko',
+  koshi: 'ko',
+  sa: 'sa',
+  sagarmatha: 'sa',
+  ja: 'ja',
+  janakpur: 'ja',
+  ba: 'ba',
+  bagmati: 'ba',
+  na: 'na',
+  narayani: 'na',
+  ga: 'ga',
+  gandaki: 'ga',
+  lu: 'lu',
+  lumbini: 'lu',
+  dha: 'dha',
+  dhau: 'dha',
+  dhaulagiri: 'dha',
+  ra: 'ra',
+  rapti: 'ra',
+  ka: 'ka',
+  karnali: 'ka',
+  bhe: 'bhe',
+  bheri: 'bhe',
+  se: 'se',
+  seti: 'se',
+  ma: 'ma',
+  mahakali: 'ma',
+};
+
+const VEHICLE_CATEGORY_ALIAS_MAP: Record<string, string> = {
+  ka: 'ka',
+  kha: 'kha',
+  ga: 'ga',
+  gha: 'gha',
+  nga: 'nga',
+  na: 'nga',
+  cha: 'cha',
+  chha: 'chha',
+  ja: 'ja',
+  jha: 'jha',
+  nya: 'nya',
+  pa: 'pa',
+  pha: 'pha',
+  fa: 'pha',
+  ba: 'ba',
+  bha: 'bha',
+  ma: 'ma',
+  ya: 'ya',
+  ra: 'ra',
+  la: 'la',
+  wa: 'wa',
+  va: 'wa',
+  sha: 'sha',
+  sa: 'sha',
+  ha: 'ha',
+  cd: 'cd',
+  un: 'un',
+};
+
+const DEVANAGARI_TOKEN_MAP: Record<string, string> = {
+  'प्रदेश': 'pradesh',
+  'प्र': 'pra',
+  'नं': 'no',
+  'न': 'no',
+  'कोशी': 'koshi',
+  'कोसी': 'koshi',
+  'को': 'ko',
+  'मधेश': 'madhesh',
+  'मदेश': 'madhesh',
+  'बागमती': 'bagmati',
+  'बाग्मती': 'bagmati',
+  'बा': 'ba',
+  'गण्डकी': 'gandaki',
+  'ग': 'ga',
+  'लुम्बिनी': 'lumbini',
+  'लु': 'lu',
+  'कर्णाली': 'karnali',
+  'सुदूरपश्चिम': 'sudurpashchim',
+  'सुदुरपश्चिम': 'sudurpashchim',
+  'सु': 'su',
+  'मेची': 'mechi',
+  'मे': 'me',
+  'सगरमाथा': 'sagarmatha',
+  'सा': 'sa',
+  'जनकपुर': 'janakpur',
+  'नारायणी': 'narayani',
+  'ना': 'na',
+  'धवलागिरी': 'dhaulagiri',
+  'धौलागिरी': 'dhaulagiri',
+  'धौ': 'dhau',
+  'ध': 'dha',
+  'राप्ती': 'rapti',
+  'रा': 'ra',
+  'भेरी': 'bheri',
+  'भे': 'bhe',
+  'सेती': 'seti',
+  'से': 'se',
+  'महाकाली': 'mahakali',
+  'मा': 'ma',
+  'का': 'ka',
+  'गा': 'ga',
+  'जा': 'ja',
+  'पा': 'pa',
+  'क': 'ka',
+  'ख': 'kha',
+  'घ': 'gha',
+  'ङ': 'nga',
+  'च': 'cha',
+  'छ': 'chha',
+  'ज': 'ja',
+  'झ': 'jha',
+  'ञ': 'nya',
+  'प': 'pa',
+  'फ': 'pha',
+  'ब': 'ba',
+  'भ': 'bha',
+  'म': 'ma',
+  'य': 'ya',
+  'र': 'ra',
+  'ल': 'la',
+  'व': 'wa',
+  'श': 'sha',
+  'स': 'sa',
+  'ह': 'ha',
+};
+
+function parsePositiveIntInRange(token: string, max: number, maxDigits: number): number | null {
+  if (!/^\d+$/u.test(token) || token.length > maxDigits) return null;
+  const value = Number.parseInt(token, 10);
+  return Number.isInteger(value) && value >= 1 && value <= max ? value : null;
+}
+
+function transliteratePlateToken(token: string): string {
+  const lower = token.toLocaleLowerCase();
+  return DEVANAGARI_TOKEN_MAP[lower] ?? lower;
+}
+
+function tokenizePlateForCanonicalization(rawAscii: string): string[] {
+  const rawTokens = rawAscii
+    .replace(/[-./]+/gu, ' ')
+    .trim()
+    .split(/\s+/u)
+    .filter(Boolean);
+  const tokens: string[] = [];
+  for (const token of rawTokens) {
+    // Split Devanagari text joined directly with ASCII digits (e.g. "प्र1" -> ["प्र", "1"], "प्रदेश1" -> ["प्रदेश", "1"]).
+    const devDigitSplit = token.match(/^([^\x00-\x7F]+)(\d+)$/u);
+    if (devDigitSplit) {
+      tokens.push(transliteratePlateToken(devDigitSplit[1]), devDigitSplit[2]);
+    } else {
+      tokens.push(transliteratePlateToken(token));
+    }
+  }
+  return tokens;
+}
+
+function resolveProvincialAlias(tokens: readonly string[]): string | null {
+  const joined = tokens.join('').toLocaleLowerCase();
+  if (!/^[a-z0-9]+$/u.test(joined)) return null;
+  return PROVINCIAL_ALIAS_MAP[joined] ?? null;
+}
+
+function parseStructuredPlateKey(rawAscii: string): string | null {
+  const tokens = tokenizePlateForCanonicalization(rawAscii);
+  if (tokens.length < 4) return null;
+
+  const regNumber = parsePositiveIntInRange(tokens[tokens.length - 1], 9999, 4);
+  if (regNumber === null) return null;
+
+  const category = VEHICLE_CATEGORY_ALIAS_MAP[tokens[tokens.length - 2].toLocaleLowerCase()];
+  if (!category) return null;
+
+  const groupCode = parsePositiveIntInRange(tokens[tokens.length - 3], 999, 3);
+  if (groupCode === null) return null;
+
+  const prefixTokens = tokens.slice(0, tokens.length - 3);
+  if (prefixTokens.length === 0) return null;
+
+  if (prefixTokens.length === 1) {
+    const zonalKey = prefixTokens[0].toLocaleLowerCase();
+    if (!/^[a-z0-9]+$/u.test(zonalKey)) return null;
+    const zone = ZONAL_ALIAS_MAP[zonalKey];
+    if (!zone) return null;
+    return `${zone}${groupCode}${category}${regNumber}`;
+  }
+
+  const officeToken = prefixTokens[prefixTokens.length - 1];
+  const directOffice = parsePositiveIntInRange(officeToken, 999, 3);
+  if (directOffice !== null) {
+    const province = resolveProvincialAlias(prefixTokens.slice(0, prefixTokens.length - 1));
+    if (!province) return null;
+    return `${province}${directOffice}${groupCode}${category}${regNumber}`;
+  }
+
+  // Handle compact forms like "Ko.Pra01-02-CHA-1234" -> ["ko", "pra01", "02", "cha", "1234"].
+  const compactOfficeMatch = officeToken.match(/^([a-z]+)(\d{1,3})$/u);
+  if (compactOfficeMatch) {
+    const office = parsePositiveIntInRange(compactOfficeMatch[2], 999, 3);
+    if (office !== null) {
+      const province = resolveProvincialAlias([
+        ...prefixTokens.slice(0, prefixTokens.length - 1),
+        compactOfficeMatch[1],
+      ]);
+      if (province) {
+        return `${province}${office}${groupCode}${category}${regNumber}`;
+      }
+    }
+  }
+
+  return null;
+}
+
 /**
- * Normalizes a vehicle plate across spaces, punctuation, case, Nepali digits,
- * and leading zeros in numeric runs (e.g., "BA-05-KHA-6441" === "BA 5 KHA 6441").
+ * Normalizes a vehicle plate across spaces, dots, hyphens, case, Nepali digits,
+ * Devanagari category/province terms, shorthand provincial prefixes (P1-P7),
+ * and leading zeros in numeric runs, matching backend `narayani-plate` rules
+ * while keeping 4-token zonal plates distinct from 5-token provincial plates.
  */
 export function canonicalizeVehicleNumber(value: string): string {
-  return toAsciiDigits(String(value ?? ''))
-    .trim()
+  const ascii = toAsciiDigits(String(value ?? '')).trim();
+  if (!ascii) return '';
+  const structured = parseStructuredPlateKey(ascii);
+  if (structured) return structured;
+  return ascii
     .toLocaleLowerCase()
     .replace(/[^\p{L}\p{M}\p{N}]/gu, '')
     .replace(/0+(\d)/gu, '$1');

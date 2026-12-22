@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { Activity, AlertCircle, Eye, History, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Activity, AlertCircle, Eye, History, Lock, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
@@ -18,21 +18,32 @@ import {
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { useAuth } from '@/contexts/auth-context';
 import {
   useActionLogs,
   useAuditEntityHistory,
   useAuditSummary,
   useAuditTrail,
 } from '@/features/audit/hooks/useAuditLogs';
-import type { ActionLogEntry, AuditTrailEntry } from '@/features/audit/types/audit.types';
+import { isValidAuditResourceName } from '@/features/audit/schemas/audit.schema';
+import type { ActionLogEntry, AuditTrailEntry, AuditTrailFilters } from '@/features/audit/types/audit.types';
+import { Role } from '@/types/auth';
+
+export interface AuditLogsConsoleProps {
+  /** Optional branch/sanghBranch filter used to scope audit queries (e.g. inside OrganizationWorkspace). */
+  branch?: string;
+}
 
 type AuditViewTab = 'audit' | 'actions';
 
 const RESOURCE_FILTER_OPTIONS = [
   'ALL',
   'BillResource',
+  'ArchivedBillResource',
   'MemberResource',
   'VehicleResource',
+  'VehicleHistoryResource',
+  'VehicleCategoryResource',
   'BillingRuleResource',
   'BillingEntityResource',
   'BranchResource',
@@ -40,7 +51,40 @@ const RESOURCE_FILTER_OPTIONS = [
   'SettingResource',
   'PermissionResource',
   'ReportResource',
+  'FileResource',
+  'ActionLogsResource',
+  'AuditTrailResource',
 ] as const;
+
+const CATEGORY_FILTER_OPTIONS = [
+  'ALL',
+  'RESOURCE',
+  'BILLING',
+  'AUTH',
+  'ACCESS_CONTROL',
+  'SETTINGS',
+  'NOTIFICATION',
+  'INTEGRATION',
+] as const;
+
+const ACTION_FILTER_OPTIONS = [
+  'ALL',
+  'CREATE',
+  'READ',
+  'UPDATE',
+  'DELETE',
+  'MODIFY',
+  'ROLLBACK',
+  'PAYMENT',
+  'LOGIN',
+  'LOGOUT',
+  'PERMISSION_GRANT',
+  'PERMISSION_UPDATE',
+  'SMS_SEND',
+  'ACCESS_DENIED',
+] as const;
+
+const OUTCOME_FILTER_OPTIONS = ['ALL', 'SUCCESS', 'DENIED', 'FAILURE'] as const;
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
 
@@ -58,22 +102,30 @@ function formatTimestamp(value: string): string {
   });
 }
 
-function actionBadgeVariant(action: string): 'default' | 'secondary' | 'destructive' | 'outline' {
-  const upper = action.toUpperCase();
-  if (upper.includes('DELETE') || upper.includes('CANCEL') || upper.includes('DENY') || upper.includes('FAIL')) {
+function actionBadgeVariant(value: string): 'default' | 'secondary' | 'destructive' | 'outline' {
+  const upper = value.toUpperCase();
+  if (
+    upper.includes('DELETE')
+    || upper.includes('CANCEL')
+    || upper.includes('DENY')
+    || upper.includes('DENIED')
+    || upper.includes('FAIL')
+    || upper.includes('ERROR')
+  ) {
     return 'destructive';
   }
-  if (upper.includes('CREATE') || upper.includes('APPROVE') || upper.includes('SUCCESS')) {
+  if (upper.includes('CREATE') || upper.includes('APPROVE') || upper.includes('SUCCESS') || upper === 'OK') {
     return 'default';
   }
-  if (upper.includes('UPDATE') || upper.includes('MODIFY') || upper.includes('ROLLBACK')) {
+  if (upper.includes('UPDATE') || upper.includes('MODIFY') || upper.includes('ROLLBACK') || upper.includes('REMOVED')) {
     return 'secondary';
   }
   return 'outline';
 }
 
 function formatJsonBlock(value: unknown): string {
-  if (value === undefined || value === null) return '—';
+  if (value === undefined) return '—';
+  if (value === null) return 'null';
   if (typeof value === 'string') return value;
   try {
     return JSON.stringify(value, null, 2);
@@ -82,55 +134,99 @@ function formatJsonBlock(value: unknown): string {
   }
 }
 
-export function AuditLogsConsole() {
+function formatInlineValue(value: unknown): string {
+  if (value === undefined) return '—';
+  if (value === null) return 'null';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function toBoundaryIso(dateInput: string, endOfDay: boolean): string | undefined {
+  const trimmed = dateInput.trim();
+  if (!trimmed) return undefined;
+  if (/^\d{4}-\d{2}-\d{2}$/u.test(trimmed)) {
+    return endOfDay ? `${trimmed}T23:59:59.999Z` : `${trimmed}T00:00:00.000Z`;
+  }
+  return trimmed;
+}
+
+export function AuditLogsConsole({ branch }: AuditLogsConsoleProps = {}) {
+  const { user, hasRole } = useAuth();
+  const isSuperAdmin = hasRole(Role.SuperAdmin) || user?.role?.trim().toLowerCase() === 'superadmin';
+
   const [activeTab, setActiveTab] = useState<AuditViewTab>('audit');
   const [resourceFilter, setResourceFilter] = useState<string>('ALL');
-  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [actionFilter, setActionFilter] = useState<string>('ALL');
+  const [outcomeFilter, setOutcomeFilter] = useState<string>('ALL');
+  const [actorFilter, setActorFilter] = useState('');
+  const [branchFilter, setBranchFilter] = useState(branch?.trim() ?? '');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [selectedAudit, setSelectedAudit] = useState<AuditTrailEntry | null>(null);
   const [selectedAction, setSelectedAction] = useState<ActionLogEntry | null>(null);
 
+  useEffect(() => {
+    setBranchFilter(branch?.trim() ?? '');
+    setPage(1);
+  }, [branch]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
   const offset = (page - 1) * pageSize;
 
-  const summaryQuery = useAuditSummary();
-  const auditQuery = useAuditTrail(pageSize, offset, activeTab === 'audit');
-  const actionLogsQuery = useActionLogs(resourceFilter, pageSize, offset, activeTab === 'actions');
+  const auditFilters = useMemo<AuditTrailFilters>(() => ({
+    category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
+    action: actionFilter !== 'ALL' ? actionFilter : undefined,
+    outcome: outcomeFilter !== 'ALL' ? outcomeFilter : undefined,
+    resource: resourceFilter !== 'ALL' ? resourceFilter : undefined,
+    actor: actorFilter.trim() || undefined,
+    branch: branchFilter.trim() || undefined,
+    search: debouncedSearch || undefined,
+    from: toBoundaryIso(fromDate, false),
+    to: toBoundaryIso(toDate, true),
+  }), [actionFilter, actorFilter, branchFilter, categoryFilter, debouncedSearch, fromDate, outcomeFilter, resourceFilter, toDate]);
+
+  const summaryParams = useMemo(() => ({
+    branch: branchFilter.trim() || undefined,
+    from: toBoundaryIso(fromDate, false),
+    to: toBoundaryIso(toDate, true),
+  }), [branchFilter, fromDate, toDate]);
+
+  const summaryQuery = useAuditSummary(isSuperAdmin, summaryParams);
+  const auditQuery = useAuditTrail(pageSize, offset, isSuperAdmin && activeTab === 'audit', auditFilters);
+  const actionLogsQuery = useActionLogs(resourceFilter, pageSize, offset, isSuperAdmin && activeTab === 'actions');
 
   const inspectedResourceName = selectedAudit?.resourceName ?? selectedAction?.resourceName ?? '';
   const inspectedResourceId = selectedAudit?.resourceId ?? selectedAction?.resourceId ?? '';
+  const canInspectEntityHistory = isValidAuditResourceName(inspectedResourceName)
+    && Boolean(inspectedResourceId.trim())
+    && inspectedResourceId.trim() !== '—';
   const entityHistoryQuery = useAuditEntityHistory(
     inspectedResourceName,
     inspectedResourceId,
-    Boolean(selectedAudit || selectedAction),
+    isSuperAdmin && Boolean(selectedAudit || selectedAction),
   );
 
-  const filteredAuditItems = useMemo(() => {
-    const items = auditQuery.data?.items ?? [];
-    const term = search.trim().toLowerCase();
-    return items.filter((item) => {
-      if (resourceFilter !== 'ALL' && item.resourceName !== resourceFilter) {
-        return false;
-      }
-      if (!term) return true;
-      return [
-        item.action,
-        item.resourceName,
-        item.resourceId,
-        item.actorName,
-        item.actorEmail,
-        item.branchName,
-        item.summary,
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(term);
-    });
-  }, [auditQuery.data?.items, resourceFilter, search]);
+  const auditItems = auditQuery.data?.items ?? [];
 
   const filteredActionItems = useMemo(() => {
     const items = actionLogsQuery.data?.items ?? [];
-    const term = search.trim().toLowerCase();
+    const term = searchInput.trim().toLowerCase();
     return items.filter((item) => {
       if (!term) return true;
       return [
@@ -138,14 +234,16 @@ export function AuditLogsConsole() {
         item.resourceName,
         item.resourceId,
         item.actorName,
+        item.role,
         item.status,
+        item.statusCode !== null ? String(item.statusCode) : '',
         item.message,
       ]
         .join(' ')
         .toLowerCase()
         .includes(term);
     });
-  }, [actionLogsQuery.data?.items, search]);
+  }, [actionLogsQuery.data?.items, searchInput]);
 
   const activeQuery = activeTab === 'audit' ? auditQuery : actionLogsQuery;
   const activeTotal = activeTab === 'audit'
@@ -159,10 +257,62 @@ export function AuditLogsConsole() {
 
   const summary = summaryQuery.data;
 
+  const hasActiveFilters = Boolean(
+    resourceFilter !== 'ALL'
+    || categoryFilter !== 'ALL'
+    || actionFilter !== 'ALL'
+    || outcomeFilter !== 'ALL'
+    || actorFilter.trim()
+    || branchFilter.trim()
+    || searchInput.trim()
+    || fromDate.trim()
+    || toDate.trim(),
+  );
+
+  const handleResetFilters = () => {
+    setResourceFilter('ALL');
+    setCategoryFilter('ALL');
+    setActionFilter('ALL');
+    setOutcomeFilter('ALL');
+    setActorFilter('');
+    setBranchFilter(branch?.trim() ?? '');
+    setSearchInput('');
+    setDebouncedSearch('');
+    setFromDate('');
+    setToDate('');
+    setPage(1);
+  };
+
   const handleRefresh = () => {
+    if (!isSuperAdmin) return;
     void summaryQuery.refetch();
     void activeQuery.refetch();
   };
+
+  if (!isSuperAdmin) {
+    return (
+      <section className="space-y-4">
+        <header>
+          <h1 className="text-2xl font-semibold tracking-tight">Audit Logs & Action Trail</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Inspect tamper-evident resource audit trails, entity change history, and administrative action logs.
+          </p>
+        </header>
+        <Card className="border-amber-300/70 bg-amber-50/70 shadow-none">
+          <CardContent className="flex items-start gap-3 p-5 text-sm text-amber-950">
+            <Lock className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
+            <div>
+              <p className="font-medium">SuperAdmin access required</p>
+              <p className="mt-1 text-xs text-amber-900/90">
+                Backend endpoints <code className="font-mono">/api/v1/audit</code> and{' '}
+                <code className="font-mono">/api/v1/logs/actions</code> are restricted to SuperAdmin accounts.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      </section>
+    );
+  }
 
   return (
     <section className="space-y-5">
@@ -191,10 +341,17 @@ export function AuditLogsConsole() {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Card className="shadow-none hover:shadow-none">
           <CardHeader className="pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">Total Audited Events</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">Total Audited Entries</CardTitle>
           </CardHeader>
-          <CardContent className="text-2xl font-semibold tabular-nums">
-            {summaryQuery.isLoading ? '—' : (summary?.totalEvents ?? 0).toLocaleString()}
+          <CardContent>
+            <div className="text-2xl font-semibold tabular-nums">
+              {summaryQuery.isLoading ? '—' : (summary?.totalEntries ?? 0).toLocaleString()}
+            </div>
+            {summary?.latestTimestamp ? (
+              <p className="mt-1 truncate text-[11px] text-muted-foreground">
+                Latest: {formatTimestamp(summary.latestTimestamp)}
+              </p>
+            ) : null}
           </CardContent>
         </Card>
         <Card className="shadow-none hover:shadow-none">
@@ -223,9 +380,24 @@ export function AuditLogsConsole() {
         </Card>
       </div>
 
-      {summary && (summary.byAction.length > 0 || summary.byResource.length > 0) ? (
+      {summary && (
+        summary.byCategory.length > 0
+        || summary.byOutcome.length > 0
+        || summary.byAction.length > 0
+        || summary.byResource.length > 0
+      ) ? (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-card px-4 py-2.5 text-xs">
           <span className="font-medium text-muted-foreground">Breakdown:</span>
+          {summary.byOutcome.map((entry) => (
+            <Badge key={`out-${entry.label}`} variant={actionBadgeVariant(entry.label)}>
+              {entry.label}: {entry.count}
+            </Badge>
+          ))}
+          {summary.byCategory.slice(0, 6).map((entry) => (
+            <Badge key={`cat-${entry.label}`} variant="secondary">
+              {entry.label}: {entry.count}
+            </Badge>
+          ))}
           {summary.byAction.slice(0, 6).map((entry) => (
             <Badge key={`act-${entry.label}`} variant={actionBadgeVariant(entry.label)}>
               {entry.label}: {entry.count}
@@ -293,10 +465,13 @@ export function AuditLogsConsole() {
               <div className="relative min-w-56">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
                 <Input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Filter loaded entries..."
-                  aria-label="Filter loaded audit entries"
+                  value={searchInput}
+                  onChange={(event) => {
+                    setSearchInput(event.target.value);
+                    setPage(1);
+                  }}
+                  placeholder={activeTab === 'audit' ? 'Search audit trail...' : 'Filter loaded actions...'}
+                  aria-label={activeTab === 'audit' ? 'Search audit trail' : 'Filter loaded action logs'}
                   className="h-9 pl-8 text-xs"
                 />
               </div>
@@ -319,8 +494,120 @@ export function AuditLogsConsole() {
                   ))}
                 </SelectContent>
               </Select>
+
+              {hasActiveFilters ? (
+                <Button type="button" variant="ghost" size="sm" onClick={handleResetFilters} className="h-9 gap-1 text-xs">
+                  <X className="size-3.5" aria-hidden="true" />
+                  Clear
+                </Button>
+              ) : null}
             </div>
           </div>
+
+          {activeTab === 'audit' ? (
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+              <Select
+                value={categoryFilter}
+                onValueChange={(value) => {
+                  setCategoryFilter(value);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="h-8 text-xs" aria-label="Category filter">
+                  <SelectValue placeholder="All Categories" />
+                </SelectTrigger>
+                <SelectContent>
+                  {CATEGORY_FILTER_OPTIONS.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {option === 'ALL' ? 'All Categories' : option}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={actionFilter}
+                onValueChange={(value) => {
+                  setActionFilter(value);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="h-8 text-xs" aria-label="Action filter">
+                  <SelectValue placeholder="All Actions" />
+                </SelectTrigger>
+                <SelectContent>
+                  {ACTION_FILTER_OPTIONS.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {option === 'ALL' ? 'All Actions' : option}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={outcomeFilter}
+                onValueChange={(value) => {
+                  setOutcomeFilter(value);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="h-8 text-xs" aria-label="Outcome filter">
+                  <SelectValue placeholder="All Outcomes" />
+                </SelectTrigger>
+                <SelectContent>
+                  {OUTCOME_FILTER_OPTIONS.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {option === 'ALL' ? 'All Outcomes' : option}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Input
+                value={actorFilter}
+                onChange={(event) => {
+                  setActorFilter(event.target.value);
+                  setPage(1);
+                }}
+                placeholder="Actor email or ID"
+                aria-label="Actor filter"
+                className="h-8 text-xs"
+              />
+
+              <Input
+                value={branchFilter}
+                onChange={(event) => {
+                  setBranchFilter(event.target.value);
+                  setPage(1);
+                }}
+                placeholder="Branch / Sangh"
+                aria-label="Branch filter"
+                className="h-8 text-xs"
+              />
+
+              <Input
+                type="date"
+                value={fromDate}
+                onChange={(event) => {
+                  setFromDate(event.target.value);
+                  setPage(1);
+                }}
+                aria-label="From date"
+                className="h-8 text-xs"
+              />
+
+              <Input
+                type="date"
+                value={toDate}
+                onChange={(event) => {
+                  setToDate(event.target.value);
+                  setPage(1);
+                }}
+                aria-label="To date"
+                className="h-8 text-xs"
+              />
+            </div>
+          ) : null}
         </CardHeader>
 
         <CardContent className="p-0">
@@ -329,16 +616,17 @@ export function AuditLogsConsole() {
               <LoadingSpinner label="Loading audit records..." />
             </div>
           ) : activeTab === 'audit' ? (
-            filteredAuditItems.length === 0 ? (
+            auditItems.length === 0 ? (
               <div className="p-8 text-center text-sm text-muted-foreground">
                 No audit trail entries matched the current filters.
               </div>
             ) : (
-              <Table className="min-w-[920px]">
+              <Table className="min-w-[1040px]">
                 <TableHeader>
                   <TableRow>
                     <TableHead>Timestamp</TableHead>
-                    <TableHead>Action</TableHead>
+                    <TableHead>Action / Category</TableHead>
+                    <TableHead>Outcome</TableHead>
                     <TableHead>Resource</TableHead>
                     <TableHead>Actor</TableHead>
                     <TableHead>Branch / IP</TableHead>
@@ -347,13 +635,33 @@ export function AuditLogsConsole() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredAuditItems.map((entry) => (
+                  {auditItems.map((entry) => (
                     <TableRow key={entry.id}>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
                         {formatTimestamp(entry.timestamp)}
                       </TableCell>
                       <TableCell>
-                        <Badge variant={actionBadgeVariant(entry.action)}>{entry.action}</Badge>
+                        <div className="flex flex-col items-start gap-1">
+                          <Badge variant={actionBadgeVariant(entry.action)}>{entry.action}</Badge>
+                          {entry.category ? (
+                            <span className="text-[10px] font-medium text-muted-foreground">{entry.category}</span>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        <div className="flex flex-col items-start gap-0.5">
+                          <Badge variant={actionBadgeVariant(entry.outcome || 'UNKNOWN')}>
+                            {entry.outcome || '—'}
+                          </Badge>
+                          {(entry.statusCode !== null || entry.request?.durationMs !== undefined) ? (
+                            <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                              {[
+                                entry.statusCode !== null ? String(entry.statusCode) : '',
+                                entry.request?.durationMs !== undefined ? `${entry.request.durationMs}ms` : '',
+                              ].filter(Boolean).join(' · ')}
+                            </span>
+                          ) : null}
+                        </div>
                       </TableCell>
                       <TableCell className="text-xs">
                         <div className="font-medium text-foreground">{entry.resourceName}</div>
@@ -362,7 +670,7 @@ export function AuditLogsConsole() {
                       <TableCell className="text-xs">
                         <div className="font-medium text-foreground">{entry.actorName}</div>
                         <div className="text-[11px] text-muted-foreground">
-                          {entry.actorEmail || entry.actorRole || entry.actorId || '—'}
+                          {[entry.actorEmail, entry.actorRole].filter(Boolean).join(' · ') || entry.actorId || '—'}
                         </div>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
@@ -393,14 +701,15 @@ export function AuditLogsConsole() {
               No action log entries matched the current filters.
             </div>
           ) : (
-            <Table className="min-w-[860px]">
+            <Table className="min-w-[960px]">
               <TableHeader>
                 <TableRow>
                   <TableHead>Timestamp</TableHead>
                   <TableHead>Action</TableHead>
                   <TableHead>Resource</TableHead>
-                  <TableHead>Actor</TableHead>
+                  <TableHead>Actor / Role</TableHead>
                   <TableHead>Status</TableHead>
+                  <TableHead>Code / Latency</TableHead>
                   <TableHead>Message</TableHead>
                   <TableHead className="text-right">Details</TableHead>
                 </TableRow>
@@ -416,14 +725,20 @@ export function AuditLogsConsole() {
                     </TableCell>
                     <TableCell className="text-xs">
                       <div className="font-medium text-foreground">{entry.resourceName}</div>
-                      <div className="font-mono text-[11px] text-muted-foreground">{entry.resourceId}</div>
+                      <div className="font-mono text-[11px] text-muted-foreground">{entry.resourceId || '—'}</div>
                     </TableCell>
                     <TableCell className="text-xs">
                       <div className="font-medium text-foreground">{entry.actorName}</div>
-                      {entry.actorId ? <div className="font-mono text-[11px] text-muted-foreground">{entry.actorId}</div> : null}
+                      <div className="text-[11px] text-muted-foreground">
+                        {[entry.role, entry.actorId].filter(Boolean).join(' · ') || '—'}
+                      </div>
                     </TableCell>
                     <TableCell>
                       <Badge variant={actionBadgeVariant(entry.status)}>{entry.status}</Badge>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap font-mono text-[11px] text-muted-foreground tabular-nums">
+                      <div>{entry.statusCode !== null ? entry.statusCode : '—'}</div>
+                      {entry.durationMs !== null ? <div>{entry.durationMs}ms</div> : null}
                     </TableCell>
                     <TableCell className="max-w-72 truncate text-xs text-foreground" title={entry.message}>
                       {entry.message}
@@ -478,14 +793,14 @@ export function AuditLogsConsole() {
           }
         }}
       >
-        <DialogContent className="max-h-[85vh] max-w-3xl overflow-y-auto">
+        <DialogContent className="max-h-[85vh] max-w-4xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <History className="size-4 text-primary" aria-hidden="true" />
               {selectedAudit
                 ? `${selectedAudit.action} · ${selectedAudit.resourceName} (${selectedAudit.resourceId})`
                 : selectedAction
-                  ? `${selectedAction.action} · ${selectedAction.resourceName} (${selectedAction.resourceId})`
+                  ? `${selectedAction.action} · ${selectedAction.resourceName}${selectedAction.resourceId ? ` (${selectedAction.resourceId})` : ''}`
                   : 'Event Details'}
             </DialogTitle>
             <DialogDescription>
@@ -495,18 +810,80 @@ export function AuditLogsConsole() {
 
           {selectedAudit ? (
             <div className="space-y-4 text-xs">
-              <div className="grid gap-2 rounded-md border border-border/70 bg-muted/20 p-3 sm:grid-cols-2">
+              <div className="grid gap-2 rounded-md border border-border/70 bg-muted/20 p-3 sm:grid-cols-2 lg:grid-cols-3">
                 <div><span className="text-muted-foreground">Actor:</span> {selectedAudit.actorName}</div>
                 <div><span className="text-muted-foreground">Email:</span> {selectedAudit.actorEmail || '—'}</div>
+                <div><span className="text-muted-foreground">Role:</span> {selectedAudit.actorRole || '—'}</div>
                 <div><span className="text-muted-foreground">Tenant:</span> {selectedAudit.tenantId || '—'}</div>
                 <div><span className="text-muted-foreground">Branch:</span> {selectedAudit.branchName || selectedAudit.branchId || '—'}</div>
                 <div><span className="text-muted-foreground">IP:</span> {selectedAudit.ipAddress || '—'}</div>
-                <div><span className="text-muted-foreground">Role:</span> {selectedAudit.actorRole || '—'}</div>
+                <div><span className="text-muted-foreground">Category:</span> {selectedAudit.category || '—'}</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-muted-foreground">Outcome:</span>
+                  <Badge variant={actionBadgeVariant(selectedAudit.outcome || 'UNKNOWN')}>
+                    {selectedAudit.outcome || '—'}
+                  </Badge>
+                </div>
+                <div><span className="text-muted-foreground">Status Code:</span> {selectedAudit.statusCode ?? '—'}</div>
+                <div className="sm:col-span-2 lg:col-span-2">
+                  <span className="text-muted-foreground">Request:</span>{' '}
+                  <span className="font-mono">
+                    {[selectedAudit.request?.method, selectedAudit.request?.path].filter(Boolean).join(' ') || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground">Duration:</span>{' '}
+                  {selectedAudit.request?.durationMs !== undefined ? `${selectedAudit.request.durationMs}ms` : '—'}
+                </div>
+                {selectedAudit.request?.requestId ? (
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <span className="text-muted-foreground">Request ID:</span>{' '}
+                    <span className="font-mono">{selectedAudit.request.requestId}</span>
+                  </div>
+                ) : null}
               </div>
+
+              {selectedAudit.changes.length > 0 ? (
+                <div>
+                  <p className="mb-1.5 font-medium text-muted-foreground">
+                    Changes ({selectedAudit.changes.length})
+                  </p>
+                  <div className="max-h-60 overflow-auto rounded-md border border-border">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
+                        <tr>
+                          <th className="px-3 py-1.5 font-medium">Field Path</th>
+                          <th className="px-2 py-1.5 font-medium">Type</th>
+                          <th className="px-2 py-1.5 font-medium">Old Value</th>
+                          <th className="px-3 py-1.5 font-medium">New Value</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {selectedAudit.changes.map((change, idx) => (
+                          <tr key={`${change.path}-${idx}`}>
+                            <td className="px-3 py-1.5 font-mono font-medium">{change.path}</td>
+                            <td className="px-2 py-1.5">
+                              <Badge variant={actionBadgeVariant(change.changeType)}>
+                                {change.changeType}
+                              </Badge>
+                            </td>
+                            <td className="max-w-48 truncate px-2 py-1.5 font-mono text-muted-foreground" title={formatInlineValue(change.oldValue)}>
+                              {formatInlineValue(change.oldValue)}
+                            </td>
+                            <td className="max-w-48 truncate px-3 py-1.5 font-mono" title={formatInlineValue(change.newValue)}>
+                              {formatInlineValue(change.newValue)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : null}
 
               {selectedAudit.before !== undefined ? (
                 <div>
-                  <p className="mb-1 font-medium text-muted-foreground">Before</p>
+                  <p className="mb-1 font-medium text-muted-foreground">Before State</p>
                   <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/30 p-2.5 text-[11px]">
                     {formatJsonBlock(selectedAudit.before)}
                   </pre>
@@ -515,7 +892,7 @@ export function AuditLogsConsole() {
 
               {selectedAudit.after !== undefined ? (
                 <div>
-                  <p className="mb-1 font-medium text-muted-foreground">After</p>
+                  <p className="mb-1 font-medium text-muted-foreground">After State</p>
                   <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/30 p-2.5 text-[11px]">
                     {formatJsonBlock(selectedAudit.after)}
                   </pre>
@@ -531,10 +908,21 @@ export function AuditLogsConsole() {
             </div>
           ) : selectedAction ? (
             <div className="space-y-4 text-xs">
-              <div className="grid gap-2 rounded-md border border-border/70 bg-muted/20 p-3 sm:grid-cols-2">
+              <div className="grid gap-2 rounded-md border border-border/70 bg-muted/20 p-3 sm:grid-cols-2 lg:grid-cols-3">
                 <div><span className="text-muted-foreground">Actor:</span> {selectedAction.actorName}</div>
-                <div><span className="text-muted-foreground">Status:</span> {selectedAction.status}</div>
-                <div className="sm:col-span-2"><span className="text-muted-foreground">Message:</span> {selectedAction.message}</div>
+                <div><span className="text-muted-foreground">Role:</span> {selectedAction.role || '—'}</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-muted-foreground">Status:</span>
+                  <Badge variant={actionBadgeVariant(selectedAction.status)}>{selectedAction.status}</Badge>
+                </div>
+                <div><span className="text-muted-foreground">Status Code:</span> {selectedAction.statusCode ?? '—'}</div>
+                <div>
+                  <span className="text-muted-foreground">Duration:</span>{' '}
+                  {selectedAction.durationMs !== null ? `${selectedAction.durationMs}ms` : '—'}
+                </div>
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <span className="text-muted-foreground">Message:</span> {selectedAction.message}
+                </div>
               </div>
               <div>
                 <p className="mb-1 font-medium text-muted-foreground">Raw Payload</p>
@@ -547,9 +935,13 @@ export function AuditLogsConsole() {
 
           <div className="space-y-2 border-t border-border/70 pt-3">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Entity History ({inspectedResourceName} / {inspectedResourceId})
+              Entity History ({inspectedResourceName || '—'} / {inspectedResourceId || '—'})
             </h3>
-            {entityHistoryQuery.isLoading ? (
+            {!canInspectEntityHistory ? (
+              <p className="text-xs text-muted-foreground">
+                Entity history is only available for tracked resource types with a valid ID.
+              </p>
+            ) : entityHistoryQuery.isLoading ? (
               <p className="text-xs text-muted-foreground">Loading entity history...</p>
             ) : entityHistoryQuery.error instanceof Error ? (
               <p className="text-xs text-destructive">{entityHistoryQuery.error.message}</p>

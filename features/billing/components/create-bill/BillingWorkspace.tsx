@@ -72,7 +72,11 @@ import { useCan } from '@/features/permissions';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
 import { isBillingBranchAllowed } from '@/features/billing/utils/billing-branch-access';
 
-import { getBillValidationMessages, vehicleMatchesActiveTenant } from '@/features/billing/utils/bill-validation';
+import {
+  getBillValidationMessages,
+  getValidityOverlapMessages,
+  vehicleMatchesActiveTenant,
+} from '@/features/billing/utils/bill-validation';
 import { resolveFiscalYearEndPeriodToDateBs } from '@/lib/receipts/period';
 import { bikramSambatToGregorian, parseBikramSambatDate } from '@/utils/nepali-calender-dates/nepali-date';
 
@@ -584,6 +588,7 @@ export function BillingWorkspace() {
       blacklistError,
       isBlacklisted: selectedVehicleIsBlacklisted,
       activeSanghBranch,
+      existingBills,
     });
     if (validationMessages.length > 0) {
       const validationSummary = validationMessages.join(' ');
@@ -690,6 +695,23 @@ export function BillingWorkspace() {
         vehicleId: selectedVehicle.tqmsVehicleId,
       });
 
+      const freshValidityMessages = getValidityOverlapMessages({
+        vehicle: selectedVehicle,
+        details: billingDetails,
+        items: billedItems,
+        existingBills: billRecords,
+      });
+      if (freshValidityMessages.length > 0) {
+        const message = freshValidityMessages.join(' ');
+        setDuplicateCheckError(message);
+        toast({
+          title: 'बिल सेभ गर्न मिलेन',
+          description: message,
+          variant: 'destructive',
+        });
+        return;
+      }
+
       const duplicateMatches = findDuplicateBillItems(buildBillResourceContent(pendingInput), billRecords);
       if (duplicateMatches.length > 0) {
         setDuplicateMatches(duplicateMatches);
@@ -730,6 +752,26 @@ export function BillingWorkspace() {
     setIsCheckingDuplicates(true);
     try {
       if (!await verifyVehicleCanBeBilled(pendingSubmit.vehicle)) return;
+      const freshReceipts = await ensureVehicleReceipts({
+        vehicleNumber: pendingSubmit.vehicle.vehicleNumber,
+        vehicleId: pendingSubmit.vehicle.tqmsVehicleId,
+      });
+      const freshValidityMessages = getValidityOverlapMessages({
+        vehicle: pendingSubmit.vehicle,
+        details: pendingSubmit.details,
+        items: pendingSubmit.items,
+        existingBills: freshReceipts,
+      });
+      if (freshValidityMessages.length > 0) {
+        const message = freshValidityMessages.join(' ');
+        setDuplicateCheckError(message);
+        toast({
+          title: 'बिल सेभ गर्न मिलेन',
+          description: message,
+          variant: 'destructive',
+        });
+        return;
+      }
       const vehicleIds = await resolveBillingVehicleIds(pendingSubmit.vehicle);
       const billInput: MembershipBillInput = (vehicleIds.vehicleResourceId || vehicleIds.cacheId)
         ? { ...pendingSubmit, vehicle: { ...pendingSubmit.vehicle, ...vehicleIds } }
@@ -1069,11 +1111,27 @@ export function BillingWorkspace() {
                 isBlacklisted: selectedVehicleIsBlacklisted,
               });
 
+              const validityOverlapMessages = getValidityOverlapMessages({
+                vehicle: selectedVehicle,
+                details: billingDetails,
+                items: summary.includedItems,
+                existingBills,
+              });
+              const effectiveSummary = validityOverlapMessages.length > 0
+                ? {
+                    ...summary,
+                    saveValidationMessages: [
+                      ...summary.saveValidationMessages,
+                      ...validityOverlapMessages,
+                    ],
+                  }
+                : summary;
+
               return (
                 <BillingCheckoutPanel
                   selectedVehicle={selectedVehicle}
                   mappedCategoryId={mappedCategoryId}
-                  summary={summary}
+                  summary={effectiveSummary}
                   availableFiscalYears={availableFiscalYears}
                   fiscalYear={fiscalYear}
                   isLoadingBillingRules={isLoadingRules}
@@ -1086,7 +1144,8 @@ export function BillingWorkspace() {
                   isSavingBill={createBill.isSaving}
                   isCheckingDuplicates={isCheckingDuplicates}
                   isLoadingExistingBills={isLoadingExistingBills}
-                  saveError={createBill.error ?? duplicateCheckError}
+                  disableSubmit={validityOverlapMessages.length > 0}
+                  saveError={createBill.error ?? duplicateCheckError ?? (validityOverlapMessages.length > 0 ? validityOverlapMessages.join(' ') : null)}
                   selectedVehicleIsBlacklisted={selectedVehicleIsBlacklisted}
                   blacklistError={blacklistError}
                   assignedBranchId={assignedBranchId ?? undefined}

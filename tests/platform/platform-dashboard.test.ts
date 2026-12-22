@@ -9,6 +9,7 @@ import type { BranchRecord } from '@/features/administration/branches/types/bran
 import type { UserRecord } from '@/features/administration/users/types/user.types';
 import type { AuditTrailEntry } from '@/features/audit/types/audit.types';
 import type { RolePermissionPolicy } from '@/features/permissions/types/permission.types';
+import { normalizePlatformOverviewPayload } from '@/features/platform/api/platform-overview.api';
 import { LodbodBrandLogo } from '@/features/platform/components/LodbodBrandLogo';
 import { PlatformTruckArtScene } from '@/features/platform/components/PlatformTruckArtScene';
 import { AnimatedNumber } from '@/components/common/AnimatedNumber';
@@ -187,11 +188,15 @@ describe('Multi-tenant Platform Dashboard (Real API Aggregation & Clean Source)'
       features,
       auditSummary: {
         totalEvents: 42,
+        totalEntries: 42,
         todayEvents: 7,
         uniqueActors: 3,
         uniqueResources: 4,
+        byCategory: [],
         byAction: [],
+        byOutcome: [],
         byResource: [],
+        latestTimestamp: null,
       },
       dashboardStats: {
         members: 200,
@@ -215,7 +220,10 @@ describe('Multi-tenant Platform Dashboard (Real API Aggregation & Clean Source)'
     const auditEntries: AuditTrailEntry[] = [
       {
         id: 'aud-1',
+        category: 'RESOURCE',
         action: 'CREATE',
+        outcome: 'SUCCESS',
+        statusCode: 201,
         resourceName: 'BillingEntityResource',
         resourceId: '1',
         actorName: 'Ram Thapa',
@@ -228,11 +236,15 @@ describe('Multi-tenant Platform Dashboard (Real API Aggregation & Clean Source)'
         ipAddress: '127.0.0.1',
         timestamp: '2026-12-01T08:00:00Z',
         summary: 'Created organization',
+        changes: [],
         raw: {},
       },
       {
         id: 'aud-2',
+        category: 'BILLING',
         action: 'DELETE',
+        outcome: 'SUCCESS',
+        statusCode: 200,
         resourceName: 'BillResource',
         resourceId: '99',
         actorName: '',
@@ -245,6 +257,7 @@ describe('Multi-tenant Platform Dashboard (Real API Aggregation & Clean Source)'
         ipAddress: '',
         timestamp: '',
         summary: '',
+        changes: [],
         raw: {},
       },
     ];
@@ -424,5 +437,97 @@ describe('Multi-tenant Platform Dashboard (Real API Aggregation & Clean Source)'
     assertContainsText(chartHtml, 'उच्चतम महिना');
     assertContainsText(chartHtml, 'मासिक औसत');
     assertContainsText(chartHtml, 'सक्रिय महिना');
+  });
+
+  test('normalizePlatformOverviewPayload parses real nested backend overview payload accurately', () => {
+    const parsed = normalizePlatformOverviewPayload({
+      tenantBranches: {
+        totalTenants: 2,
+        tenants: [
+          {
+            sanghBranch: 'lodbod-sthaniya',
+            branchesCount: 3,
+            vehiclesCount: 120,
+            billsCount: 450,
+            collectionAmount: 985000.5,
+            usersCount: 6,
+          },
+          {
+            sanghBranch: 'narayani-sthaniya',
+            branchesCount: 2,
+            vehiclesCount: 80,
+            billsCount: 210,
+            collectionAmount: 420000,
+            usersCount: 4,
+          },
+        ],
+      },
+      users: {
+        totalUsers: 11,
+        byRole: { SuperAdmin: 1, Admin: 2, Cashier: 8 },
+      },
+      integrations: {
+        sms: { enabled: true, provider: 'sparrow', configured: true },
+        esewa: { enabled: true, receiptsCount: 34 },
+        tqms: {
+          configured: true,
+          sanghBranch: 'lodbod-sthaniya',
+          lastVehicleSyncAt: '2026-12-22T07:00:00Z',
+        },
+      },
+      activity: {
+        totalActionLogs: 940,
+        recent24hActionLogs: 58,
+        lastActionAt: '2026-12-22T09:15:00Z',
+        totalAuditEntries: 412,
+        recent24hAuditEntries: 19,
+        lastAuditAt: '2026-12-22T09:14:00Z',
+      },
+    });
+
+    assert.ok(parsed);
+    assert.equal(parsed.tenantCount, 2);
+    assert.equal(parsed.branchCount, 5);
+    assert.equal(parsed.userCount, 11);
+    assert.equal(parsed.activeBillsCount, 660);
+    assert.equal(parsed.tenantBranches.totalTenants, 2);
+    assert.equal(parsed.tenantBranches.tenants.length, 2);
+    assert.deepEqual(parsed.users.byRole, { SuperAdmin: 1, Admin: 2, Cashier: 8 });
+    assert.equal(parsed.integrations.sms.provider, 'sparrow');
+    assert.equal(parsed.integrations.esewa.receiptsCount, 34);
+    assert.equal(parsed.integrations.tqms.configured, true);
+    assert.deepEqual(parsed.activity, {
+      totalActionLogs: 940,
+      recent24hActionLogs: 58,
+      lastActionAt: '2026-12-22T09:15:00Z',
+      totalAuditEntries: 412,
+      recent24hAuditEntries: 19,
+      lastAuditAt: '2026-12-22T09:14:00Z',
+    });
+
+    const flat = normalizePlatformOverviewPayload({ tenantCount: 3, userCount: 7 });
+    assert.ok(flat);
+    assert.equal(flat.tenantCount, 3);
+    assert.equal(flat.userCount, 7);
+    assert.equal(normalizePlatformOverviewPayload(null), null);
+  });
+
+  test('SuperAdmin-only audit, action log, and platform overview queries are gated cleanly', () => {
+    const auditConsole = readWorkspaceFile('features', 'audit', 'components', 'AuditLogsConsole.tsx');
+    assert.ok(auditConsole.includes('useAuditSummary(isSuperAdmin'));
+    assert.ok(auditConsole.includes('isSuperAdmin && activeTab === \'audit\''));
+    assert.ok(auditConsole.includes('isSuperAdmin && activeTab === \'actions\''));
+    assert.ok(auditConsole.includes('isSuperAdmin && Boolean(selectedAudit || selectedAction)'));
+
+    const jobsConsole = readWorkspaceFile('features', 'platform', 'components', 'PlatformJobsConsole.tsx');
+    assert.ok(jobsConsole.includes('const canReadActionLogs = isSuperAdmin;'));
+
+    const healthConsole = readWorkspaceFile('features', 'platform', 'components', 'PlatformSystemHealth.tsx');
+    assert.ok(healthConsole.includes('useAuditSummary(isSuperAdmin)'));
+    assert.ok(healthConsole.includes('enabled: isSuperAdmin'));
+
+    const overviewHook = readWorkspaceFile('features', 'platform', 'hooks', 'usePlatformOverview.ts');
+    assert.ok(overviewHook.includes('enabled: isProjectedApiEnabled && isSuperAdmin'));
+    assert.ok(overviewHook.includes("const canReadAudit = isSuperAdmin && can('AuditTrailResource', 'READ');"));
   });
 });

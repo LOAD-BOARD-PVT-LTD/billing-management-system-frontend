@@ -154,6 +154,27 @@ export function mapEvaluateResponseToLookupResult(
 	};
 }
 
+export function resolveV2CommitDecision(options: Pick<ApplyDecisionOptions, 'option' | 'ownerChangeType' | 'diffs'>): {
+	decision: 'KEEP_BILLING' | 'UPDATE_TQMS';
+	ownerChangeType: OwnerChangeType | null;
+} {
+	const decision: 'KEEP_BILLING' | 'UPDATE_TQMS' = (
+		options.option === 'UPDATE_TQMS'
+		|| (options.option === null && Boolean(options.ownerChangeType))
+	)
+		? 'UPDATE_TQMS'
+		: 'KEEP_BILLING';
+	const hasContactOrOwnerChange = Boolean(
+		!options.ownerChangeType
+		&& decision === 'UPDATE_TQMS'
+		&& options.diffs.some((diff) => isOwnerReconciliationDiff(diff) && diff.isChanged),
+	);
+	return {
+		decision,
+		ownerChangeType: options.ownerChangeType ?? (hasContactOrOwnerChange ? 'NAME_CORRECTION' : null),
+	};
+}
+
 export function useVehicleReconciliation() {
 	const queryClient = useQueryClient();
 	const [isReconciling, setIsReconciling] = useState(false);
@@ -243,21 +264,14 @@ export function useVehicleReconciliation() {
 					const idempotencyKey = existingKey ?? generateIdempotencyKey();
 					idempotencyKeysRef.current.set(attemptKey, idempotencyKey);
 
-					const decision: 'KEEP_BILLING' | 'UPDATE_TQMS' = options.option === 'UPDATE_TQMS'
-						? 'UPDATE_TQMS'
-						: 'KEEP_BILLING';
-					const hasContactOnlyOwnerChange = Boolean(
-						!options.ownerChangeType
-						&& decision === 'UPDATE_TQMS'
-						&& options.diffs.some((diff) => isOwnerReconciliationDiff(diff) && diff.isChanged),
-					);
+					const { decision, ownerChangeType } = resolveV2CommitDecision(options);
 					try {
 						const committed = await commitVehicleReconciliation({
 							vehicleResourceId: options.billingResource.id,
 							expectedVersion: options.expectedVersion as number,
 							tqmsFingerprint: options.tqmsFingerprint as string,
 							decision,
-							ownerChangeType: options.ownerChangeType ?? (hasContactOnlyOwnerChange ? 'NAME_CORRECTION' : null),
+							ownerChangeType,
 							reason: options.reason,
 							tqmsSnapshot: options.tqmsVehicle.resourceContent ?? {},
 							idempotencyKey,

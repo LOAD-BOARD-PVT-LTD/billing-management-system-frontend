@@ -126,14 +126,20 @@ export function MembersDialogs({
                 <DetailItem label="बिलिङ सवारी ID" value={detail.vehicleId} />
                 <DetailItem label="TQMS सवारी प्रकार" value={detail.tqmsVehicleType} />
                 <DetailItem label="बिलिङ सवारी प्रकार" value={detail.vehicleType} />
-                {detail.ownerCount > 1 ? (
+                {detail.ownerCount > 1 || (detail.sanchalakName && detail.sanchalakName.trim() !== (detail.sawariDhaniName || detail.ownerName).trim()) ? (
                   <>
                     <DetailItem label="संचालक:" value={detail.sanchalakName} />
-                    <DetailItem label="धनीको नाम:" value={detail.sawariDhaniName} />
+                    <DetailItem label="धनीको नाम:" value={detail.sawariDhaniName || detail.ownerName} />
                   </>
                 ) : (
                   <DetailItem label="नाम" value={detail.sawariDhaniName || detail.ownerName} />
                 )}
+                {detail.paperOwnerName && detail.paperOwnerName.trim() !== (detail.sawariDhaniName || detail.ownerName).trim() ? (
+                  <DetailItem label="कागजी धनी" value={detail.paperOwnerName} />
+                ) : null}
+                {detail.citizenshipNumber ? (
+                  <DetailItem label="नागरिकता नं." value={detail.citizenshipNumber} />
+                ) : null}
                 <DetailItem label="फोन नम्बर" value={detail.phone} />
                 <DetailItem label="ठेगाना" value={detail.address} />
                 <DetailItem label="शाखा" value={detail.branchName} />
@@ -148,6 +154,31 @@ export function MembersDialogs({
                     />
                   )}
                 />
+                {detail.isDisplaced || detail.displacedReason ? (
+                  <>
+                    <DetailItem label="विस्थापित कारण" value={detail.displacedReason} />
+                    <DetailItem
+                      label="विस्थापित मिति"
+                      value={detail.displacedAt ? toNepaliDigits(formatDocumentNepaliDate(detail.displacedAt).replaceAll('/', '-')) : ''}
+                    />
+                    {detail.displacedBy ? <DetailItem label="विस्थापित गर्ने" value={detail.displacedBy} /> : null}
+                  </>
+                ) : null}
+                {detail.isBlacklisted || detail.blacklistedReason || detail.blacklistRemovalReason ? (
+                  <>
+                    <DetailItem label="कालोसूची कारण" value={detail.blacklistedReason} />
+                    {detail.blacklistedAt ? (
+                      <DetailItem
+                        label="कालोसूची मिति"
+                        value={toNepaliDigits(formatDocumentNepaliDate(detail.blacklistedAt).replaceAll('/', '-'))}
+                      />
+                    ) : null}
+                    {detail.blacklistedBy ? <DetailItem label="कालोसूची गर्ने" value={detail.blacklistedBy} /> : null}
+                    {detail.blacklistRemovalReason ? (
+                      <DetailItem label="कालोसूची हटाएको कारण" value={detail.blacklistRemovalReason} />
+                    ) : null}
+                  </>
+                ) : null}
                 {(detail.tags?.length ?? 0) > 0 ? (
                   <DetailItem
                     label="ट्यागहरू"
@@ -224,6 +255,10 @@ export function MembersDialogs({
             onSubmit={(event) => {
               event.preventDefault();
               const trimmed = reason.trim();
+              if (!trimmed) {
+                setReasonError('विस्थापितको कारण आवश्यक छ।');
+                return;
+              }
               if (trimmed.length > 300) {
                 setReasonError('विस्थापितको कारण ३०० अक्षरभन्दा कम हुनुपर्छ।');
                 return;
@@ -234,26 +269,28 @@ export function MembersDialogs({
           >
             <div className="space-y-1.5">
               <label htmlFor="member-displaced-reason" className="text-sm font-medium">
-                विस्थापितको कारण <span className="text-xs font-normal text-muted-foreground">(ऐच्छिक)</span>
+                विस्थापितको कारण <span className="text-destructive" aria-hidden="true">*</span>
               </label>
               <Textarea
                 id="member-displaced-reason"
                 value={reason}
                 maxLength={300}
+                required
+                aria-required="true"
                 aria-invalid={reasonError ? 'true' : undefined}
                 onChange={(event) => {
                   const nextValue = event.target.value;
                   setReason(nextValue);
-                  if (reasonError && nextValue.trim().length <= 300) {
+                  if (reasonError && nextValue.trim().length > 0 && nextValue.trim().length <= 300) {
                     setReasonError(null);
                   }
                 }}
-                placeholder="विस्थापितमा राख्ने कारण लेख्नुहोस् (ऐच्छिक)"
+                placeholder="विस्थापितमा राख्ने कारण लेख्नुहोस्"
               />
               {reasonError ? (
                 <p role="alert" className="text-xs text-destructive">{reasonError}</p>
               ) : (
-                <p className="text-xs text-muted-foreground">विस्थापितको कारण ऐच्छिक छ।</p>
+                <p className="text-xs text-muted-foreground">विस्थापितमा राख्न कारण अनिवार्य छ (१–३०० अक्षर)।</p>
               )}
             </div>
             <DialogFooter>
@@ -272,7 +309,7 @@ export function MembersDialogs({
               <Button
                 type="submit"
                 loading={isSaving}
-                disabled={isSaving}
+                disabled={isSaving || !reason.trim()}
               >
                 <Users className="mr-2 size-4" aria-hidden="true" />ट्याग लगाउनुहोस्
               </Button>

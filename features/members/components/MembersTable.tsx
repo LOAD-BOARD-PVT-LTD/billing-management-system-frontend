@@ -19,6 +19,7 @@ import type { MemberListRecord } from '@/features/members/model/member';
 import { MemberStatusBadge } from '@/features/members/components/MemberStatusBadge';
 import type { MemberColumnId } from '@/features/members/utils/member-table-columns';
 import { formatDocumentNepaliDate } from '@/shared/document-generation/utils/format-date';
+import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 import { toNepaliDigits } from '@/utils/numbers';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 
@@ -85,10 +86,17 @@ export function MembersTable({
       headerClassName: 'min-w-44',
       cellClassName: 'max-w-56',
       cell: (record) => {
-        const ownerLines = getMemberOwnerDisplayLines(
-          record.sawariDhaniName || record.ownerName,
-          record.ownerCount > 1 ? record.sanchalakName : '',
-        );
+        const primaryOwner = record.sawariDhaniName || record.ownerName;
+        const distinctSanchalak = record.sanchalakName
+          && (record.ownerCount > 1 || record.sanchalakName.trim() !== primaryOwner.trim())
+          ? record.sanchalakName
+          : '';
+        const ownerLines = getMemberOwnerDisplayLines(primaryOwner, distinctSanchalak);
+        const distinctPaperOwner = record.paperOwnerName
+          && record.paperOwnerName.trim() !== primaryOwner.trim()
+          && record.paperOwnerName.trim() !== distinctSanchalak.trim()
+          ? record.paperOwnerName.trim()
+          : '';
         return (
           <div className="max-w-56 space-y-0.5">
             {ownerLines.map((line) => (
@@ -97,6 +105,11 @@ export function MembersTable({
                 {line.label ? ' ' : ''}<span className="break-words font-medium [overflow-wrap:anywhere]">{line.name}{line.suffix}</span>
               </p>
             ))}
+            {distinctPaperOwner ? (
+              <p className="whitespace-normal text-[11px] text-muted-foreground">
+                कागजी धनी: <span className="break-words font-medium text-foreground [overflow-wrap:anywhere]">{distinctPaperOwner}</span>
+              </p>
+            ) : null}
           </div>
         );
       },
@@ -167,18 +180,38 @@ export function MembersTable({
     lastPayment: {
       id: 'lastPayment',
       header: 'समाप्ति मिति',
-      headerClassName: 'min-w-32',
-      cell: (record) => (
-        <div>
-          <p className="font-medium">{formatExpiryMonthYear(record.expiryDate)}</p>
-          <p className="text-xs text-muted-foreground">
-            {record.expiryDate
-              ? toNepaliDigits(formatDocumentNepaliDate(record.expiryDate).replaceAll('/', '-'))
-              : '—'}
-          </p>
-          <p className="text-xs text-muted-foreground">{record.fiscalYearName}</p>
-        </div>
-      ),
+      headerClassName: 'min-w-44',
+      cell: (record) => {
+        const fiscalLabel = formatFiscalYearForDisplay(record.fiscalYearName || record.fiscalYear);
+        const formattedBillingDate = record.billingDate
+          ? toNepaliDigits(formatDocumentNepaliDate(record.billingDate).replaceAll('/', '-'))
+          : '';
+        const formattedPeriodStart = record.periodStart
+          ? toNepaliDigits(formatDocumentNepaliDate(record.periodStart).replaceAll('/', '-'))
+          : '';
+        const hasReceiptDetails = Boolean(
+          record.billNumber || formattedBillingDate || formattedPeriodStart || record.billIssuer,
+        );
+        return (
+          <div className="space-y-0.5">
+            <p className="font-medium">{formatExpiryMonthYear(record.expiryDate)}</p>
+            <p className="text-xs text-muted-foreground">
+              {record.expiryDate
+                ? toNepaliDigits(formatDocumentNepaliDate(record.expiryDate).replaceAll('/', '-'))
+                : '—'}
+            </p>
+            <p className="text-xs text-muted-foreground">{fiscalLabel || '—'}</p>
+            {hasReceiptDetails ? (
+              <div className="mt-1 space-y-0.5 border-t border-border/60 pt-1 text-[11px] text-muted-foreground">
+                {record.billNumber ? <p>बिल नं.: <span className="font-medium text-foreground">{record.billNumber}</span></p> : null}
+                {formattedBillingDate ? <p>मिति: {formattedBillingDate}</p> : null}
+                {formattedPeriodStart ? <p>देखि: {formattedPeriodStart}</p> : null}
+                {record.billIssuer ? <p>जारी गर्ने: {record.billIssuer}</p> : null}
+              </div>
+            ) : null}
+          </div>
+        );
+      },
     },
     phone: {
       id: 'phone',
@@ -190,7 +223,14 @@ export function MembersTable({
       id: 'address',
       header: 'ठेगाना',
       headerClassName: 'min-w-40',
-      cell: (record) => record.address || '—',
+      cell: (record) => (
+        <div className="space-y-0.5">
+          <p>{record.address || '—'}</p>
+          {record.branchName ? (
+            <p className="text-[11px] text-muted-foreground">शाखा: {record.branchName}</p>
+          ) : null}
+        </div>
+      ),
     },
     registrationDate: {
       id: 'registrationDate',

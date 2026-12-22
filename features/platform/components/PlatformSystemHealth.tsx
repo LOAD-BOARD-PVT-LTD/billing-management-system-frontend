@@ -1,42 +1,62 @@
 'use client';
 
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Activity, CheckCircle2, CircleAlert, RefreshCw } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { useAuth } from '@/contexts/auth-context';
 import { useAuditSummary } from '@/features/audit/hooks/useAuditLogs';
 import { usePermissionResources } from '@/features/permissions/hooks/usePermissionResources';
+import { fetchPlatformOverview } from '@/features/platform/api/platform-overview.api';
 import { useResolvedSettingsQuery } from '@/features/settings/hooks/useGroupedSettings';
 import {
   clearApiMetrics,
   getApiMetrics,
   getApiMetricsSummary,
 } from '@/lib/observability';
+import { platformKeys } from '@/lib/query/query-keys';
+import { Role } from '@/types/auth';
 import { cn } from '@/utils/cn';
 
 export function PlatformSystemHealth() {
-  const auditSummary = useAuditSummary();
+  const { user, hasRole } = useAuth();
+  const isSuperAdmin = hasRole(Role.SuperAdmin) || user?.role?.trim().toLowerCase() === 'superadmin';
+  const auditSummary = useAuditSummary(isSuperAdmin);
+  const overviewQuery = useQuery({
+    queryKey: platformKeys.overview(),
+    queryFn: ({ signal }) => fetchPlatformOverview(signal),
+    enabled: isSuperAdmin,
+    retry: false,
+  });
   const resolvedSettings = useResolvedSettingsQuery();
   const permissions = usePermissionResources();
   const [, setMetricsVersion] = useState(0);
 
   const summary = getApiMetricsSummary();
+  const overview = overviewQuery.data ?? null;
   const recentRequests = [...getApiMetrics()].reverse().slice(0, 15);
-  const isRefreshing = auditSummary.isFetching || resolvedSettings.isFetching;
+  const isRefreshing = auditSummary.isFetching || overviewQuery.isFetching || resolvedSettings.isFetching;
 
   const services = [
     {
       name: 'Audit & Telemetry API',
       endpoint: '/api/v1/audit/summary',
-      ok: !auditSummary.error && !auditSummary.isLoading,
-      loading: auditSummary.isLoading,
-      detail: auditSummary.data ? `${auditSummary.data.totalEvents} events tracked` : (auditSummary.error instanceof Error ? auditSummary.error.message : 'Checking...'),
+      restricted: !isSuperAdmin,
+      ok: isSuperAdmin && !auditSummary.error && !auditSummary.isLoading,
+      loading: isSuperAdmin && auditSummary.isLoading,
+      detail: !isSuperAdmin
+        ? 'Requires SuperAdmin role'
+        : auditSummary.data
+          ? `${auditSummary.data.totalEntries} entries tracked`
+          : (auditSummary.error instanceof Error ? auditSummary.error.message : 'Checking...'),
     },
     {
       name: 'Resolved Settings Service',
       endpoint: '/api/v1/settings/resolved',
+      restricted: false,
       ok: !resolvedSettings.error && !resolvedSettings.isLoading,
       loading: resolvedSettings.isLoading,
       detail: resolvedSettings.data ? 'Resolved tenant settings ready' : (resolvedSettings.error instanceof Error ? resolvedSettings.error.message : 'Checking...'),
@@ -44,6 +64,7 @@ export function PlatformSystemHealth() {
     {
       name: 'RBAC Permission Catalog',
       endpoint: '/api/v1/permissions/catalog',
+      restricted: false,
       ok: !permissions.error && !permissions.isLoading,
       loading: permissions.isLoading,
       detail: `${permissions.catalog.resources.length} resources · ${permissions.policies.length} policies`,
@@ -52,7 +73,7 @@ export function PlatformSystemHealth() {
 
   const handleRefresh = async () => {
     await Promise.allSettled([
-      auditSummary.refetch(),
+      ...(isSuperAdmin ? [auditSummary.refetch(), overviewQuery.refetch()] : []),
       resolvedSettings.refetch(),
       permissions.reload(),
     ]);
@@ -103,7 +124,9 @@ export function PlatformSystemHealth() {
             <CardContent className="space-y-2 p-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold">{service.name}</h2>
-                {service.loading ? (
+                {service.restricted ? (
+                  <Badge variant="outline" size="sm">Restricted</Badge>
+                ) : service.loading ? (
                   <Badge variant="outline" size="sm">Checking</Badge>
                 ) : service.ok ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
@@ -121,6 +144,52 @@ export function PlatformSystemHealth() {
           </Card>
         ))}
       </section>
+
+      {isSuperAdmin && overview ? (
+        <section aria-label="Backend platform activity and integrations" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <Card className="rounded-xl border-border/80 bg-white p-4 shadow-none">
+            <p className="text-xs text-muted-foreground">Action Logs (24h / Total)</p>
+            <p className="mt-1 text-xl font-semibold tabular-nums">
+              {overview.activity.recent24hActionLogs.toLocaleString()} / {overview.activity.totalActionLogs.toLocaleString()}
+            </p>
+          </Card>
+          <Card className="rounded-xl border-border/80 bg-white p-4 shadow-none">
+            <p className="text-xs text-muted-foreground">Audit Entries (24h / Total)</p>
+            <p className="mt-1 text-xl font-semibold tabular-nums">
+              {overview.activity.recent24hAuditEntries.toLocaleString()} / {overview.activity.totalAuditEntries.toLocaleString()}
+            </p>
+          </Card>
+          <Card className="rounded-xl border-border/80 bg-white p-4 shadow-none">
+            <p className="text-xs text-muted-foreground">SMS Integration</p>
+            <p className="mt-1 text-sm font-semibold">
+              {overview.integrations.sms.enabled
+                ? `Enabled${overview.integrations.sms.provider ? ` (${overview.integrations.sms.provider})` : ''}`
+                : 'Disabled'}
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              {overview.integrations.sms.configured ? 'Credentials configured' : 'Missing credentials'}
+            </p>
+          </Card>
+          <Card className="rounded-xl border-border/80 bg-white p-4 shadow-none">
+            <p className="text-xs text-muted-foreground">eSewa Integration</p>
+            <p className="mt-1 text-sm font-semibold">
+              {overview.integrations.esewa.enabled ? 'Enabled' : 'Disabled'}
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              {overview.integrations.esewa.receiptsCount.toLocaleString()} receipts
+            </p>
+          </Card>
+          <Card className="rounded-xl border-border/80 bg-white p-4 shadow-none">
+            <p className="text-xs text-muted-foreground">TQMS Sync</p>
+            <p className="mt-1 text-sm font-semibold">
+              {overview.integrations.tqms.configured ? 'Configured' : 'Not configured'}
+            </p>
+            <p className="truncate text-[11px] text-muted-foreground">
+              {overview.integrations.tqms.sanghBranch || 'All branches'}
+            </p>
+          </Card>
+        </section>
+      ) : null}
 
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Card className="rounded-xl border-border/80 bg-white p-4 shadow-none">

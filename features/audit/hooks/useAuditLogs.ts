@@ -7,21 +7,33 @@ import {
   fetchAuditEntityHistory,
   fetchAuditSummary,
   fetchAuditTrail,
+  type AuditSummaryParams,
 } from '@/features/audit/api/audit.api';
+import { isValidAuditResourceName } from '@/features/audit/schemas/audit.schema';
+import type { AuditTrailFilters } from '@/features/audit/types/audit.types';
 import { auditKeys } from '@/lib/query/query-keys';
 
-export function useAuditTrail(limit = 50, offset = 0, enabled = true) {
+export function useAuditTrail(
+  limit = 50,
+  offset = 0,
+  enabled = true,
+  filters?: AuditTrailFilters,
+) {
+  const hasFilters = Boolean(filters && Object.values(filters).some((v) => v?.trim()));
   return useQuery({
-    queryKey: auditKeys.trail(limit, offset),
-    queryFn: () => fetchAuditTrail({ limit, offset }),
+    queryKey: hasFilters
+      ? [...auditKeys.trail(limit, offset), filters]
+      : auditKeys.trail(limit, offset),
+    queryFn: () => fetchAuditTrail({ limit, offset, ...filters }),
     enabled,
   });
 }
 
-export function useAuditSummary(enabled = true) {
+export function useAuditSummary(enabled = true, params?: AuditSummaryParams) {
+  const hasParams = Boolean(params && (params.branch?.trim() || params.from?.trim() || params.to?.trim()));
   return useQuery({
-    queryKey: auditKeys.summary(),
-    queryFn: fetchAuditSummary,
+    queryKey: hasParams ? [...auditKeys.summary(), params] : auditKeys.summary(),
+    queryFn: () => fetchAuditSummary(params),
     enabled,
   });
 }
@@ -44,10 +56,17 @@ export function useAuditEntityHistory(
   resourceId: string,
   enabled = false,
 ) {
-  const canLoad = enabled && Boolean(resourceName.trim()) && Boolean(resourceId.trim()) && resourceId.trim() !== '—';
+  const trimmedResource = resourceName.trim();
+  const trimmedId = resourceId.trim();
+  const canLoad = (
+    enabled
+    && isValidAuditResourceName(trimmedResource)
+    && Boolean(trimmedId)
+    && trimmedId !== '—'
+  );
   return useQuery({
-    queryKey: auditKeys.entity(resourceName, resourceId),
-    queryFn: () => fetchAuditEntityHistory(resourceName, resourceId),
+    queryKey: auditKeys.entity(trimmedResource, trimmedId),
+    queryFn: () => fetchAuditEntityHistory(trimmedResource, trimmedId),
     enabled: canLoad,
   });
 }

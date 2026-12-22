@@ -22,13 +22,18 @@ import {
   HEADER_RULE_THICKNESS,
   SIGNATURE_LINE_THICKNESS,
   SUBHEADER_RULE_THICKNESS,
+  consolidateReceiptItems,
   createReceiptPdfBytes,
   formatReceiptBillNumber,
+  formatReceiptCombinedRemarks,
   formatReceiptFiscalYear,
   formatReceiptPaymentMethod,
   formatReceiptRemarks,
   getReceiptConstantContacts,
 } from '@/features/receipts/services/receipt-pdf-generator';
+import { NextRequest } from 'next/server';
+import { GET as getReceiptPdfRoute } from '@/app/receipts/[receiptId]/pdf/route';
+import { extractStreamRows, parseStreamedPayload } from '@/lib/api/stream-resource';
 import { resolveOrganizationBranch } from '@/features/receipts/utils/resolve-organization-branch';
 import { createReceiptPdfBlob } from '@/features/receipts/services/receipt-document.service';
 import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
@@ -502,8 +507,9 @@ describe('5. PDF and Document Output', () => {
       assert.ok(generatorSource.includes('measureLabeledDetailHeight(leftEntry, leftWidth - 20, 10, fonts, leftLabelOffset)'));
       assert.ok(generatorSource.includes('drawLabeledDetail(page, leftEntry, MARGIN + 10, detailTop, leftWidth - 20, 10, fonts, layout.leftLabelOffset)'));
       assert.ok(generatorSource.includes('अक्षरेपी: ${formatAmountInNepaliWords(bill.content.total)} ।'));
-      assert.ok(generatorSource.includes('भुक्तानी प्रकार: ${formatReceiptPaymentMethod(bill.content.paymentMethod)}'));
-      assert.ok(generatorSource.includes('formatReceiptSerialNumber(index + 1)'));
+      assert.ok(generatorSource.includes('formatReceiptCombinedRemarks(bill.content.paymentMethod, bill.content.note)'));
+      assert.ok(generatorSource.includes('layout.vatAmount > 0'));
+      assert.ok(generatorSource.includes('consolidateReceiptItems('));
       assert.ok(generatorSource.includes('drawRightText(page, BILL_FOOTER_LABELS.receiverSignature, rightEdge'));
 
       const fontBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/fonts/Fontasy_Himali_TT.ttf'));
@@ -532,6 +538,263 @@ describe('5. PDF and Document Output', () => {
         loadAsset,
       });
       assert.equal(new TextDecoder().decode(bytes.slice(0, 5)), '%PDF-');
+    });
+
+    test('consolidates duplicate fee-head items matching sample receipt layout and splits on different rate or fiscal year', () => {
+      const sampleRows = consolidateReceiptItems([
+        {
+          feeHeadId: 'fh-annual',
+          title: 'सदस्यता नविकरण शूल्क',
+          billingEntityId: 'E1',
+          billingEntity: 'Sangh',
+          ruleId: null,
+          amount: 0,
+          billingPeriodType: 'YEAR',
+          fiscalYear: '2083/84',
+        },
+        ...['2083-10', '2083-11', '2083-12', '2084-01', '2084-02', '2084-03'].map((periodId) => ({
+          feeHeadId: 'fh-hitkosh',
+          title: 'स दू हितकोष सहयोग',
+          billingEntityId: 'E1',
+          billingEntity: 'Sangh',
+          ruleId: null,
+          amount: 2000,
+          billingPeriodType: 'MONTH',
+          periodId,
+        })),
+        {
+          feeHeadId: 'fh-transfer',
+          title: 'नामसरी तथा नम्बर परिवर्तन वापत',
+          billingEntityId: 'E1',
+          billingEntity: 'Sangh',
+          ruleId: null,
+          amount: 500,
+          frequency: 'ONE_TIME',
+        },
+      ], '2083/84');
+
+      assert.deepEqual(
+        sampleRows.map((row) => [row.sn, row.description, row.rateFormatted, row.amountFormatted, row.remarks]),
+        [
+          ['०१', 'सदस्यता नविकरण शूल्क (बार्षिक)', '०/००', '०/००', '२०८३/८४'],
+          ['०२', 'स दू हितकोष सहयोग (६ महिना)', '२,०००/००', '१२,०००/००', ''],
+          ['०३', 'नामसरी तथा नम्बर परिवर्तन वापत (० महिना)', '५००/००', '५००/००', ''],
+        ],
+      );
+
+      const frontendShapeRows = consolidateReceiptItems([
+        {
+          feeHeadId: 'fh-annual',
+          title: 'सदस्यता नविकरण शूल्क',
+          billingEntityId: 'E1',
+          billingEntity: 'Sangh',
+          ruleId: null,
+          amount: 0,
+          frequency: 'PERIODIC',
+          period: 'FISCAL_YEAR',
+          validity: 'END_OF_FISCAL_YEAR',
+        },
+        {
+          feeHeadId: 'fh-hitkosh',
+          title: 'स दू हितकोष सहयोग',
+          billingEntityId: 'E1',
+          billingEntity: 'Sangh',
+          ruleId: null,
+          amount: 6000,
+          billingMonths: 3,
+          frequency: 'PERIODIC',
+          period: 'MONTH',
+        },
+        {
+          feeHeadId: 'fh-hitkosh',
+          title: 'स दू हितकोष सहयोग',
+          billingEntityId: 'E1',
+          billingEntity: 'Sangh',
+          ruleId: null,
+          amount: 6000,
+          billingMonths: 3,
+          frequency: 'PERIODIC',
+          period: 'MONTH',
+        },
+      ], '२०८३/२०८४');
+      assert.equal(frontendShapeRows.length, 2);
+      assert.equal(frontendShapeRows[0].description, 'सदस्यता नविकरण शूल्क (बार्षिक)');
+      assert.equal(frontendShapeRows[0].remarks, '२०८३/८४');
+      assert.equal(frontendShapeRows[1].description, 'स दू हितकोष सहयोग (६ महिना)');
+      assert.equal(frontendShapeRows[1].rateFormatted, '२,०००/००');
+      assert.equal(frontendShapeRows[1].amountFormatted, '१२,०००/००');
+
+      const splitRateRows = consolidateReceiptItems([
+        { feeHeadId: '', title: 'मासिक   हितकोष', billingEntityId: 'E1', billingEntity: 'Sangh', ruleId: null, amount: 2000, billingPeriodType: 'MONTH', periodId: '2083-04' },
+        { feeHeadId: '', title: 'मासिक हितकोष', billingEntityId: 'E1', billingEntity: 'Sangh', ruleId: null, amount: 2000, billingPeriodType: 'MONTH', periodId: '2083-05' },
+        { feeHeadId: '', title: 'मासिक हितकोष', billingEntityId: 'E1', billingEntity: 'Sangh', ruleId: null, amount: 2500, billingPeriodType: 'MONTH', periodId: '2083-06' },
+      ], '2083/84');
+      assert.equal(splitRateRows.length, 2);
+      assert.equal(splitRateRows[0].description, 'मासिक हितकोष (२ महिना)');
+      assert.equal(splitRateRows[0].amountFormatted, '४,०००/००');
+      assert.equal(splitRateRows[1].description, 'मासिक हितकोष (१ महिना)');
+      assert.equal(splitRateRows[1].rateFormatted, '२,५००/००');
+
+      const splitFyRows = consolidateReceiptItems([
+        { feeHeadId: 'fh-m', title: 'हितकोष', billingEntityId: 'E1', billingEntity: 'Sangh', ruleId: null, amount: 2000, billingPeriodType: 'MONTH', periodId: '2082-12', remarks: 'बक्यौता' },
+        { feeHeadId: 'fh-m', title: 'हितकोष', billingEntityId: 'E1', billingEntity: 'Sangh', ruleId: null, amount: 2000, billingPeriodType: 'MONTH', periodId: '2083-04' },
+      ], '2083/84');
+      assert.equal(splitFyRows.length, 2);
+      assert.equal(splitFyRows[0].remarks, '२०८२/८३, बक्यौता');
+      assert.equal(splitFyRows[1].remarks, '२०८३/८४');
+    });
+
+    test('formats bottom remarks as "<paymentMethod> | <note>" matching sample and avoids duplicates', () => {
+      assert.equal(
+        formatReceiptCombinedRemarks('नगद', 'बा.प्र०१।००६ख १९०२ बाट नं परिवर्तन भएको ।'),
+        'नगद | बा.प्र०१।००६ख १९०२ बाट नं परिवर्तन भएको ।',
+      );
+      assert.equal(formatReceiptCombinedRemarks('Cash', 'Plate updated'), 'नगद | Plate updated');
+      assert.equal(formatReceiptCombinedRemarks('Cash', ''), 'नगद');
+      assert.equal(formatReceiptCombinedRemarks('Cash', 'Cash'), 'नगद');
+      assert.equal(formatReceiptCombinedRemarks('बैंक', '   '), 'बैंक');
+    });
+
+    test('renders VAT row and consolidated table into valid PDF bytes when vatAmount > 0', async () => {
+      const fontBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/fonts/Fontasy_Himali_TT.ttf'));
+      const logoBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/narayani-logo.jpeg'));
+      const loadAsset = async (assetPath: string) => (
+        assetPath.includes('Fontasy') ? new Uint8Array(fontBuffer) : new Uint8Array(logoBuffer)
+      );
+
+      const consolidatedMonthlyItems = Array.from({ length: 6 }, (_, idx) => ({
+        feeHeadId: 'fh-hitkosh',
+        title: 'स दू हितकोष सहयोग',
+        billingEntityId: 'E1',
+        billingEntity: 'Sangh',
+        ruleId: null,
+        amount: 2000,
+        billingMonths: 1,
+        period: 'MONTH' as const,
+        periodId: idx < 3 ? `2083-${10 + idx}` : `2084-0${idx - 2}`,
+      }));
+      const billWithoutVat: SavedBill = {
+        ...validBill,
+        content: {
+          ...validContent,
+          fiscalYear: '2083/84',
+          fiscalYearName: '2083/84',
+          items: consolidatedMonthlyItems,
+          subtotal: 12000,
+          discount: 0,
+          vatAmount: 0,
+          total: 12000,
+          note: 'बा.प्र०१।००६ख १९०२ बाट नं परिवर्तन भएको ।',
+        },
+      };
+      const billWithVat: SavedBill = {
+        ...billWithoutVat,
+        content: {
+          ...billWithoutVat.content,
+          vatAmount: 1560,
+          vatRatePct: 13,
+          total: 13560,
+        },
+      };
+      const bytesWithoutVat = await createReceiptPdfBytes(billWithoutVat, 2, { loadAsset });
+      const bytesWithVat = await createReceiptPdfBytes(billWithVat, 2, { loadAsset });
+      assert.equal(new TextDecoder().decode(bytesWithoutVat.slice(0, 5)), '%PDF-');
+      assert.equal(new TextDecoder().decode(bytesWithVat.slice(0, 5)), '%PDF-');
+      const docWithoutVat = await PDFDocument.load(bytesWithoutVat);
+      const docWithVat = await PDFDocument.load(bytesWithVat);
+      assert.equal(docWithVat.getPageCount(), 2);
+      assert.equal(docWithoutVat.getPageCount(), 2);
+      assert.ok(bytesWithVat.length > bytesWithoutVat.length);
+    });
+
+    test('handles plain-text backend 404 without stack overflow and forwards tenant headers for sandbox PDF route', async () => {
+      assert.equal(parseStreamedPayload('Resource not found'), 'Resource not found');
+      assert.equal(parseStreamedPayload('Line 1\nLine 2'), 'Line 1\nLine 2');
+      assert.deepEqual(extractStreamRows('Resource not found'), []);
+
+      const prevTarget = process.env.INTERNAL_API_TARGET;
+      const originalFetch = globalThis.fetch;
+      const seenRequests: Array<{ url: string; headers: Headers }> = [];
+      process.env.INTERNAL_API_TARGET = 'http://127.0.0.1:59999/api/v1';
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        seenRequests.push({ url, headers });
+
+        if (url.includes('/read/BillResource/999999999')) {
+          return new Response('BillResource with id 999999999 not found', {
+            status: 404,
+            headers: { 'content-type': 'text/plain' },
+          });
+        }
+        if (url.includes('/read/BillResource/29322')) {
+          return new Response(JSON.stringify({
+            id: 29322,
+            resource_name: 'BillResource',
+            inner_content: {
+              receiptNumber: 'QASBX.29322',
+              fiscalYear: '2083/84',
+              billingDate: '2083-04-01',
+              periodStart: '2083-04-01',
+              periodEnd: '2083-10-01',
+              paymentMethod: 'Cash',
+              note: 'QA 6-month PDF consolidation',
+              branch: { id: '1', name: 'QA Main', BranchCode: 'QASBX', address: '', phone: '', contactPerson: '' },
+              vehicle: { id: 'QA-PDF-1', vehicleNumber: 'BA-9-PD-1234', vehicleType: 'Truck', ownerName: 'QA Owner', phone: '9800000000', address: 'Hetauda' },
+              items: [4, 5, 6, 7, 8, 9].map((m) => ({
+                title: 'QA मासिक शुल्क',
+                feeTitle: 'QA मासिक शुल्क',
+                feeHeadId: 'QA_MONTHLY',
+                billingEntityId: '1',
+                billingEntity: 'Sangh',
+                ruleId: null,
+                amount: 2000,
+                rate: 2000,
+                period: 'MONTH',
+                billingPeriodType: 'MONTH',
+                billingMonths: 1,
+                periodId: `2083-0${m}`,
+                fiscalYear: '2083/84',
+              })),
+              subtotal: 12000,
+              discount: 0,
+              total: 12000,
+            },
+          }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.includes('/read/BillingEntityResource')) {
+          return new Response('not found', { status: 404, headers: { 'content-type': 'text/plain' } });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      try {
+        const missingReq = new NextRequest('http://billing.lodbod.com/receipts/999999999/pdf', {
+          headers: { authorization: 'Bearer test-token', 'x-sangh-branch': 'qa-e2e-sandbox' },
+        });
+        const missingRes = await getReceiptPdfRoute(missingReq, { params: Promise.resolve({ receiptId: '999999999' }) });
+        assert.equal(missingRes.status, 404);
+        assert.equal(seenRequests[0]?.headers.get('x-sangh-branch'), 'qa-e2e-sandbox');
+
+        const validReq = new NextRequest('http://billing.lodbod.com/receipts/29322/pdf', {
+          headers: { authorization: 'Bearer test-token', 'x-sangh-branch': 'qa-e2e-sandbox', 'x-tenant-id': 'qa-e2e-sandbox' },
+        });
+        const validRes = await getReceiptPdfRoute(validReq, { params: Promise.resolve({ receiptId: '29322' }) });
+        assert.equal(validRes.status, 200);
+        const bytes = new Uint8Array(await validRes.arrayBuffer());
+        assert.equal(new TextDecoder().decode(bytes.slice(0, 5)), '%PDF-');
+        const billFetch = seenRequests.find((r) => r.url.includes('/read/BillResource/29322'));
+        assert.equal(billFetch?.headers.get('x-sangh-branch'), 'qa-e2e-sandbox');
+        assert.equal(billFetch?.headers.get('x-tenant-id'), 'qa-e2e-sandbox');
+      } finally {
+        globalThis.fetch = originalFetch;
+        if (prevTarget === undefined) delete process.env.INTERNAL_API_TARGET;
+        else process.env.INTERNAL_API_TARGET = prevTarget;
+      }
     });
   });
 });

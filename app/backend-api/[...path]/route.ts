@@ -97,7 +97,7 @@ function responseHeaders(response: IncomingMessage, pathSegments: string[]): Hea
   const headers = new Headers();
   const streaming = isStreamingResponse(response, pathSegments);
   const status = response.statusCode ?? 200;
-  for (const name of ['content-type', 'content-disposition', 'cache-control', 'etag', 'last-modified', 'vary'] as const) {
+  for (const name of ['content-type', 'content-disposition', 'cache-control', 'etag', 'last-modified', 'vary', 'x-total-count'] as const) {
     const value = response.headers[name];
     if (value) {
       headers.set(name, Array.isArray(value) ? value.join(', ') : value);
@@ -153,7 +153,7 @@ function fetchResponseHeaders(upstreamHeaders: Headers, status: number, pathSegm
   );
   const hadContentEncoding = Boolean(upstreamHeaders.get('content-encoding'));
 
-  for (const name of ['content-type', 'content-disposition', 'cache-control', 'etag', 'last-modified', 'vary'] as const) {
+  for (const name of ['content-type', 'content-disposition', 'cache-control', 'etag', 'last-modified', 'vary', 'x-total-count'] as const) {
     const value = upstreamHeaders.get(name);
     if (value) headers.set(name, value);
   }

@@ -15,13 +15,19 @@ import {
 } from '@/features/reports/api/reports-v1.api';
 import { reportsKeys } from '@/lib/query/query-keys';
 
-export function useReportFilterOptions(enabled = true, reportType?: string) {
+export function useReportFilterOptions(enabled = true, reportType?: string, fiscalYear?: string) {
   const normalizedReportType = reportType?.trim() || undefined;
+  const normalizedFiscalYear = fiscalYear?.trim() || undefined;
   return useQuery({
-    queryKey: reportsKeys.filterOptions(normalizedReportType),
+    queryKey: reportsKeys.filterOptions(normalizedReportType, normalizedFiscalYear),
     queryFn: ({ signal }) => fetchReportFilterOptions(
       signal,
-      normalizedReportType ? { reportType: normalizedReportType } : undefined,
+      normalizedReportType || normalizedFiscalYear
+        ? {
+            ...(normalizedReportType ? { reportType: normalizedReportType } : {}),
+            ...(normalizedFiscalYear ? { fiscalYear: normalizedFiscalYear } : {}),
+          }
+        : undefined,
     ),
     enabled,
   });

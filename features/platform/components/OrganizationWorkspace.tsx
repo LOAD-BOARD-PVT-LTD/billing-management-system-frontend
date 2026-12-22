@@ -379,6 +379,14 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
   const [editOpen, setEditOpen] = useState(false);
 
   const organization = organizations.find((item) => item.id === organizationId);
+  const organizationBranch = organization
+    ? (
+      groupedSettings?.settings.SanghBranch?.trim()
+      || organization.branches.find((b) => b.status === 'ACTIVE')?.name?.trim()
+      || organization.branches[0]?.name?.trim()
+      || undefined
+    )
+    : undefined;
 
   if (isLoading) {
     return (
@@ -528,7 +536,7 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
       {view === 'security' ? (
         <OrganizationSecuritySection organization={organization} settings={groupedSettings?.settings} />
       ) : null}
-      {view === 'audit-logs' ? <AuditLogsConsole /> : null}
+      {view === 'audit-logs' ? <AuditLogsConsole branch={organizationBranch} /> : null}
 
       <OrganizationFormDialog
         open={editOpen}

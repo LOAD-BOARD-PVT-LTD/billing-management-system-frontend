@@ -17,6 +17,7 @@ type PaymentSectionProps = {
 	onSave: (paymentMethod: string, note: string) => void;
 	isSaving: boolean;
 	isCheckingDuplicate: boolean;
+	disableSubmit?: boolean;
 	disabledReason: string | null;
 	error: string | null;
 };
@@ -32,6 +33,7 @@ export const PaymentSection = memo(function PaymentSection({
 	onSave,
 	isSaving,
 	isCheckingDuplicate,
+	disableSubmit = false,
 	disabledReason,
 	error,
 }: PaymentSectionProps) {
@@ -65,7 +67,7 @@ export const PaymentSection = memo(function PaymentSection({
 							type="button"
 							size="xs"
 							className="h-8 whitespace-nowrap px-3 text-sm"
-							disabled={isSaving || isCheckingDuplicate}
+							disabled={isSaving || isCheckingDuplicate || disableSubmit}
 							loading={isSaving || isCheckingDuplicate}
 							onClick={() => onSave(paymentMethod, note)}
 						>

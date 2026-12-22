@@ -58,6 +58,12 @@ export function VehicleBlacklistTable({
       headerClassName: 'min-w-40',
     },
     {
+      id: 'branch',
+      header: t('vehicleBlacklist.branchLabel'),
+      cell: (record) => record.branch || '—',
+      headerClassName: 'min-w-32',
+    },
+    {
       id: 'membership',
       header: 'Billing सदस्यता सम्बन्ध',
       cell: (record) => (
@@ -72,7 +78,13 @@ export function VehicleBlacklistTable({
     {
       id: 'status',
       header: 'स्थिति',
-      cell: () => <Badge variant="destructive">{t('vehicleBlacklist.blacklistedStatus')}</Badge>,
+      cell: (record) => (
+        <Badge variant={record.isBlacklisted ? 'destructive' : 'secondary'}>
+          {record.isBlacklisted
+            ? t('vehicleBlacklist.blacklistedStatus')
+            : t('vehicleBlacklist.removedStatus')}
+        </Badge>
+      ),
       headerClassName: 'min-w-28',
     },
     {
@@ -84,20 +96,32 @@ export function VehicleBlacklistTable({
     {
       id: 'performedBy',
       header: t('vehicleBlacklist.performedByLabel'),
-      cell: (record) => record.performedBy ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="max-w-48 truncate" tabIndex={0}>{record.performedBy}</span>
-          </TooltipTrigger>
-          <TooltipContent side="top">{record.performedBy}</TooltipContent>
-        </Tooltip>
-      ) : <span className="text-muted-foreground">—</span>,
+      cell: (record) => {
+        const actor = record.blacklistedBy || record.performedBy;
+        return actor ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="max-w-48 truncate" tabIndex={0}>{actor}</span>
+            </TooltipTrigger>
+            <TooltipContent side="top">{actor}</TooltipContent>
+          </Tooltip>
+        ) : <span className="text-muted-foreground">—</span>;
+      },
       headerClassName: 'min-w-44',
     },
     {
       id: 'reason',
       header: t('vehicleBlacklist.reasonLabel'),
-      cell: (record) => <span className="line-clamp-2 min-w-40 max-w-64">{record.blacklistedReason || '—'}</span>,
+      cell: (record) => (
+        <div className="min-w-40 max-w-64 space-y-0.5">
+          <p className="line-clamp-2">{record.blacklistedReason || '—'}</p>
+          {record.blacklistRemovalReason ? (
+            <p className="line-clamp-2 text-xs text-muted-foreground">
+              हटाइएको कारण: {record.blacklistRemovalReason}
+            </p>
+          ) : null}
+        </div>
+      ),
       headerClassName: 'min-w-44',
     },
     {

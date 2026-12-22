@@ -157,6 +157,13 @@ function extractRows(value: unknown): unknown[] {
   throw new Error('Could not read receipts: expected a BillResource list.');
 }
 
+export type ReceiptBillItem = BillResourceContent['items'][number] & {
+  periodId?: string;
+  billingPeriodType?: string;
+  fiscalYear?: string;
+  remarks?: string;
+};
+
 const parsedBillResourceCache = new WeakMap<object, ReceiptRecord>();
 
 export function parseBillResource(value: unknown): ReceiptRecord {
@@ -244,19 +251,32 @@ export function parseBillResource(value: unknown): ReceiptRecord {
         : undefined
     );
     const validUntil = text(row.validUntil ?? row.valid_until);
+    const periodId = text(row.periodId ?? row.period_id);
+    const billingPeriodType = text(
+      row.billingPeriodType ?? row.billing_period_type ?? row.periodType ?? row.period_type,
+    );
+    const itemFiscalYearRaw = text(
+      row.fiscalYear ?? row.fiscal_year ?? row.fiscalYearName ?? row.fiscal_year_name,
+    );
+    const itemFiscalYear = canonicalizeFiscalYearLabel(itemFiscalYearRaw) ?? itemFiscalYearRaw;
+    const itemRemarks = text(row.remarks);
     const itemNote = text(row.note ?? row.remarks);
     return {
-      feeHeadId: text(row.feeHeadId),
-      title: text(row.title),
-      billingEntityId: text(row.billingEntityId),
-      billingEntity: text(row.billingEntity),
-      ruleId: text(row.ruleId) || null,
+      feeHeadId: text(row.feeHeadId ?? row.fee_head_id),
+      title: text(row.title ?? row.feeTitle ?? row.description),
+      billingEntityId: text(row.billingEntityId ?? row.billing_entity_id),
+      billingEntity: text(row.billingEntity ?? row.billing_entity),
+      ruleId: text(row.ruleId ?? row.rule_id) || null,
       amount: number(row.amount),
       ...(billingMonths > 0 ? { billingMonths } : {}),
       ...(frequency ? { frequency } : {}),
       ...(period !== undefined ? { period } : {}),
       ...(validity ? { validity } : {}),
       ...(validUntil ? { validUntil } : {}),
+      ...(periodId ? { periodId } : {}),
+      ...(billingPeriodType ? { billingPeriodType } : {}),
+      ...(itemFiscalYear ? { fiscalYear: itemFiscalYear } : {}),
+      ...(itemRemarks ? { remarks: itemRemarks } : {}),
       ...(itemNote ? { note: itemNote } : {}),
     };
   });
@@ -531,7 +551,7 @@ export async function deleteReceipt(receipt: ReceiptRecord, reason: string): Pro
   }
 }
 
-function normalizeRepairItem(item: BillResourceContent['items'][number]): RepairBillV1ItemInput {
+function normalizeRepairItem(item: ReceiptBillItem): RepairBillV1ItemInput {
   const title = item.title.trim();
   const billingMonths = typeof item.billingMonths === 'number' && Number.isFinite(item.billingMonths) && item.billingMonths > 0
     ? item.billingMonths
@@ -548,6 +568,10 @@ function normalizeRepairItem(item: BillResourceContent['items'][number]): Repair
     ...(item.period !== undefined ? { period: item.period } : {}),
     ...(item.validity ? { validity: item.validity } : {}),
     ...(item.validUntil ? { validUntil: item.validUntil } : {}),
+    ...(item.periodId ? { periodId: item.periodId } : {}),
+    ...(item.billingPeriodType ? { billingPeriodType: item.billingPeriodType } : {}),
+    ...(item.fiscalYear ? { fiscalYear: item.fiscalYear } : {}),
+    ...(item.remarks ? { remarks: item.remarks } : {}),
     ...(item.note ? { note: item.note } : {}),
   };
 }
@@ -555,7 +579,12 @@ function normalizeRepairItem(item: BillResourceContent['items'][number]): Repair
 export function buildReceiptRepairPayload(
   receipt: ReceiptRecord,
   correction: ReceiptCorrection,
+  reason: string,
 ): RepairBillV1Payload {
+  const normalizedReason = (reason ?? '').trim();
+  if (!normalizedReason) {
+    throw new Error('रसिद सुधारको कारण आवश्यक छ।');
+  }
   const billingDate = correction.billingDate.trim();
   const periodStart = (correction.periodStart ?? receipt.bill.content.periodStart ?? '').trim();
   const periodEnd = correction.periodEnd.trim();
@@ -590,23 +619,34 @@ export function buildReceiptRepairPayload(
 
   const originalPaymentMethod = (receipt.bill.content.paymentMethod || receipt.paymentMethod || '').trim();
   const originalBillingDate = (receipt.bill.content.billingDate || receipt.billingDate || '').trim();
+  const originalNote = (receipt.bill.content.note ?? '').trim();
+  const nextNote = correction.note !== undefined ? correction.note.trim() : originalNote;
   const originalItems = receipt.bill.content.items.map(normalizeRepairItem);
 
-  const payload: RepairBillV1Payload = {};
+  const payload: RepairBillV1Payload = { reason: normalizedReason };
+  let hasChanges = false;
   if (paymentMethod !== originalPaymentMethod) {
     payload.paymentMethod = paymentMethod;
+    hasChanges = true;
   }
   if (billingDate !== originalBillingDate) {
     payload.billingDate = billingDate;
+    hasChanges = true;
   }
   if (periodEnd && periodEnd !== originalPeriodEnd) {
     payload.periodEnd = periodEnd;
+    hasChanges = true;
   }
   if (JSON.stringify(items) !== JSON.stringify(originalItems)) {
     payload.items = items;
+    hasChanges = true;
+  }
+  if (nextNote !== originalNote) {
+    payload.note = nextNote;
+    hasChanges = true;
   }
 
-  if (Object.keys(payload).length === 0) {
+  if (!hasChanges) {
     throw new Error('सुधार गर्न कम्तीमा एउटा विवरण परिवर्तन गर्नुहोस्।');
   }
 
@@ -616,21 +656,21 @@ export function buildReceiptRepairPayload(
 export async function correctReceipt(
   receipt: ReceiptRecord,
   correction: ReceiptCorrection,
-  _reason?: string,
+  reason: string,
 ): Promise<RepairBillV1Response> {
-  void _reason;
-  const payload = buildReceiptRepairPayload(receipt, correction);
+  const payload = buildReceiptRepairPayload(receipt, correction, reason);
   const response = await repairBillV1(receipt.id, payload);
   if (response?.success === false) {
     throw new Error('रसिद सुधार गर्न सकिएन।');
   }
+  const fallbackChangedFields = Object.keys(payload).filter((key) => key !== 'reason');
   return {
     success: response?.success ?? true,
     billId: response?.billId ?? receipt.id,
     archivedBillId: response?.archivedBillId ?? null,
     changedFields: Array.isArray(response?.changedFields)
       ? response.changedFields
-      : Object.keys(payload),
+      : fallbackChangedFields,
     bill: response?.bill,
     archivedBill: response?.archivedBill,
   };

@@ -154,10 +154,13 @@ export function TqmsOwnerDirectoryPage() {
     branchFilter,
     isLoading: legacyLoading,
     isRefreshing: legacyRefreshing,
-    lastSyncedAt,
+    lastSyncedAt: legacyLastSyncedAt,
     error: legacyError,
     reload: legacyReload,
   } = useMemberVehicles(shouldRunLegacy);
+  const lastSyncedAt = useProjected
+    ? (projectedQuery.dataUpdatedAt ? new Date(projectedQuery.dataUpdatedAt) : null)
+    : legacyLastSyncedAt;
 
   const deferredSearch = useDeferredValue(search);
   const indexedOwnerGroups = useMemo(

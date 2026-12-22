@@ -132,10 +132,14 @@ async function getServiceAuthHeader(forceRefresh = false): Promise<string | null
 async function fetchBackendJson(
   endpointPath: string,
   callerAuthHeader: string | null,
+  forwardedHeaders: Record<string, string> = {},
 ): Promise<{ status: number; data: unknown }> {
   const url = buildBackendUrl(endpointPath);
   const authHeader = callerAuthHeader ?? await getServiceAuthHeader(false);
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...forwardedHeaders,
+  };
   if (authHeader) headers.Authorization = authHeader;
 
   let response = await backendRequest(url, { method: 'GET', headers });
@@ -145,14 +149,18 @@ async function fetchBackendJson(
     if (refreshed) {
       response = await backendRequest(url, {
         method: 'GET',
-        headers: { Accept: 'application/json', Authorization: refreshed },
+        headers: { ...forwardedHeaders, Accept: 'application/json', Authorization: refreshed },
       });
     }
   }
 
   let data: unknown = null;
-  if (response.text) {
-    data = parseStreamedPayload(response.text);
+  if (response.text && response.status >= 200 && response.status < 300) {
+    try {
+      data = parseStreamedPayload(response.text);
+    } catch {
+      data = null;
+    }
   }
   return { status: response.status, data };
 }
@@ -257,9 +265,18 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
     : showCopyLabelParam !== '0' && showCopyLabelParam !== 'false';
 
   const callerAuthHeader = request.headers.get('authorization');
+  const forwardedHeaders: Record<string, string> = {};
+  for (const name of ['x-sangh-branch', 'x-tenant-id', 'x-branch-id'] as const) {
+    const value = request.headers.get(name)?.trim();
+    if (value) forwardedHeaders[name] = value;
+  }
 
   try {
-    const billResponse = await fetchBackendJson(endpoints.resources.bill.read(cleanId), callerAuthHeader);
+    const billResponse = await fetchBackendJson(
+      endpoints.resources.bill.read(cleanId),
+      callerAuthHeader,
+      forwardedHeaders,
+    );
 
     if (billResponse.status === 404) {
       return NextResponse.json(
@@ -292,7 +309,7 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
       const entityEndpoint = entityId
         ? endpoints.resources.billingEntity.read(entityId)
         : endpoints.resources.billingEntity.list();
-      const entityResponse = await fetchBackendJson(entityEndpoint, callerAuthHeader);
+      const entityResponse = await fetchBackendJson(entityEndpoint, callerAuthHeader, forwardedHeaders);
       if (entityResponse.status >= 200 && entityResponse.status < 300) {
         const entities = extractBrandingEntities(entityResponse.data);
         branding = resolveBillBranding(receipt.bill, entities);

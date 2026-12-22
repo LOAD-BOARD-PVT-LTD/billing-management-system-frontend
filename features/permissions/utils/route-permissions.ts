@@ -30,6 +30,15 @@ export const ROUTE_PERMISSION_RULES: readonly RoutePermissionRule[] = [
     label: 'सवारी कालोसूची',
   },
   {
+    path: '/dashboard/vehicle-information',
+    match: 'prefix',
+    anyOf: [
+      { resource: 'VehicleResource', action: 'READ' },
+      { resource: 'MemberResource', action: 'READ' },
+    ],
+    label: 'सवारी जानकारी',
+  },
+  {
     path: '/dashboard/unpaid-list',
     match: 'prefix',
     anyOf: [
@@ -147,6 +156,15 @@ export const ROUTE_PERMISSION_RULES: readonly RoutePermissionRule[] = [
       { resource: 'ActionLogsResource', action: 'READ' },
     ],
     label: 'Platform Audit Logs',
+  },
+  {
+    path: '/platform/system/activity',
+    match: 'prefix',
+    anyOf: [
+      { resource: 'AuditTrailResource', action: 'READ' },
+      { resource: 'ActionLogsResource', action: 'READ' },
+    ],
+    label: 'Platform Activity Logs',
   },
   {
     path: '/platform/organizations',

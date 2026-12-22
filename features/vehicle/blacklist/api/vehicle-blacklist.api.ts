@@ -1,8 +1,7 @@
 import type { BillingVehicle } from '@/features/billing/model/types';
 import {
+  extractEditableVehicleTags,
   readVehicleResource,
-  updateVehicleResource,
-  type VehicleResourceDocument,
 } from '@/features/billing/api/vehicle-resource.api';
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
@@ -16,14 +15,6 @@ type JsonRecord = Record<string, unknown>;
 const BLACKLIST_PAGE_SIZE = 50;
 const MAX_BLACKLIST_PAGES = 50;
 
-const EMPTY_METADATA: VehicleStatusMetadata = {
-  isBlacklisted: false,
-  blacklistedReason: null,
-  blacklistedAt: null,
-  blacklistSource: 'tqms',
-  tags: [],
-};
-
 function asRecord(value: unknown): JsonRecord | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as JsonRecord
@@ -34,27 +25,13 @@ function asText(value: unknown): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
 }
 
-function parseMetadata(value: unknown): VehicleStatusMetadata {
-  if (value === undefined || value === null) return { ...EMPTY_METADATA, tags: [] };
-  const metadata = asRecord(value);
-  if (!metadata) throw new Error('VehicleResource metadata must be an object.');
-  if (metadata.isBlacklisted !== undefined && typeof metadata.isBlacklisted !== 'boolean') {
-    throw new Error('VehicleResource metadata.isBlacklisted must be a boolean.');
+function readOptionalNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value.trim());
+    if (Number.isFinite(parsed)) return parsed;
   }
-  const tags = metadata.tags ?? [];
-  if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== 'string')) {
-    throw new Error('VehicleResource metadata.tags must be a list of strings.');
-  }
-  const isStatusBlacklisted = asText(metadata.status).toUpperCase() === 'BLACKLISTED';
-  return {
-    isBlacklisted: metadata.isBlacklisted === true || isStatusBlacklisted,
-    blacklistedReason: asText(metadata.blacklistedReason) || null,
-    blacklistedAt: asText(metadata.blacklistedAt) || null,
-    blacklistRemovalReason: asText(metadata.blacklistRemovalReason) || null,
-    blacklistSource: metadata.blacklistSource === 'billing-member' ? 'billing-member' : 'tqms',
-    tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))],
-    performedBy: asText(metadata.performedBy) || null,
-  };
+  return null;
 }
 
 function readTextField(record: JsonRecord, keys: readonly string[]): string {
@@ -70,18 +47,47 @@ function readStringTags(value: unknown): string[] {
   return [...new Set(value.map((tag) => (typeof tag === 'string' ? tag.trim() : '')).filter(Boolean))];
 }
 
+function normalizeBlacklistSource(
+  rawSource: unknown,
+  memberNumber: string,
+): 'billing-member' | 'tqms' {
+  const normalized = asText(rawSource).toLowerCase();
+  if (normalized === 'billing-member' || normalized === 'billing' || normalized === 'member') {
+    return 'billing-member';
+  }
+  if (normalized === 'tqms' || normalized === 'non-member') {
+    return 'tqms';
+  }
+  return memberNumber ? 'billing-member' : 'tqms';
+}
+
+function extractPatchedVersion(payload: unknown): number | null {
+  const root = asRecord(payload);
+  if (!root) return null;
+  const data = asRecord(root.data ?? root.Data) ?? root;
+  return readOptionalNumber(data.version);
+}
+
 function mapMemberBlacklistRowToRecord(value: unknown): VehicleBlacklistRecord | null {
   const row = asRecord(value);
   if (!row) return null;
 
   const metadata = asRecord(row.metadata);
+  const opMetadata = asRecord(row.operationalMetadata ?? row.operational_metadata);
   const vehicleId = readTextField(row, ['vehicleId', 'vehicle_id']);
   const vehicleNumber = readTextField(row, ['vehicleNumber', 'vehicle_number']);
   if (!vehicleId && !vehicleNumber) {
     return null;
   }
 
-  const id = readTextField(row, ['vehicleResourceId', 'vehicle_resource_id', 'cacheId', 'cache_id', 'id']) || vehicleId;
+  const vehicleResourceId = readTextField(row, [
+    'vehicleResourceId',
+    'vehicle_resource_id',
+    'cacheId',
+    'cache_id',
+    'id',
+  ]);
+  const id = vehicleResourceId || vehicleId;
   const memberNumber = readTextField(row, ['memberNumber', 'member_number']);
   const statusText = asText(row.status).toUpperCase();
   const isBlacklisted = (
@@ -89,33 +95,57 @@ function mapMemberBlacklistRowToRecord(value: unknown): VehicleBlacklistRecord |
     || row.is_blacklisted === true
     || statusText === 'BLACKLISTED'
     || metadata?.isBlacklisted === true
+    || opMetadata?.isBlacklisted === true
   );
 
-  const blacklistSource: 'billing-member' | 'tqms' = memberNumber
-    ? 'billing-member'
-    : 'tqms';
+  const blacklistSource = normalizeBlacklistSource(
+    row.blacklistSource ?? row.blacklist_source ?? metadata?.blacklistSource ?? opMetadata?.blacklistSource,
+    memberNumber,
+  );
+
+  const blacklistedBy = asText(
+    row.blacklistedBy
+    ?? row.blacklisted_by
+    ?? opMetadata?.blacklistedBy
+    ?? metadata?.blacklistedBy
+    ?? row.performedBy
+    ?? row.performed_by
+    ?? metadata?.performedBy,
+  ) || null;
 
   const tags = readStringTags(
     row.currentTags ?? row.current_tags ?? row.tags ?? metadata?.tags,
   );
 
+  const expectedVersion = readOptionalNumber(row.version ?? metadata?.version);
+
   return {
     id,
+    ...(vehicleResourceId ? { vehicleResourceId } : {}),
     vehicleId: vehicleId || id,
     vehicleNumber,
     vehicleType: readTextField(row, ['vehicleType', 'vehicle_type', 'tqmsVehicleType', 'tqms_vehicle_type']),
     ownerName: readTextField(row, ['ownerName', 'sawariDhaniName', 'owner_name', 'sanchalakName', 'operatorName']),
     phone: asText(row.phone),
-    branch: readTextField(row, ['branchName', 'branch', 'sanghBranch', 'sangh_branch']),
-    performedBy: asText(row.performedBy ?? row.performed_by ?? metadata?.performedBy) || null,
+    branch: readTextField(row, ['branchName', 'branch_name', 'branch', 'sanghBranch', 'sangh_branch']),
+    blacklistedBy,
+    performedBy: blacklistedBy,
     isBlacklisted,
-    blacklistedReason: asText(row.blacklistedReason ?? row.blacklisted_reason ?? metadata?.blacklistedReason) || null,
-    blacklistedAt: asText(row.blacklistedAt ?? row.blacklisted_at ?? metadata?.blacklistedAt) || null,
+    blacklistedReason: asText(
+      row.blacklistedReason ?? row.blacklisted_reason ?? opMetadata?.blacklistedReason ?? metadata?.blacklistedReason,
+    ) || null,
+    blacklistedAt: asText(
+      row.blacklistedAt ?? row.blacklisted_at ?? opMetadata?.blacklistedAt ?? metadata?.blacklistedAt,
+    ) || null,
     blacklistRemovalReason: asText(
-      row.blacklistRemovalReason ?? row.blacklist_removal_reason ?? metadata?.blacklistRemovalReason,
+      row.blacklistRemovalReason
+      ?? row.blacklist_removal_reason
+      ?? opMetadata?.blacklistRemovalReason
+      ?? metadata?.blacklistRemovalReason,
     ) || null,
     blacklistSource,
     tags,
+    ...(expectedVersion !== null ? { expectedVersion } : {}),
   };
 }
 
@@ -198,40 +228,75 @@ export async function fetchVehicleBlacklist(
     .sort((left, right) => (right.blacklistedAt ?? '').localeCompare(left.blacklistedAt ?? ''));
 }
 
-function updateManagedTags(tags: string[], isBlacklisted: boolean): string[] {
-  const customTags = tags.filter((tag) => tag.toLowerCase() !== 'blacklisted');
-  return [...new Set([
-    ...customTags,
-    ...(isBlacklisted ? ['blacklisted'] : []),
-  ])];
+async function resolveBlacklistTarget(input: {
+  vehicleId: string;
+  vehicleNumber: string;
+  vehicleResourceId?: string;
+  expectedVersion?: number | null;
+}): Promise<{ resourceId: string; expectedVersion: number | null }> {
+  const directResourceId = input.vehicleResourceId?.trim() ?? '';
+  if (directResourceId) {
+    return {
+      resourceId: directResourceId,
+      expectedVersion: input.expectedVersion ?? null,
+    };
+  }
+  const resource = await readVehicleResource(
+    input.vehicleId,
+    input.vehicleNumber,
+    undefined,
+  );
+  const resourceVersion = readOptionalNumber(resource.resource.version ?? resource.innerContent.version);
+  return {
+    resourceId: resource.id,
+    expectedVersion: input.expectedVersion ?? resourceVersion,
+  };
 }
 
-async function saveMetadata(
-  resource: VehicleResourceDocument,
-  metadataInput: VehicleStatusMetadata,
+async function patchVehicleTagsIfNeeded(
+  resourceId: string,
+  tags: readonly string[],
+  expectedVersion: number | null,
 ): Promise<void> {
-  const metadata = parseMetadata(metadataInput);
-  const innerContent = { ...resource.innerContent };
-  const existingMetadata = {
-    ...asRecord(resource.externalContent.metadata),
-    ...asRecord(resource.resource.metadata),
-    ...asRecord(innerContent.metadata),
+  const editable = extractEditableVehicleTags(tags);
+  await apiClient.patch<unknown>(endpoints.vehicles.patchTags(resourceId), {
+    managementTag: editable.managementTags[0] ?? '',
+    customTags: editable.customTags,
+    ...(expectedVersion !== null ? { expectedVersion } : {}),
+  });
+}
+
+function normalizedEditableTagKey(tags: readonly string[]): string {
+  const editable = extractEditableVehicleTags(tags);
+  return JSON.stringify({
+    m: editable.managementTags,
+    c: editable.customTags.map((tag) => tag.toLocaleLowerCase()).sort(),
+  });
+}
+
+async function patchBlacklist(input: {
+  vehicleId: string;
+  vehicleNumber: string;
+  vehicleResourceId?: string;
+  isBlacklisted: boolean;
+  reason?: string;
+  expectedVersion?: number | null;
+}): Promise<{ resourceId: string; version: number | null }> {
+  const { resourceId, expectedVersion } = await resolveBlacklistTarget(input);
+  const trimmedReason = input.reason?.trim() ?? '';
+  const body: Record<string, unknown> = {
+    isBlacklisted: input.isBlacklisted,
+    ...(trimmedReason ? { reason: trimmedReason } : {}),
+    ...(expectedVersion !== null ? { expectedVersion } : {}),
   };
-  const tags = updateManagedTags(metadata.tags, metadata.isBlacklisted);
-  const { isBlacklisted, ...metadataFields } = metadata;
-  delete existingMetadata.isBlacklisted;
-  innerContent.metadata = {
-    ...existingMetadata,
-    ...metadataFields,
-    tags,
+  const response = await apiClient.patch<unknown>(
+    endpoints.vehicles.patchBlacklist(resourceId),
+    body,
+  );
+  return {
+    resourceId,
+    version: extractPatchedVersion(response),
   };
-  innerContent.isBlacklisted = isBlacklisted;
-  if (isBlacklisted) {
-    innerContent.status = 'BLACKLISTED';
-  } else if (asText(innerContent.status).toUpperCase() === 'BLACKLISTED') {
-    delete innerContent.status;
-  }
-  await updateVehicleResource(resource, innerContent, resource.externalContent);
 }
 
 async function addVehicleToBlacklist(input: {
@@ -243,29 +308,26 @@ async function addVehicleToBlacklist(input: {
   at: string;
   performedBy: string | null;
   blacklistSource: 'billing-member' | 'tqms';
+  expectedVersion?: number | null;
 }): Promise<void> {
   const vehicleId = input.vehicleId.trim();
   if (!vehicleId) throw new Error('The selected vehicle is missing its TQMS VehicleId.');
-  if (!input.blacklistedReason.trim()) {
+  const reason = input.blacklistedReason.trim();
+  if (!reason) {
     throw new Error('A blacklisting reason is required.');
   }
-  const resource = await readVehicleResource(vehicleId, input.vehicleNumber, input.vehicleResourceId);
-  const currentMetadata = parseMetadata({
-    ...resource.innerContent,
-    ...asRecord(resource.externalContent.metadata),
-    ...asRecord(resource.resource.metadata),
-    ...asRecord(resource.innerContent.metadata),
-  });
-  if (currentMetadata.isBlacklisted) throw new Error('This vehicle is already blacklisted.');
-  await saveMetadata(resource, {
-    ...currentMetadata,
+  const { resourceId, version } = await patchBlacklist({
+    vehicleId,
+    vehicleNumber: input.vehicleNumber,
+    vehicleResourceId: input.vehicleResourceId,
     isBlacklisted: true,
-    blacklistedReason: input.blacklistedReason.trim(),
-    blacklistedAt: input.at,
-    tags: [...currentMetadata.tags, ...input.tags],
-    performedBy: input.performedBy,
-    blacklistSource: input.blacklistSource,
+    reason,
+    expectedVersion: input.expectedVersion,
   });
+  const editable = extractEditableVehicleTags(input.tags);
+  if (editable.allTags.length > 0) {
+    await patchVehicleTagsIfNeeded(resourceId, editable.allTags, version);
+  }
 }
 
 export async function createVehicleBlacklist(input: {
@@ -284,6 +346,7 @@ export async function createVehicleBlacklist(input: {
     at: input.at,
     performedBy: input.performedBy,
     blacklistSource: 'tqms',
+    expectedVersion: input.vehicle.vehicleResourceVersion ?? null,
   });
 }
 
@@ -294,6 +357,7 @@ export async function createMemberVehicleBlacklist(input: {
   blacklistedReason: string;
   at: string;
   performedBy: string | null;
+  expectedVersion?: number | null;
 }): Promise<void> {
   await addVehicleToBlacklist({
     ...input,
@@ -308,32 +372,39 @@ export async function updateVehicleBlacklist(input: {
   vehicleResourceId?: string;
   metadata: VehicleStatusMetadata;
   performedBy: string | null;
+  existingTags?: readonly string[];
+  wasBlacklisted?: boolean;
+  expectedVersion?: number | null;
 }): Promise<void> {
   if (!input.vehicleId.trim()) throw new Error('A TQMS VehicleId is required to update vehicle metadata.');
-  const resource = await readVehicleResource(
-    input.vehicleId,
-    input.vehicleNumber,
-    input.vehicleResourceId,
-  );
-  const existingMetadata = parseMetadata({
-    ...resource.innerContent,
-    ...asRecord(resource.externalContent.metadata),
-    ...asRecord(resource.resource.metadata),
-    ...asRecord(resource.innerContent.metadata),
-  });
-  const metadata = { ...existingMetadata, ...input.metadata, performedBy: input.performedBy };
-  if (existingMetadata.isBlacklisted && !metadata.isBlacklisted) {
-    const removalReason = metadata.blacklistRemovalReason?.trim();
+  const { metadata } = input;
+  let reason = '';
+  if (metadata.isBlacklisted) {
+    reason = metadata.blacklistedReason?.trim() ?? '';
+    if (!reason) {
+      throw new Error('A blacklisting reason is required.');
+    }
+  } else if (input.wasBlacklisted !== false) {
+    const removalReason = metadata.blacklistRemovalReason?.trim() ?? '';
     if (!removalReason) {
       throw new Error('A reason for removing the vehicle from the blacklist is required.');
     }
-    metadata.blacklistRemovalReason = removalReason;
+    reason = removalReason;
   }
-  if (!metadata.isBlacklisted) {
-    metadata.blacklistedReason = null;
-    metadata.blacklistedAt = null;
+  const { resourceId, version } = await patchBlacklist({
+    vehicleId: input.vehicleId,
+    vehicleNumber: input.vehicleNumber,
+    vehicleResourceId: input.vehicleResourceId,
+    isBlacklisted: metadata.isBlacklisted,
+    reason,
+    expectedVersion: input.expectedVersion ?? metadata.expectedVersion ?? null,
+  });
+  if (
+    input.existingTags !== undefined
+    && normalizedEditableTagKey(metadata.tags) !== normalizedEditableTagKey(input.existingTags)
+  ) {
+    await patchVehicleTagsIfNeeded(resourceId, metadata.tags, version);
   }
-  await saveMetadata(resource, metadata);
 }
 
 export async function removeMemberVehicleBlacklist(input: {
@@ -342,29 +413,19 @@ export async function removeMemberVehicleBlacklist(input: {
   vehicleResourceId?: string;
   blacklistRemovalReason: string;
   performedBy: string | null;
+  expectedVersion?: number | null;
 }): Promise<void> {
   if (!input.vehicleId.trim()) throw new Error('A TQMS VehicleId is required to update vehicle metadata.');
   const blacklistRemovalReason = input.blacklistRemovalReason.trim();
   if (!blacklistRemovalReason || blacklistRemovalReason.length > 300) {
     throw new Error('A reason for removing the vehicle from the blacklist is required (1-300 characters).');
   }
-  const resource = await readVehicleResource(
-    input.vehicleId,
-    input.vehicleNumber,
-    input.vehicleResourceId,
-  );
-  const existingMetadata = parseMetadata({
-    ...resource.innerContent,
-    ...asRecord(resource.externalContent.metadata),
-    ...asRecord(resource.resource.metadata),
-    ...asRecord(resource.innerContent.metadata),
-  });
-  await saveMetadata(resource, {
-    ...existingMetadata,
+  await patchBlacklist({
+    vehicleId: input.vehicleId,
+    vehicleNumber: input.vehicleNumber,
+    vehicleResourceId: input.vehicleResourceId,
     isBlacklisted: false,
-    blacklistedReason: null,
-    blacklistedAt: null,
-    blacklistRemovalReason,
-    performedBy: input.performedBy,
+    reason: blacklistRemovalReason,
+    expectedVersion: input.expectedVersion ?? null,
   });
 }

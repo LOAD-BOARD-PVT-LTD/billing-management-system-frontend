@@ -34,6 +34,7 @@ import { useAuditTrail } from '@/features/audit/hooks/useAuditLogs';
 import { usePermissions } from '@/features/permissions';
 import { PLATFORM_BREADCRUMB_LABELS } from '@/features/platform/model/navigation';
 import { deriveActivityTimeline } from '@/features/platform/utils/derive-platform-tenants';
+import { Role } from '@/types/auth';
 
 interface PlatformHeaderProps {
   onOpenMobileNavigation: () => void;
@@ -54,7 +55,7 @@ function formatEventTime(value: string): string {
 export function PlatformHeader({ onOpenMobileNavigation }: PlatformHeaderProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, logout } = useAuth();
+  const { user, hasRole, logout } = useAuth();
   const {
     tenantId,
     sanghBranch,
@@ -62,7 +63,8 @@ export function PlatformHeader({ onOpenMobileNavigation }: PlatformHeaderProps) 
     setActiveSanghBranch,
   } = useTenantContext();
   const { can } = usePermissions();
-  const canReadAudit = can('AuditTrailResource', 'READ');
+  const isSuperAdmin = hasRole(Role.SuperAdmin) || user?.role?.trim().toLowerCase() === 'superadmin';
+  const canReadAudit = isSuperAdmin && can('AuditTrailResource', 'READ');
   const { data: auditTrail, isLoading: isLoadingEvents } = useAuditTrail(5, 0, canReadAudit);
   const [search, setSearch] = useState('');
 

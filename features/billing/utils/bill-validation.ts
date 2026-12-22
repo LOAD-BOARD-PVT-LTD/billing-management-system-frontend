@@ -1,6 +1,240 @@
 import type { BillingLine, BillingVehicle } from '../model/types';
-import type { BillDetails } from '../model/bill.types';
+import type { BillDetails, BillResourceContent } from '../model/bill.types';
 import { normalizeBranchSlug } from '@/features/settings/api/tqms-sangh-branch-filter.api';
+import { canonicalizeVehicleNumber, toAsciiDigits } from '@/features/vehicle/identity/utils/vehicle-identity-matcher';
+import {
+  bikramSambatToGregorianIsoDate,
+  gregorianToBikramSambat,
+  parseBikramSambatDate,
+} from '@/utils/nepali-calender-dates/nepali-date';
+
+export type ExistingBillValidityLike = {
+  id?: string | number;
+  receiptNumber?: string;
+  status?: string;
+  isIgnored?: boolean;
+  billingType?: string;
+  vehicleId?: string | number;
+  vehicleNumber?: string;
+  currentVehicleNumber?: string;
+  validUntil?: string;
+  bill?: { content?: Partial<BillResourceContent> };
+  content?: Partial<BillResourceContent>;
+};
+
+export type ValidityPeriodOverlap = {
+  existingBillId: string;
+  receiptNumber: string;
+  existingValidUntil: string;
+  attemptedPeriodEnd: string;
+  itemTitle: string;
+};
+
+type ComparableDate = {
+  kind: 'AD' | 'BS';
+  key: string;
+  display: string;
+};
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+export function normalizeComparableValidityDate(raw: string | null | undefined): ComparableDate | null {
+  const cleaned = toAsciiDigits(String(raw ?? '')).trim();
+  if (!cleaned) return null;
+  const match = cleaned.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/u);
+  if (!match) return null;
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  const day = Number.parseInt(match[3], 10);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
+  if (month < 1 || month > 12 || day < 1 || day > 32) return null;
+
+  if (year >= 2050) {
+    const paddedBs = `${year}-${pad2(month)}-${pad2(day)}`;
+    const displayBs = `${year}/${pad2(month)}/${pad2(day)}`;
+    const parsedBs = parseBikramSambatDate(paddedBs);
+    if (parsedBs) {
+      try {
+        return {
+          kind: 'AD',
+          key: bikramSambatToGregorianIsoDate(parsedBs),
+          display: displayBs,
+        };
+      } catch {
+        // Fall through to BS comparison if outside AD conversion bounds.
+      }
+    }
+    return { kind: 'BS', key: paddedBs, display: displayBs };
+  }
+
+  if (day > 31) return null;
+  const isoAd = `${year}-${pad2(month)}-${pad2(day)}`;
+  let display = isoAd;
+  try {
+    const bs = gregorianToBikramSambat(new Date(year, month - 1, day));
+    display = `${bs.year}/${pad2(bs.month)}/${pad2(bs.day)}`;
+  } catch {
+    display = isoAd;
+  }
+  return { kind: 'AD', key: isoAd, display };
+}
+
+export function isPeriodicValidityItem(item: {
+  frequency?: 'ONE_TIME' | 'PERIODIC' | null;
+  period?: 'FISCAL_YEAR' | 'MONTH' | null;
+  validity?: 'SAME_DAY' | 'END_OF_MONTH' | 'END_OF_FISCAL_YEAR' | null;
+  billingMonths?: number | null;
+  isManual?: boolean;
+}): boolean {
+  if (item.isManual) return false;
+  if (item.frequency === 'PERIODIC') return true;
+  if (item.period === 'MONTH') return true;
+  if (typeof item.billingMonths === 'number' && item.billingMonths > 0) return true;
+  if (item.frequency === 'ONE_TIME') return false;
+  if (item.validity === 'END_OF_MONTH') return true;
+  return false;
+}
+
+function existingBillMatchesVehicle(
+  vehicle: Pick<BillingVehicle, 'tqmsVehicleId' | 'vehicleNumber'>,
+  bill: ExistingBillValidityLike,
+  content: Partial<BillResourceContent> | null,
+): boolean {
+  const newVid = String(vehicle.tqmsVehicleId ?? '').trim();
+  const existVid = String(content?.vehicle?.id ?? bill.vehicleId ?? '').trim();
+  if (newVid && existVid) {
+    return newVid === existVid;
+  }
+  const newPlate = canonicalizeVehicleNumber(vehicle.vehicleNumber);
+  const existingPlates = [
+    content?.vehicle?.vehicleNumber,
+    bill.currentVehicleNumber,
+    bill.vehicleNumber,
+  ]
+    .map((candidate) => canonicalizeVehicleNumber(String(candidate ?? '')))
+    .filter(Boolean);
+  if (!newPlate || existingPlates.length === 0) return false;
+  return existingPlates.includes(newPlate);
+}
+
+function pickLatestComparableDate(candidates: Array<ComparableDate | null>): ComparableDate | null {
+  let latest: ComparableDate | null = null;
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (!latest || (candidate.kind === latest.kind && candidate.key > latest.key)) {
+      latest = candidate;
+    }
+  }
+  return latest;
+}
+
+export function findValidityPeriodOverlaps(input: {
+  vehicle: Pick<BillingVehicle, 'tqmsVehicleId' | 'vehicleNumber'> | null;
+  details: Pick<BillDetails, 'periodStart' | 'periodEnd'> | null;
+  items: readonly BillingLine[];
+  existingBills?: readonly ExistingBillValidityLike[];
+}): ValidityPeriodOverlap[] {
+  const { vehicle, details, items, existingBills } = input;
+  if (!vehicle || !details || items.length === 0 || !existingBills || existingBills.length === 0) {
+    return [];
+  }
+
+  const periodicItems = items.filter(isPeriodicValidityItem);
+  if (periodicItems.length === 0) return [];
+
+  const newPeriodStart = normalizeComparableValidityDate(details.periodStart);
+  const overlaps: ValidityPeriodOverlap[] = [];
+
+  for (const bill of existingBills) {
+    const status = String(bill.status ?? '').trim().toUpperCase();
+    if (status === 'CANCELLED' || bill.isIgnored === true) continue;
+    if (status && status !== 'PAID') continue;
+
+    const content = bill.bill?.content ?? bill.content ?? null;
+    if (!existingBillMatchesVehicle(vehicle, bill, content)) continue;
+
+    const billingType = String(content?.billingType ?? bill.billingType ?? '').trim().toUpperCase();
+    if (billingType === 'GENERAL') continue;
+
+    const existingItems = Array.isArray(content?.items) ? content.items : [];
+    let existingValidUntil: ComparableDate | null = null;
+
+    if (existingItems.length > 0) {
+      const existingPeriodicItems = existingItems.filter((item) => isPeriodicValidityItem(item));
+      const hasLegacyPeriodicMonths = existingPeriodicItems.length === 0
+        && existingItems.every((item) => !item.frequency && !item.period && !item.validity)
+        && typeof content?.billingMonths === 'number'
+        && content.billingMonths > 0;
+      if (existingPeriodicItems.length === 0 && !hasLegacyPeriodicMonths) continue;
+
+      const itemValidUntils = existingPeriodicItems
+        .map((item) => normalizeComparableValidityDate(item.validUntil))
+        .filter((date): date is ComparableDate => date !== null);
+      existingValidUntil = itemValidUntils.length > 0
+        ? pickLatestComparableDate(itemValidUntils)
+        : pickLatestComparableDate([
+            normalizeComparableValidityDate(content?.periodEnd),
+            normalizeComparableValidityDate(bill.validUntil),
+          ]);
+    } else {
+      existingValidUntil = pickLatestComparableDate([
+        normalizeComparableValidityDate(content?.periodEnd),
+        normalizeComparableValidityDate(bill.validUntil),
+      ]);
+    }
+
+    if (!existingValidUntil) continue;
+
+    for (const newItem of periodicItems) {
+      const newPeriodEnd = normalizeComparableValidityDate(newItem.validUntil || details.periodEnd);
+      if (!newPeriodEnd || newPeriodEnd.kind !== existingValidUntil.kind) continue;
+
+      const regressesOrCovered = newPeriodEnd.key <= existingValidUntil.key;
+      const overlapsRange = Boolean(
+        newPeriodStart
+        && newPeriodStart.kind === existingValidUntil.kind
+        && newPeriodStart.key < existingValidUntil.key
+        && newPeriodEnd.key > existingValidUntil.key,
+      );
+      if (!regressesOrCovered && !overlapsRange) continue;
+
+      overlaps.push({
+        existingBillId: String(bill.id ?? ''),
+        receiptNumber: bill.receiptNumber || String(bill.id ?? ''),
+        existingValidUntil: existingValidUntil.display,
+        attemptedPeriodEnd: newPeriodEnd.display,
+        itemTitle: newItem.title.trim() || 'आवधिक शुल्क',
+      });
+    }
+  }
+
+  return overlaps;
+}
+
+export function getValidityOverlapMessages(input: {
+  vehicle: Pick<BillingVehicle, 'tqmsVehicleId' | 'vehicleNumber'> | null;
+  details: Pick<BillDetails, 'periodStart' | 'periodEnd'> | null;
+  items: readonly BillingLine[];
+  existingBills?: readonly ExistingBillValidityLike[];
+}): string[] {
+  const overlaps = findValidityPeriodOverlaps(input);
+  if (overlaps.length === 0) return [];
+
+  const maxExisting = overlaps.reduce((best, curr) => {
+    const bestDate = normalizeComparableValidityDate(best.existingValidUntil);
+    const currDate = normalizeComparableValidityDate(curr.existingValidUntil);
+    if (bestDate && currDate && bestDate.kind === currDate.kind && currDate.key > bestDate.key) {
+      return curr;
+    }
+    return best;
+  }, overlaps[0]);
+  const receiptSuffix = maxExisting.receiptNumber ? ` (रसीद: ${maxExisting.receiptNumber})` : '';
+  return [
+    `यो सवारीको आवधिक म्याद पहिले नै ${maxExisting.existingValidUntil}${receiptSuffix} सम्म भुक्तानी भइसकेको छ। नयाँ आवधिक शुल्क (${maxExisting.itemTitle}) को अन्त्य मिति ${maxExisting.attemptedPeriodEnd} पहिलेको म्यादभन्दा कम वा खप्टिने हुन मिल्दैन (VALIDITY_PERIOD_OVERLAP)। एक पटक लाग्ने शुल्क (जरिवाना/नामसारी/नम्बर परिवर्तन) मात्र बिल गर्न सकिन्छ।`,
+  ];
+}
 
 function collectVehicleBranchValues(vehicle: BillingVehicle): string[] {
   const values: string[] = [];
@@ -79,6 +313,7 @@ export function getBillValidationMessages(input: {
   blacklistError: string | null;
   isBlacklisted: boolean;
   activeSanghBranch?: string | null;
+  existingBills?: readonly ExistingBillValidityLike[];
 }): string[] {
   const {
     vehicle,
@@ -99,6 +334,7 @@ export function getBillValidationMessages(input: {
     blacklistError,
     isBlacklisted,
     activeSanghBranch,
+    existingBills,
   } = input;
   const messages: string[] = [];
   if (!vehicle) messages.push('पहिले सवारी छान्नुहोस्।');
@@ -108,6 +344,14 @@ export function getBillValidationMessages(input: {
   if (vehicle && isCheckingBlacklist) messages.push('सवारीको कालोसूची अवस्था जाँच हुँदैछ।');
   if (vehicle && blacklistError) messages.push(`कालोसूची अवस्था जाँच गर्न सकिएन: ${blacklistError}`);
   if (vehicle && isBlacklisted) messages.push('यो सवारी कालोसूचीमा छ। यसका लागि बिल बनाउन मिल्दैन।');
+  if (existingBills && existingBills.length > 0) {
+    messages.push(...getValidityOverlapMessages({
+      vehicle,
+      details,
+      items,
+      existingBills,
+    }));
+  }
   if (!details?.branchId) messages.push('बिलिङ शाखा छान्नुहोस्।');
   if (!details?.branchCode.trim()) messages.push('शाखाको कोड उपलब्ध छैन। बिलिङ शाखाको विवरण जाँच्नुहोस्।');
   if (!details?.fiscalYear) messages.push('वित्तीय वर्ष छान्नुहोस्।');

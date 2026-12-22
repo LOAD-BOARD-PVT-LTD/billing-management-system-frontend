@@ -95,11 +95,13 @@ function consumeStreamingLine(
   return tryParseJson(payload) ?? payload;
 }
 
-export function extractStreamRows(payload: unknown): unknown[] {
-  if (payload === undefined || payload === null) return [];
+export function extractStreamRows(payload: unknown, _depth = 0): unknown[] {
+  if (_depth > 8 || payload === undefined || payload === null) return [];
   if (typeof payload === 'string') {
+    if (_depth > 0) return [];
     const parsed = parseStreamedPayload(payload);
-    return parsed === payload ? [] : extractStreamRows(parsed);
+    if (parsed === payload || typeof parsed === 'string') return [];
+    return extractStreamRows(parsed, _depth + 1);
   }
   if (Array.isArray(payload)) {
     // Handle Rust tuple [rows, count]
@@ -115,7 +117,7 @@ export function extractStreamRows(payload: unknown): unknown[] {
       return candidate;
     }
     if (candidate && typeof candidate === 'object') {
-      return extractStreamRows(candidate);
+      return extractStreamRows(candidate, _depth + 1);
     }
     if ('id' in record || 'inner_content' in record || 'innerContent' in record) {
       return [record];
@@ -140,7 +142,10 @@ export function parseStreamedPayload(text: string): unknown {
   for (const line of lines) {
     const item = consumeStreamingLine(line, state);
     if (item === undefined) continue;
-    const nested = extractStreamRows(item);
+    // Plain-text non-JSON lines are not stream rows; skip recursing into extractStreamRows(string)
+    // to prevent mutual infinite recursion / RangeError stack overflow.
+    if (typeof item === 'string') continue;
+    const nested = extractStreamRows(item, 1);
     if (nested.length > 0) {
       rows.push(...nested);
     } else if (!isStreamControlEnvelope(item)) {

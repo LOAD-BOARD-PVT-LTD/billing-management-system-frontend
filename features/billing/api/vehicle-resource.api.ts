@@ -107,6 +107,7 @@ export type VehicleDisplacementInput = {
 	reason?: string;
 	performedBy?: string | null;
 	taggedAt?: string;
+	expectedVersion?: number | null;
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -747,45 +748,33 @@ export async function updateVehicleDisplacement(
 	input: VehicleDisplacementInput,
 	vehicleResourceId?: string,
 ): Promise<void> {
-	const resource = await readVehicleResource(vehicleId, vehicleNumber, vehicleResourceId);
-	const metadata = {
-		...(Array.isArray(resource.innerContent.tags) ? { tags: resource.innerContent.tags } : {}),
-		...asRecord(resource.externalContent.metadata),
-		...asRecord(resource.resource.metadata),
-		...asRecord(resource.innerContent.metadata),
-	};
-	const tags = metadata.tags ?? [];
-	if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== 'string')) {
-		throw new Error('VehicleResource metadata.tags must be a list of strings.');
+	const trimmedReason = input.reason?.trim() ?? '';
+	if (input.isDisplaced && !trimmedReason) {
+		throw new Error('A reason is required when marking a vehicle as displaced.');
 	}
-	const currentTags = tags.map((tag) => tag.trim()).filter(Boolean);
-	const tagsWithoutDisplaced = currentTags.filter((tag) => tag.toLocaleLowerCase() !== 'displaced');
-	const nextTags = input.isDisplaced
-		? [...tagsWithoutDisplaced, 'displaced']
-		: tagsWithoutDisplaced;
-	const nextMetadata: Record<string, unknown> = {
-		...metadata,
-		tags: [...new Set(nextTags)],
+
+	const directResourceId = vehicleResourceId?.trim() ?? '';
+	let targetResourceId = directResourceId;
+	let expectedVersion: number | null = input.expectedVersion ?? null;
+
+	if (!targetResourceId) {
+		const resource = await readVehicleResource(vehicleId, vehicleNumber, undefined);
+		targetResourceId = resource.id;
+		const rawVersion = resource.resource.version ?? resource.innerContent.version;
+		if (expectedVersion === null && typeof rawVersion === 'number' && Number.isFinite(rawVersion)) {
+			expectedVersion = rawVersion;
+		}
+	}
+
+	const payload: Record<string, unknown> = {
 		isDisplaced: input.isDisplaced,
+		...(input.isDisplaced ? { reason: trimmedReason } : {}),
+		...(expectedVersion !== null ? { expectedVersion } : {}),
 	};
 
-	if (input.isDisplaced) {
-		nextMetadata.displacedReason = input.reason?.trim() ?? '';
-		nextMetadata.displacedAt = input.taggedAt ?? new Date().toISOString();
-		nextMetadata.displacedBy = input.performedBy?.trim() || null;
-	} else {
-		delete nextMetadata.displacedReason;
-		delete nextMetadata.displacedAt;
-		delete nextMetadata.displacedBy;
-	}
-
-	await updateVehicleResource(
-		resource,
-		{
-			...resource.innerContent,
-			metadata: nextMetadata,
-		},
-		resource.externalContent,
+	await apiClient.patch<unknown>(
+		endpoints.vehicles.patchDisplacement(targetResourceId),
+		payload,
 	);
 }
 

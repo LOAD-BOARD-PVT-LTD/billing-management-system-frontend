@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { normalizeVehiclePlate } from '@/lib/server/vehicle-identity/normalize-plate';
+import { canonicalizeVehicleNumber } from '@/features/vehicle/identity/utils/vehicle-identity-matcher';
 
 export type VehicleOwnerResolutionAction =
   | 'KEEP_EXISTING_MEMBER'
@@ -74,8 +74,8 @@ export function normalizeOwnerFieldValue(
 }
 
 export function platesRepresentSameRegistration(oldPlate: string, currentPlate: string): boolean {
-  const oldNormalized = normalizeVehiclePlate(oldPlate);
-  const currentNormalized = normalizeVehiclePlate(currentPlate);
+  const oldNormalized = canonicalizeVehicleNumber(oldPlate);
+  const currentNormalized = canonicalizeVehicleNumber(currentPlate);
   return Boolean(oldNormalized && currentNormalized && oldNormalized === currentNormalized);
 }
 
@@ -111,7 +111,7 @@ export function fingerprintTqmsOwnerSource(input: {
 export function assertOwnerResolutionInput(input: OwnerResolutionInput): OwnerResolutionInput {
   if (!input.action) throw new Error('VEHICLE_OWNER_RESOLUTION_ACTION_REQUIRED');
   if (!OWNER_ACTIONS.has(input.action)) throw new Error('INVALID_VEHICLE_OWNER_RESOLUTION_ACTION');
-  if (!normalizeVehiclePlate(input.oldPlate) || !normalizeVehiclePlate(input.currentPlate)) {
+  if (!canonicalizeVehicleNumber(input.oldPlate) || !canonicalizeVehicleNumber(input.currentPlate)) {
     throw new Error('INVALID_VEHICLE_NUMBER');
   }
   const reason = input.reason?.trim() ?? '';

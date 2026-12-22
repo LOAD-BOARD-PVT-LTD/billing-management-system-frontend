@@ -91,9 +91,13 @@ export function normalizeMembersCountsPayload(payload: unknown): MembersCountsRe
 }
 
 function toMemberListRecord(row: JsonRecord, params?: MembersProjectedListParams): MemberListRecord {
+  const metadataRec = asRecord(row.metadata);
+  const opMetadataRec = asRecord(row.operationalMetadata ?? row.operational_metadata);
   const vehicleId = readText(row, ['vehicleId', 'vehicle_id']);
-  const ownerName = readText(row, ['ownerName', 'sawariDhaniName', 'owner_name'], '—');
-  const sanchalakName = readText(row, ['sanchalakName', 'operatorName'], ownerName);
+  const ownerName = readText(row, ['ownerName', 'sawariDhaniName', 'sawari_dhani_name', 'owner_name'], '—');
+  const sanchalakName = readText(row, ['sanchalakName', 'sanchalak_name', 'operatorName', 'operator_name'], ownerName);
+  const paperOwnerName = readText(row, ['paperOwnerName', 'paper_owner_name', 'sawariDhaniName', 'sawari_dhani_name'], ownerName);
+  const citizenshipNumber = readText(row, ['citizenshipNumber', 'citizenship_number', 'identityNumber', 'identity_number']);
   const status = normalizeMemberStatus(readText(row, ['status'], 'ACTIVE'));
   const rawBillingStatus = readText(row, ['billingStatus', 'billing_status']);
   const billingStatus = rawBillingStatus
@@ -110,11 +114,38 @@ function toMemberListRecord(row: JsonRecord, params?: MembersProjectedListParams
               : status)
       : status;
   const expiryDate = readText(row, ['expiryDate', 'validUntil', 'periodEnd', 'valid_until']);
-  const registrationDate = readText(row, ['registrationDate', 'registration_date', 'periodStart']);
+  const registrationDate = readText(row, ['registrationDate', 'registration_date', 'periodStart', 'period_start']);
   const billingDate = readText(row, ['billingDate', 'billing_date']);
+  const periodStart = readText(row, ['periodStart', 'period_start'], registrationDate);
   const fiscalYear = readText(row, ['fiscalYear', 'fiscal_year']);
-  const billNumber = readText(row, ['billNumber', 'receiptNumber', 'receipt_number']);
-  const metadataRec = asRecord(row.metadata);
+  const fiscalYearName = readText(row, ['fiscalYearName', 'fiscal_year_name'], fiscalYear);
+  const branchName = readText(row, ['branchName', 'branch_name', 'branch', 'sanghBranch', 'sangh_branch']);
+  const billNumber = readText(row, ['billNumber', 'bill_number', 'receiptNumber', 'receipt_number']);
+  const billIssuer = readText(row, ['billIssuer', 'bill_issuer', 'createdByName', 'created_by_name']);
+  const displacedReason = readText(row, ['displacedReason', 'displaced_reason'])
+    || readText(opMetadataRec, ['displacedReason', 'displaced_reason'])
+    || readText(metadataRec, ['displacedReason', 'displaced_reason']);
+  const displacedAt = readText(row, ['displacedAt', 'displaced_at'])
+    || readText(opMetadataRec, ['displacedAt', 'displaced_at'])
+    || readText(metadataRec, ['displacedAt', 'displaced_at']);
+  const displacedBy = readText(row, ['displacedBy', 'displaced_by'])
+    || readText(opMetadataRec, ['displacedBy', 'displaced_by'])
+    || readText(metadataRec, ['displacedBy', 'displaced_by']);
+  const blacklistedReason = readText(row, ['blacklistedReason', 'blacklisted_reason'])
+    || readText(opMetadataRec, ['blacklistedReason', 'blacklisted_reason'])
+    || readText(metadataRec, ['blacklistedReason', 'blacklisted_reason']);
+  const blacklistedAt = readText(row, ['blacklistedAt', 'blacklisted_at'])
+    || readText(opMetadataRec, ['blacklistedAt', 'blacklisted_at'])
+    || readText(metadataRec, ['blacklistedAt', 'blacklisted_at']);
+  const blacklistedBy = readText(row, ['blacklistedBy', 'blacklisted_by', 'performedBy', 'performed_by'])
+    || readText(opMetadataRec, ['blacklistedBy', 'blacklisted_by'])
+    || readText(metadataRec, ['blacklistedBy', 'blacklisted_by', 'performedBy']);
+  const blacklistSource = readText(row, ['blacklistSource', 'blacklist_source'])
+    || readText(opMetadataRec, ['blacklistSource', 'blacklist_source'])
+    || readText(metadataRec, ['blacklistSource', 'blacklist_source']);
+  const blacklistRemovalReason = readText(row, ['blacklistRemovalReason', 'blacklist_removal_reason'])
+    || readText(opMetadataRec, ['blacklistRemovalReason', 'blacklist_removal_reason'])
+    || readText(metadataRec, ['blacklistRemovalReason', 'blacklist_removal_reason']);
   const rawTagsSource = Array.isArray(row.currentTags)
     ? row.currentTags
     : Array.isArray(row.current_tags)
@@ -129,37 +160,48 @@ function toMemberListRecord(row: JsonRecord, params?: MembersProjectedListParams
     .map((tag) => tag.trim())
     .filter(Boolean);
   const editableTags = extractEditableVehicleTags(rawTagStrings);
+  const vehicleResourceId = readText(row, ['vehicleResourceId', 'vehicle_resource_id', 'cacheId', 'cache_id', 'id']);
   return {
     vehicleId: vehicleId || readText(row, ['vehicleNumber', 'id']),
-    vehicleResourceId: readText(row, ['vehicleResourceId', 'vehicle_resource_id', 'cacheId', 'cache_id']),
-    cacheId: readText(row, ['cacheId', 'cache_id', 'vehicleResourceId', 'vehicle_resource_id']),
+    vehicleResourceId,
+    cacheId: readText(row, ['cacheId', 'cache_id', 'vehicleResourceId', 'vehicle_resource_id', 'id']),
     memberNumber: readText(row, ['memberNumber', 'member_number'], vehicleId || '—'),
     vehicleNumber: readText(row, ['vehicleNumber', 'vehicle_number']),
     tqmsVehicleType: readText(row, ['tqmsVehicleType', 'tqms_vehicle_type']),
     ownerName,
     sanchalakName,
-    sawariDhaniName: readText(row, ['sawariDhaniName'], ownerName),
-    ownerCount: readNumber(row, ['ownerCount'], 1),
+    sawariDhaniName: readText(row, ['sawariDhaniName', 'sawari_dhani_name', 'paperOwnerName', 'paper_owner_name'], ownerName),
+    ...(paperOwnerName ? { paperOwnerName } : {}),
+    ...(citizenshipNumber ? { citizenshipNumber } : {}),
+    ownerCount: readNumber(row, ['ownerCount', 'owner_count'], 1),
     phone: readText(row, ['phone']),
     email: readText(row, ['email']),
     address: readText(row, ['address']),
     registrationDate,
     vehicleType: readText(row, ['vehicleType', 'vehicle_type']),
-    branchName: readText(row, ['branchName', 'branch', 'sanghBranch']),
+    branchName,
     branchCode: readText(row, ['branchCode', 'BranchCode']),
     fiscalYear,
-    fiscalYearName: readText(row, ['fiscalYearName'], fiscalYear),
+    fiscalYearName,
     billingDate,
-    periodStart: readText(row, ['periodStart'], registrationDate),
+    periodStart,
     expiryDate,
     billNumber,
-    billIssuer: readText(row, ['billIssuer', 'createdByName']),
-    paidAt: readText(row, ['paidAt'], billingDate),
+    billIssuer,
+    paidAt: readText(row, ['paidAt', 'paid_at'], billingDate),
     totalAmount: readNumber(row, ['totalAmount', 'total'], 0),
     isActive: status === 'ACTIVE' || billingStatus === 'ACTIVE' || Boolean(row.isActive ?? row.is_active),
-    isNew: status === 'NEW' || Boolean(row.isNew),
-    isDisplaced: status === 'DISPLACED' || Boolean(row.isDisplaced ?? row.displaced),
-    isBlacklisted: status === 'BLACKLISTED' || Boolean(row.isBlacklisted ?? row.blacklisted),
+    isNew: status === 'NEW' || Boolean(row.isNew ?? row.is_new),
+    isDisplaced: status === 'DISPLACED' || Boolean(row.isDisplaced ?? row.is_displaced ?? row.displaced),
+    isBlacklisted: status === 'BLACKLISTED' || Boolean(row.isBlacklisted ?? row.is_blacklisted ?? row.blacklisted),
+    ...(displacedReason ? { displacedReason } : {}),
+    ...(displacedAt ? { displacedAt } : {}),
+    ...(displacedBy ? { displacedBy } : {}),
+    ...(blacklistedReason ? { blacklistedReason } : {}),
+    ...(blacklistedAt ? { blacklistedAt } : {}),
+    ...(blacklistedBy ? { blacklistedBy } : {}),
+    ...(blacklistSource ? { blacklistSource } : {}),
+    ...(blacklistRemovalReason ? { blacklistRemovalReason } : {}),
     billingStatus,
     status,
     ...(editableTags.allTags.length > 0 ? { tags: editableTags.allTags } : {}),

@@ -125,8 +125,8 @@ describe('Centralized generic report PDF & Excel export engine', () => {
 
     assert.deepEqual(rows, [{ id: 'one' }, { id: 'two' }, { id: 'three' }]);
     assert.deepEqual(requestedPages, [
-      { page: 1, pageSize: 500 },
-      { page: 2, pageSize: 500 },
+      { page: 1, pageSize: 200 },
+      { page: 2, pageSize: 200 },
     ]);
   });
 

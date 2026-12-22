@@ -129,7 +129,9 @@ export function MahasangReportPage() {
   const mahasangSettings = useMahasangReportSettings();
   const branchScope = useReportBranchScope();
 
-  const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
+  const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters({
+    preserveFeeHeadOnFiscalYearChange: true,
+  });
   const reportFilters = useMemo(() => ({
     ...filters,
     user: 'all',
@@ -157,23 +159,40 @@ export function MahasangReportPage() {
   const { visibleColumns, applyColumns } = useMahasangReportColumns();
   const validDateRange = hasValidIncomeReportDateRange(filters);
 
+  const waitForMahasangSettings = mahasangSettings.isLoading && selectedVehicleTypesOverride === null;
+  const filterOptionsQuery = useReportFilterOptions(isProjectedApiEnabled, 'mahasang', filters.fiscalYear);
+
+  const resolvedFeeHead = useMemo(() => {
+    if (filters.feeHead === 'all') return 'all';
+    const opts = filterOptionsQuery.data?.feeHeadOptions?.length
+      ? filterOptionsQuery.data.feeHeadOptions
+      : (filterOptionsQuery.data?.feeHeads ?? []).map((title) => ({ value: title, label: title }));
+    if (opts.some((opt) => opt.value === filters.feeHead)) return filters.feeHead;
+    // When switching FY in the 2-mode Mahasangh dropdown, keep Membership Renewal mapped cleanly.
+    if (opts.length === 1) return opts[0].value;
+    return filters.feeHead;
+  }, [filterOptionsQuery.data, filters.feeHead]);
+
+  const effectiveFilters = useMemo(
+    () => (resolvedFeeHead === filters.feeHead ? filters : { ...filters, feeHead: resolvedFeeHead }),
+    [filters, resolvedFeeHead],
+  );
+
   const serverQueryParams: ServerReportQueryParams = useMemo(() => ({
     page: 1,
-    pageSize: 500,
-    fiscalYear: filters.fiscalYear !== 'all' ? filters.fiscalYear : undefined,
+    pageSize: 200,
+    fiscalYear: filters.fiscalYear || 'all',
     branch: branchScope.isAssignedBranchUser
       ? branchScope.branchId
       : filters.branch !== 'all' ? filters.branch : undefined,
     billType: filters.billType !== 'all' ? filters.billType : undefined,
-    feeHead: filters.feeHead !== 'all' ? filters.feeHead : undefined,
+    feeHead: resolvedFeeHead !== 'all' ? resolvedFeeHead : undefined,
     dateFrom: filters.dateFrom || undefined,
     dateTo: filters.dateTo || undefined,
     dateBasis: filters.dateBasis,
-    vehicleTypes: selectedVehicleTypes.length > 0 ? selectedVehicleTypes : undefined,
-  }), [branchScope.branchId, branchScope.isAssignedBranchUser, filters, selectedVehicleTypes]);
+    vehicleTypes: selectedVehicleTypes,
+  }), [branchScope.branchId, branchScope.isAssignedBranchUser, filters, resolvedFeeHead, selectedVehicleTypes]);
 
-  const waitForMahasangSettings = mahasangSettings.isLoading && selectedVehicleTypesOverride === null;
-  const filterOptionsQuery = useReportFilterOptions(isProjectedApiEnabled, 'mahasang');
   const serverQuery = useServerMahasangReport(
     serverQueryParams,
     isProjectedApiEnabled && validDateRange && branchScope.status === 'ready' && !waitForMahasangSettings,
@@ -445,7 +464,7 @@ export function MahasangReportPage() {
     if (!canUseServerRows) return rows;
     return sortMahasangReportRows(
       dedupeMahasangReportRowsById(
-        (await fetchAllServerReportRows(fetchServerMahasangReport, serverQueryParams))
+        (await fetchAllServerReportRows(fetchServerMahasangReport, { ...serverQueryParams, pageSize: 200 }))
           .map((entry, idx) => normalizeServerMahasangRow(entry, idx))
           .filter((entry): entry is MahasangReportRow => entry !== null)
           .filter((entry) => (!entry.branchId && !entry.branchName) || branchScope.matchesBranch(entry.branchId, entry.branchName)),
@@ -516,7 +535,7 @@ export function MahasangReportPage() {
       <ReportFiltersCard
         idPrefix="mahasang"
         ariaLabel="महासंघ रिपोर्ट फिल्टर"
-        filters={filters}
+        filters={effectiveFilters}
         fiscalYears={filterOptions.fiscalYears}
         branches={filterOptions.branches}
         feeHeads={filterOptions.feeHeads}

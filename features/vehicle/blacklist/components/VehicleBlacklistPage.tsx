@@ -44,6 +44,10 @@ export function VehicleBlacklistPage() {
         record.phone,
         record.branch,
         record.blacklistedReason ?? '',
+        record.blacklistRemovalReason ?? '',
+        record.blacklistedBy ?? '',
+        record.performedBy ?? '',
+        record.blacklistSource ?? '',
         ...record.tags,
       ].join(' ').toLocaleLowerCase().includes(normalizedSearch))
       .sort((left, right) => (right.blacklistedAt ?? '').localeCompare(left.blacklistedAt ?? ''));
@@ -72,8 +76,12 @@ export function VehicleBlacklistPage() {
     await updateRecord({
       vehicleId: record.vehicleId,
       vehicleNumber: record.vehicleNumber,
+      vehicleResourceId: record.vehicleResourceId || record.id,
       metadata,
       performedBy: user?.email ?? null,
+      existingTags: record.tags,
+      wasBlacklisted: record.isBlacklisted,
+      expectedVersion: record.expectedVersion ?? null,
     });
     toast({ title: t('vehicleBlacklist.updated') });
     setEditing(null);
@@ -83,7 +91,10 @@ export function VehicleBlacklistPage() {
     await updateRecord({
       vehicleId: record.vehicleId,
       vehicleNumber: record.vehicleNumber,
+      vehicleResourceId: record.vehicleResourceId || record.id,
       performedBy: user?.email ?? null,
+      wasBlacklisted: record.isBlacklisted,
+      expectedVersion: record.expectedVersion ?? null,
       metadata: {
         isBlacklisted: false,
         blacklistedReason: null,

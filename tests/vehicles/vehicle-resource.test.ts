@@ -26,10 +26,12 @@ function resource(id: string, vehicleId: string, vehicleNumber: string) {
 describe('VehicleResource identity lookup', () => {
   const originalGet = apiClient.get;
   const originalPut = apiClient.put;
+  const originalPatch = apiClient.patch;
 
   afterEach(() => {
     apiClient.get = originalGet;
     apiClient.put = originalPut;
+    apiClient.patch = originalPatch;
   });
 
   test('resolves directly by TQMS VehicleId without an active-only TQMS search', async () => {
@@ -143,9 +145,9 @@ describe('VehicleResource identity lookup', () => {
     );
   });
 
-  test('updates the newest resource when a vehicle ID has historical snapshots', async () => {
-    let updatedPath = '';
-    let updatedInnerContent: Record<string, unknown> | undefined;
+  test('resolves newest resource when a vehicle ID has historical snapshots and sends PATCH blacklist', async () => {
+    let patchedPath = '';
+    let patchedBody: Record<string, unknown> | undefined;
     const blacklistedHistory = resource('6305', '36002', 'Ga Pra-15-23-KHA-5555');
     const currentResource = resource('6341', '36002', 'Province-4-15-23-KHA-5555');
     const history = [
@@ -160,15 +162,16 @@ describe('VehicleResource identity lookup', () => {
         inner_content: {
           ...currentResource.inner_content,
           VehicleType: 'Container 6 Wheeler 20 ft',
+          version: 7,
         },
         external_content: { createdTime: '2026-11-03T11:33:15Z' },
       },
     ];
     apiClient.get = async <T>(): Promise<T> => JSON.parse(JSON.stringify([history, history.length]));
-    apiClient.put = async <T>(path: string, body?: unknown): Promise<T> => {
-      updatedPath = path;
-      updatedInnerContent = (body as { inner_content: Record<string, unknown> }).inner_content;
-      return undefined as T;
+    apiClient.patch = async <T>(path: string, body?: unknown): Promise<T> => {
+      patchedPath = path;
+      patchedBody = body as Record<string, unknown>;
+      return { success: true, version: 8 } as T;
     };
 
     await createMemberVehicleBlacklist({
@@ -179,9 +182,12 @@ describe('VehicleResource identity lookup', () => {
       performedBy: null,
     });
 
-    assert.equal(updatedPath, 'update/VehicleResource/6341');
-    assert.equal(updatedInnerContent?.VehicleType, 'Container 6 Wheeler 20 ft');
-    assert.equal(updatedInnerContent?.isBlacklisted, true);
+    assert.equal(patchedPath, 'vehicles/6341/blacklist');
+    assert.deepEqual(patchedBody, {
+      isBlacklisted: true,
+      reason: 'Test',
+      expectedVersion: 7,
+    });
   });
 
   test('uses the highest numeric resource ID when history records lack timestamps', async () => {
@@ -264,9 +270,9 @@ describe('VehicleResource identity lookup', () => {
     assert.equal(nonBilling.ownerName, 'Ram Bahadur');
     assert.equal(nonBilling.phone, '9800000001');
     assert.equal(nonBilling.isBlacklisted, true);
-    assert.equal(nonBilling.blacklistSource, 'tqms');
+    assert.equal(nonBilling.blacklistSource, 'billing-member');
     assert.deepEqual(nonBilling.tags, ['blacklisted', 'swoyam']);
-    assert.equal(billingMember.blacklistSource, 'billing-member');
+    assert.equal(billingMember.blacklistSource, 'tqms');
     assert.deepEqual(calledPaths, ['members/list?tab=all_blacklisted&fiscalYear=2083%2F84&page=1&pageSize=50']);
   });
 
@@ -361,74 +367,106 @@ describe('VehicleResource identity lookup', () => {
     assert.equal(records[0].blacklistSource, 'tqms');
   });
 
-  test('writes blacklist status where the blacklist search can find it', async () => {
-    let updatedInnerContent: Record<string, unknown> | undefined;
-    apiClient.get = async <T>(): Promise<T> => (
-      JSON.parse(JSON.stringify([resource('resource-773', '773', 'BA-09-KHA-5555')]))
-    );
-    apiClient.put = async <T>(_path: string, body?: unknown): Promise<T> => {
-      const request = body as { inner_content: Record<string, unknown> };
-      updatedInnerContent = request.inner_content;
-      return undefined as T;
+  test('parses blacklistedReason, blacklistedAt, blacklistedBy, blacklistSource, blacklistRemovalReason, and branch from MemberRowDto', async () => {
+    apiClient.get = async <T>(): Promise<T> => ({
+      total: 1,
+      page: 1,
+      pageSize: 50,
+      totalPages: 1,
+      rows: [
+        {
+          id: 9001,
+          vehicleId: 'V9001',
+          vehicleNumber: 'BA-1-KHA-9001',
+          vehicleType: 'Truck',
+          ownerName: 'Sita Sharma',
+          branchName: 'Birgunj',
+          status: 'BLACKLISTED',
+          isBlacklisted: true,
+          blacklistedReason: 'Unpaid penalty',
+          blacklistedAt: '2026-12-01T08:30:00Z',
+          blacklistedBy: 'admin@sangh.org',
+          blacklistSource: 'billing-member',
+          blacklistRemovalReason: 'Previous removal note',
+          currentTags: ['blacklisted', 'sangh'],
+        },
+      ],
+    }) as T;
+
+    const records = await fetchVehicleBlacklist(undefined, 'Birgunj', '2083/84');
+    assert.equal(records.length, 1);
+    assert.equal(records[0].vehicleResourceId, '9001');
+    assert.equal(records[0].branch, 'Birgunj');
+    assert.equal(records[0].blacklistedReason, 'Unpaid penalty');
+    assert.equal(records[0].blacklistedAt, '2026-12-01T08:30:00Z');
+    assert.equal(records[0].blacklistedBy, 'admin@sangh.org');
+    assert.equal(records[0].performedBy, 'admin@sangh.org');
+    assert.equal(records[0].blacklistSource, 'billing-member');
+    assert.equal(records[0].blacklistRemovalReason, 'Previous removal note');
+  });
+
+  test('calls PATCH /vehicles/{id}/blacklist directly when vehicleResourceId is supplied', async () => {
+    let getCalls = 0;
+    let patchedPath = '';
+    let patchedBody: Record<string, unknown> | undefined;
+    apiClient.get = async <T>(): Promise<T> => {
+      getCalls += 1;
+      return [] as T;
+    };
+    apiClient.patch = async <T>(path: string, body?: unknown): Promise<T> => {
+      patchedPath = path;
+      patchedBody = body as Record<string, unknown>;
+      return { success: true, version: 3 } as T;
     };
 
     await createMemberVehicleBlacklist({
       vehicleId: '773',
       vehicleNumber: 'BA-09-KHA-5555',
+      vehicleResourceId: 'resource-773',
       blacklistedReason: 'Test',
       at: '2026-10-30T10:00:00.000Z',
-      performedBy: null,
+      performedBy: 'admin@example.com',
+      expectedVersion: 2,
     });
 
-    assert.equal(updatedInnerContent?.isBlacklisted, true);
-    assert.equal(updatedInnerContent?.status, 'BLACKLISTED');
-    assert.equal(
-      (updatedInnerContent?.metadata as Record<string, unknown>).isBlacklisted,
-      undefined,
-    );
+    assert.equal(getCalls, 0);
+    assert.equal(patchedPath, 'vehicles/resource-773/blacklist');
+    assert.deepEqual(patchedBody, {
+      isBlacklisted: true,
+      reason: 'Test',
+      expectedVersion: 2,
+    });
   });
 
-  test('stores a required removal reason when removing a vehicle from the blacklist', async () => {
-    let updatedInnerContent: Record<string, unknown> | undefined;
-    apiClient.get = async <T>(): Promise<T> => (
-      JSON.parse(JSON.stringify([{
-        ...resource('resource-773', '773', 'BA-09-KHA-5555'),
-        inner_content: {
-          ...resource('resource-773', '773', 'BA-09-KHA-5555').inner_content,
-          status: 'BLACKLISTED',
-          isBlacklisted: true,
-          metadata: {
-            tags: ['blacklisted'],
-            blacklistedReason: 'Old reason',
-            blacklistedAt: '2026-10-30T10:00:00.000Z',
-          },
-        },
-      }]))
-    );
-    apiClient.put = async <T>(_path: string, body?: unknown): Promise<T> => {
-      const request = body as { inner_content: Record<string, unknown> };
-      updatedInnerContent = request.inner_content;
-      return undefined as T;
+  test('sends required removal reason via PATCH when removing a vehicle from the blacklist', async () => {
+    let patchedPath = '';
+    let patchedBody: Record<string, unknown> | undefined;
+    apiClient.patch = async <T>(path: string, body?: unknown): Promise<T> => {
+      patchedPath = path;
+      patchedBody = body as Record<string, unknown>;
+      return { success: true, version: 4 } as T;
     };
 
     await updateVehicleBlacklist({
       vehicleId: '773',
       vehicleNumber: 'BA-09-KHA-5555',
+      vehicleResourceId: '773',
+      wasBlacklisted: true,
+      existingTags: ['blacklisted'],
       metadata: {
         isBlacklisted: false,
         blacklistedReason: null,
         blacklistedAt: null,
         blacklistRemovalReason: 'Cleared outstanding dues',
-        tags: ['blacklisted'],
+        tags: [],
       },
       performedBy: 'admin@example.com',
     });
 
-    const metadata = updatedInnerContent?.metadata as Record<string, unknown>;
-    assert.equal(updatedInnerContent?.isBlacklisted, false);
-    assert.equal(updatedInnerContent?.status, undefined);
-    assert.equal(metadata.blacklistRemovalReason, 'Cleared outstanding dues');
-    assert.equal(metadata.blacklistedReason, null);
-    assert.deepEqual(metadata.tags, []);
+    assert.equal(patchedPath, 'vehicles/773/blacklist');
+    assert.deepEqual(patchedBody, {
+      isBlacklisted: false,
+      reason: 'Cleared outstanding dues',
+    });
   });
 });

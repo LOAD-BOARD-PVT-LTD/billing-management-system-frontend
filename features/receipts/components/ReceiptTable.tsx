@@ -19,7 +19,7 @@ interface ReceiptTableProps {
 	onDownload: (receipt: ReceiptRecord) => Promise<void>;
 	onSendSms: (receipt: ReceiptRecord) => Promise<void>;
 	onCancel: (receipt: ReceiptRecord, reason: string) => Promise<void>;
-	onCorrect: (receipt: ReceiptRecord, correction: import('@/features/receipts/api/bill-resource.api').ReceiptCorrection) => Promise<void>;
+	onCorrect: (receipt: ReceiptRecord, correction: import('@/features/receipts/api/bill-resource.api').ReceiptCorrection, reason: string) => Promise<void>;
 	onDelete?: (receipt: ReceiptRecord, reason: string) => Promise<void>;
 	onLoadReceipt?: (receipt: ReceiptRecord) => Promise<ReceiptRecord>;
 	paymentMethodOptions?: readonly string[];
