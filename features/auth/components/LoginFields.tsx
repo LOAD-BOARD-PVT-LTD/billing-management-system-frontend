@@ -1,7 +1,9 @@
 'use client';
 
+import { useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { ForgotPasswordDialog } from '@/features/auth/components/ForgotPasswordDialog';
 import { useTranslations } from '@/utils/translations';
 import { cn } from '@/utils/cn';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
@@ -68,6 +70,7 @@ export function LoginFields({
 }: LoginFieldsProps) {
   const { t } = useTranslations();
   const reduceMotion = useReducedMotion();
+  const [forgotPasswordOpen, setForgotPasswordOpen] = useState(false);
 
   return (
     <div className="space-y-3" aria-live="polite">
@@ -239,15 +242,21 @@ export function LoginFields({
 
       {                       }
       <div className="flex items-center justify-between pt-1">
-
         <button
           type="button"
-          className="text-[14px] font-semibold text-primary hover:text-primary-hover underline-offset-4 hover:underline transition-all duration-150 rounded-md px-2 py-1 hover:bg-primary/5 active:scale-95"
-          aria-disabled="true"
+          onClick={() => setForgotPasswordOpen(true)}
+          disabled={isSubmitting}
+          className="text-[14px] font-semibold text-primary hover:text-primary-hover underline-offset-4 hover:underline transition-all duration-150 rounded-md px-2 py-1 hover:bg-primary/5 active:scale-95 disabled:opacity-50"
         >
           {t('auth.forgotPassword')}
         </button>
       </div>
+
+      <ForgotPasswordDialog
+        open={forgotPasswordOpen}
+        initialEmail={formData.email}
+        onOpenChange={setForgotPasswordOpen}
+      />
     </div>
   );
 }

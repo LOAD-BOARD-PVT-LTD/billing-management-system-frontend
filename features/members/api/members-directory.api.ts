@@ -208,6 +208,15 @@ function normalizeMemberRow(raw: unknown, defaultStatus: MemberStatus = 'ACTIVE'
     return null;
   }
 
+  const explicitBillingStatus = pickText(sources, ['billingStatus', 'billing_status']).toUpperCase();
+  const resolvedBillingStatus: MemberStatus = (
+    explicitBillingStatus === 'ACTIVE' || explicitBillingStatus === 'NEW' || explicitBillingStatus === 'INACTIVE'
+  )
+    ? (explicitBillingStatus as MemberStatus)
+    : (status === 'BLACKLISTED' || status === 'DISPLACED')
+      ? (isActive ? 'ACTIVE' : isNew ? 'NEW' : defaultStatus)
+      : status;
+
   return {
     ...(vehicleId ? { vehicleId } : {}),
     ...(vehicleResourceId ? { vehicleResourceId, cacheId: vehicleResourceId } : {}),
@@ -233,7 +242,7 @@ function normalizeMemberRow(raw: unknown, defaultStatus: MemberStatus = 'ACTIVE'
     isNew,
     isDisplaced,
     isBlacklisted,
-    billingStatus: status === 'BLACKLISTED' || status === 'DISPLACED' ? defaultStatus : status,
+    billingStatus: resolvedBillingStatus,
     status,
   };
 }
@@ -501,7 +510,11 @@ function enrichBackendRecord(
     isNew: partial.isNew ?? calc?.isNew ?? false,
     isDisplaced: calc?.isDisplaced ?? vehicle?.isDisplaced ?? partial.isDisplaced ?? false,
     isBlacklisted: calc?.isBlacklisted ?? partial.isBlacklisted ?? false,
-    billingStatus: partial.billingStatus ?? calc?.billingStatus ?? 'ACTIVE',
+    billingStatus: (
+      partial.billingStatus && partial.billingStatus !== 'DISPLACED' && partial.billingStatus !== 'BLACKLISTED'
+        ? partial.billingStatus
+        : calc?.billingStatus ?? partial.billingStatus ?? 'ACTIVE'
+    ),
     status: calc?.isBlacklisted
       ? 'BLACKLISTED'
       : (calc?.isDisplaced || vehicle?.isDisplaced)
@@ -553,7 +566,7 @@ export function resolveMembersWithDirectory({
     const records = activeRows.map((row, index) => enrichBackendRecord(row, index, lookups));
     return {
       counts,
-      records: tab === 'active' ? filterCalculatedByTab(records, 'active') : records,
+      records: tab === 'active' || tab === 'inactive' ? filterCalculatedByTab(records, tab) : records,
     };
   }
 
@@ -566,7 +579,7 @@ export function resolveMembersWithDirectory({
         || allowedIds.has(record.memberNumber.trim().toLocaleLowerCase())
         || allowedNumbers.has(normalizeVehicleNumber(record.vehicleNumber))
       ));
-    return { counts, records: tab === 'active' ? filterCalculatedByTab(records, 'active') : records };
+    return { counts, records: tab === 'active' || tab === 'inactive' ? filterCalculatedByTab(records, tab) : records };
   }
 
   return {

@@ -9,6 +9,7 @@ import { useCan } from '@/features/permissions';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { useBillingRules } from '@/features/billing-rules/hooks/useBillingRules';
+import { useFilterVisibility } from '@/features/permissions/hooks/useFilterVisibility';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import { getMemberOwnerDisplayLines } from '@/features/receipts/utils/receipt-owners';
 import {
@@ -38,7 +39,7 @@ import {
   buildMahasangFilterOptions,
   filterMahasangReceipts,
 } from '@/features/reports/utils/mahasang-report-filters';
-import { formatReportAmount, formatReportDate, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
+import { formatReportAmount, formatReportDate, normalizeReportKey, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 import { buildMahasangRows, sortMahasangReportRows } from '@/features/reports/utils/summary-reports';
 import { resolveDefaultMahasangVehicleTypes } from '@/features/settings/api/mahasang-report-settings.api';
 import { useMahasangReportSettings } from '@/features/settings/hooks/useMahasangReportSettings';
@@ -71,11 +72,42 @@ function readServerNumber(record: Record<string, unknown>, keys: readonly string
 
 function dedupeMahasangReportRowsById(rows: readonly MahasangReportRow[]): MahasangReportRow[] {
   const seenIds = new Set<string>();
+  const byVehicleKey = new Map<string, MahasangReportRow>();
   const unique: MahasangReportRow[] = [];
   for (const row of rows) {
     if (seenIds.has(row.id)) continue;
     seenIds.add(row.id);
-    unique.push(row);
+    const vehicleKey = normalizeReportKey(row.vehicleNumber);
+    if (!vehicleKey || vehicleKey === '—' || vehicleKey === '-') {
+      unique.push({ ...row });
+      continue;
+    }
+    const existing = byVehicleKey.get(vehicleKey);
+    if (!existing) {
+      const copy = { ...row };
+      byVehicleKey.set(vehicleKey, copy);
+      unique.push(copy);
+      continue;
+    }
+    existing.membershipIncome += row.membershipIncome;
+    existing.otherIncome += row.otherIncome;
+    existing.total += row.total;
+    existing.periodMonths += row.periodMonths;
+    if (row.periodStart && (!existing.periodStart || row.periodStart < existing.periodStart)) {
+      existing.periodStart = row.periodStart;
+    }
+    if (row.periodEnd && (!existing.periodEnd || row.periodEnd > existing.periodEnd)) {
+      existing.periodEnd = row.periodEnd;
+    }
+    if ((!existing.note || existing.note === '—') && row.note && row.note !== '—') {
+      existing.note = row.note;
+    }
+    if ((!existing.ownerPhone || existing.ownerPhone === '—') && row.ownerPhone && row.ownerPhone !== '—') {
+      existing.ownerPhone = row.ownerPhone;
+    }
+    if ((!existing.previousVehicleNumber || existing.previousVehicleNumber === '—') && row.previousVehicleNumber && row.previousVehicleNumber !== '—') {
+      existing.previousVehicleNumber = row.previousVehicleNumber;
+    }
   }
   return unique;
 }
@@ -126,17 +158,29 @@ export function MahasangReportPage() {
   const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
   const canReadBillingRules = useCan('BillingRuleResource', 'READ');
   const branchesQuery = useBranches({ requireCompleteDetails: false });
+  const { showBranchFilter } = useFilterVisibility();
   const mahasangSettings = useMahasangReportSettings();
   const branchScope = useReportBranchScope();
 
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters({
     preserveFeeHeadOnFiscalYearChange: true,
   });
+  const [selectedBranchesOverride, setSelectedBranchesOverride] = useState<string[] | null>(null);
+  const selectedBranches = useMemo(() => {
+    if (branchScope.isAssignedBranchUser) return [];
+    if (selectedBranchesOverride !== null) return selectedBranchesOverride;
+    if (filters.branch && filters.branch !== 'all') {
+      return filters.branch.split(',').map((item) => item.trim()).filter(Boolean);
+    }
+    return [];
+  }, [branchScope.isAssignedBranchUser, filters.branch, selectedBranchesOverride]);
   const reportFilters = useMemo(() => ({
     ...filters,
     user: 'all',
-    ...(branchScope.isAssignedBranchUser ? { branch: 'all' } : {}),
-  }), [branchScope.isAssignedBranchUser, filters]);
+    ...(branchScope.isAssignedBranchUser
+      ? { branch: 'all', branches: [] }
+      : { branches: selectedBranches, branch: selectedBranches.length === 1 ? selectedBranches[0] : 'all' }),
+  }), [branchScope.isAssignedBranchUser, filters, selectedBranches]);
   const [selectedVehicleTypesOverride, setSelectedVehicleTypesOverride] = useState<string[] | null>(null);
   const [tableSearch, setTableSearch] = useState('');
   const [includeHeader, setIncludeHeader] = useState(true);
@@ -154,7 +198,7 @@ export function MahasangReportPage() {
     filters.dateTo,
     branchScope.isAssignedBranchUser
       ? branchScope.branchName ?? ''
-      : filters.branch === 'all' ? '' : filters.branch,
+      : selectedBranches.length === 0 ? '' : selectedBranches.join(', '),
   );
   const { visibleColumns, applyColumns } = useMahasangReportColumns();
   const validDateRange = hasValidIncomeReportDateRange(filters);
@@ -178,37 +222,75 @@ export function MahasangReportPage() {
     [filters, resolvedFeeHead],
   );
 
+  const selectedBranchMatchTokens = useMemo(() => {
+    const tokens = new Set<string>();
+    for (const selected of selectedBranches) {
+      const key = selected.trim().toLocaleLowerCase();
+      if (!key) continue;
+      tokens.add(key);
+      for (const branch of branchesQuery.records) {
+        const candidates = [branch.id, branch.code, branch.name]
+          .map((item) => String(item ?? '').trim().toLocaleLowerCase())
+          .filter(Boolean);
+        if (candidates.includes(key)) {
+          candidates.forEach((token) => tokens.add(token));
+        }
+      }
+    }
+    return tokens;
+  }, [branchesQuery.records, selectedBranches]);
+
+  const matchesSelectedBranches = useMemo(
+    () => (entry: Pick<MahasangReportRow, 'branchId' | 'branchName'>) => {
+      if (branchScope.isAssignedBranchUser || selectedBranchMatchTokens.size === 0) return true;
+      const entryTokens = [entry.branchId, entry.branchName]
+        .map((item) => String(item ?? '').trim().toLocaleLowerCase())
+        .filter(Boolean);
+      if (entryTokens.length === 0) return true;
+      return entryTokens.some((token) => selectedBranchMatchTokens.has(token));
+    },
+    [branchScope.isAssignedBranchUser, selectedBranchMatchTokens],
+  );
+
   const serverQueryParams: ServerReportQueryParams = useMemo(() => ({
     page: 1,
     pageSize: 200,
     fiscalYear: filters.fiscalYear || 'all',
-    branch: branchScope.isAssignedBranchUser
-      ? branchScope.branchId
-      : filters.branch !== 'all' ? filters.branch : undefined,
+    ...(branchScope.isAssignedBranchUser
+      ? { branch: branchScope.branchId }
+      : {
+          ...(selectedBranches.length === 1 ? { branch: selectedBranches[0] } : {}),
+          ...(selectedBranches.length > 0 ? { branches: selectedBranches } : {}),
+        }),
     billType: filters.billType !== 'all' ? filters.billType : undefined,
     feeHead: resolvedFeeHead !== 'all' ? resolvedFeeHead : undefined,
     dateFrom: filters.dateFrom || undefined,
     dateTo: filters.dateTo || undefined,
     dateBasis: filters.dateBasis,
+    sortDir: 'asc',
     vehicleTypes: selectedVehicleTypes,
-  }), [branchScope.branchId, branchScope.isAssignedBranchUser, filters, resolvedFeeHead, selectedVehicleTypes]);
+  }), [branchScope.branchId, branchScope.isAssignedBranchUser, filters, resolvedFeeHead, selectedBranches, selectedVehicleTypes]);
 
   const serverQuery = useServerMahasangReport(
     serverQueryParams,
     isProjectedApiEnabled && validDateRange && branchScope.status === 'ready' && !waitForMahasangSettings,
   );
 
+  const scopeFilteredServerRows = useMemo(
+    () => (serverQuery.data?.rows ?? [])
+      .map((entry, idx) => normalizeServerMahasangRow(entry, idx))
+      .filter((entry): entry is MahasangReportRow => entry !== null)
+      .filter((entry) => (!entry.branchId && !entry.branchName) || branchScope.matchesBranch(entry.branchId, entry.branchName)),
+    [branchScope, serverQuery.data?.rows],
+  );
   const serverRows = useMemo(
     () => sortMahasangReportRows(
       dedupeMahasangReportRowsById(
-        (serverQuery.data?.rows ?? [])
-          .map((entry, idx) => normalizeServerMahasangRow(entry, idx))
-          .filter((entry): entry is MahasangReportRow => entry !== null)
-          .filter((entry) => (!entry.branchId && !entry.branchName) || branchScope.matchesBranch(entry.branchId, entry.branchName)),
+        scopeFilteredServerRows.filter(matchesSelectedBranches),
       ),
       filters.dateBasis,
     ),
-    [branchScope, filters.dateBasis, serverQuery.data?.rows],
+    [filters.dateBasis, matchesSelectedBranches, scopeFilteredServerRows],
   );
   const canUseServerRows = Boolean(
     isProjectedApiEnabled
@@ -216,7 +298,7 @@ export function MahasangReportPage() {
     && !waitForMahasangSettings
     && serverQuery.data
     && !serverQuery.isError
-    && (serverQuery.data.rows.length === 0 || serverRows.length > 0),
+    && (serverQuery.data.rows.length === 0 || scopeFilteredServerRows.length > 0),
   );
   const shouldRunLegacy = !bootstrapLoading && (
     !isProjectedApiEnabled
@@ -255,6 +337,7 @@ export function MahasangReportPage() {
     const legacyOptions = buildMahasangFilterOptions({
       receipts: scopedRecords,
       systemBranches: branchesQuery.records,
+      serverBranches: filterOptionsQuery.data?.branches,
       billingRuleFeeHeads: billingRules.config.feeHeads,
       fiscalYears: billingRules.config.fiscalYears,
       selectedFiscalYear: filters.fiscalYear,
@@ -267,16 +350,15 @@ export function MahasangReportPage() {
     if (!canUseServerRows || !filterOptionsQuery.data) {
       return legacyOptions;
     }
+    const mergedFiscalYears = Array.from(new Set([
+      ...filterOptionsQuery.data.fiscalYears,
+      ...(bootstrap?.fiscalYears?.currentFiscalYear ? [bootstrap.fiscalYears.currentFiscalYear] : []),
+      ...(bootstrap?.fiscalYears?.selectableYears ?? []),
+      ...legacyOptions.fiscalYears,
+    ].filter(Boolean))).sort((left, right) => left.localeCompare(right, 'ne'));
     return {
-      fiscalYears: filterOptionsQuery.data.fiscalYears.length > 0
-        ? filterOptionsQuery.data.fiscalYears
-        : (legacyOptions.fiscalYears.length > 0
-            ? legacyOptions.fiscalYears
-            : Array.from(new Set([
-                bootstrap?.fiscalYears?.currentFiscalYear ?? '',
-                ...(bootstrap?.fiscalYears?.selectableYears ?? []),
-              ].filter(Boolean)))),
-      branches: filterOptionsQuery.data.branches.length > 0 ? filterOptionsQuery.data.branches : legacyOptions.branches,
+      fiscalYears: mergedFiscalYears.length > 0 ? mergedFiscalYears : legacyOptions.fiscalYears,
+      branches: legacyOptions.branches,
       feeHeads: filterOptionsQuery.data.feeHeadOptions?.length > 0
         ? filterOptionsQuery.data.feeHeadOptions
         : filterOptionsQuery.data.feeHeads.length > 0
@@ -467,7 +549,8 @@ export function MahasangReportPage() {
         (await fetchAllServerReportRows(fetchServerMahasangReport, { ...serverQueryParams, pageSize: 200 }))
           .map((entry, idx) => normalizeServerMahasangRow(entry, idx))
           .filter((entry): entry is MahasangReportRow => entry !== null)
-          .filter((entry) => (!entry.branchId && !entry.branchName) || branchScope.matchesBranch(entry.branchId, entry.branchName)),
+          .filter((entry) => (!entry.branchId && !entry.branchName) || branchScope.matchesBranch(entry.branchId, entry.branchName))
+          .filter(matchesSelectedBranches),
       ),
       filters.dateBasis,
     );
@@ -503,10 +586,11 @@ export function MahasangReportPage() {
     ? (serverQuery.isLoading && !serverQuery.data)
     : ((isLoading && records.length === 0) || (vehiclesQuery.isLoading && !hasVehicleData)));
 
-  const hasAnyFilterApplied = isFiltered || selectedVehicleTypes.length > 0;
+  const hasAnyFilterApplied = isFiltered || selectedVehicleTypes.length > 0 || selectedBranches.length > 0;
   const handleClearFilters = () => {
     clearFilters();
     setSelectedVehicleTypesOverride([]);
+    setSelectedBranchesOverride([]);
   };
 
   return (
@@ -538,12 +622,19 @@ export function MahasangReportPage() {
         filters={effectiveFilters}
         fiscalYears={filterOptions.fiscalYears}
         branches={filterOptions.branches}
+        selectedBranches={selectedBranches}
+        onBranchesChange={(next) => {
+          setSelectedBranchesOverride(next);
+          if (next.length === 0 && filters.branch !== 'all') {
+            updateFilter('branch', 'all');
+          }
+        }}
         feeHeads={filterOptions.feeHeads}
         vehicleTypes={filterOptions.vehicleTypes}
         selectedVehicleTypes={selectedVehicleTypes}
         vehicleTypeGroups={mahasangSettings.settings?.vehicleTypeGroups ?? []}
         defaultVehicleTypes={defaultVehicleTypes}
-        showBranchFilter={!branchScope.isAssignedBranchUser}
+        showBranchFilter={!branchScope.isAssignedBranchUser && showBranchFilter}
         onVehicleTypesChange={setSelectedVehicleTypesOverride}
         isFiltered={hasAnyFilterApplied}
         onUpdate={updateFilter}

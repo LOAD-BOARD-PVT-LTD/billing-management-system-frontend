@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/auth-context';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
@@ -171,6 +171,8 @@ export function BillingWorkspace() {
     mode: 'initial' | 'change';
     selectedIndex: number;
   } | null>(null);
+  const confirmedOwnerByVehicleRef = useRef<Map<string, number>>(new Map());
+  const manuallyConfirmedOwnerRef = useRef<Set<string>>(new Set());
   const [verifiedDistinctKeys, setVerifiedDistinctKeys] = useState<Set<string>>(() => new Set());
   const [linkedBlacklistedKeys, setLinkedBlacklistedKeys] = useState<Set<string>>(() => new Set());
   const [similarVehicleState, setSimilarVehicleState] = useState<{
@@ -330,8 +332,58 @@ export function BillingWorkspace() {
     return matchedIndex >= 0 ? matchedIndex : 1;
   }, []);
 
-  const triggerOwnerSafeguardIfNeeded = useCallback((vehicle: BillingVehicle) => {
+  const resolveConfirmedOwnerIndex = useCallback((
+    vehicle: BillingVehicle,
+    receipts: readonly ReceiptRecord[] = existingBills,
+  ): number | null => {
+    const owners = extractVehicleOwnersList(
+      vehicle.resourceContent?.Owners ?? vehicle.resourceContent?.owners,
+    );
+    if (owners.length <= 2) return null;
+
+    const vehicleKey = buildVehicleIdentityKey(vehicle);
+    const sessionIndex = confirmedOwnerByVehicleRef.current.get(vehicleKey);
+    if (sessionIndex !== undefined && sessionIndex >= 0 && sessionIndex < owners.length) {
+      return sessionIndex;
+    }
+
+    const targetId = vehicle.tqmsVehicleId.trim().toLocaleLowerCase();
+    const targetPlate = canonicalizeVehicleNumber(vehicle.vehicleNumber);
+    const matchingReceipt = receipts.find((receipt) => {
+      if (receipt.status === 'CANCELLED') return false;
+      const receiptVehicleId = receipt.bill.content.vehicle.id.trim().toLocaleLowerCase();
+      if (targetId && receiptVehicleId && receiptVehicleId === targetId) return true;
+      const receiptPlate = canonicalizeVehicleNumber(
+        receipt.currentVehicleNumber || receipt.bill.content.vehicle.vehicleNumber || receipt.vehicleNumber,
+      );
+      return Boolean(targetPlate && receiptPlate && receiptPlate === targetPlate);
+    });
+    if (!matchingReceipt) return null;
+
+    const billedOwnerName = (
+      matchingReceipt.bill.content.vehicle.ownerName || matchingReceipt.customerName
+    ).trim().toLocaleLowerCase();
+    if (!billedOwnerName) return null;
+
+    const matchedIndex = owners.findIndex(
+      (owner) => owner.name.trim().toLocaleLowerCase() === billedOwnerName,
+    );
+    return matchedIndex >= 0 ? matchedIndex : null;
+  }, [buildVehicleIdentityKey, existingBills]);
+
+  const triggerOwnerSafeguardIfNeeded = useCallback((
+    vehicle: BillingVehicle,
+    receipts: readonly ReceiptRecord[] = existingBills,
+  ) => {
     if (requiresDhaniOwnerSelection(vehicle.resourceContent?.Owners ?? vehicle.resourceContent?.owners)) {
+      const confirmedIndex = resolveConfirmedOwnerIndex(vehicle, receipts);
+      if (confirmedIndex !== null) {
+        setSelectedVehicle((current) => (
+          current && current.id === vehicle.id ? applySelectedDhaniOwner(current, confirmedIndex) : current
+        ));
+        setOwnerSelectDialog(null);
+        return;
+      }
       setOwnerSelectDialog({
         mode: 'initial',
         selectedIndex: getSelectedOwnerIndex(vehicle),
@@ -339,7 +391,20 @@ export function BillingWorkspace() {
       return;
     }
     setOwnerSelectDialog(null);
-  }, [getSelectedOwnerIndex]);
+  }, [existingBills, getSelectedOwnerIndex, resolveConfirmedOwnerIndex]);
+
+  useEffect(() => {
+    if (!selectedVehicle || !ownerSelectDialog || ownerSelectDialog.mode !== 'initial') return;
+    if (manuallyConfirmedOwnerRef.current.has(buildVehicleIdentityKey(selectedVehicle))) return;
+    const confirmedIndex = resolveConfirmedOwnerIndex(selectedVehicle, existingBills);
+    if (confirmedIndex !== null) {
+      confirmedOwnerByVehicleRef.current.set(buildVehicleIdentityKey(selectedVehicle), confirmedIndex);
+      setSelectedVehicle((current) => (
+        current && current.id === selectedVehicle.id ? applySelectedDhaniOwner(current, confirmedIndex) : current
+      ));
+      setOwnerSelectDialog(null);
+    }
+  }, [buildVehicleIdentityKey, existingBills, ownerSelectDialog, resolveConfirmedOwnerIndex, selectedVehicle]);
 
   const handleSelectVehicle = useCallback((
     vehicle: BillingVehicle,
@@ -729,6 +794,13 @@ export function BillingWorkspace() {
         ? { ...pendingInput, vehicle: { ...pendingInput.vehicle, ...vehicleIds } }
         : pendingInput;
       const bill = await createBill.create(billInput);
+      const ownersList = extractVehicleOwnersList(
+        billInput.vehicle.resourceContent?.Owners ?? billInput.vehicle.resourceContent?.owners,
+      );
+      if (ownersList.length > 2) {
+        const billedIndex = getSelectedOwnerIndex(billInput.vehicle);
+        confirmedOwnerByVehicleRef.current.set(buildVehicleIdentityKey(billInput.vehicle), billedIndex);
+      }
       setSavedBill(bill);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'भिल जाँच गर्दा समस्या आयो।';
@@ -781,6 +853,13 @@ export function BillingWorkspace() {
         ? { ...pendingSubmit, vehicle: { ...pendingSubmit.vehicle, ...vehicleIds } }
         : pendingSubmit;
       const bill = await createBill.create(billInput);
+      const ownersList = extractVehicleOwnersList(
+        billInput.vehicle.resourceContent?.Owners ?? billInput.vehicle.resourceContent?.owners,
+      );
+      if (ownersList.length > 2) {
+        const billedIndex = getSelectedOwnerIndex(billInput.vehicle);
+        confirmedOwnerByVehicleRef.current.set(buildVehicleIdentityKey(billInput.vehicle), billedIndex);
+      }
       setSavedBill(bill);
       setDuplicateMatches([]);
       setPendingSubmit(null);
@@ -1027,6 +1106,9 @@ export function BillingWorkspace() {
           initialSelectedIndex={ownerSelectDialog.selectedIndex}
           isInitialSafeguard={ownerSelectDialog.mode === 'initial'}
           onConfirm={(selectedIndex) => {
+            const key = buildVehicleIdentityKey(selectedVehicle);
+            confirmedOwnerByVehicleRef.current.set(key, selectedIndex);
+            manuallyConfirmedOwnerRef.current.add(key);
             setSelectedVehicle((current) => (
               current ? applySelectedDhaniOwner(current, selectedIndex) : current
             ));
@@ -1154,10 +1236,12 @@ export function BillingWorkspace() {
                   blacklistError={blacklistError}
                   assignedBranchId={restrictedAssignedBranchId}
                   defaultBranchId={userAssignedBranchId || undefined}
+                  userRole={authUser?.role}
                   existingBills={existingBills}
                   existingBillsError={existingBillsError}
                   downloadingReceiptId={downloadingReceiptId}
                   onFiscalYearChange={setSelectedFiscalYear}
+                  onBillingMonthsChange={setBillingMonths}
                   onReloadBillingRules={reloadBillingRules}
                   onBillingDetailsChange={handleBillingDetailsChange}
                   onUpdateItem={updateItem}

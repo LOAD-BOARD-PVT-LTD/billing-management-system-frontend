@@ -96,7 +96,8 @@ export function buildReportFiscalYearOptions(params: {
 
 export function buildReportBranchOptions(params: {
   receipts?: readonly Pick<ReceiptRecord, 'branchName'>[];
-  systemBranches?: readonly Pick<BranchRecord, 'id' | 'name'>[];
+  systemBranches?: readonly (Pick<BranchRecord, 'id' | 'name'> & Partial<Pick<BranchRecord, 'code' | 'status'>>)[];
+  serverBranches?: readonly string[];
   authUser?: Pick<User, 'id' | 'email' | 'name' | 'role'> | null;
   systemUsers?: readonly Pick<UserRecord, 'id' | 'email' | 'name' | 'branchId' | 'branchName'>[];
   allowedBranchIds?: readonly string[];
@@ -105,15 +106,27 @@ export function buildReportBranchOptions(params: {
   const {
     receipts = [],
     systemBranches = [],
+    serverBranches = [],
     authUser,
     systemUsers = [],
     allowedBranchIds,
     includeAllBranches = false,
   } = params;
 
+  const activeSystemBranches = systemBranches.filter((branch) => branch.status !== 'INACTIVE');
+  const canonicalizeBranchName = (rawName: string | null | undefined): string => {
+    const trimmed = String(rawName ?? '').trim();
+    if (!trimmed) return '';
+    const key = normalizeKey(trimmed);
+    const matched = activeSystemBranches.find((branch) => (
+      [branch.id, branch.code, branch.name].some((token) => token && normalizeKey(token) === key)
+    ));
+    return matched ? matched.name.trim() : trimmed;
+  };
+
   if (allowedBranchIds && allowedBranchIds.length > 0 && !allowedBranchIds.includes('*')) {
     const allowedSet = new Set(allowedBranchIds.map((item) => normalizeKey(item)));
-    const permittedBranches = systemBranches
+    const permittedBranches = activeSystemBranches
       .filter((branch) => allowedSet.has(normalizeKey(branch.id)) || allowedSet.has(normalizeKey(branch.name)))
       .map((branch) => branch.name);
     if (permittedBranches.length > 0) {
@@ -140,20 +153,23 @@ export function buildReportBranchOptions(params: {
   }
 
   return collectSortedUnique([
-    ...systemBranches.map((branch) => branch.name),
-    ...receipts.map((receipt) => receipt.branchName),
+    ...activeSystemBranches.map((branch) => branch.name),
+    ...serverBranches.map((branch) => canonicalizeBranchName(branch)),
+    ...receipts.map((receipt) => canonicalizeBranchName(receipt.branchName)),
   ]);
 }
 
 export function buildReportUserOptions(params: {
   receipts?: readonly Pick<ReceiptRecord, 'branchName' | 'userName'>[];
   systemUsers?: readonly Pick<UserRecord, 'name' | 'email' | 'branchId' | 'branchName'>[];
+  serverUsers?: readonly string[];
   systemBranches?: readonly Pick<BranchRecord, 'id' | 'name'>[];
   selectedBranch?: string;
 }): string[] {
   const {
     receipts = [],
     systemUsers = [],
+    serverUsers = [],
     systemBranches = [],
     selectedBranch = 'all',
   } = params;
@@ -199,6 +215,15 @@ export function buildReportUserOptions(params: {
   for (const label of primaryLabels) {
     const key = normalizeKey(label);
     if (!byKey.has(key)) byKey.set(key, label);
+  }
+  if (!isBranchScoped) {
+    for (const rawUser of serverUsers) {
+      if (!isDisplayableValue(rawUser)) continue;
+      const trimmed = rawUser.trim();
+      const key = normalizeKey(trimmed);
+      if (aliasedEmailKeys.has(key)) continue;
+      if (!byKey.has(key)) byKey.set(key, trimmed);
+    }
   }
   for (const receipt of scopedReceipts) {
     if (!isDisplayableValue(receipt.userName)) continue;

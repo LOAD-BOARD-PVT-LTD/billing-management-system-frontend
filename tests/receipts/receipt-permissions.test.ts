@@ -324,6 +324,21 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
       { canRead: true, canUpdate: false, canVoid: false, canDelete: false, canSendSms: false, inActionBranch: true },
     );
 
+    // Fail-closed: when backend omits createdBy.id & createdBy.username, colliding display name must NOT grant User mutation
+    const collidingDisplayNameReceipt = makeBranchReceipt('105', '6', 'Lalitpur', 'Lal');
+    collidingDisplayNameReceipt.userName = lalitpurUser.name;
+    collidingDisplayNameReceipt.bill.content.createdBy = undefined;
+    assert.equal(isReceiptCreatedByUser(collidingDisplayNameReceipt, lalitpurUser), false);
+    assert.deepEqual(
+      resolveReceiptActionPermissions({
+        receipt: collidingDisplayNameReceipt,
+        permissions: userWithRepairAndVoid,
+        user: lalitpurUser,
+        branches: BRANCHES,
+      }),
+      { canRead: true, canUpdate: false, canVoid: false, canDelete: false, canSendSms: false, inActionBranch: true },
+    );
+
     // Own receipt without admin-granted edit/cancel permissions -> denied
     const userWithoutRepairOrVoid = normalizePermissionsResponse(
       {
@@ -515,9 +530,13 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
     );
     assertContainsText(repairHtml, 'रसिद सुधार');
     assertContainsText(repairHtml, 'रसिदमा फर्कनुहोस्');
+    assertContainsText(repairHtml, 'परिवर्तनको समीक्षा');
+    assertContainsText(repairHtml, 'हालको विवरण');
+    assertContainsText(repairHtml, 'तपाईंको सुधार');
     assertContainsText(repairHtml, 'टिप्पणी (ऐच्छिक)');
     assertContainsText(repairHtml, 'कारण');
     assertContainsText(repairHtml, 'सुधार सुरक्षित गर्नुहोस्');
+    assert.ok(repairSource.includes('receipt.bill.content.items.length > 0'));
   });
 
   it('blocks vehicle number change confirmation in VehicleReconciliationView when permission is absent', () => {

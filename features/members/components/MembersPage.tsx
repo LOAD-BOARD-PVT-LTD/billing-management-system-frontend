@@ -130,9 +130,12 @@ export function MembersPage() {
   }, isProjectedApiEnabled && fiscalYearReady);
 
   const useProjectedMembers = Boolean(isProjectedApiEnabled && countsQuery.data && projectedListQuery.data);
-  const hasUnresolvedBlacklistedRows = Boolean(
+  const hasUnresolvedStatusRows = Boolean(
     useProjectedMembers
-    && projectedListQuery.data?.rows.some((row) => row.isBlacklisted && row.billingStatus === 'BLACKLISTED'),
+    && projectedListQuery.data?.rows.some((row) => (
+      (row.isBlacklisted && row.billingStatus === 'BLACKLISTED')
+      || (row.isDisplaced && row.billingStatus === 'DISPLACED')
+    )),
   );
   const activeMembersLookupQuery = useMembersProjectedList(
     {
@@ -141,7 +144,7 @@ export function MembersPage() {
       page: 1,
       pageSize: Math.max(countsQuery.data?.counts.active ?? 0, 100),
     },
-    useProjectedMembers && tab !== 'active' && tab !== 'inactive' && hasUnresolvedBlacklistedRows,
+    useProjectedMembers && tab !== 'active' && tab !== 'inactive' && hasUnresolvedStatusRows,
   );
   const activeProjectedVehicleIds = useMemo(
     () => (
@@ -299,9 +302,18 @@ export function MembersPage() {
       vehicleDetailsById,
     ],
   );
-  const resolvedCounts = (useProjectedMembers && countsQuery.data)
-    ? countsQuery.data.counts
-    : legacyDirectory.counts;
+  const resolvedCounts = useMemo(() => {
+    const baseCounts = (useProjectedMembers && countsQuery.data)
+      ? countsQuery.data.counts
+      : legacyDirectory.counts;
+    if (useProjectedMembers && projectedListQuery.data && !debouncedSearch.trim() && tab === 'displaced') {
+      return {
+        ...baseCounts,
+        displaced: projectedListQuery.data.total,
+      };
+    }
+    return baseCounts;
+  }, [countsQuery.data, debouncedSearch, legacyDirectory.counts, projectedListQuery.data, tab, useProjectedMembers]);
   const tabRecords = useMemo(
     () => (useProjectedMembers ? [] : legacyDirectory.records),
     [legacyDirectory.records, useProjectedMembers],
@@ -354,9 +366,12 @@ export function MembersPage() {
     if (useProjectedMembers && projectedListQuery.data) {
       return projectedListQuery.data.rows
         .filter((row) => tab !== 'active' || isActiveMemberRecord(row))
+        .filter((row) => tab !== 'inactive' || (!row.isBlacklisted && !row.isDisplaced))
         .map((row) => {
+          const isUnresolvedStatus = (row.isBlacklisted && row.billingStatus === 'BLACKLISTED')
+            || (row.isDisplaced && row.billingStatus === 'DISPLACED');
           const resolvedStatus = (
-            row.isBlacklisted && row.billingStatus === 'BLACKLISTED' && activeProjectedVehicleIds !== null
+            isUnresolvedStatus && activeProjectedVehicleIds !== null
           )
             ? (activeProjectedVehicleIds.has(row.vehicleId)
               ? { billingStatus: 'ACTIVE' as const, isActive: true }
@@ -474,6 +489,8 @@ export function MembersPage() {
       toast({ title: 'ट्याग सुरक्षित भयो।' });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: memberKeys.all }),
+        queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
+        queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.all }),
         queryClient.invalidateQueries({ queryKey: vehicleResourceKeys.all }),
         queryClient.invalidateQueries({ queryKey: billingKeys.all }),
       ]);
@@ -511,7 +528,7 @@ export function MembersPage() {
         vehicleId: record.vehicleId,
         vehicleNumber: record.vehicleNumber,
         vehicleResourceId: record.vehicleResourceId || record.cacheId,
-        reason: '',
+        reason: 'प्रयोगकर्ताद्वारा विस्थापित',
         taggedAt: new Date().toISOString(),
         performedBy: user?.email ?? null,
       });

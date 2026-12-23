@@ -12,8 +12,12 @@ import { toNepaliDigits } from '@/utils/numbers';
 
 function displayDate(value: string | null): string {
   if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : toNepaliDigits(date.toLocaleDateString('ne-NP'));
+  const trimmed = value.trim();
+  if (/^20[5-9]\d[-/]/u.test(trimmed)) {
+    return toNepaliDigits(trimmed.replaceAll('/', '-'));
+  }
+  const date = new Date(trimmed);
+  return Number.isNaN(date.getTime()) ? toNepaliDigits(trimmed) : toNepaliDigits(date.toLocaleDateString('ne-NP'));
 }
 
 type VehicleBlacklistTableProps = {

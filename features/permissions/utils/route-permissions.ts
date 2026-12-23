@@ -1,8 +1,21 @@
+import { isAdminOrSuperAdminRole } from '@/features/permissions/utils/normalize-permissions';
 import { canAny, evaluatePermission } from '@/features/permissions/utils/permission-helpers';
 import type {
   NormalizedPermissions,
   RoutePermissionRule,
 } from '@/features/permissions/types/permission.types';
+
+export const ADMIN_ONLY_DASHBOARD_ROUTES: readonly string[] = [
+  '/dashboard/billing-entities',
+  '/dashboard/billing-rules',
+  '/dashboard/branches',
+  '/dashboard/vehicle-types',
+  '/dashboard/elections',
+  '/dashboard/voters',
+  '/dashboard/users',
+  '/dashboard/notifications',
+  '/dashboard/settings',
+];
 
 export const ROUTE_PERMISSION_RULES: readonly RoutePermissionRule[] = [
   {
@@ -210,6 +223,13 @@ export function resolveRoutePermissionRule(pathname: string): RoutePermissionRul
   return null;
 }
 
+export function isAdminOnlyDashboardPath(pathname: string): boolean {
+  const normalized = normalizePathname(pathname);
+  return ADMIN_ONLY_DASHBOARD_ROUTES.some(
+    (path) => normalized === path || normalized.startsWith(`${path}/`),
+  );
+}
+
 export function canAccessRoute(
   pathname: string,
   permissions: NormalizedPermissions | null | undefined,
@@ -218,7 +238,12 @@ export function canAccessRoute(
     return false;
   }
 
-  const rule = resolveRoutePermissionRule(pathname);
+  const normalized = normalizePathname(pathname);
+  if (isAdminOnlyDashboardPath(normalized) && !isAdminOrSuperAdminRole(permissions.role)) {
+    return false;
+  }
+
+  const rule = resolveRoutePermissionRule(normalized);
   if (!rule) {
     return evaluatePermission(permissions, { resource: '*', action: '*' });
   }

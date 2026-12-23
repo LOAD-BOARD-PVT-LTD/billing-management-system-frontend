@@ -49,6 +49,7 @@ export function isFeeHeadWiseBillExcluded(receipt: ReceiptRecord): boolean {
 }
 
 export function getFeeHeadWiseVatExcludedTotal(receipt: ReceiptRecord): number {
+  if (isFeeHeadWiseBillExcluded(receipt)) return 0;
   const rawVat = Number(receipt.bill?.content?.vatAmount ?? 0);
   const vatAmount = Number.isFinite(rawVat) && rawVat > 0 ? rawVat : 0;
   if (vatAmount > 0) {
@@ -115,6 +116,7 @@ export function createFeeHeadWiseReportTemplate(options: {
       label: 'क्र.सं.',
       width: 34,
       align: 'center',
+      excelNumFmt: 'integer',
       pdfValue: (_row, index) => toNepaliDigits(index + 1),
       excelValue: (_row, index) => index + 1,
     },
@@ -144,6 +146,7 @@ export function createFeeHeadWiseReportTemplate(options: {
       width: 44,
       align: 'center',
       pdfValue: (row) => resolveVehicleFinalDigits(row.receipt.vehicleNumber, row.receipt.finalDigits) || '-',
+      excelValue: (row) => resolveVehicleFinalDigits(row.receipt.vehicleNumber, row.receipt.finalDigits) || '-',
     });
   }
   if (visibleColumnSet.has('vehicleType')) {
@@ -287,8 +290,9 @@ export function createMahasangReportTemplate(options: {
       label: columnLabels.periodMonths,
       width: 38,
       align: 'center',
-      pdfValue: (r) => toNepaliDigits(r.periodMonths),
-      excelValue: (r) => r.periodMonths,
+      excelNumFmt: 'integer',
+      pdfValue: (r) => toNepaliDigits(Math.round(r.periodMonths || 0)),
+      excelValue: (r) => Math.round(Number.isFinite(r.periodMonths) ? r.periodMonths : 0),
     },
     paymentMethod: { id: 'paymentMethod', label: columnLabels.paymentMethod, width: 46, align: 'center', pdfValue: (r) => r.paymentMethod || '-' },
     billingDate: { id: 'billingDate', label: columnLabels.billingDate, group: 'कारोबार मिति', width: 56, align: 'center', pdfValue: (r) => formatReportDate(r.billingDate) },
@@ -322,6 +326,7 @@ export function createMahasangReportTemplate(options: {
         label: 'सि.नं.',
         width: 34,
         align: 'center',
+        excelNumFmt: 'integer',
         pdfValue: (_r, idx) => toNepaliDigits(idx + 1),
         excelValue: (_r, idx) => idx + 1,
       },
@@ -366,8 +371,18 @@ export function createVehicleCategoryReportTemplate(options: {
   header: ReportHeaderDetails;
   visibleColumns?: VehicleCategoryReportColumnId[];
   includeHeader?: boolean;
+  includeFinalDigits?: boolean;
 }): ReportExportTemplate<VehicleCategoryExportRow> {
-  const { header, visibleColumns, includeHeader = true } = options;
+  const { header, visibleColumns, includeHeader = true, includeFinalDigits = true } = options;
+
+  const finalDigitsColumn: ReportExportColumn<VehicleCategoryExportRow> = {
+    id: 'finalDigits',
+    label: 'अन्तिम अङ्क',
+    width: 44,
+    align: 'center',
+    pdfValue: (r) => toEnglishDigits(r.finalDigits || '') || '-',
+    excelValue: (r) => toEnglishDigits(r.finalDigits || '') || '-',
+  };
 
   const columnMap: Record<VehicleCategoryReportColumnId, ReportExportColumn<VehicleCategoryExportRow>> = {
     serial: {
@@ -375,6 +390,7 @@ export function createVehicleCategoryReportTemplate(options: {
       label: 'सि.नं.',
       width: 32,
       align: 'center',
+      excelNumFmt: 'integer',
       pdfValue: (_r, i) => toNepaliDigits(i + 1),
       excelValue: (_r, i) => i + 1,
     },
@@ -401,7 +417,15 @@ export function createVehicleCategoryReportTemplate(options: {
     membershipIncome: { id: 'membershipIncome', label: 'सदस्यताबाट', group: 'आम्दानी शिर्षक', width: 48, align: 'right', pdfValue: (r) => formatReportAmount(r.membershipIncome), excelValue: (r) => r.membershipIncome },
     otherIncome: { id: 'otherIncome', label: 'अन्य आम्दानी', group: 'आम्दानी शिर्षक', width: 40, align: 'right', pdfValue: (r) => formatReportAmount(r.otherIncome), excelValue: (r) => r.otherIncome },
     total: { id: 'total', label: 'जम्मा', group: 'आम्दानी शिर्षक', width: 48, align: 'right', pdfValue: (r) => formatReportAmount(r.total), excelValue: (r) => r.total },
-    periodMonths: { id: 'periodMonths', label: 'अवधि महिना', width: 36, align: 'center', pdfValue: (r) => toNepaliDigits(r.periodMonths), excelValue: (r) => r.periodMonths },
+    periodMonths: {
+      id: 'periodMonths',
+      label: 'अवधि महिना',
+      width: 36,
+      align: 'center',
+      excelNumFmt: 'integer',
+      pdfValue: (r) => toNepaliDigits(Math.round(r.periodMonths || 0)),
+      excelValue: (r) => Math.round(Number.isFinite(r.periodMonths) ? r.periodMonths : 0),
+    },
     paymentMethod: { id: 'paymentMethod', label: 'भुक्तानी तरिका', width: 44, align: 'center', pdfValue: (r) => r.paymentMethod || '-' },
     billingDate: { id: 'billingDate', label: 'का. मिति', group: 'कारोबार मिति', width: 52, align: 'center', pdfValue: (r) => formatReportDate(r.billingDate) },
     periodStart: { id: 'periodStart', label: 'देखि', group: 'कारोबार मिति', width: 52, align: 'center', pdfValue: (r) => formatReportDate(r.periodStart) },
@@ -411,14 +435,20 @@ export function createVehicleCategoryReportTemplate(options: {
   const columns: ReportExportColumn<VehicleCategoryExportRow>[] = visibleColumns
     ? (() => {
         const visibleSet = new Set(visibleColumns);
-        return VEHICLE_CATEGORY_REPORT_COLUMN_OPTIONS
+        const mapped = VEHICLE_CATEGORY_REPORT_COLUMN_OPTIONS
           .filter((column) => visibleSet.has(column.id))
           .map((column) => columnMap[column.id]);
+        if (!includeFinalDigits) return mapped;
+        const vehicleIdx = mapped.findIndex((col) => col.id === 'vehicleNumber');
+        if (vehicleIdx >= 0) {
+          return [...mapped.slice(0, vehicleIdx + 1), finalDigitsColumn, ...mapped.slice(vehicleIdx + 1)];
+        }
+        return [finalDigitsColumn, ...mapped];
       })()
     : [
         columnMap.serial,
         columnMap.vehicleNumber,
-        { id: 'finalDigits', label: 'अन्तिम अङ्क', width: 44, align: 'center', pdfValue: (r) => toEnglishDigits(r.finalDigits || '') || '-' },
+        finalDigitsColumn,
         ...VEHICLE_CATEGORY_REPORT_COLUMN_OPTIONS.slice(2).map((column) => columnMap[column.id]),
       ];
 
@@ -481,7 +511,7 @@ export function createMemberTransactionReportTemplate(options: {
       metaPairs: profile.map(([label, value]) => ({ label, value: value || '—' })),
     },
     columns: [
-      { id: 'serial', label: 'सि.नं.', width: 38, align: 'center', pdfValue: (_r, i) => toNepaliDigits(i + 1), excelValue: (_r, i) => i + 1 },
+      { id: 'serial', label: 'सि.नं.', width: 38, align: 'center', excelNumFmt: 'integer', pdfValue: (_r, i) => toNepaliDigits(i + 1), excelValue: (_r, i) => i + 1 },
       { id: 'paymentDate', label: 'मिति', width: 76, align: 'center', pdfValue: (r) => formatReportDate(r.paymentDate) },
       { id: 'validUntil', label: 'मिति सम्म', width: 76, align: 'center', pdfValue: (r) => formatReportDate(r.validUntil) },
       { id: 'receiptNumber', label: 'रसिद नं.', width: 82, align: 'left', pdfValue: (r) => r.receiptNumber },

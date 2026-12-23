@@ -50,14 +50,30 @@ export function useBillingEntities(options?: { enabled?: boolean }) {
     ]),
   });
 
-  const reload = hasBootstrapBillingEntities ? () => refetchBootstrap() : () => query.refetch();
+  const reload = async () => {
+    await queryClient.invalidateQueries({ queryKey: BILLING_ENTITIES_QUERY_KEY });
+    await queryClient.invalidateQueries({ queryKey: bootstrapKeys.all });
+    if (hasBootstrapBillingEntities) {
+      const [bootstrapResult] = await Promise.all([
+        refetchBootstrap(),
+        queryClient.fetchQuery({
+          queryKey: BILLING_ENTITIES_QUERY_KEY,
+          queryFn: fetchBillingEntities,
+        }).then(() => ({ error: null })).catch((err: unknown) => ({ error: err })),
+      ]);
+      return bootstrapResult;
+    }
+    return query.refetch();
+  };
 
   return {
-    records: hasBootstrapBillingEntities ? (bootstrapEntities ?? EMPTY_BILLING_ENTITIES) : (query.data ?? EMPTY_BILLING_ENTITIES),
-    isLoading: hasBootstrapBillingEntities ? false : (!isUnauthenticated && bootstrapLoading) || query.isLoading,
-    isFetching: hasBootstrapBillingEntities ? bootstrapFetching : query.isFetching,
+    records: query.data ?? (hasBootstrapBillingEntities ? bootstrapEntities : undefined) ?? EMPTY_BILLING_ENTITIES,
+    isLoading: hasBootstrapBillingEntities && !query.data
+      ? false
+      : (!isUnauthenticated && bootstrapLoading) || query.isLoading,
+    isFetching: (hasBootstrapBillingEntities ? bootstrapFetching : false) || query.isFetching,
     isSaving: createMutation.isPending || updateMutation.isPending,
-    error: (hasBootstrapBillingEntities ? null : (query.error instanceof Error ? query.error.message : bootstrapError?.message ?? null))
+    error: ((hasBootstrapBillingEntities && !query.data) ? null : (query.error instanceof Error ? query.error.message : bootstrapError?.message ?? null))
       ?? (createMutation.error instanceof Error
         ? createMutation.error.message
         : updateMutation.error instanceof Error

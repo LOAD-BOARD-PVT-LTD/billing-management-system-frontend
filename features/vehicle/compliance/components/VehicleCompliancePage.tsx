@@ -54,6 +54,7 @@ import { usePageTqmsCompliance } from '@/features/vehicle/compliance/hooks/usePa
 import {
   DEFAULT_ARREARS_FILTERS,
   matchesUnpaidAge,
+  matchesVehicleTypes,
   normalizeComplianceDate,
   type ArrearsFiltersState,
 } from '@/features/vehicle/compliance/utils/arrears-filters';
@@ -172,6 +173,9 @@ function downloadArrearsReport(
     { id: 'phone', label: 'फोन नम्बर', width: 65, pdfValue: (r) => r.phone || '-' },
   ];
 
+  const includeDocumentDetailColumn = Boolean(
+    documentKey && documentKey !== 'bluebook' && documentKey !== 'checkPass',
+  );
   const trailingColumns: ReportExportTemplate<ArrearsListRow>['columns'] = documentKey && detailMeta
     ? [
         {
@@ -184,15 +188,17 @@ function downloadArrearsReport(
             return formatArrearsDateBs(period?.expiryBs || period?.expiryAd || r.expiryDate);
           },
         },
-        {
-          id: 'documentDetail',
-          label: detailMeta.header,
-          width: 95,
-          pdfValue: (r) => {
-            const period = resolveDocumentPeriodForRow(r, documentKey);
-            return getDocumentDetailDisplay(period, documentKey).primary;
-          },
-        },
+        ...(includeDocumentDetailColumn
+          ? [{
+              id: 'documentDetail',
+              label: detailMeta.header,
+              width: 95,
+              pdfValue: (r: ArrearsListRow) => {
+                const period = resolveDocumentPeriodForRow(r, documentKey);
+                return getDocumentDetailDisplay(period, documentKey).primary;
+              },
+            }]
+          : []),
         {
           id: 'status',
           label: 'स्थिति',
@@ -282,7 +288,8 @@ export function VehicleCompliancePage() {
     complianceStatus: !isDocumentView && filters.statusFilter !== 'all' ? filters.statusFilter : undefined,
     overdueAge: filters.unpaidAge !== 'all' ? filters.unpaidAge : undefined,
     phoneFilter: filters.phoneFilter !== 'all' ? filters.phoneFilter : undefined,
-    vehicleType: filters.vehicleType !== 'all' ? filters.vehicleType : undefined,
+    vehicleType: filters.vehicleTypes.length === 1 ? filters.vehicleTypes[0] : undefined,
+    ...(filters.vehicleTypes.length > 1 ? { vehicleTypes: filters.vehicleTypes.join(',') } : {}),
     dateFrom: filters.dateFrom || undefined,
     dateTo: filters.dateTo || undefined,
     search: debouncedSearch.trim() || undefined,
@@ -341,10 +348,10 @@ export function VehicleCompliancePage() {
       projectedVehicleTypes: projectedQuery.data?.vehicleTypes,
       rows: projectedQuery.data?.rows,
       legacyVehicles: scopedVehicles,
-      selectedVehicleType: filters.vehicleType,
+      selectedVehicleTypes: filters.vehicleTypes,
     }),
     [
-      filters.vehicleType,
+      filters.vehicleTypes,
       projectedQuery.data?.rows,
       projectedQuery.data?.vehicleTypes,
       scopedVehicles,
@@ -384,7 +391,16 @@ export function VehicleCompliancePage() {
 
   const filteredRows = useMemo(() => {
     if (useProjected && projectedQuery.data) {
-      return sortArrearsRows(projectedQuery.data.rows, sortColumn, sortDirection);
+      let projectedRows = projectedQuery.data.rows;
+      if (viewType === 'membership') {
+        projectedRows = projectedRows.filter((row) => Boolean(
+          row.receiptId || row.receiptNumber.trim() || row.billingDate.trim() || row.totalAmount !== undefined,
+        ));
+      }
+      if (filters.vehicleTypes.length > 0) {
+        projectedRows = projectedRows.filter((row) => matchesVehicleTypes(row.vehicleType, filters.vehicleTypes));
+      }
+      return sortArrearsRows(projectedRows, sortColumn, sortDirection);
     }
     const term = filters.search.trim().toLocaleLowerCase();
     const matched = listRows
@@ -396,7 +412,7 @@ export function VehicleCompliancePage() {
         row.phone,
         row.receiptNumber,
       ].join(' ').toLocaleLowerCase().includes(term))
-      .filter((row) => filters.vehicleType === 'all' || row.vehicleType === filters.vehicleType)
+      .filter((row) => matchesVehicleTypes(row.vehicleType, filters.vehicleTypes))
       .filter((row) => filters.phoneFilter === 'all' || (filters.phoneFilter === 'hasPhone' ? Boolean(row.phone.trim()) : !row.phone.trim()))
       .filter((row) => matchesArrearsBranch(row.branch, filters.branch))
       .filter((row) => {
@@ -412,7 +428,7 @@ export function VehicleCompliancePage() {
       });
 
     return sortArrearsRows(matched, sortColumn, sortDirection);
-  }, [documentKey, filters, isDocumentView, listRows, projectedQuery.data, sortColumn, sortDirection, useProjected]);
+  }, [documentKey, filters, isDocumentView, listRows, projectedQuery.data, sortColumn, sortDirection, useProjected, viewType]);
 
   const totalRowsCount = useProjected && projectedQuery.data ? projectedQuery.data.total : filteredRows.length;
   const pageCount = Math.max(1, Math.ceil(totalRowsCount / pageSize));
@@ -432,6 +448,30 @@ export function VehicleCompliancePage() {
     enabled: isDocumentView && !isLoadingList && !listRuleDisabled && !isStaleProjectedView,
   });
 
+  const applyDocumentViewFilters = (rows: ArrearsListRow[], skipLoadingRows: boolean) => (
+    rows.filter((row) => {
+      if (!documentKey) return true;
+      if (skipLoadingRows && filters.statusFilter !== 'all' && tqmsCompliance.loadingVehicles.has(row.vehicleNumber.trim())) {
+        return false;
+      }
+      const period = resolveDocumentPeriodForRow(row, documentKey);
+      if (filters.statusFilter !== 'all' && getDocumentComplianceStatus(period, row.documentStatus) !== filters.statusFilter) {
+        return false;
+      }
+      const rawExpiry = period?.expiryAd || period?.expiryBs || row.expiryDate;
+      if (filters.dateFrom || filters.dateTo) {
+        const normalizedExpiry = normalizeComplianceDate(rawExpiry);
+        if (!normalizedExpiry) return false;
+        if (filters.dateFrom && normalizedExpiry < filters.dateFrom) return false;
+        if (filters.dateTo && normalizedExpiry > filters.dateTo) return false;
+      }
+      if (filters.unpaidAge !== 'all' && !matchesUnpaidAge(rawExpiry, filters.unpaidAge)) {
+        return false;
+      }
+      return true;
+    })
+  );
+
   const displayPageRows = useMemo(() => {
     if (!isDocumentView || !documentKey) {
       return pageRows;
@@ -445,24 +485,19 @@ export function VehicleCompliancePage() {
       )
     ));
 
-    const statusFiltered = filters.statusFilter === 'all'
-      ? hydrated
-      : hydrated.filter((row) => {
-          if (tqmsCompliance.loadingVehicles.has(row.vehicleNumber.trim())) {
-            return false;
-          }
-          const period = resolveDocumentPeriodForRow(row, documentKey);
-          return getDocumentComplianceStatus(period, row.documentStatus) === filters.statusFilter;
-        });
+    const filteredDocRows = applyDocumentViewFilters(hydrated, true);
 
     if (sortColumn === 'expiryDate') {
-      return sortArrearsRows(statusFiltered, 'expiryDate', sortDirection);
+      return sortArrearsRows(filteredDocRows, 'expiryDate', sortDirection);
     }
 
-    return statusFiltered;
+    return filteredDocRows;
   }, [
     documentKey,
+    filters.dateFrom,
+    filters.dateTo,
     filters.statusFilter,
+    filters.unpaidAge,
     isDocumentView,
     pageRows,
     sortColumn,
@@ -484,22 +519,20 @@ export function VehicleCompliancePage() {
       )
     ));
 
-    const statusFiltered = filters.statusFilter === 'all'
-      ? hydrated
-      : hydrated.filter((row) => {
-          const period = resolveDocumentPeriodForRow(row, documentKey);
-          return getDocumentComplianceStatus(period, row.documentStatus) === filters.statusFilter;
-        });
+    const filteredDocRows = applyDocumentViewFilters(hydrated, false);
 
     if (sortColumn === 'expiryDate') {
-      return sortArrearsRows(statusFiltered, 'expiryDate', sortDirection);
+      return sortArrearsRows(filteredDocRows, 'expiryDate', sortDirection);
     }
 
-    return statusFiltered;
+    return filteredDocRows;
   }, [
     documentKey,
-    filteredRows,
+    filters.dateFrom,
+    filters.dateTo,
     filters.statusFilter,
+    filters.unpaidAge,
+    filteredRows,
     isDocumentView,
     sortColumn,
     sortDirection,
@@ -566,7 +599,7 @@ export function VehicleCompliancePage() {
     || viewType !== 'membership'
     || filters.statusFilter !== 'all'
     || filters.phoneFilter !== 'all'
-    || filters.vehicleType !== 'all'
+    || filters.vehicleTypes.length > 0
     || filters.datePreset !== 'all'
     || Boolean(filters.dateFrom || filters.dateTo)
     || filters.branch !== 'all'
@@ -584,6 +617,11 @@ export function VehicleCompliancePage() {
   };
   const viewLabel = VIEW_OPTIONS.find((option) => option.value === viewType)?.label ?? 'सदस्यता';
   const documentDetailMeta = documentKey ? getDocumentDetailColumnMeta(documentKey) : null;
+  const showDocumentDetailColumn = Boolean(
+    isDocumentView && documentDetailMeta && documentKey !== 'bluebook' && documentKey !== 'checkPass',
+  );
+  const showViewActionButton = !['bluebook', 'checkPass', 'routePermit'].includes(viewType);
+  const tableColSpan = isDocumentView ? (showDocumentDetailColumn ? 7 : 6) : 7;
 
   return (
     <section className="space-y-3 pb-5">
@@ -745,9 +783,11 @@ export function VehicleCompliancePage() {
                         onToggle={toggleSort}
                       />
                     </TableHead>
-                    <TableHead className="h-11 min-w-48 font-medium text-foreground/90">
-                      {documentDetailMeta.header}
-                    </TableHead>
+                    {showDocumentDetailColumn ? (
+                      <TableHead className="h-11 min-w-48 font-medium text-foreground/90">
+                        {documentDetailMeta.header}
+                      </TableHead>
+                    ) : null}
                     <TableHead className="h-11 w-28 font-medium text-foreground/90">
                       स्थिति
                     </TableHead>
@@ -836,6 +876,12 @@ export function VehicleCompliancePage() {
                             <span className="font-medium text-foreground">{ownerLine.name}</span>
                           </p>
                         ))}
+                        {row.ownerName.trim() && row.ownerName.trim() !== '—' && !ownerLines.some((line) => line.label === 'धनीको नाम:') ? (
+                          <p className="text-sm leading-snug">
+                            <span className="text-muted-foreground">धनीको नाम: </span>
+                            <span className="font-medium text-foreground">{row.ownerName.trim()}</span>
+                          </p>
+                        ) : null}
                         <p className="text-xs text-muted-foreground tabular-nums">
                           {row.phone || '—'}
                         </p>
@@ -847,9 +893,11 @@ export function VehicleCompliancePage() {
                           <TableCell className="py-3.5 whitespace-nowrap">
                             <span className="inline-block h-4 w-24 animate-pulse rounded bg-muted" aria-hidden="true" />
                           </TableCell>
-                          <TableCell className="py-3.5">
-                            <span className="inline-block h-4 w-36 animate-pulse rounded bg-muted" aria-hidden="true" />
-                          </TableCell>
+                          {showDocumentDetailColumn ? (
+                            <TableCell className="py-3.5">
+                              <span className="inline-block h-4 w-36 animate-pulse rounded bg-muted" aria-hidden="true" />
+                            </TableCell>
+                          ) : null}
                           <TableCell className="py-3.5 whitespace-nowrap">
                             <Badge variant="outline" className="rounded-full border-border/70 bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
                               जाँच हुँदैछ...
@@ -861,32 +909,34 @@ export function VehicleCompliancePage() {
                           <TableCell className="py-3.5 whitespace-nowrap text-sm font-medium text-foreground tabular-nums">
                             {expiryDisplay}
                           </TableCell>
-                          <TableCell className="py-3.5 text-sm text-foreground">
-                            <div className="flex items-center gap-1.5">
-                              <div>
-                                <p className="font-normal leading-snug text-foreground">
-                                  {docDetail.primary}
-                                </p>
-                                {docDetail.secondary ? (
-                                  <p className="mt-0.5 text-xs text-muted-foreground">
-                                    {docDetail.secondary}
+                          {showDocumentDetailColumn ? (
+                            <TableCell className="py-3.5 text-sm text-foreground">
+                              <div className="flex items-center gap-1.5">
+                                <div>
+                                  <p className="font-normal leading-snug text-foreground">
+                                    {docDetail.primary}
                                   </p>
+                                  {docDetail.secondary && documentKey !== 'routePermit' ? (
+                                    <p className="mt-0.5 text-xs text-muted-foreground">
+                                      {docDetail.secondary}
+                                    </p>
+                                  ) : null}
+                                </div>
+                                {docDetail.downloadUrl && showViewActionButton ? (
+                                  <a
+                                    href={docDetail.downloadUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    aria-label={`${row.vehicleNumber} कागजात खोल्नुहोस्`}
+                                    title="कागजात खोल्नुहोस्"
+                                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-primary hover:bg-primary/10"
+                                  >
+                                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </a>
                                 ) : null}
                               </div>
-                              {docDetail.downloadUrl ? (
-                                <a
-                                  href={docDetail.downloadUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  aria-label={`${row.vehicleNumber} कागजात खोल्नुहोस्`}
-                                  title="कागजात खोल्नुहोस्"
-                                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-primary hover:bg-primary/10"
-                                >
-                                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                                </a>
-                              ) : null}
-                            </div>
-                          </TableCell>
+                            </TableCell>
+                          ) : null}
                           <TableCell className="py-3.5 whitespace-nowrap">
                             <DocumentStatusBadge status={docStatus} />
                           </TableCell>
@@ -907,16 +957,18 @@ export function VehicleCompliancePage() {
                     )}
                     <TableCell className="py-3.5 pr-4 text-right">
                       <div className="inline-flex items-center justify-end gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`${row.vehicleNumber} विवरण हेर्नुहोस्`}
-                          title="विवरण हेर्नुहोस्"
-                          onClick={() => setDetailRow(row)}
-                        >
-                          <Eye className="h-4 w-4 text-foreground/80" aria-hidden="true" />
-                        </Button>
+                        {showViewActionButton ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`${row.vehicleNumber} विवरण हेर्नुहोस्`}
+                            title="विवरण हेर्नुहोस्"
+                            onClick={() => setDetailRow(row)}
+                          >
+                            <Eye className="h-4 w-4 text-foreground/80" aria-hidden="true" />
+                          </Button>
+                        ) : null}
                         {!isDocumentView ? (
                           <Button
                             type="button"
@@ -946,7 +998,7 @@ export function VehicleCompliancePage() {
               })}
               {displayPageRows.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-24 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={tableColSpan} className="h-24 text-center text-sm text-muted-foreground">
                     {listRuleDisabled
                       ? 'एडमिन सेटिङ्सबाट यस सूचीको नियम सक्रिय गर्नुहोस्।'
                       : isDocumentView && tqmsCompliance.isHydratingAny

@@ -230,4 +230,32 @@ describe('arrears and expiry list rows', () => {
     assert.equal(matchesArrearsBranch('मुख्य कार्यालय हेटौंडा', 'हेटौंडा'), false);
     assert.equal(matchesArrearsBranch('Loadboard sthaniya', 'Main Branch'), false);
   });
+
+  test('neverBilled excludes vehicles billed under another branch or previous plate (#20)', () => {
+    const renamedVehicle = {
+      ...vehicle('tqms-new', 'State-2-H1-OO-4545'),
+      previousVehicleIds: ['tqms-old'],
+      previousVehicleNumbers: ['State-2-H1-OO-4500'],
+      branch: 'Branch A',
+    };
+    const trulyNeverBilled = {
+      ...vehicle('tqms-unbilled', 'BA-99-KHA-9999'),
+      branch: 'Branch A',
+    };
+    const otherBranchReceipt = receipt('10', 'tqms-old', 'State-2-H1-OO-4500', 'rule-1', '2026-01-01', '');
+    otherBranchReceipt.branchName = 'Branch B';
+    otherBranchReceipt.bill.content.branch.name = 'Branch B';
+
+    const rows = getArrearsListRows({
+      view: 'neverBilled',
+      vehicles: [renamedVehicle, trulyNeverBilled],
+      receipts: [otherBranchReceipt],
+      paidExpiredRuleId: '',
+      monthlyFiscalYear: '',
+      monthlyRuleId: '',
+      branchFilter: 'Branch A',
+    });
+
+    assert.deepEqual(rows.map((row) => row.vehicleNumber), ['BA-99-KHA-9999']);
+  });
 });

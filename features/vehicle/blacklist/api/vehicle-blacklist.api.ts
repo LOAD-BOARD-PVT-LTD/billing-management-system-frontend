@@ -8,7 +8,6 @@ import { endpoints } from '@/lib/api/endpoints';
 import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
 import type { VehicleBlacklistRecord, VehicleStatusMetadata } from '@/features/vehicle/blacklist';
 import { dedupeVehicleBlacklistRecords } from '@/features/vehicle/blacklist/utils/dedupe-vehicle-blacklist';
-import { getNepaliFiscalYear } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -68,7 +67,7 @@ function extractPatchedVersion(payload: unknown): number | null {
   return readOptionalNumber(data.version);
 }
 
-function mapMemberBlacklistRowToRecord(value: unknown): VehicleBlacklistRecord | null {
+export function mapMemberBlacklistRowToRecord(value: unknown): VehicleBlacklistRecord | null {
   const row = asRecord(value);
   if (!row) return null;
 
@@ -90,12 +89,18 @@ function mapMemberBlacklistRowToRecord(value: unknown): VehicleBlacklistRecord |
   const id = vehicleResourceId || vehicleId;
   const memberNumber = readTextField(row, ['memberNumber', 'member_number']);
   const statusText = asText(row.status).toUpperCase();
+  const rawTags = readStringTags(
+    row.currentTags ?? row.current_tags ?? row.tags ?? metadata?.tags ?? opMetadata?.tags,
+  );
+  const lowerTags = new Set(rawTags.map((tag) => tag.toLocaleLowerCase()));
   const isBlacklisted = (
     row.isBlacklisted === true
     || row.is_blacklisted === true
     || statusText === 'BLACKLISTED'
     || metadata?.isBlacklisted === true
     || opMetadata?.isBlacklisted === true
+    || lowerTags.has('blacklisted')
+    || lowerTags.has('कालोसूची')
   );
 
   const blacklistSource = normalizeBlacklistSource(
@@ -110,12 +115,20 @@ function mapMemberBlacklistRowToRecord(value: unknown): VehicleBlacklistRecord |
     ?? metadata?.blacklistedBy
     ?? row.performedBy
     ?? row.performed_by
-    ?? metadata?.performedBy,
+    ?? opMetadata?.performedBy
+    ?? metadata?.performedBy
+    ?? row.updatedBy
+    ?? row.updated_by
+    ?? opMetadata?.updatedBy
+    ?? metadata?.updatedBy
+    ?? row.createdBy
+    ?? row.created_by
+    ?? row.billIssuer
+    ?? row.userName
+    ?? row.user_name,
   ) || null;
 
-  const tags = readStringTags(
-    row.currentTags ?? row.current_tags ?? row.tags ?? metadata?.tags,
-  );
+  const tags = rawTags;
 
   const expectedVersion = readOptionalNumber(row.version ?? metadata?.version);
 
@@ -132,10 +145,29 @@ function mapMemberBlacklistRowToRecord(value: unknown): VehicleBlacklistRecord |
     performedBy: blacklistedBy,
     isBlacklisted,
     blacklistedReason: asText(
-      row.blacklistedReason ?? row.blacklisted_reason ?? opMetadata?.blacklistedReason ?? metadata?.blacklistedReason,
+      row.blacklistedReason
+      ?? row.blacklisted_reason
+      ?? opMetadata?.blacklistedReason
+      ?? metadata?.blacklistedReason
+      ?? row.reason
+      ?? opMetadata?.reason
+      ?? metadata?.reason,
     ) || null,
     blacklistedAt: asText(
-      row.blacklistedAt ?? row.blacklisted_at ?? opMetadata?.blacklistedAt ?? metadata?.blacklistedAt,
+      row.blacklistedAt
+      ?? row.blacklisted_at
+      ?? opMetadata?.blacklistedAt
+      ?? metadata?.blacklistedAt
+      ?? row.taggedAt
+      ?? row.tagged_at
+      ?? opMetadata?.taggedAt
+      ?? metadata?.taggedAt
+      ?? row.updatedAt
+      ?? row.updated_at
+      ?? opMetadata?.updatedAt
+      ?? metadata?.updatedAt
+      ?? row.createdAt
+      ?? row.created_at,
     ) || null,
     blacklistRemovalReason: asText(
       row.blacklistRemovalReason
@@ -181,15 +213,16 @@ function unwrapMemberListPage(payload: unknown): {
 }
 
 async function fetchBlacklistedMembers(
-  fiscalYear: string,
+  fiscalYear?: string,
   signal?: AbortSignal,
 ): Promise<VehicleBlacklistRecord[]> {
   const collected: VehicleBlacklistRecord[] = [];
+  const normalizedFiscalYear = fiscalYear?.trim();
   for (let page = 1; page <= MAX_BLACKLIST_PAGES; page += 1) {
     const payload = await apiClient.get<unknown>(
       endpoints.members.list({
         tab: 'all_blacklisted',
-        fiscalYear,
+        ...(normalizedFiscalYear ? { fiscalYear: normalizedFiscalYear } : {}),
         page,
         pageSize: BLACKLIST_PAGE_SIZE,
       }),
@@ -219,12 +252,13 @@ export async function fetchVehicleBlacklist(
   branchName = '',
   fiscalYear?: string,
 ): Promise<VehicleBlacklistRecord[]> {
-  const resolvedFiscalYear = fiscalYear?.trim() || getNepaliFiscalYear(new Date());
+  const resolvedFiscalYear = fiscalYear?.trim() || undefined;
+  const resolvedBranch = branchName.trim();
   const records = await fetchBlacklistedMembers(resolvedFiscalYear, signal);
   if (records.length === 0) return [];
   return dedupeVehicleBlacklistRecords(records
     .filter((record) => record.isBlacklisted)
-    .filter((record) => !record.branch || matchesTqmsSanghBranch(record.branch, branchName)))
+    .filter((record) => !resolvedBranch || !record.branch || matchesTqmsSanghBranch(record.branch, resolvedBranch)))
     .sort((left, right) => (right.blacklistedAt ?? '').localeCompare(left.blacklistedAt ?? ''));
 }
 

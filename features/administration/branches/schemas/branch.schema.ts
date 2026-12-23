@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isApiError } from '@/lib/api/errors';
-import { validatePhoneNumber } from '@/lib/validation/phone';
+import { normalizePhoneInput, validatePhoneNumber } from '@/lib/validation/phone';
 import { toEnglishDigits } from '@/utils/numbers';
 import type { BranchFields, BranchRecord } from '../types/branch.types';
 
@@ -65,7 +65,7 @@ export function toBranchRequest(fields: BranchFields, id?: string) {
       name: fields.name.trim(),
       code: fields.code.trim(),
       address: fields.address.trim(),
-      phone: fields.phone.trim(),
+      phone: normalizePhoneInput(fields.phone),
       contactPerson: fields.contactPerson.trim(),
       billingEntityIds: fields.billingEntityIds.map((id) => /^\d+$/u.test(id) ? Number(id) : id),
       allowManualReceiptAmountOverride: fields.allowManualReceiptAmountOverride,

@@ -84,6 +84,8 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
           description: refreshError instanceof Error ? refreshError.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
           variant: 'destructive',
         });
+      } else {
+        toast({ title: 'बिलिङ नियम सूची अद्यावधिक भयो' });
       }
     } catch (refreshError) {
       toast({
@@ -105,7 +107,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
   const [frequencyFilter, setFrequencyFilter] = useState<Frequency | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<RuleStatus | 'all'>('all');
   const [sortColumn, setSortColumn] = useState<BillingRuleSortColumn>('feeHead');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc' | null>('asc');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc' | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [ruleEditorOpen, setRuleEditorOpen] = useState(false);

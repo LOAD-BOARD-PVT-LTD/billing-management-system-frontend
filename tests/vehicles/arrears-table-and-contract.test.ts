@@ -717,4 +717,67 @@ describe('Bakyauta Myad table formatting, multi-owner logic, and API contract', 
     assert.ok(pageSource.includes("const isRuleDrivenView = viewType === 'paidExpired' || viewType === 'monthlyPaid';"));
     assert.ok(pageSource.includes('isProjectedApiEnabled && !isRuleDrivenView'));
   });
+
+  test('hydrates alias compliance date keys and Owners from TQMS details, and enforces checkPass/bluebook/routePermit UI contracts (#26, #27, #42, #62)', () => {
+    const aliasCompliance = tqmsDetailsToVehicleCompliance({
+      VehicleId: 35634,
+      VehicleNumber: 'State-1-H1-HH-3434',
+      Compliance: {
+        CheckPass: {
+          IssuedAd: '2026-11-17',
+          ValidUntil: '2026-12-15',
+        },
+        Bluebook: {
+          Issued: { Bs: null, Ad: '2026-11-17' },
+          Expires: { Bs: null, Ad: '2027-11-17' },
+        },
+      },
+    } as unknown as Parameters<typeof tqmsDetailsToVehicleCompliance>[0]);
+
+    assert.equal(aliasCompliance.checkPass.startBs, '2083-08-01');
+    assert.equal(aliasCompliance.checkPass.expiryBs, '2083-08-29');
+    assert.equal(aliasCompliance.bluebook.expiryBs, '2084-08-02');
+
+    const rawRow = makeRow({
+      vehicleNumber: 'State-1-H1-HH-3434',
+      expiryDate: '',
+      ownerName: '',
+      operatorName: '',
+      raw: {
+        compliance: {
+          checkPass: {
+            expiryAd: '2026-12-15',
+          },
+        },
+      },
+    });
+    assert.equal(resolveDocumentPeriodForRow(rawRow, 'checkPass')?.expiryBs, '2083-08-29');
+
+    const mergedWithOwners = mergeArrearsRowWithTqmsDetails(
+      rawRow,
+      'routePermit',
+      {
+        VehicleId: 35634,
+        VehicleNumber: 'State-1-H1-HH-3434',
+        Owners: [
+          { Name: 'Sanchalak One', Phone: '9800000001', IsSanchalak: true },
+          { Name: 'Dhani Two', Phone: '9800000002', IsSawariDhani: true },
+        ],
+        Compliance: {
+          RoutePermit: {
+            Route: 'Birgunj - Hetauda',
+            ExpiryAd: '2027-11-17',
+          },
+        },
+      } as Parameters<typeof mergeArrearsRowWithTqmsDetails>[2],
+    );
+    assert.equal(mergedWithOwners.ownerName, 'Dhani Two');
+    assert.equal(mergedWithOwners.operatorName, 'Sanchalak One');
+
+    const pageSource = readWorkspaceFile('features', 'vehicle', 'compliance', 'components', 'VehicleCompliancePage.tsx');
+    assert.ok(pageSource.includes("documentKey !== 'bluebook' && documentKey !== 'checkPass'"));
+    assert.ok(pageSource.includes("!['bluebook', 'checkPass', 'routePermit'].includes(viewType)"));
+    assert.ok(pageSource.includes('धनीको नाम: '));
+    assert.ok(pageSource.includes("downloadArrearsReport('pdf'"));
+  });
 });

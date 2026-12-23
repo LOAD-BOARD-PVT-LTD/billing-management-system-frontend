@@ -173,7 +173,7 @@ export function TqmsOwnerDirectoryPage() {
             owner.phone,
             owner.identityNumber,
             owner.address,
-            ...owner.vehicles.flatMap((vehicle) => [vehicle.vehicleNumber, vehicle.tqmsVehicleType]),
+            ...owner.vehicles.flatMap((vehicle) => [vehicle.vehicleId, vehicle.vehicleNumber, vehicle.tqmsVehicleType]),
           ].join(' ').toLocaleLowerCase(),
         }))
       : []),
@@ -318,7 +318,14 @@ export function TqmsOwnerDirectoryPage() {
                 {pageOwners.map((owner) => (
                   <Fragment key={owner.key}>
                     <TableRow className="align-middle">
-                      <TableCell className="max-w-64 font-medium">{owner.name}</TableCell>
+                      <TableCell className="max-w-64 font-medium">
+                        <p>{owner.name}</p>
+                        {owner.vehicles.length > 0 ? (
+                          <p className="mt-0.5 truncate text-[11px] font-normal text-muted-foreground" title={owner.vehicles.map((v) => v.vehicleNumber || v.vehicleId).join(', ')}>
+                            {owner.vehicles.map((v) => v.vehicleNumber || v.vehicleId).join(', ')}
+                          </p>
+                        ) : null}
+                      </TableCell>
                       <TableCell>{owner.type || '—'}</TableCell>
                       <TableCell className="whitespace-nowrap">{owner.phone || '—'}</TableCell>
                       <TableCell className="max-w-72">{owner.address || '—'}</TableCell>

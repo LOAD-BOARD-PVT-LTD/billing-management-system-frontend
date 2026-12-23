@@ -145,12 +145,22 @@ export function getArrearsListRows(options: ArrearsListOptions): ArrearsListRow[
   const toRow = (receipt: ReceiptRecord) => rowFromReceipt(receipt, vehicleById, vehicleByNumber);
 
   if (view === 'neverBilled') {
-    const billedKeys = new Set(membershipReceipts.flatMap((receipt) => identityKeys(
+    const allPaidMembershipReceipts = options.receipts.filter(
+      (receipt) => receipt.billingType === 'MEMBERSHIP' && receipt.status === 'PAID',
+    );
+    const billedKeys = new Set(allPaidMembershipReceipts.flatMap((receipt) => identityKeys(
       receipt.bill.content.vehicle.id,
       receipt.bill.content.vehicle.vehicleNumber,
     )));
     return options.vehicles
-      .filter((vehicle) => !identityKeys(vehicle.vehicleId, vehicle.vehicleNumber).some((key) => billedKeys.has(key)))
+      .filter((vehicle) => {
+        const vehicleKeys = [
+          ...identityKeys(vehicle.vehicleId, vehicle.vehicleNumber),
+          ...(vehicle.previousVehicleIds ?? []).flatMap((prevId) => identityKeys(prevId, '')),
+          ...(vehicle.previousVehicleNumbers ?? []).flatMap((prevNum) => identityKeys('', prevNum)),
+        ];
+        return !vehicleKeys.some((key) => billedKeys.has(key));
+      })
       .map((vehicle) => ({
         key: `vehicle:${vehicle.vehicleId}`,
         vehicleId: vehicle.vehicleId,

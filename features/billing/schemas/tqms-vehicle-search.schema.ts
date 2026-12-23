@@ -257,44 +257,54 @@ function mergeTqmsRowWithSnapshot(
 	const snapshotNumber = normalizedPlateKey(snapshot.VehicleNumber ?? snapshot.NormalizedVehicleNumber);
 	const tqmsTimestamp = getCacheTimestamp(tqmsRow);
 	const snapshotTimestamp = getCacheTimestamp(snapshot);
-	const liveTqmsHasUpdatedPlate = Boolean(
-		tqmsNumber
-		&& snapshotNumber
-		&& tqmsNumber !== snapshotNumber
-		&& (
-			(cacheNumber && snapshotNumber === cacheNumber && tqmsNumber !== cacheNumber)
-			|| (tqmsTimestamp !== null && snapshotTimestamp !== null && tqmsTimestamp > snapshotTimestamp)
-		),
+	const snapshotHasNewerPlateThanStaleTqms = Boolean(
+		snapshotNumber
+		&& cacheNumber
+		&& snapshotNumber !== cacheNumber
+		&& (!tqmsNumber || tqmsNumber === cacheNumber)
+		&& !(tqmsTimestamp !== null && snapshotTimestamp !== null && tqmsTimestamp > snapshotTimestamp),
 	);
+	const snapshotIsExplicitlyNewer = Boolean(
+		tqmsTimestamp !== null
+		&& snapshotTimestamp !== null
+		&& snapshotTimestamp > tqmsTimestamp
+		&& tqmsNumber === cacheNumber,
+	);
+	const preferSnapshot = snapshotHasNewerPlateThanStaleTqms || snapshotIsExplicitlyNewer;
 
-	const merged: JsonRecord = liveTqmsHasUpdatedPlate
+	const merged: JsonRecord = preferSnapshot
 		? {
-				...snapshot,
 				...tqmsRow,
+				...snapshot,
 			}
 		: {
-				...tqmsRow,
 				...snapshot,
+				...tqmsRow,
 			};
 
-	if (liveTqmsHasUpdatedPlate) {
-		const liveVehicleNumber = text(tqmsRow.VehicleNumber);
-		const liveNormalized = text(tqmsRow.NormalizedVehicleNumber);
-		if (liveVehicleNumber) merged.VehicleNumber = liveVehicleNumber;
-		if (liveNormalized) merged.NormalizedVehicleNumber = liveNormalized;
-		else if (liveVehicleNumber) merged.NormalizedVehicleNumber = liveVehicleNumber;
-	} else {
+	if (preferSnapshot) {
 		const snapshotPlate = text(snapshot.VehicleNumber);
 		const snapshotNormalized = text(snapshot.NormalizedVehicleNumber);
 		if (snapshotPlate && !snapshotNormalized) {
 			merged.NormalizedVehicleNumber = snapshotPlate;
 		}
+	} else {
+		const liveVehicleNumber = text(tqmsRow.VehicleNumber);
+		const liveNormalized = text(tqmsRow.NormalizedVehicleNumber);
+		if (liveVehicleNumber) {
+			merged.VehicleNumber = liveVehicleNumber;
+			if (!liveNormalized) merged.NormalizedVehicleNumber = liveVehicleNumber;
+		}
 	}
 
 	for (const key of TQMS_ENRICHMENT_KEYS) {
 		if (hasEnrichmentValue(merged[key])) continue;
-		if (hasEnrichmentValue(tqmsRow[key])) {
-			merged[key] = tqmsRow[key];
+		const primaryFallback = preferSnapshot ? tqmsRow[key] : snapshot[key];
+		const secondaryFallback = preferSnapshot ? snapshot[key] : tqmsRow[key];
+		if (hasEnrichmentValue(primaryFallback)) {
+			merged[key] = primaryFallback;
+		} else if (hasEnrichmentValue(secondaryFallback)) {
+			merged[key] = secondaryFallback;
 		} else if (cacheRecord && hasEnrichmentValue(cacheRecord[key])) {
 			merged[key] = cacheRecord[key];
 		}

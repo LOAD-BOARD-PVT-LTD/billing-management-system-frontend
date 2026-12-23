@@ -9,11 +9,16 @@ import {
 	resolveVehicleCategoryMapping,
 } from '@/features/billing/utils/vehicle-category-mapping';
 import type { BillingVehicle } from '../model/types';
+import { toEnglishDigits } from '@/utils/numbers';
 
 export type VehicleCategoryMappingState = 'checking' | 'mapped' | 'not_mapped' | 'error';
 
 function normalize(value: string) {
-	return value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+	return toEnglishDigits(value).normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+}
+
+function normalizeCompact(value: string) {
+	return normalize(value).replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
 export function useVehicleCategoryMapping(vehicle: BillingVehicle) {
@@ -49,11 +54,16 @@ export function useVehicleCategoryMapping(vehicle: BillingVehicle) {
 
 	const tqmsType = useMemo(() => {
 		const vehicleTypeName = normalize(vehicle.vehicleType);
+		const vehicleTypeNameCompact = normalizeCompact(vehicle.vehicleType);
+		const normalizedTypeId = normalize(vehicleTypeId);
 		return tqmsTypes.find((type) =>
-			[ type.id, type.name, type.code ].some((value) => (
-				normalize(value) === normalize(vehicleTypeId)
-				|| normalize(value) === vehicleTypeName
-			)),
+			[type.id, type.name, type.code].some((value) => {
+				const normVal = normalize(value);
+				if (!normVal) return false;
+				return normVal === normalizedTypeId
+					|| normVal === vehicleTypeName
+					|| (vehicleTypeNameCompact !== '' && normalizeCompact(value) === vehicleTypeNameCompact);
+			}),
 		) ?? null;
 	}, [tqmsTypes, vehicle.vehicleType, vehicleTypeId]);
 	const resolvedVehicleTypeId = vehicleTypeId || tqmsType?.id || '';

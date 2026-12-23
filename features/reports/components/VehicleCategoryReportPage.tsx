@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { FilterX, RefreshCw } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Button } from '@/components/ui/button';
@@ -35,7 +36,12 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
 import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
 import { formatReportAmount, formatReportDate, normalizeReportKey, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
-import { formatTqmsDateToBs } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
+import { fetchBatchTqmsVehicleCompliance } from '@/features/vehicle/tqms/api/tqms-vehicle-details.api';
+import {
+  formatTqmsDateToBs,
+  normalizeDocumentType,
+} from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
+import type { TqmsVehicleDetails } from '@/features/billing/schemas/tqms-vehicle-details.schema';
 import { createVehicleCategoryReportTemplate } from '@/features/reports/templates/report-templates';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
 import { hasValidIncomeReportDateRange } from '@/features/reports/utils/income-report-filters';
@@ -111,14 +117,60 @@ function buildVehicleCategoryMap(categories: VehicleTypeRecord[]): Map<string, s
 function getRoutePermit(receipt: ReceiptRecord) {
   const content = asRecord(receipt.resourceContent);
   const vehicle = asRecord(content?.vehicle);
-  const compliance = asRecord(vehicle?.Compliance ?? vehicle?.compliance ?? content?.Compliance);
-  const routePermit = asRecord(compliance?.RoutePermit ?? compliance?.routePermit ?? vehicle?.RoutePermit);
-  const expiryBs = textValue(routePermit, 'ExpiryBs', 'expiryBs');
-  const expiryAd = textValue(routePermit, 'ExpiryAd', 'expiryAd', 'expiryDate');
+  const compliance = asRecord(vehicle?.Compliance ?? vehicle?.compliance ?? content?.Compliance ?? content?.compliance);
+  const routePermit = asRecord(
+    compliance?.RoutePermit
+    ?? compliance?.routePermit
+    ?? compliance?.route_permit
+    ?? vehicle?.RoutePermit
+    ?? vehicle?.routePermit
+    ?? content?.RoutePermit
+    ?? content?.routePermit,
+  );
+  const rawDocs = vehicle?.Documents ?? vehicle?.documents ?? content?.Documents ?? content?.documents;
+  const routeDoc = Array.isArray(rawDocs)
+    ? rawDocs
+      .map((entry) => asRecord(entry))
+      .find((entry) => entry && normalizeDocumentType(textValue(entry, 'Type', 'type')) === 'ROUTE_PERMIT')
+    : null;
+  const docExpires = asRecord(routeDoc?.Expires ?? routeDoc?.expires);
+  const expiryBs = textValue(routePermit, 'ExpiryBs', 'expiryBs', 'expiry_bs')
+    || textValue(docExpires, 'Bs', 'bs');
+  const expiryAd = textValue(routePermit, 'ExpiryAd', 'expiryAd', 'expiry_ad', 'expiryDate', 'ExpiryDate', 'validUntil', 'ValidUntil')
+    || textValue(docExpires, 'Ad', 'ad');
+  const route = textValue(routePermit, 'Route', 'route', 'routeName', 'RouteName')
+    || textValue(vehicle, 'route', 'Route')
+    || receipt.bill.content.vehicle.route?.trim()
+    || '';
   return {
-    route: textValue(routePermit, 'Route', 'route', 'routeName'),
+    route,
     expiry: formatTqmsDateToBs(expiryBs, expiryAd, { fallback: '' }),
   };
+}
+
+function hydrateRowRoutePermit(
+  row: VehicleIncomeRow,
+  complianceMap: ReadonlyMap<string, TqmsVehicleDetails> | null | undefined,
+): VehicleIncomeRow {
+  if (!complianceMap || complianceMap.size === 0) return row;
+  if (row.route !== '—' && row.routePermitExpiry !== '—') return row;
+  const plateKey = normalizeReportKey(row.receipt.vehicleNumber);
+  if (!plateKey) return row;
+  let matched: TqmsVehicleDetails | undefined;
+  for (const [key, details] of complianceMap.entries()) {
+    if (normalizeReportKey(key) === plateKey) {
+      matched = details;
+      break;
+    }
+  }
+  if (!matched) return row;
+  const permit = matched.Compliance?.RoutePermit;
+  const nextRoute = row.route === '—' ? (permit?.Route?.trim() || '—') : row.route;
+  const nextExpiry = row.routePermitExpiry === '—'
+    ? formatTqmsDateToBs(permit?.ExpiryBs, permit?.ExpiryAd, { fallback: '—' })
+    : row.routePermitExpiry;
+  if (nextRoute === row.route && nextExpiry === row.routePermitExpiry) return row;
+  return { ...row, route: nextRoute, routePermitExpiry: nextExpiry };
 }
 
 function makeRows(receipts: ReceiptRecord[], categories: VehicleTypeRecord[]): VehicleIncomeRow[] {
@@ -333,18 +385,21 @@ export function VehicleCategoryReportPage() {
     () => receiptsQuery.records.filter((receipt) => branchScope.matchesReceipt(receipt)),
     [branchScope, receiptsQuery.records],
   );
-  const fiscalYears = useMemo(() => (
-    canUseServerRows && filterOptionsQuery.data && filterOptionsQuery.data.fiscalYears.length > 0
-      ? filterOptionsQuery.data.fiscalYears
-      : buildReportFiscalYearOptions({
-          bootstrapFiscalYears: [
-            bootstrap?.fiscalYears?.currentFiscalYear ?? '',
-            ...(bootstrap?.fiscalYears?.selectableYears ?? []),
-          ],
-          fiscalYears: billingRules.config.fiscalYears,
-          receipts: scopedReceipts,
-        })
-  ), [
+  const fiscalYears = useMemo(() => {
+    const fallbackYears = buildReportFiscalYearOptions({
+      bootstrapFiscalYears: [
+        bootstrap?.fiscalYears?.currentFiscalYear ?? '',
+        ...(bootstrap?.fiscalYears?.selectableYears ?? []),
+      ],
+      fiscalYears: billingRules.config.fiscalYears,
+      receipts: scopedReceipts,
+    });
+    if (canUseServerRows && filterOptionsQuery.data && filterOptionsQuery.data.fiscalYears.length > 0) {
+      return Array.from(new Set([...filterOptionsQuery.data.fiscalYears, ...fallbackYears]))
+        .sort((left, right) => left.localeCompare(right, 'ne'));
+    }
+    return fallbackYears;
+  }, [
     billingRules.config.fiscalYears,
     bootstrap?.fiscalYears?.currentFiscalYear,
     bootstrap?.fiscalYears?.selectableYears,
@@ -458,9 +513,28 @@ export function VehicleCategoryReportPage() {
 
   const pageCount = Math.max(1, Math.ceil(searchedRows.length / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const pageRows = useMemo(
+  const rawPageRows = useMemo(
     () => searchedRows.slice((currentPage - 1) * pageSize, currentPage * pageSize),
     [searchedRows, currentPage, pageSize],
+  );
+  const platesMissingRoutePermit = useMemo(
+    () => Array.from(new Set(
+      rawPageRows
+        .filter((row) => row.route === '—' || row.routePermitExpiry === '—')
+        .map((row) => row.receipt.vehicleNumber.trim())
+        .filter(Boolean),
+    )).slice(0, 50),
+    [rawPageRows],
+  );
+  const routePermitBatchQuery = useQuery({
+    queryKey: ['reports', 'vehicle-category', 'route-permit-batch', platesMissingRoutePermit],
+    queryFn: ({ signal }) => fetchBatchTqmsVehicleCompliance(platesMissingRoutePermit, 'routePermit', signal),
+    enabled: platesMissingRoutePermit.length > 0 && branchScope.status === 'ready',
+    staleTime: 60_000,
+  });
+  const pageRows = useMemo(
+    () => rawPageRows.map((row) => hydrateRowRoutePermit(row, routePermitBatchQuery.data)),
+    [rawPageRows, routePermitBatchQuery.data],
   );
   const pageTotals = useMemo(() => getRowTotals(pageRows), [pageRows]);
   const filteredTotals = useMemo(() => getRowTotals(searchedRows), [searchedRows]);
@@ -486,42 +560,75 @@ export function VehicleCategoryReportPage() {
     setTableSearch('');
     setPage(1);
   };
-  const createExportContext = () => ({
-    rows: allFilteredRows.map((row) => ({
-      vehicleNumber: row.receipt.vehicleNumber,
-      finalDigits: resolveVehicleFinalDigits(row.receipt.vehicleNumber, row.receipt.finalDigits),
-      vehicleType: row.vehicleType,
-      route: row.route,
-      routePermitExpiry: row.routePermitExpiry,
-      ownerName: row.ownerName,
-      ownerPhone: row.ownerPhone === '—' ? '' : row.ownerPhone,
-      operatorName: row.operatorName,
-      note: row.receipt.bill.content.note,
-      receiptNumber: row.receipt.receiptNumber,
-      membershipIncome: row.membershipIncome,
-      otherIncome: row.otherIncome,
-      total: row.total,
-      periodMonths: row.receipt.bill.content.billingMonths,
-      paymentMethod: row.receipt.paymentMethod,
-      billingDate: row.receipt.billingDate,
-      periodStart: row.receipt.bill.content.periodStart,
-      periodEnd: row.receipt.bill.content.periodEnd,
-    })),
-    template: createVehicleCategoryReportTemplate({
-      header: header.details,
-      visibleColumns,
-      includeHeader,
-    }),
-  });
-  const exportCsv = () => {
-    const { template, rows } = createExportContext();
-    exportReportExcel(template, rows);
+  const createExportContext = async () => {
+    const mergedCompliance = new Map<string, TqmsVehicleDetails>(routePermitBatchQuery.data ?? []);
+    const remainingPlates = Array.from(new Set(
+      allFilteredRows
+        .filter((row) => row.route === '—' || row.routePermitExpiry === '—')
+        .map((row) => row.receipt.vehicleNumber.trim())
+        .filter((plate) => plate && !Array.from(mergedCompliance.keys()).some(
+          (key) => normalizeReportKey(key) === normalizeReportKey(plate),
+        )),
+    ));
+    for (let i = 0; i < remainingPlates.length; i += 50) {
+      const chunk = remainingPlates.slice(i, i + 50);
+      try {
+        const batch = await fetchBatchTqmsVehicleCompliance(chunk, 'routePermit');
+        if (!batch) break;
+        for (const [key, value] of batch.entries()) {
+          mergedCompliance.set(key, value);
+        }
+      } catch {
+        break;
+      }
+    }
+    const hydratedExportRows = allFilteredRows.map((row) => hydrateRowRoutePermit(row, mergedCompliance));
+    return {
+      rows: hydratedExportRows.map((row) => ({
+        vehicleNumber: row.receipt.vehicleNumber,
+        finalDigits: resolveVehicleFinalDigits(row.receipt.vehicleNumber, row.receipt.finalDigits),
+        vehicleType: row.vehicleType,
+        route: row.route,
+        routePermitExpiry: row.routePermitExpiry,
+        ownerName: row.ownerName,
+        ownerPhone: row.ownerPhone === '—' ? '' : row.ownerPhone,
+        operatorName: row.operatorName,
+        note: row.receipt.bill.content.note,
+        receiptNumber: row.receipt.receiptNumber,
+        membershipIncome: row.membershipIncome,
+        otherIncome: row.otherIncome,
+        total: row.total,
+        periodMonths: row.receipt.bill.content.billingMonths,
+        paymentMethod: row.receipt.paymentMethod,
+        billingDate: row.receipt.billingDate,
+        periodStart: row.receipt.bill.content.periodStart,
+        periodEnd: row.receipt.bill.content.periodEnd,
+      })),
+      template: createVehicleCategoryReportTemplate({
+        header: header.details,
+        visibleColumns,
+        includeHeader,
+        includeFinalDigits: true,
+      }),
+    };
+  };
+  const exportCsv = async () => {
+    try {
+      const { template, rows } = await createExportContext();
+      exportReportExcel(template, rows);
+    } catch (cause) {
+      toast({
+        title: 'Excel निर्यात सुरु गर्न सकिएन',
+        description: cause instanceof Error ? cause.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
+    }
   };
   const exportPdf = async () => {
     if (isExportingPdf) return;
     setIsExportingPdf(true);
     try {
-      const { template, rows } = createExportContext();
+      const { template, rows } = await createExportContext();
       await exportReportPdf(template, rows);
     } catch (cause) {
       toast({
@@ -615,7 +722,7 @@ export function VehicleCategoryReportPage() {
           <ReportExportActions
             onRefresh={retry}
             isRefreshing={isRefreshing}
-            onExportCsv={exportCsv}
+            onExportCsv={() => void exportCsv()}
             onExportPdf={() => void exportPdf()}
             exportDisabled={isLoading || Boolean(error) || allFilteredRows.length === 0}
             isExportingPdf={isExportingPdf}

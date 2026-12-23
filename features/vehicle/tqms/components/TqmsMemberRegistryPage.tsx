@@ -110,6 +110,7 @@ export function TqmsMemberRegistryPage() {
     }
   }, [debouncedInputSearch, setQueryValues]);
 
+  const [forceLegacyFallback, setForceLegacyFallback] = useState(false);
   const debouncedSearch = debouncedInputSearch.trim().toLocaleLowerCase();
   const projectedParams = useMemo(() => ({
     page,
@@ -119,12 +120,35 @@ export function TqmsMemberRegistryPage() {
   const projectedQuery = useQuery({
     queryKey: [...vehicleResourceKeys.all, 'tqms-member-registry-projected', projectedParams],
     queryFn: ({ signal }) => fetchProjectedTqmsMemberRegistry(projectedParams, signal),
-    enabled: isProjectedApiEnabled,
+    enabled: isProjectedApiEnabled && !forceLegacyFallback,
     placeholderData: keepPreviousData,
     retry: false,
   });
-  const useProjected = Boolean(isProjectedApiEnabled && projectedQuery.data);
-  const shouldRunLegacy = !bootstrapLoading && (!isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data));
+  const isProjectedEmpty = Boolean(
+    projectedQuery.data
+    && !debouncedInputSearch.trim()
+    && projectedQuery.data.total === 0
+    && projectedQuery.data.rows.length === 0,
+  );
+  useEffect(() => {
+    if (isProjectedEmpty || projectedQuery.isError) {
+      setForceLegacyFallback(true);
+    }
+  }, [isProjectedEmpty, projectedQuery.isError]);
+  const useProjected = Boolean(
+    isProjectedApiEnabled
+    && !forceLegacyFallback
+    && !isProjectedEmpty
+    && !projectedQuery.isError
+    && projectedQuery.data,
+  );
+  const shouldRunLegacy = !bootstrapLoading && (
+    !isProjectedApiEnabled
+    || forceLegacyFallback
+    || isProjectedEmpty
+    || projectedQuery.isError
+    || (!projectedQuery.isLoading && !projectedQuery.data)
+  );
 
   const {
     vehicles,
@@ -191,7 +215,12 @@ export function TqmsMemberRegistryPage() {
   const error = useProjected
     ? (projectedQuery.error instanceof Error ? projectedQuery.error.message : null)
     : legacyError;
-  const reload = useProjected ? () => projectedQuery.refetch() : legacyReload;
+  const reload = useProjected
+    ? () => projectedQuery.refetch()
+    : () => {
+        setForceLegacyFallback(false);
+        return legacyReload();
+      };
   const columns = useMemo<DataTableColumn<TqmsRegistryVehicle>[]>(() => [
     {
       id: 'vehicleNumber',

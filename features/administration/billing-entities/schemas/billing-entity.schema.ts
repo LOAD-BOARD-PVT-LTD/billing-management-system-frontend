@@ -1,15 +1,65 @@
 import { z } from 'zod';
 
 import { toEnglishDigits } from '@/utils/numbers';
-import { INVALID_PHONE_NUMBER_ERROR_EN, isValidPhoneNumber } from '@/lib/validation/phone';
+import {
+  INVALID_HOTLINE_NUMBER_ERROR_EN,
+  INVALID_PHONE_NUMBER_ERROR_EN,
+  isValidPhoneNumber,
+  normalizePhoneInput,
+} from '@/lib/validation/phone';
 import type { BillingEntityFields, BillingEntityRecord } from '../types/billing-entity.types';
+
+export const INVALID_BILLING_ENTITY_EMAIL_ERROR = 'Enter a valid email address and domain (e.g. name@gmail.com).';
+
+const TYPO_EMAIL_DOMAINS = new Set([
+  'gmaill.com',
+  'gmial.com',
+  'gmal.com',
+  'gamil.com',
+  'gnail.com',
+  'gmail.con',
+  'gmail.co',
+  'gmaul.com',
+  'yaho.com',
+  'yahooo.com',
+  'yahho.com',
+  'yhaoo.com',
+  'hotmial.com',
+  'hotmal.com',
+  'hotmai.com',
+  'outlok.com',
+  'outllok.com',
+]);
+
+const EMAIL_BASIC_SCHEMA = z.string().trim().email();
+
+export function isValidBillingEntityEmail(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || !EMAIL_BASIC_SCHEMA.safeParse(trimmed).success) {
+    return false;
+  }
+  const atIndex = trimmed.lastIndexOf('@');
+  if (atIndex <= 0) return false;
+  const domain = trimmed.slice(atIndex + 1).toLowerCase();
+  if (!domain || domain.includes('..') || TYPO_EMAIL_DOMAINS.has(domain)) {
+    return false;
+  }
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  const tld = labels[labels.length - 1] ?? '';
+  if (!/^[a-z]{2,}$/u.test(tld)) return false;
+  return labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label));
+}
 
 const billingEntityFieldsSchema = z.object({
   Entity: z.string().trim().min(1, 'Entity name is required.'),
   'Registration Number': z.string().trim().min(1, 'Registration number is required.'),
   'PAN number': z.string().trim().min(1, 'PAN number is required.'),
   'Contact Person': z.string().trim().min(1, 'Contact person is required.'),
-  Email: z.string().trim().email('Enter a valid email address.'),
+  Email: z
+    .string()
+    .trim()
+    .refine((value) => isValidBillingEntityEmail(value), INVALID_BILLING_ENTITY_EMAIL_ERROR),
   'Phone Number': z
     .string()
     .trim()
@@ -18,7 +68,7 @@ const billingEntityFieldsSchema = z.object({
   'Hotline Number': z
     .string()
     .trim()
-    .refine((value) => !value || isValidPhoneNumber(value, { allowHotline: true }), INVALID_PHONE_NUMBER_ERROR_EN),
+    .refine((value) => !value || isValidPhoneNumber(value, { allowHotline: true }), INVALID_HOTLINE_NUMBER_ERROR_EN),
   Website: z.string().trim(),
   Address: z.string().trim().min(1, 'Address is required.'),
   Status: z.enum(['ACTIVE', 'INACTIVE']),
@@ -116,8 +166,8 @@ export function toBillingEntityRequest(fields: BillingEntityFields, id?: string)
     'PAN number': fields.panNumber,
     'Contact Person': fields.contactPerson,
     Email: fields.email,
-    'Phone Number': fields.phoneNumber,
-    'Hotline Number': fields.hotlineNumber,
+    'Phone Number': normalizePhoneInput(fields.phoneNumber),
+    'Hotline Number': normalizePhoneInput(fields.hotlineNumber),
     Website: fields.website,
     Address: fields.address,
     Status: fields.status,
@@ -239,8 +289,8 @@ export function validateBillingEntity(
     'PAN number': fields.panNumber,
     'Contact Person': fields.contactPerson,
     Email: fields.email,
-    'Phone Number': fields.phoneNumber,
-    'Hotline Number': fields.hotlineNumber,
+    'Phone Number': normalizePhoneInput(fields.phoneNumber),
+    'Hotline Number': normalizePhoneInput(fields.hotlineNumber),
     Website: fields.website,
     Address: fields.address,
     Status: fields.status,

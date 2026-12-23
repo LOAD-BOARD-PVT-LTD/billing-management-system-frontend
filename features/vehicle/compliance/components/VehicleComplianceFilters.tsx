@@ -6,6 +6,7 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { VehicleTypeMultiSelect } from '@/features/reports/components/VehicleTypeMultiSelect';
 import {
 	getDatePresetRange,
 	type ArrearsFiltersState,
@@ -32,7 +33,7 @@ const AGE_OPTIONS: { value: UnpaidAge; label: string }[] = [
 ];
 
 const STATUS_OPTIONS: { value: ComplianceStatusFilter; label: string }[] = [
-	{ value: 'all', label: 'सबै मिति' },
+	{ value: 'all', label: 'सबै अवस्था' },
 	{ value: 'expired', label: 'म्याद सकिएको' },
 	{ value: 'valid', label: 'वैध' },
 	{ value: 'unknown', label: 'अज्ञात' },
@@ -79,8 +80,10 @@ export function VehicleComplianceFilters({
 		onUpdate('dateTo', range.to);
 	};
 
+	const isCustomDatePreset = filters.datePreset === 'custom';
+
 	const updateDate = (key: 'dateFrom' | 'dateTo', date: Date | undefined) => {
-		onUpdate('datePreset', 'custom');
+		if (!isCustomDatePreset) return;
 		onUpdate(key, fromLocalDateValue(date));
 	};
 
@@ -113,15 +116,16 @@ export function VehicleComplianceFilters({
 						className="h-9 pl-8"
 					/>
 				</div>
-				<Select value={filters.vehicleType} onValueChange={(value) => onUpdate('vehicleType', value)}>
-					<SelectTrigger className="h-9 min-w-0">
-						<SelectValue placeholder="सवारी प्रकार" />
-					</SelectTrigger>
-					<SelectContent>
-						<SelectItem value="all">सवारी प्रकार</SelectItem>
-						{vehicleTypes.map((type) => <SelectItem key={type} value={type}>{type}</SelectItem>)}
-					</SelectContent>
-				</Select>
+				<VehicleTypeMultiSelect
+					id="compliance-vehicle-type-filter"
+					label="सवारी साधन प्रकार"
+					options={vehicleTypes}
+					selected={filters.vehicleTypes}
+					onChange={(next) => onUpdate('vehicleTypes', next)}
+					compact
+					className="min-w-0 [&>label]:sr-only"
+					triggerClassName="h-9"
+				/>
 				<Select
 					value={filters.phoneFilter}
 					onValueChange={(value) => onUpdate('phoneFilter', value as ArrearsFiltersState['phoneFilter'])}
@@ -137,38 +141,38 @@ export function VehicleComplianceFilters({
 				</Select>
 			</div>
 
-			{!isDocumentView ? (
-				<div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-					<Select value={filters.datePreset} onValueChange={(value) => updateDatePreset(value as DatePreset)}>
-						<SelectTrigger className="h-9 min-w-0" aria-label="भुक्तानी मिति अवधि">
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							{DATE_PRESETS.map((preset) => (
-								<SelectItem key={preset.value} value={preset.value}>{preset.label}</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
-					<NepaliDatePicker
-						id="compliance-payment-date-from"
-						value={toLocalDateValue(filters.dateFrom)}
-						onChange={(date) => updateDate('dateFrom', date)}
-						placeholder="देखि मिति"
-						aria-label="भुक्तानी मिति सुरु"
-						className="h-9 min-w-0"
-					/>
-					<NepaliDatePicker
-						id="compliance-payment-date-to"
-						value={toLocalDateValue(filters.dateTo)}
-						onChange={(date) => updateDate('dateTo', date)}
-						placeholder="सम्म मिति"
-						aria-label="भुक्तानी मिति अन्त्य"
-						className="h-9 min-w-0"
-					/>
-				</div>
-			) : null}
+			<div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+				<Select value={filters.datePreset} onValueChange={(value) => updateDatePreset(value as DatePreset)}>
+					<SelectTrigger className="h-9 min-w-0" aria-label={isDocumentView ? 'म्याद मिति अवधि' : 'भुक्तानी मिति अवधि'}>
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						{DATE_PRESETS.map((preset) => (
+							<SelectItem key={preset.value} value={preset.value}>{preset.label}</SelectItem>
+						))}
+					</SelectContent>
+				</Select>
+				<NepaliDatePicker
+					id="compliance-payment-date-from"
+					value={toLocalDateValue(filters.dateFrom)}
+					onChange={(date) => updateDate('dateFrom', date)}
+					isDisabled={!isCustomDatePreset}
+					placeholder="देखि मिति"
+					aria-label="देखि मिति"
+					className="h-9 min-w-0"
+				/>
+				<NepaliDatePicker
+					id="compliance-payment-date-to"
+					value={toLocalDateValue(filters.dateTo)}
+					onChange={(date) => updateDate('dateTo', date)}
+					isDisabled={!isCustomDatePreset}
+					placeholder="सम्म मिति"
+					aria-label="सम्म मिति"
+					className="h-9 min-w-0"
+				/>
+			</div>
 
-			<div className="grid gap-2 sm:grid-cols-2 xl:max-w-2xl xl:grid-cols-2">
+			<div className={`grid gap-2 sm:grid-cols-2 ${isDocumentView ? 'xl:grid-cols-3' : 'xl:max-w-2xl xl:grid-cols-2'}`}>
 				<Select value={filters.branch} onValueChange={(value) => onUpdate('branch', value)}>
 					<SelectTrigger className="h-9 min-w-0" aria-label="शाखा फिल्टर">
 						<SelectValue />
@@ -176,6 +180,16 @@ export function VehicleComplianceFilters({
 					<SelectContent>
 						<SelectItem value="all">सबै शाखा</SelectItem>
 						{branches.map((branch) => <SelectItem key={branch} value={branch}>{branch}</SelectItem>)}
+					</SelectContent>
+				</Select>
+				<Select value={filters.unpaidAge} onValueChange={(value) => onUpdate('unpaidAge', value as UnpaidAge)}>
+					<SelectTrigger className="h-9 min-w-0" aria-label={isDocumentView ? 'मान्य अवधि' : 'बक्यौता अवधि'}>
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						{AGE_OPTIONS.map((option) => (
+							<SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+						))}
 					</SelectContent>
 				</Select>
 				{isDocumentView ? (
@@ -192,18 +206,7 @@ export function VehicleComplianceFilters({
 							))}
 						</SelectContent>
 					</Select>
-				) : (
-					<Select value={filters.unpaidAge} onValueChange={(value) => onUpdate('unpaidAge', value as UnpaidAge)}>
-						<SelectTrigger className="h-9 min-w-0" aria-label="बक्यौता अवधि">
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							{AGE_OPTIONS.map((option) => (
-								<SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
-				)}
+				) : null}
 			</div>
 		</Card>
 	);

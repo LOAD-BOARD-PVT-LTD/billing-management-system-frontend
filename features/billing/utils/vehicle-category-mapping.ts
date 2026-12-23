@@ -1,7 +1,16 @@
 import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
+import { toEnglishDigits } from '@/utils/numbers';
 
 function normalize(value: string): string {
-	return value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+	return toEnglishDigits(value)
+		.normalize('NFKC')
+		.trim()
+		.replace(/\s+/gu, ' ')
+		.toLocaleLowerCase();
+}
+
+function normalizeCompact(value: string): string {
+	return normalize(value).replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
 export function findMappedVehicleCategory(
@@ -24,6 +33,16 @@ export function findMappedVehicleCategory(
 		));
 		if (aliasMatches.length > 1) return null;
 		if (aliasMatches.length === 1) return aliasMatches[0];
+	}
+
+	// Fallback: match punctuation/hyphen-insensitive forms uniquely across category vehicle types.
+	for (const candidate of [vehicleTypeId, ...vehicleTypeAliases]) {
+		const compactCandidate = normalizeCompact(candidate);
+		if (!compactCandidate) continue;
+		const compactMatches = categories.filter((category) => (
+			category.vehicleTypes.some((mappedType) => normalizeCompact(mappedType) === compactCandidate)
+		));
+		if (compactMatches.length === 1) return compactMatches[0];
 	}
 	return null;
 }
@@ -49,13 +68,17 @@ export function resolveVehicleCategoryMapping(
 ): VehicleCategoryResolutionResult {
 	const directCategoryId = input.directCategoryId?.trim() ?? '';
 	const vehicleTypeId = input.vehicleTypeId.trim();
+	const normalizedCategoryName = normalize(input.vehicleCategoryName ?? '');
 
 	const directCategoryById = directCategoryId
 		? input.categories.find((category) => category.id === directCategoryId) ?? null
 		: null;
+	const directCategoryByName = normalizedCategoryName
+		? input.categories.find((category) => normalize(category.category) === normalizedCategoryName) ?? null
+		: null;
 	const nameMappedCategory = findMappedVehicleCategory(input.categories, '', [input.vehicleType]);
 	const typeIdMappedCategory = findMappedVehicleCategory(input.categories, vehicleTypeId);
-	const directOrNameCategory = directCategoryById ?? nameMappedCategory ?? typeIdMappedCategory;
+	const directOrNameCategory = directCategoryById ?? directCategoryByName ?? nameMappedCategory ?? typeIdMappedCategory;
 	const provisionalCategory: VehicleTypeRecord | null = (
 		input.isLoadingCategories && directCategoryId
 			? {

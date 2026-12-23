@@ -21,6 +21,7 @@ import { toEnglishDigits } from '@/utils/numbers';
 
 export interface MahasangReportFilterValues extends IncomeReportFilters {
   vehicleTypes: string[];
+  branches?: string[];
 }
 
 function normalizeBranchKey(value: string): string {
@@ -33,7 +34,8 @@ function normalizeOptionText(value: string | null | undefined): string {
 
 export function buildMahasangFilterOptions(params: {
   receipts: readonly ReceiptRecord[];
-  systemBranches?: readonly (Pick<BranchRecord, 'name'> & { id?: string })[];
+  systemBranches?: readonly (Pick<BranchRecord, 'name'> & { id?: string; code?: string; status?: BranchRecord['status'] })[];
+  serverBranches?: readonly string[];
   billingRuleFeeHeads?: readonly { id: string; title?: string; name?: string; fiscalYear?: string | null }[];
   fiscalYears?: readonly Pick<FiscalYear, 'id' | 'name' | 'code'>[];
   selectedFiscalYear?: string;
@@ -51,6 +53,7 @@ export function buildMahasangFilterOptions(params: {
   const {
     receipts,
     systemBranches = [],
+    serverBranches = [],
     billingRuleFeeHeads = [],
     fiscalYears: configuredFiscalYears = [],
     selectedFiscalYear = 'all',
@@ -68,7 +71,13 @@ export function buildMahasangFilterOptions(params: {
 
   const branches = buildReportBranchOptions({
     receipts,
-    systemBranches: systemBranches.map((branch) => ({ id: branch.id ?? '', name: branch.name })),
+    systemBranches: systemBranches.map((branch) => ({
+      id: branch.id ?? '',
+      name: branch.name,
+      ...(branch.code ? { code: branch.code } : {}),
+      ...(branch.status ? { status: branch.status } : {}),
+    })),
+    serverBranches,
     authUser,
     systemUsers,
   });
@@ -140,7 +149,14 @@ export function filterMahasangReceipts(
   const selectedVehicleKeys = new Set(
     filters.vehicleTypes.map((item) => normalizeReportKey(item)).filter(Boolean),
   );
-  const branchKey = filters.branch === 'all' ? '' : normalizeBranchKey(filters.branch);
+  const selectedBranchKeys = new Set(
+    (filters.branches && filters.branches.length > 0
+      ? filters.branches
+      : filters.branch !== 'all'
+        ? [filters.branch]
+        : []
+    ).map(normalizeBranchKey).filter(Boolean),
+  );
   const feeHeadKey = filters.feeHead === 'all' ? '' : normalizeReportKey(filters.feeHead);
   const targetFiscalYear = filters.fiscalYear === 'all'
     ? ''
@@ -175,8 +191,16 @@ export function filterMahasangReceipts(
       }
     }
 
-    if (branchKey && normalizeBranchKey(receipt.branchName) !== branchKey) {
-      return false;
+    if (selectedBranchKeys.size > 0) {
+      const receiptBranchTokens = [
+        receipt.branchName,
+        receipt.bill.content.branch?.name,
+        receipt.bill.content.branch?.id,
+        receipt.bill.content.branch?.BranchCode,
+      ].map((token) => normalizeBranchKey(String(token ?? ''))).filter(Boolean);
+      if (!receiptBranchTokens.some((token) => selectedBranchKeys.has(token))) {
+        return false;
+      }
     }
 
     if (feeHeadKey) {

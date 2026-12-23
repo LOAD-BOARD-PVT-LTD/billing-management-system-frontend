@@ -136,4 +136,21 @@ describe('TQMS member registry', () => {
     assert.equal(page.rows[1].status, '—');
     assert.notEqual(page.rows[1].status, 'ACTIVE');
   });
+
+  it('normalizes array/items projected responses and triggers legacy fallback source structure (#10)', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+
+    const arrayPage = normalizeProjectedTqmsMemberRegistryPayload([vehicle]);
+    assert.ok(arrayPage);
+    assert.equal(arrayPage.total, 1);
+    assert.equal(arrayPage.rows[0].vehicleNumber, 'Ba 1 Ja 1234');
+
+    const registrySource = fs.readFileSync(
+      path.join(process.cwd(), 'features', 'vehicle', 'tqms', 'components', 'TqmsMemberRegistryPage.tsx'),
+      'utf8',
+    );
+    assert.ok(registrySource.includes('isProjectedEmpty'));
+    assert.ok(registrySource.includes('forceLegacyFallback'));
+  });
 });

@@ -67,16 +67,19 @@ export function splitReceiptVehicleNumber(
 export function normalizeReceiptExcelColumns(
   columns: readonly ReceiptColumnId[],
 ): ReceiptColumnId[] {
-  if (!columns.includes('vehicleNumber')) {
-    return [...columns];
-  }
+  const unique = Array.from(new Set(columns));
+  const hasVehicle = unique.includes('vehicleNumber');
   const result: ReceiptColumnId[] = [];
-  for (const column of columns) {
-    if (column === 'finalDigits') continue;
+  for (const column of unique) {
+    if (hasVehicle && column === 'finalDigits') continue;
+    if (column === 'totalAmount') continue;
     result.push(column);
-    if (column === 'vehicleNumber') {
+    if (hasVehicle && column === 'vehicleNumber') {
       result.push('finalDigits');
     }
+  }
+  if (unique.includes('totalAmount')) {
+    result.push('totalAmount');
   }
   return result;
 }

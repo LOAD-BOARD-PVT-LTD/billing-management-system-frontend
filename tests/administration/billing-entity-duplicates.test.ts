@@ -6,6 +6,8 @@ import {
   BillingEntitiesTable,
   isBillingEntityVatApplied,
 } from '@/features/administration/billing-entities/components/BillingEntitiesTable';
+import { BillingEntityForm } from '@/features/administration/billing-entities/components/BillingEntityForm';
+import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 import { assertContainsText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
 import {
   createBillingEntity,
@@ -13,7 +15,9 @@ import {
 } from '@/features/administration/billing-entities/api/billing-entities.api';
 import {
   DUPLICATE_BILLING_ENTITY_NAME_ERROR,
+  INVALID_BILLING_ENTITY_EMAIL_ERROR,
   findDuplicateBillingEntityByName,
+  isValidBillingEntityEmail,
   normalizeBillingEntityName,
   validateBillingEntity,
 } from '@/features/administration/billing-entities/schemas/billing-entity.schema';
@@ -264,5 +268,39 @@ describe('Billing Entity duplicate name prevention', () => {
     assertContainsText(html, 'VAT लागू');
     assertContainsText(html, 'VAT लागू छैन');
     assertContainsText(html, '१३%');
+  });
+
+  test('BillingEntity validation rejects typo email domains like she@gmaill.com and wires direct refresh with toast feedback', () => {
+    assert.equal(isValidBillingEntityEmail('office@narayani.org'), true);
+    assert.equal(isValidBillingEntityEmail('user@gmail.com'), true);
+    assert.equal(isValidBillingEntityEmail('she@gmaill.com'), false);
+    assert.equal(isValidBillingEntityEmail('user@gmial.com'), false);
+    assert.equal(isValidBillingEntityEmail('bad@domain..com'), false);
+
+    assert.equal(
+      validateBillingEntity(makeEntityFields({ email: 'she@gmaill.com' })),
+      INVALID_BILLING_ENTITY_EMAIL_ERROR,
+    );
+
+    const invalidEmailHtml = renderComponentHtml(
+      createElement(BillingEntityForm, {
+        initialValue: makeEntityFields({ email: 'she@gmaill.com' }),
+        existingEntities: [],
+        isSubmitting: false,
+        onSubmit: async () => {},
+        onCancel: () => {},
+      }),
+    );
+    assertContainsText(invalidEmailHtml, INVALID_BILLING_ENTITY_EMAIL_ERROR);
+    assertContainsText(invalidEmailHtml, 'disabled=""');
+
+    const hookSource = readWorkspaceFile('features', 'administration', 'billing-entities', 'hooks', 'useBillingEntities.ts');
+    const pageSource = readWorkspaceFile('features', 'administration', 'billing-entities', 'components', 'BillingEntitiesPage.tsx');
+    const vehicleTypeSource = readWorkspaceFile('features', 'vehicle', 'type', 'components', 'VehicleTypeList.tsx');
+    assert.ok(hookSource.includes('fetchBillingEntities'));
+    assert.ok(hookSource.includes('invalidateQueries'));
+    assert.ok(pageSource.includes('Billing entities refreshed'));
+    assert.ok(vehicleTypeSource.includes('vehicleTypeKeys.lists()'));
+    assert.ok(vehicleTypeSource.includes('सवारी प्रकार सूची अद्यावधिक भयो'));
   });
 });

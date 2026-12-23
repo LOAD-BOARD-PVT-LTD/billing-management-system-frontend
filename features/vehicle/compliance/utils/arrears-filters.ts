@@ -7,7 +7,7 @@ export type CompliancePhoneFilter = 'all' | 'hasPhone' | 'noPhone';
 
 export interface ArrearsFiltersState {
 	search: string;
-	vehicleType: string;
+	vehicleTypes: string[];
 	phoneFilter: CompliancePhoneFilter;
 	statusFilter: ComplianceStatusFilter;
 	datePreset: DatePreset;
@@ -19,7 +19,7 @@ export interface ArrearsFiltersState {
 
 export const DEFAULT_ARREARS_FILTERS: ArrearsFiltersState = {
 	search: '',
-	vehicleType: 'all',
+	vehicleTypes: [],
 	phoneFilter: 'all',
 	statusFilter: 'all',
 	datePreset: 'all',
@@ -28,6 +28,21 @@ export const DEFAULT_ARREARS_FILTERS: ArrearsFiltersState = {
 	branch: 'all',
 	unpaidAge: 'all',
 };
+
+export function normalizeVehicleTypeFilterKey(value: string): string {
+	return value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+}
+
+export function matchesVehicleTypes(
+	rowVehicleType: string,
+	selectedVehicleTypes: readonly string[],
+): boolean {
+	if (selectedVehicleTypes.length === 0) return true;
+	const rowKey = normalizeVehicleTypeFilterKey(rowVehicleType);
+	if (!rowKey) return false;
+	const selectedKeys = new Set(selectedVehicleTypes.map(normalizeVehicleTypeFilterKey).filter(Boolean));
+	return selectedKeys.has(rowKey);
+}
 
 function toWesternDigits(value: string): string {
 	return value.replace(/[०-९]/g, (digit) => String('०१२३४५६७८९'.indexOf(digit)));

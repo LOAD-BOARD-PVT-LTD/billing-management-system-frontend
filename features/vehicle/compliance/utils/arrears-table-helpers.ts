@@ -1,4 +1,5 @@
 import type { TqmsVehicleDetails } from '@/features/billing/schemas/tqms-vehicle-details.schema';
+import { resolveTqmsVehicleOwners } from '@/features/billing/utils/resolve-tqms-vehicle-owners';
 import type {
   MemberVehicleDetails,
   VehicleCompliance,
@@ -13,8 +14,10 @@ import type { ArrearsListRow } from '@/features/vehicle/compliance/utils/arrears
 import {
   formatTqmsDateToBs,
   parseTqmsDateToGregorian,
+  pickLatestDocumentByType,
   resolveCanonicalBsDate,
 } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
+import { tqmsVehicleDocumentSchema, type TqmsVehicleDocument } from '@/features/billing/schemas/tqms-vehicle-details.schema';
 import { getOptionalTqmsUrl } from '@/lib/config/tqms';
 import { toEnglishDigits, toNepaliDigits } from '@/utils/numbers';
 
@@ -37,24 +40,66 @@ export const DOCUMENT_STATUS_LABELS: Record<DocumentComplianceStatus, string> = 
 };
 
 export function resolveDocumentPeriodForRow(
-  row: Pick<ArrearsListRow, 'vehicle' | 'expiryDate'>,
+  row: Pick<ArrearsListRow, 'vehicle' | 'expiryDate' | 'raw'>,
   view: DocumentViewKey,
 ): VehicleDocumentPeriod | null {
   const period = row.vehicle?.compliance?.[view];
-  if (period) {
+  if (period && (period.expiryBs || period.expiryAd || period.startBs || period.startAd || period.company || period.route || period.downloadUrl)) {
     if (!period.expiryBs && !period.expiryAd && row.expiryDate) {
       return {
         ...period,
-        expiryBs: row.expiryDate,
+        expiryBs: resolveCanonicalBsDate(row.expiryDate, row.expiryDate) || row.expiryDate,
       };
     }
+    return period;
+  }
+  const raw = row.raw;
+  if (raw && typeof raw === 'object') {
+    const rawCompliance = (raw.compliance ?? raw.Compliance) as Record<string, unknown> | undefined;
+    const viewKeys: Record<DocumentViewKey, readonly string[]> = {
+      insurance: ['insurance', 'Insurance'],
+      bluebook: ['bluebook', 'Bluebook', 'BlueBook', 'blueBook', 'blue_book'],
+      checkPass: ['checkPass', 'CheckPass', 'check_pass'],
+      routePermit: ['routePermit', 'RoutePermit', 'route_permit'],
+    };
+    const rawPeriod = viewKeys[view]
+      .map((k) => (rawCompliance?.[k] ?? raw[k]) as RawTqmsCompliancePeriod)
+      .find((entry) => entry && typeof entry === 'object');
+    if (rawPeriod) {
+      const parsed = toVehicleDocumentPeriod(rawPeriod);
+      if (parsed.expiryBs || parsed.expiryAd || parsed.startBs || parsed.startAd || parsed.company || parsed.route || parsed.downloadUrl) {
+        return parsed;
+      }
+    }
+    const rawDocs = raw.documents ?? raw.Documents;
+    if (Array.isArray(rawDocs)) {
+      const docTypeMap = {
+        insurance: 'INSURANCE_POLICY',
+        bluebook: 'BLUEBOOK',
+        checkPass: 'CHECK_PASS',
+        routePermit: 'ROUTE_PERMIT',
+      } as const;
+      const parsedDocs: TqmsVehicleDocument[] = rawDocs.flatMap((entry) => {
+        const res = tqmsVehicleDocumentSchema.safeParse(entry);
+        return res.success ? [res.data] : [];
+      });
+      const matchedDoc = pickLatestDocumentByType(parsedDocs, docTypeMap[view]);
+      if (matchedDoc) {
+        const docPeriod = toVehicleDocumentPeriod(matchedDoc as unknown as RawTqmsCompliancePeriod);
+        if (docPeriod.expiryBs || docPeriod.expiryAd || docPeriod.startBs || docPeriod.startAd || docPeriod.downloadUrl) {
+          return docPeriod;
+        }
+      }
+    }
+  }
+  if (period) {
     return period;
   }
   if (row.expiryDate?.trim()) {
     return {
       startBs: '',
       startAd: '',
-      expiryBs: row.expiryDate.trim(),
+      expiryBs: resolveCanonicalBsDate(row.expiryDate.trim(), row.expiryDate.trim()) || row.expiryDate.trim(),
       expiryAd: '',
     };
   }
@@ -136,33 +181,54 @@ export function getDocumentDetailDisplay(
   };
 }
 
-type RawTqmsCompliancePeriod = {
-  StartBs?: string | number | null;
-  StartAd?: string | number | null;
-  ExpiryBs?: string | number | null;
-  ExpiryAd?: string | number | null;
-  DownloadUrl?: string | null;
-  Company?: string | null;
-  PolicyNumber?: string | null;
-  PolicyType?: string | null;
-  Route?: string | null;
-} | null | undefined;
+type RawTqmsCompliancePeriod = Record<string, unknown> | null | undefined;
 
-function trimmedText(value: string | number | null | undefined): string {
+function trimmedText(value: unknown): string {
   if (value === null || value === undefined) return '';
-  return String(value).trim();
+  if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
+  return '';
 }
 
-function toVehicleDocumentPeriod(raw: RawTqmsCompliancePeriod): VehicleDocumentPeriod {
-  const startAd = trimmedText(raw?.StartAd);
-  const expiryAd = trimmedText(raw?.ExpiryAd);
-  const startBs = resolveCanonicalBsDate(raw?.StartBs, startAd);
-  const expiryBs = resolveCanonicalBsDate(raw?.ExpiryBs, expiryAd);
-  const company = trimmedText(raw?.Company);
-  const policyNumber = trimmedText(raw?.PolicyNumber);
-  const policyType = trimmedText(raw?.PolicyType);
-  const route = trimmedText(raw?.Route);
-  const downloadUrl = trimmedText(raw?.DownloadUrl);
+function pickAliasText(record: Record<string, unknown> | null | undefined, keys: readonly string[]): string {
+  if (!record) return '';
+  for (const key of keys) {
+    const val = trimmedText(record[key]);
+    if (val) return val;
+  }
+  return '';
+}
+
+function toVehicleDocumentPeriod(
+  raw: RawTqmsCompliancePeriod,
+  fallbackDoc?: TqmsVehicleDocument,
+): VehicleDocumentPeriod {
+  const rec = raw && typeof raw === 'object' ? raw : null;
+  const issuedObj = (rec?.Issued ?? rec?.issued) as Record<string, unknown> | null | undefined;
+  const expiresObj = (rec?.Expires ?? rec?.expires) as Record<string, unknown> | null | undefined;
+
+  const startAd = pickAliasText(rec, ['StartAd', 'startAd', 'start_ad', 'IssuedAd', 'issuedAd', 'IssuedDate', 'issuedDate', 'ValidFromAd', 'DateFromAd'])
+    || pickAliasText(issuedObj, ['Ad', 'ad'])
+    || trimmedText(fallbackDoc?.Issued?.Ad);
+  const expiryAd = pickAliasText(rec, ['ExpiryAd', 'expiryAd', 'expiry_ad', 'ExpiresAd', 'expiresAd', 'ExpiryDate', 'expiryDate', 'expiry_date', 'ValidUntilAd', 'ValidUntil', 'validUntil', 'valid_until', 'DateToAd'])
+    || pickAliasText(expiresObj, ['Ad', 'ad'])
+    || trimmedText(fallbackDoc?.Expires?.Ad);
+  const rawStartBs = pickAliasText(rec, ['StartBs', 'startBs', 'start_bs', 'IssuedBs', 'issuedBs', 'ValidFromBs', 'DateFromBs'])
+    || pickAliasText(issuedObj, ['Bs', 'bs'])
+    || trimmedText(fallbackDoc?.Issued?.Bs);
+  const rawExpiryBs = pickAliasText(rec, ['ExpiryBs', 'expiryBs', 'expiry_bs', 'ExpiresBs', 'expiresBs', 'ValidUntilBs', 'DateToBs'])
+    || pickAliasText(expiresObj, ['Bs', 'bs'])
+    || trimmedText(fallbackDoc?.Expires?.Bs);
+
+  const startBs = resolveCanonicalBsDate(rawStartBs, startAd)
+    || resolveCanonicalBsDate(fallbackDoc?.Issued?.Bs, fallbackDoc?.Issued?.Ad);
+  const expiryBs = resolveCanonicalBsDate(rawExpiryBs, expiryAd)
+    || resolveCanonicalBsDate(fallbackDoc?.Expires?.Bs, fallbackDoc?.Expires?.Ad);
+  const company = pickAliasText(rec, ['Company', 'company', 'InsuranceCompany', 'insuranceCompany']);
+  const policyNumber = pickAliasText(rec, ['PolicyNumber', 'policyNumber', 'policy_number']);
+  const policyType = pickAliasText(rec, ['PolicyType', 'policyType', 'policy_type']);
+  const route = pickAliasText(rec, ['Route', 'route', 'RouteName', 'routeName']);
+  const downloadUrl = pickAliasText(rec, ['DownloadUrl', 'downloadUrl', 'download_url', 'documentUrl'])
+    || trimmedText(fallbackDoc?.DownloadUrl);
 
   return {
     startBs,
@@ -205,16 +271,36 @@ function combineDocumentPeriods(
 export function tqmsDetailsToVehicleCompliance(
   details: TqmsVehicleDetails,
 ): VehicleCompliance {
-  const compliance = details.Compliance;
+  const compliance = (details.Compliance ?? (details as Record<string, unknown>).compliance ?? {}) as Record<string, unknown>;
+  const docs = Array.isArray(details.Documents) ? details.Documents : [];
+  const insuranceDoc = pickLatestDocumentByType(docs, 'INSURANCE_POLICY');
+  const checkPassDoc = pickLatestDocumentByType(docs, 'CHECK_PASS');
+  const routePermitDoc = pickLatestDocumentByType(docs, 'ROUTE_PERMIT');
+  const bluebookDoc = pickLatestDocumentByType(docs, 'BLUEBOOK');
+
   return {
-    insurance: toVehicleDocumentPeriod(compliance?.Insurance),
-    checkPass: toVehicleDocumentPeriod(compliance?.CheckPass),
-    routePermit: toVehicleDocumentPeriod(compliance?.RoutePermit),
+    insurance: toVehicleDocumentPeriod(
+      (compliance.Insurance ?? compliance.insurance) as RawTqmsCompliancePeriod,
+      insuranceDoc,
+    ),
+    checkPass: toVehicleDocumentPeriod(
+      (compliance.CheckPass ?? compliance.checkPass ?? compliance.check_pass) as RawTqmsCompliancePeriod,
+      checkPassDoc,
+    ),
+    routePermit: toVehicleDocumentPeriod(
+      (compliance.RoutePermit ?? compliance.routePermit ?? compliance.route_permit) as RawTqmsCompliancePeriod,
+      routePermitDoc,
+    ),
     bluebook: toVehicleDocumentPeriod(
-      compliance?.Bluebook
-      ?? compliance?.BlueBook
+      (compliance.Bluebook
+      ?? compliance.BlueBook
+      ?? compliance.bluebook
+      ?? compliance.blueBook
+      ?? compliance.blue_book
       ?? details.Bluebook
-      ?? details.BlueBook,
+      ?? details.BlueBook
+      ?? (details as Record<string, unknown>).bluebook) as RawTqmsCompliancePeriod,
+      bluebookDoc,
     ),
   };
 }
@@ -256,9 +342,22 @@ export function mergeArrearsRowWithTqmsDetails(
     bluebook: combineDocumentPeriods(existingCompliance?.bluebook, tqmsCompliance.bluebook),
   };
 
+  const rawOwners = (details as Record<string, unknown>).Owners ?? (details as Record<string, unknown>).owners;
+  const resolvedOwners = Array.isArray(rawOwners) && rawOwners.length > 0
+    ? resolveTqmsVehicleOwners(rawOwners)
+    : null;
+  const nextOwnerName = (row.ownerName && row.ownerName !== '—')
+    ? row.ownerName
+    : (resolvedOwners?.ownerName || row.ownerName);
+  const nextOperatorName = row.operatorName || resolvedOwners?.operatorName || '';
+  const nextPhone = row.phone || resolvedOwners?.phone || '';
+
   const nextVehicle: MemberVehicleDetails = row.vehicle
     ? {
         ...row.vehicle,
+        ...(nextOwnerName && nextOwnerName !== '—' ? { sawariDhaniName: nextOwnerName } : {}),
+        ...(nextOperatorName ? { sanchalakName: nextOperatorName } : {}),
+        ...(nextPhone ? { phone: nextPhone } : {}),
         compliance: mergedCompliance,
       }
     : {
@@ -268,10 +367,10 @@ export function mergeArrearsRowWithTqmsDetails(
         tqmsVehicleTypeId: '',
         ownerType: '',
         branch: row.branch ?? '',
-        sanchalakName: row.operatorName || row.ownerName,
-        sawariDhaniName: row.ownerName,
-        ownerCount: 1,
-        phone: row.phone,
+        sanchalakName: nextOperatorName || nextOwnerName,
+        sawariDhaniName: nextOwnerName,
+        ownerCount: Array.isArray(rawOwners) && rawOwners.length > 0 ? rawOwners.length : 1,
+        phone: nextPhone,
         address: row.address ?? '',
         identityNumber: '',
         isDisplaced: false,
@@ -287,6 +386,9 @@ export function mergeArrearsRowWithTqmsDetails(
 
   return {
     ...row,
+    ownerName: nextOwnerName,
+    operatorName: nextOperatorName,
+    phone: nextPhone,
     expiryDate: nextExpiry,
     documentStatus: nextStatus,
     vehicle: nextVehicle,
@@ -398,6 +500,7 @@ export function collectArrearsVehicleTypeOptions(sources: {
   rows?: readonly Pick<ArrearsListRow, 'vehicleType'>[];
   legacyVehicles?: readonly { tqmsVehicleType?: string | null }[];
   selectedVehicleType?: string;
+  selectedVehicleTypes?: readonly string[];
 }): string[] {
   const seen = new Set<string>();
   const collected: string[] = [];
@@ -417,6 +520,9 @@ export function collectArrearsVehicleTypeOptions(sources: {
   for (const vehicle of sources.legacyVehicles ?? []) register(vehicle.tqmsVehicleType);
   if (sources.selectedVehicleType && sources.selectedVehicleType !== 'all') {
     register(sources.selectedVehicleType);
+  }
+  for (const selected of sources.selectedVehicleTypes ?? []) {
+    if (selected && selected !== 'all') register(selected);
   }
 
   return collected.sort((left, right) => left.localeCompare(right, 'ne'));

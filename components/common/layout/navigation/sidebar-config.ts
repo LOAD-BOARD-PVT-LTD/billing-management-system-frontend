@@ -17,6 +17,7 @@ import {
 
 import { MAHASANGH_REPORT_MODE, resolveIncomeReportRoute } from '@/components/common/layout/navigation/income-report-route';
 import type { PermissionRequirement } from '@/features/permissions/types/permission.types';
+import { isAdminOrSuperAdminRole } from '@/features/permissions/utils/normalize-permissions';
 import { USER_MENU_LINKS } from './user-menu-links';
 
 type SidebarHref = `/${string}`;
@@ -218,9 +219,13 @@ export function buildPrimaryNav(t: (key: string) => string, isAdmin: boolean) {
 export function buildPermissionNav(
   t: (key: string) => string,
   canAny: (requirements: readonly PermissionRequirement[]) => boolean,
-  options?: { hideAdminSection?: boolean },
+  options?: { hideAdminSection?: boolean; role?: string | null },
 ) {
   const isPermitted = (item: NavItemConfig) => Boolean(item.permission && canAny(item.permission));
+  const hideAdminSection = Boolean(
+    options?.hideAdminSection
+    || (options?.role !== undefined && options?.role !== null && !isAdminOrSuperAdminRole(options.role)),
+  );
   const mapItem = (item: NavItemConfig) => ({
     key: item.key,
     href: item.href,
@@ -231,7 +236,7 @@ export function buildPermissionNav(
   return {
     main: NAV_ITEMS.filter((item) => !item.adminOnly && isPermitted(item)).map(mapItem),
     reports: REPORT_NAV_ITEMS.filter(isPermitted).map(mapItem),
-    admin: options?.hideAdminSection
+    admin: hideAdminSection
       ? []
       : NAV_ITEMS.filter((item) => item.adminOnly && isPermitted(item)).map(mapItem),
   };

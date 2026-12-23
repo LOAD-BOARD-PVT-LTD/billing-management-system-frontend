@@ -301,7 +301,23 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
       );
     }
 
-    const receipt = parseBillResource(billResponse.data);
+    if (!billResponse.data) {
+      return NextResponse.json(
+        { message: `Receipt ${cleanId} was not found.` },
+        { status: 404, headers: CORS_HEADERS },
+      );
+    }
+
+    let receipt: ReturnType<typeof parseBillResource>;
+    try {
+      receipt = parseBillResource(billResponse.data);
+    } catch (parseError) {
+      const parseMessage = parseError instanceof Error ? parseError.message : `Receipt ${cleanId} payload is invalid.`;
+      return NextResponse.json(
+        { message: parseMessage },
+        { status: 422, headers: CORS_HEADERS },
+      );
+    }
 
     let branding = {};
     try {

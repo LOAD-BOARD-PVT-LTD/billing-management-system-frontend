@@ -319,4 +319,75 @@ describe('Reconciliation UI Layer Invariants', () => {
     assertContainsText(html, 'GA-45-KA-47');
     assertExcludesText(html, 'धनीको विवरण परिवर्तन');
   });
+
+  it('does not flag owner identity change when owner names and TQMS OwnerId remain unchanged across Nepali digits, whitespace, or array reordering', async () => {
+    const { isOwnerIdentityReconciliationDiff } = await import('@/features/reconciliation/utils/reconciliation-helpers');
+    const billing = createTestBillingVehicle({
+      vehicleNumber: 'State-3-D-HN-9866',
+      ownerName: 'Sita Devi',
+      operatorName: 'Hari Prasad',
+      resourceContent: {
+        Owners: [
+          { OwnerId: '101', Name: 'Hari Prasad', Phone: '9800000001', Address: 'Hetauda' },
+          { OwnerId: '102', Name: 'Sita Devi', Phone: '9800000002', Address: 'Chitwan' },
+        ],
+      },
+    });
+    const tqms = createTestBillingVehicle({
+      vehicleNumber: 'State-3-D-HN-9866',
+      ownerName: 'Sita  Devi',
+      operatorName: 'Hari Prasad',
+      resourceContent: {
+        Owners: [
+          { OwnerId: '१०२', Name: 'Sita  Devi', Phone: '9800000002', Address: 'Chitwan' },
+          { OwnerId: '१०१', Name: 'Hari Prasad', Phone: '9800000009', Address: 'Bharatpur' },
+        ],
+      },
+    });
+    const diffs = compareVehiclesForReconciliation(billing, tqms);
+    const hasOwnerIdentityChange = diffs.some((diff) => (
+      diff.isChanged && isOwnerIdentityReconciliationDiff(diff, billing, tqms)
+    ));
+    assert.equal(hasOwnerIdentityChange, false);
+  });
+
+  it('renders consistent index-based role labels for 3-owner vehicles in OwnerChangeDecision', () => {
+    const billing = createTestBillingVehicle({
+      vehicleNumber: 'KO-2-KHA-1123',
+      ownerName: 'Owner Two',
+      operatorName: 'Operator One',
+      resourceContent: {
+        Owners: [
+          { OwnerId: '1', Name: 'Operator One', Phone: '9800000001' },
+          { OwnerId: '2', Name: 'Owner Two', Phone: '9800000002' },
+          { OwnerId: '3', Name: 'Owner Three', Phone: '9800000003' },
+        ],
+      },
+    });
+    const tqms = createTestBillingVehicle({
+      vehicleNumber: 'KO-2-KHA-1123',
+      ownerName: 'Owner Two Updated',
+      operatorName: 'Operator One',
+      resourceContent: {
+        Owners: [
+          { OwnerId: '1', Name: 'Operator One', Phone: '9800000001' },
+          { OwnerId: '2', Name: 'Owner Two Updated', Phone: '9800000002' },
+          { OwnerId: '3', Name: 'Owner Three', Phone: '9800000003' },
+        ],
+      },
+    });
+    const html = renderComponentHtml(
+      createElement(OwnerChangeDecision, {
+        billingVehicle: billing,
+        tqmsVehicle: tqms,
+        value: null,
+        onChange: () => {},
+        onCancel: () => {},
+        onSave: () => {},
+      }),
+    );
+    assertContainsText(html, 'संचालकको नाम: Operator One');
+    assertContainsText(html, 'सवारी धनी: Owner Two');
+    assertContainsText(html, 'धनी (३): Owner Three');
+  });
 });

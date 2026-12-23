@@ -23,6 +23,7 @@ import {
   normalizeFiscalYear,
   type FiscalYearIdentityResolver,
 } from '@/features/billing-rules/utils/fee-head-name-validation';
+import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
 import { getPeriodForFrequency, getValidityForFrequency, validityOptionsByFrequency } from '@/features/billing-rules/utils/rule-period-policy';
 import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
 import { VehicleTypeRuleMatrix, type VehicleRuleSubmission } from '@/features/billing-rules/components/VehicleTypeRuleMatrix';
@@ -197,9 +198,13 @@ export function BillingRuleForm({
       : 'SAME_DAY',
     billingEntityId: initialRule?.billingEntityId ?? (defaultBillingEntityId || null),
   }]);
-  const selectableEntities = billingEntities;
+  const activeBillingEntities = billingEntities.filter((entity) => entity.status === 'ACTIVE');
+  const selectableEntities = activeBillingEntities;
   const resolvedBillingEntityId = (rule?.billingEntityId ?? defaultBillingEntityId) || null;
   const selectedBillingEntity = selectableEntities.find((entity) => entity.id === resolvedBillingEntityId);
+  const existingRuleEntity = initialRule?.billingEntityId
+    ? billingEntities.find((entity) => entity.id === initialRule.billingEntityId)
+    : undefined;
   const canKeepExistingBillingEntity = Boolean(
     initialRule?.billingEntityId && initialRule.billingEntityId === rule?.billingEntityId,
   );
@@ -229,13 +234,15 @@ export function BillingRuleForm({
     setRule((current) => current ? { ...current, [field]: value } : current);
   };
   const normalizedRuleFiscalYear = normalizeFiscalYear(rule.fiscalYear, resolveFiscalYearIdentity);
-  const feeHeadsForYear = feeHeads.filter((feeHead) => {
-    const isExistingRuleHead = initialRule?.feeHeadId === feeHead.id
-      && normalizeFiscalYear(initialRule.fiscalYear, resolveFiscalYearIdentity) === normalizedRuleFiscalYear;
-    return (normalizeFiscalYear(feeHead.fiscalYear, resolveFiscalYearIdentity) === normalizedRuleFiscalYear
-      && (feeHead.status === 'ACTIVE' || isExistingRuleHead))
-      || (isExistingRuleHead && feeHead.fiscalYear === null);
-  });
+  const feeHeadsForYear = sortFeeHeadsByDisplayOrder(
+    feeHeads.filter((feeHead) => {
+      const isExistingRuleHead = initialRule?.feeHeadId === feeHead.id
+        && normalizeFiscalYear(initialRule.fiscalYear, resolveFiscalYearIdentity) === normalizedRuleFiscalYear;
+      return (normalizeFiscalYear(feeHead.fiscalYear, resolveFiscalYearIdentity) === normalizedRuleFiscalYear
+        && (feeHead.status === 'ACTIVE' || isExistingRuleHead))
+        || (isExistingRuleHead && feeHead.fiscalYear === null);
+    }),
+  );
 
   if (rule.scope === 'VEHICLE_TYPE' && onSubmitVehicleRules) {
     return (
@@ -621,9 +628,16 @@ export function BillingRuleForm({
                 />
               </SelectTrigger>
               <SelectContent>
+                {canKeepExistingBillingEntity && initialRule?.billingEntityId && !selectedBillingEntity ? (
+                  <SelectItem value={initialRule.billingEntityId}>
+                    {existingRuleEntity
+                      ? `${existingRuleEntity.entity} · निष्क्रिय`
+                      : `हालको संस्था सूचीमा छैन (${initialRule.billingEntityId})`}
+                  </SelectItem>
+                ) : null}
                 {selectableEntities.map((entity) => (
                   <SelectItem key={entity.id} value={entity.id}>
-                    {entity.entity}{entity.status === 'INACTIVE' ? ' · निष्क्रिय' : ''}
+                    {entity.entity}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -780,7 +794,7 @@ export function BillingRuleForm({
                       aria-describedby={fieldErrors[`${row.id}.billingEntityId`] ? `common-rule-row-${row.id}-billingEntityId-error` : undefined}
                       className="min-w-40"
                     ><SelectValue placeholder={isLoadingBillingEntities ? 'संस्था लोड हुँदैछ...' : billingEntitiesError ? 'संस्था लोड गर्न सकिएन' : 'संस्था छान्नुहोस्'} /></SelectTrigger>
-                    <SelectContent>{selectableEntities.map((entity) => <SelectItem key={entity.id} value={entity.id}>{entity.entity}{entity.status === 'INACTIVE' ? ' · निष्क्रिय' : ''}</SelectItem>)}</SelectContent>
+                    <SelectContent>{selectableEntities.map((entity) => <SelectItem key={entity.id} value={entity.id}>{entity.entity}</SelectItem>)}</SelectContent>
                   </Select>
                   {fieldErrors[`${row.id}.billingEntityId`] ? <p id={`common-rule-row-${row.id}-billingEntityId-error`} role="alert" className="mt-1 text-xs text-destructive">{fieldErrors[`${row.id}.billingEntityId`]}</p> : null}
                 </TableCell>
@@ -885,10 +899,12 @@ export function BillingRuleForm({
                     <SelectContent>
                       {canKeepExistingBillingEntity && initialRule?.billingEntityId && !selectedBillingEntity ? (
                         <SelectItem value={initialRule.billingEntityId}>
-                          हालको संस्था सूचीमा छैन ({initialRule.billingEntityId})
+                          {existingRuleEntity
+                            ? `${existingRuleEntity.entity} · निष्क्रिय`
+                            : `हालको संस्था सूचीमा छैन (${initialRule.billingEntityId})`}
                         </SelectItem>
                       ) : null}
-                      {selectableEntities.map((entity) => <SelectItem key={entity.id} value={entity.id}>{entity.entity}{entity.status === 'INACTIVE' ? ' · निष्क्रिय' : ''}</SelectItem>)}
+                      {selectableEntities.map((entity) => <SelectItem key={entity.id} value={entity.id}>{entity.entity}</SelectItem>)}
                     </SelectContent>
                   </Select>
                   {rule.scope === 'COMMON' && billingEntitiesError ? (

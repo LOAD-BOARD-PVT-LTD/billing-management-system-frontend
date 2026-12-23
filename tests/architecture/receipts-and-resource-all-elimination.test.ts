@@ -72,7 +72,8 @@ describe('Receipts single-page server pagination & Resource/all elimination guar
     assert.ok(receiptList.includes('sortDir: hasActiveSort ? (sortDirection ?? undefined) : undefined'));
     assert.ok(receiptList.includes('needsSeparateFilterOptions'));
     assert.ok(receiptList.includes('useBranches({ requireCompleteDetails: false })'));
-    assert.ok(receiptList.includes('enabled: shouldRunLegacyReceipts && showUserFilter'));
+    assert.ok(receiptList.includes('enabled: showUserFilter && canReadReceipts'));
+    assert.ok(receiptList.includes('resolveReceiptApiUserFilter(filters.user, users, serverUsers)'));
 
     const fetchAllMatches = receiptList.match(/fetchAllBillsList\(/gu) ?? [];
     assert.ok(fetchAllMatches.length >= 1, 'Expected fetchAllBillsList to remain available for manual Excel export');

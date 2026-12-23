@@ -180,4 +180,34 @@ describe('Member blacklist identity matching', () => {
     assert.equal(result.counts.blacklisted, 0);
     assert.equal(result.counts.nonMemberBlacklisted, 1);
   });
+
+  test('keeps ACTIVE billingStatus on displaced/blacklisted paid members and removes blacklisted from inactive count (#16, #21)', () => {
+    const displacedPaid = receipt();
+    const inactiveBlacklisted = receipt();
+    inactiveBlacklisted.id = 'bill-2';
+    inactiveBlacklisted.receiptNumber = 'R-2';
+    inactiveBlacklisted.bill.id = 'bill-2';
+    inactiveBlacklisted.bill.receiptNumber = 'R-2';
+    inactiveBlacklisted.bill.content.fiscalYear = 'fy-prev';
+    inactiveBlacklisted.bill.content.vehicle.id = 'billing-vehicle-2';
+    inactiveBlacklisted.bill.content.vehicle.vehicleNumber = 'BA-09-KHA-7777';
+
+    const result = calculateMembers(
+      [displacedPaid, inactiveBlacklisted],
+      [],
+      'fy-1',
+      [],
+      [tqmsBlacklist({ vehicleId: 'billing-vehicle-2', vehicleNumber: 'BA-09-KHA-7777' })],
+      [{ vehicleId: 'billing-vehicle-1', vehicleNumber: 'BA-09-KHA-5555', isDisplaced: true }],
+    );
+
+    const displacedRecord = result.records.find((r) => r.vehicleId === 'billing-vehicle-1');
+    const blacklistedRecord = result.records.find((r) => r.vehicleId === 'billing-vehicle-2');
+    assert.equal(displacedRecord?.billingStatus, 'ACTIVE');
+    assert.equal(displacedRecord?.isDisplaced, true);
+    assert.equal(blacklistedRecord?.isBlacklisted, true);
+    assert.equal(result.counts.displaced, 1);
+    assert.equal(result.counts.blacklisted, 1);
+    assert.equal(result.counts.inactive, 0);
+  });
 });

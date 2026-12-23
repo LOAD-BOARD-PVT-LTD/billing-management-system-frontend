@@ -2,6 +2,7 @@ import { extractEditableVehicleTags } from '@/features/billing/api/vehicle-resou
 import type { MemberTab } from '@/features/members/components/MembersTabs';
 import type { MemberListRecord, MemberStatus } from '@/features/members/model/member';
 import type { MemberCounts } from '@/features/members/utils/member-calculations';
+import { parseTqmsDateToGregorian } from '@/features/vehicle/tqms/utils/tqms-vehicle-compliance';
 import { apiClient } from '@/lib/api/client';
 import { endpoints, type QueryParamsRecord } from '@/lib/api/endpoints';
 import { isApiError } from '@/lib/api/errors';
@@ -90,6 +91,41 @@ export function normalizeMembersCountsPayload(payload: unknown): MembersCountsRe
   };
 }
 
+function resolveExpiryActiveStatus(expiryDate: string): 'ACTIVE' | 'INACTIVE' | null {
+  const parsed = parseTqmsDateToGregorian(expiryDate);
+  if (!parsed) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const expiry = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+  return expiry >= today ? 'ACTIVE' : 'INACTIVE';
+}
+
+function collectRawTags(row: JsonRecord, metadataRec: JsonRecord | null, opMetadataRec: JsonRecord | null): string[] {
+  const sources = [
+    row.currentTags,
+    row.current_tags,
+    row.tags,
+    metadataRec?.tags,
+    opMetadataRec?.tags,
+  ];
+  const collected: string[] = [];
+  for (const source of sources) {
+    if (!Array.isArray(source)) continue;
+    for (const tag of source) {
+      if (typeof tag === 'string' && tag.trim()) {
+        collected.push(tag.trim());
+      }
+    }
+  }
+  const singleManagementTag = readText(row, ['managementTag', 'management_tag'])
+    || readText(metadataRec, ['managementTag', 'management_tag'])
+    || readText(opMetadataRec, ['managementTag', 'management_tag']);
+  if (singleManagementTag) {
+    collected.push(singleManagementTag);
+  }
+  return Array.from(new Set(collected));
+}
+
 function toMemberListRecord(row: JsonRecord, params?: MembersProjectedListParams): MemberListRecord {
   const metadataRec = asRecord(row.metadata);
   const opMetadataRec = asRecord(row.operationalMetadata ?? row.operational_metadata);
@@ -98,22 +134,28 @@ function toMemberListRecord(row: JsonRecord, params?: MembersProjectedListParams
   const sanchalakName = readText(row, ['sanchalakName', 'sanchalak_name', 'operatorName', 'operator_name'], ownerName);
   const paperOwnerName = readText(row, ['paperOwnerName', 'paper_owner_name', 'sawariDhaniName', 'sawari_dhani_name'], ownerName);
   const citizenshipNumber = readText(row, ['citizenshipNumber', 'citizenship_number', 'identityNumber', 'identity_number']);
+  const expiryDate = readText(row, ['expiryDate', 'validUntil', 'periodEnd', 'valid_until']);
   const status = normalizeMemberStatus(readText(row, ['status'], 'ACTIVE'));
   const rawBillingStatus = readText(row, ['billingStatus', 'billing_status']);
+  const isDisplacedOrBlacklisted = status === 'DISPLACED' || status === 'BLACKLISTED';
+  const explicitActive = row.isActive === true || row.is_active === true;
+  const explicitInactive = row.isActive === false || row.is_active === false;
+  const explicitNew = row.isNew === true || row.is_new === true;
   const billingStatus = rawBillingStatus
     ? normalizeMemberStatus(rawBillingStatus)
-    : status === 'DISPLACED' || status === 'BLACKLISTED'
-      ? (row.isActive === true || row.is_active === true
+    : isDisplacedOrBlacklisted
+      ? (explicitActive
         ? 'ACTIVE'
-        : row.isNew === true || row.is_new === true
+        : explicitNew
           ? 'NEW'
-          : status === 'BLACKLISTED' && params?.tab === 'active'
+          : params?.tab === 'active'
             ? 'ACTIVE'
-            : status === 'BLACKLISTED' && params?.tab === 'inactive'
+            : params?.tab === 'inactive'
               ? 'INACTIVE'
-              : status)
+              : explicitInactive
+                ? 'INACTIVE'
+                : resolveExpiryActiveStatus(expiryDate) ?? status)
       : status;
-  const expiryDate = readText(row, ['expiryDate', 'validUntil', 'periodEnd', 'valid_until']);
   const registrationDate = readText(row, ['registrationDate', 'registration_date', 'periodStart', 'period_start']);
   const billingDate = readText(row, ['billingDate', 'billing_date']);
   const periodStart = readText(row, ['periodStart', 'period_start'], registrationDate);
@@ -146,19 +188,7 @@ function toMemberListRecord(row: JsonRecord, params?: MembersProjectedListParams
   const blacklistRemovalReason = readText(row, ['blacklistRemovalReason', 'blacklist_removal_reason'])
     || readText(opMetadataRec, ['blacklistRemovalReason', 'blacklist_removal_reason'])
     || readText(metadataRec, ['blacklistRemovalReason', 'blacklist_removal_reason']);
-  const rawTagsSource = Array.isArray(row.currentTags)
-    ? row.currentTags
-    : Array.isArray(row.current_tags)
-      ? row.current_tags
-      : Array.isArray(row.tags)
-        ? row.tags
-        : Array.isArray(metadataRec?.tags)
-          ? metadataRec.tags
-          : [];
-  const rawTagStrings = rawTagsSource
-    .filter((tag): tag is string => typeof tag === 'string')
-    .map((tag) => tag.trim())
-    .filter(Boolean);
+  const rawTagStrings = collectRawTags(row, metadataRec, opMetadataRec);
   const editableTags = extractEditableVehicleTags(rawTagStrings);
   const vehicleResourceId = readText(row, ['vehicleResourceId', 'vehicle_resource_id', 'cacheId', 'cache_id', 'id']);
   const cacheId = readText(row, ['cacheId', 'cache_id', 'vehicleResourceId', 'vehicle_resource_id', 'id']);
@@ -167,7 +197,7 @@ function toMemberListRecord(row: JsonRecord, params?: MembersProjectedListParams
     vehicleResourceId,
     cacheId,
     memberNumber: readText(row, ['memberNumber', 'member_number'], vehicleId || '—'),
-    vehicleNumber: readText(row, ['vehicleNumber', 'vehicle_number']),
+    vehicleNumber: readText(row, ['currentVehicleNumber', 'current_vehicle_number', 'vehicleNumber', 'vehicle_number']),
     tqmsVehicleType: readText(row, ['tqmsVehicleType', 'tqms_vehicle_type']),
     ownerName,
     sanchalakName,

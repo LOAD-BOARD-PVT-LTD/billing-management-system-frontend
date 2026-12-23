@@ -160,7 +160,7 @@ export function GeneralBillingWorkspace() {
     }));
 
     if (!name) {
-      setFormError('ग्राहकको नाम आवश्यक छ।');
+      setFormError('सदस्यको नाम आवश्यक छ।');
       return;
     }
     if (customerPhoneError) {
@@ -250,17 +250,17 @@ export function GeneralBillingWorkspace() {
         </span>
         <div>
           <h1 className="text-2xl font-semibold">सामान्य नगद बिलिङ</h1>
-          <p className="text-sm text-muted-foreground">ग्राहक विवरण र शुल्क प्रविष्ट गरी बिल बनाउनुहोस्।</p>
+          <p className="text-sm text-muted-foreground">सदस्य विवरण र शुल्क प्रविष्ट गरी बिल बनाउनुहोस्।</p>
         </div>
       </header>
 
       <section className="space-y-5 rounded-xl border border-border bg-card p-4 shadow-sm sm:p-6">
         <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-4">
-          <h2 className="text-base font-semibold">ग्राहक विवरण</h2>
+          <h2 className="text-base font-semibold">सदस्य विवरण</h2>
           <div className="grid gap-3 md:grid-cols-2">
             <label className="space-y-1 text-sm font-medium">
-              ग्राहकको नाम <span className="text-destructive">*</span>
-              <Input value={customer.name} onChange={(event) => updateCustomer('name', event.target.value)} placeholder="ग्राहकको नाम लेख्नुहोस्" maxLength={150} />
+              सदस्यको नाम <span className="text-destructive">*</span>
+              <Input value={customer.name} onChange={(event) => updateCustomer('name', event.target.value)} placeholder="सदस्यको नाम लेख्नुहोस्" maxLength={150} />
             </label>
             <label className="space-y-1 text-sm font-medium">
               सम्पर्क नम्बर
@@ -270,7 +270,7 @@ export function GeneralBillingWorkspace() {
                 value={customer.phone}
                 aria-invalid={Boolean(customerPhoneError)}
                 onChange={(event) => updateCustomer('phone', sanitizePhoneNumberInput(event.target.value))}
-                placeholder="9841234567 / 057-522338"
+                placeholder="9841234567"
                 maxLength={PHONE_NUMBER_MAX_LENGTH}
               />
               {customerPhoneError ? (

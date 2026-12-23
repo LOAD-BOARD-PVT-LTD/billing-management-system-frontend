@@ -26,9 +26,17 @@ export function sortFeeHeadReportRows<
 >(
   rows: readonly T[],
   sortDirection: FeeHeadReceiptSortDirection,
+  options?: { chronologicalFifo?: boolean },
 ): T[] {
   const copy = [...rows];
   if (sortDirection === null) {
+    if (options?.chronologicalFifo) {
+      return copy.sort((first, second) => (
+        first.receipt.billingDate.localeCompare(second.receipt.billingDate)
+        || compareReceiptNumbers(first.receipt.receiptNumber, second.receipt.receiptNumber, 1)
+        || compareText(first.receipt.id, second.receipt.id)
+      ));
+    }
     return copy.sort((first, second) => (
       second.receipt.billingDate.localeCompare(first.receipt.billingDate)
       || compareReceiptNumbers(first.receipt.receiptNumber, second.receipt.receiptNumber, -1)

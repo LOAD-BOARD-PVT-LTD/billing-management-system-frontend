@@ -1,5 +1,6 @@
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
 import type { BillingRule, FeeHead } from '@/features/billing-rules/model/types';
+import { normalizeFiscalYear } from '@/features/billing-rules/utils/fee-head-name-validation';
 import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
 import type { BillDetails } from '@/features/billing/model/bill.types';
 import type { BillingLine, BillingVehicle } from '@/features/billing/model/types';
@@ -64,6 +65,7 @@ export interface WorkspaceBillingSummary {
   monthlyPeriodicRuleIds: Set<string>;
   availableMonthlyPeriodicRuleIds: Set<string>;
   periodEndStrategy: ReceiptPeriodEndStrategy | null;
+  defaultPeriodEndStrategy: ReceiptPeriodEndStrategy | null;
   shouldLockPeriodEndToFiscalYearEnd: boolean;
   paidFiscalYearFeeHeadIds: Set<string>;
   ruleAmounts: Record<string, number>;
@@ -102,10 +104,16 @@ export function computeWorkspaceBillingSummary(
     isBlacklisted,
   } = input;
 
+  const normalizedFiscalYear = normalizeFiscalYear(fiscalYear);
+  const matchesFiscalYear = (candidate: string | null | undefined): boolean => (
+    candidate === fiscalYear
+    || (normalizedFiscalYear !== '' && Boolean(candidate) && normalizeFiscalYear(candidate ?? '') === normalizedFiscalYear)
+  );
+
   const feeHeads = sortFeeHeadsByDisplayOrder(
     allFeeHeads.filter((feeHead) => (
       feeHead.status === 'ACTIVE'
-      && (feeHead.fiscalYear === null || feeHead.fiscalYear === fiscalYear)
+      && (feeHead.fiscalYear === null || matchesFiscalYear(feeHead.fiscalYear))
     )),
   );
 
@@ -115,7 +123,7 @@ export function computeWorkspaceBillingSummary(
   ).filter((rule) => (
     rule.status === 'ACTIVE'
     && allFeeHeads.some((feeHead) => feeHead.id === rule.feeHeadId && feeHead.status === 'ACTIVE')
-    && rule.fiscalYear === fiscalYear
+    && matchesFiscalYear(rule.fiscalYear)
     && (rule.scope !== 'COMMON'
       || rule.amount !== 0
       || billingDetails?.allowManualReceiptAmountOverride === true)
@@ -192,6 +200,24 @@ export function computeWorkspaceBillingSummary(
     })
     : null;
 
+  const activePeriodicRules = rules.filter((rule) => rule.frequency === 'PERIODIC');
+  const defaultPeriodEndStrategy: ReceiptPeriodEndStrategy | null = rules.length > 0
+    ? (
+      activePeriodicRules.some((rule) => rule.validity === 'END_OF_MONTH')
+        ? 'END_OF_MONTH'
+        : resolveEffectiveReceiptPeriodEndStrategy({
+          hasFiscalYearEndStrategy: rules.some((rule) => rule.validity === 'END_OF_FISCAL_YEAR'),
+          recurringStrategies: activePeriodicRules.map((rule) => (
+            rule.validity === 'END_OF_MONTH'
+              ? 'END_OF_MONTH'
+              : rule.validity === 'END_OF_FISCAL_YEAR'
+                ? 'FISCAL_YEAR_END'
+                : 'MATCH_START_DAY'
+          )),
+        })
+    )
+    : null;
+
   const shouldLockPeriodEndToFiscalYearEnd = selectedRules.length > 0
     && shouldEnforceFiscalYearEndPeriodToBs(
       selectedRules.map((rule) => ({
@@ -259,6 +285,7 @@ export function computeWorkspaceBillingSummary(
     monthlyPeriodicRuleIds,
     availableMonthlyPeriodicRuleIds,
     periodEndStrategy,
+    defaultPeriodEndStrategy,
     shouldLockPeriodEndToFiscalYearEnd,
     paidFiscalYearFeeHeadIds: coveredFeeHeadIds,
     ruleAmounts,

@@ -68,6 +68,7 @@ function heading(
 type IncomeReportTableProps = {
   rows: IncomeReportRow[];
   allRows?: IncomeReportRow[];
+  summaryTotals?: IncomeReportSummaryTotals;
   visibleColumns: IncomeReportColumnId[];
   sortColumn: IncomeReportSortKey;
   sortDirection: SortDirection;
@@ -111,6 +112,7 @@ function renderSummaryRow(
 export function IncomeReportTable({
   rows,
   allRows,
+  summaryTotals,
   visibleColumns,
   sortColumn,
   sortDirection,
@@ -280,7 +282,7 @@ export function IncomeReportTable({
   ];
 
   const pageTotals = summarizeIncomeReportRows(rows);
-  const allTotals = summarizeIncomeReportRows(allRows ?? rows);
+  const allTotals = summaryTotals ?? summarizeIncomeReportRows(allRows ?? rows);
   const firstSummaryIndex = columns.findIndex((column) =>
     SUMMARY_COLUMN_IDS.has(column.id as keyof IncomeReportSummaryTotals),
   );

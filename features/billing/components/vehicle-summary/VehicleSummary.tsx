@@ -46,8 +46,9 @@ export const VehicleSummary = memo(function VehicleSummary({ vehicle }: { vehicl
 	const checkPass = compliance?.CheckPass;
 	const routePermit = compliance?.RoutePermit;
 	const bluebook = compliance?.Bluebook ?? compliance?.BlueBook ?? details?.Bluebook ?? details?.BlueBook;
-	const vehicleDetailsUrl = vehicle.tqmsVehicleId
-		? getOptionalTqmsUrl(`/admin/vehicle/view/${encodeURIComponent(vehicle.tqmsVehicleId)}`)
+	const resolvedTqmsVehicleId = vehicle.tqmsVehicleId.trim() || String(details?.VehicleId ?? '').trim() || '';
+	const vehicleDetailsUrl = resolvedTqmsVehicleId
+		? getOptionalTqmsUrl(`/admin/vehicle/view/${encodeURIComponent(resolvedTqmsVehicleId)}`)
 		: null;
 	const formatBsDate = (bs?: string | number | null, ad?: string | number | null) => (
 		formatTqmsDateToBs(bs, ad, { fallback: '-' })

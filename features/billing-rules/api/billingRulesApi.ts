@@ -393,6 +393,7 @@ export const billingRulesApi = {
       resourceId: null,
       config: {
         ...savedConfig,
+        feeHeads: sortFeeHeadsByDisplayOrder(savedConfig.feeHeads),
         rules: savedRules,
       },
     };

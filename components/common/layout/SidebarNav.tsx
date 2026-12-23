@@ -31,6 +31,7 @@ import { buildPermissionNav, buildPrimaryNav, buildQuickActions, isSidebarNavIte
 import { getPermissionUserMenuLinks, type UserMenuLinkKey } from '@/components/common/layout/navigation/user-menu-links';
 import { usePermissions } from '@/features/permissions';
 import type { PermissionRequirement } from '@/features/permissions/types/permission.types';
+import { isAdminOrSuperAdminRole } from '@/features/permissions/utils/normalize-permissions';
 import { Role } from '@/types/auth';
 import { useTranslations } from '@/utils/translations';
 import type { LucideIcon } from 'lucide-react';
@@ -422,8 +423,9 @@ export function useSidebarNavData() {
   const { organization } = useOrganization();
   const organizationName = organization.nameNepali || t('system.organizationFallback');
   const isAdmin = hasRole(Role.Admin);
+  const isAdminOrSuperAdmin = isAdmin || isAdminOrSuperAdminRole(user?.role);
   const isStandardUser = hasRole(Role.User);
-  const hideAdminSection = isStandardUser && !isAdmin;
+  const hideAdminSection = isStandardUser || !isAdminOrSuperAdmin;
 
   const permissionNav = buildPermissionNav(t, canAny, { hideAdminSection });
   const fallbackUserNav = isStandardUser ? buildPrimaryNav(t, false) : null;
@@ -436,7 +438,7 @@ export function useSidebarNavData() {
       ? permissionNav.reports
       : (fallbackUserNav?.reports ?? []);
   const adminNavItems = hideAdminSection ? [] : permissionNav.admin;
-  const quickActions = buildQuickActions(t, isAdmin);
+  const quickActions = buildQuickActions(t, isAdminOrSuperAdmin);
   const userName = user?.name || user?.email || t('auth.myAccount');
   const roleLabel = isAdmin
     ? t('roles.admin')

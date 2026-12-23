@@ -1,10 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+	DEFAULT_ARREARS_FILTERS,
 	getDatePresetRange,
 	matchesUnpaidAge,
+	matchesVehicleTypes,
 	normalizeComplianceDate,
 } from '@/features/vehicle/compliance/utils/arrears-filters';
+import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 
 function localDateValue(date: Date): string {
 	const year = date.getFullYear();
@@ -43,5 +46,18 @@ describe('arrears filters', () => {
 		assert.equal(matchesUnpaidAge(daysAgo(today, 181), '180+', today), true);
 		assert.equal(matchesUnpaidAge('2026-12-01', '0-30', today), false);
 		assert.equal(matchesUnpaidAge('', 'all', today), true);
+	});
+
+	it('supports multi-select vehicleTypes and locks date pickers unless custom preset is active (#39, #62)', () => {
+		assert.deepEqual(DEFAULT_ARREARS_FILTERS.vehicleTypes, []);
+		assert.equal(matchesVehicleTypes('Bus 27 Seater', []), true);
+		assert.equal(matchesVehicleTypes('  bus   27 seater ', ['Truck', 'Bus 27 Seater']), true);
+		assert.equal(matchesVehicleTypes('Tipper', ['Truck', 'Bus 27 Seater']), false);
+
+		const filtersSource = readWorkspaceFile('features', 'vehicle', 'compliance', 'components', 'VehicleComplianceFilters.tsx');
+		assert.ok(filtersSource.includes('VehicleTypeMultiSelect'));
+		assert.ok(filtersSource.includes('isDisabled={!isCustomDatePreset}'));
+		assert.equal(filtersSource.includes("label: 'सबै मिति'"), true); // only in DATE_PRESETS
+		assert.equal(filtersSource.includes("label: 'सबै अवस्था'"), true); // STATUS_OPTIONS replaced 'सबै मिति'
 	});
 });

@@ -19,6 +19,7 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { getRelatedMembershipBills, hasVehicleBillingHistory } from './reconciliation-history';
 import { resolveTqmsVehicleOwners } from '@/features/billing/utils/resolve-tqms-vehicle-owners';
 import { canonicalizeVehicleNumber } from '@/features/vehicle/identity/utils/vehicle-identity-matcher';
+import { toEnglishDigits } from '@/utils/numbers';
 
 type ReconciledSnapshotRecord = {
 	innerContent: Record<string, unknown>;
@@ -331,7 +332,7 @@ function sanitizeUpdatedVehicleAliases(
 
 export function normalizeReconciliationText(value: unknown): string {
 	if (value === null || value === undefined) return '';
-	const str = String(value).trim();
+	const str = toEnglishDigits(String(value).normalize('NFKC')).trim();
 	if (
 		str === '—' ||
 		str === '-' ||
@@ -618,20 +619,27 @@ export function isOwnerIdentityReconciliationDiff(
 	}
 	if (bOwners.length !== tOwners.length) return true;
 
-	for (let index = 0; index < bOwners.length; index += 1) {
-		const b = bOwners[index];
-		const t = tOwners[index];
-		if (normalizeReconciliationText(b.Name ?? b.name) !== normalizeReconciliationText(t.Name ?? t.name)) {
-			return true;
-		}
-		const bId = normalizeReconciliationText(b.OwnerId ?? b.ownerId ?? b.DhaniId ?? b.dhaniId);
-		const tId = normalizeReconciliationText(t.OwnerId ?? t.ownerId ?? t.DhaniId ?? t.dhaniId);
-		if (bId && tId && bId !== tId) {
-			return true;
-		}
-	}
+	const ownerIdentityPairs = (owners: Array<Record<string, unknown>>) => owners.map((o) => ({
+		name: normalizeReconciliationText(o.Name ?? o.name),
+		id: normalizeReconciliationText(o.OwnerId ?? o.ownerId ?? o.DhaniId ?? o.dhaniId),
+	}));
+	const pairsMatch = (
+		left: { name: string; id: string },
+		right: { name: string; id: string },
+	) => left.name === right.name && (!left.id || !right.id || left.id === right.id);
 
-	return false;
+	const bPairs = ownerIdentityPairs(bOwners);
+	const tPairs = ownerIdentityPairs(tOwners);
+	if (bPairs.every((pair, index) => pairsMatch(pair, tPairs[index]))) {
+		return false;
+	}
+	// If owners array order shifted while all owner names and IDs remain unchanged, do not trigger owner change popup.
+	const sortPairs = (pairs: Array<{ name: string; id: string }>) => (
+		[...pairs].sort((a, b) => a.name.localeCompare(b.name, 'en') || a.id.localeCompare(b.id, 'en'))
+	);
+	const bSorted = sortPairs(bPairs);
+	const tSorted = sortPairs(tPairs);
+	return !bSorted.every((pair, index) => pairsMatch(pair, tSorted[index]));
 }
 
 export function vehicleResourceToBillingVehicle(

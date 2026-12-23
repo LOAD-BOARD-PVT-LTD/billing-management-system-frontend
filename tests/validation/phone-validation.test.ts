@@ -2,6 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  INVALID_HOTLINE_NUMBER_ERROR_EN,
   INVALID_PHONE_NUMBER_ERROR,
   INVALID_PHONE_NUMBER_ERROR_EN,
   PHONE_NUMBER_MAX_LENGTH,
@@ -14,13 +15,18 @@ import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 import { validateBillingEntity } from '@/features/administration/billing-entities/schemas/billing-entity.schema';
 
 describe('Phone and mobile number validation utility', () => {
-  test('accepts valid 10-digit mobile numbers and Nepal landline phone numbers in English and Nepali digits', () => {
+  test('accepts valid 10-digit mobile numbers starting with 9 in English and Nepali digits, and landlines only with allowHotline', () => {
     for (const valid of [
       '9841234567',
       '9701234567',
       '9611234567',
-      '0141234567',
       '९८४१२३४५६७',
+    ]) {
+      assert.equal(isValidPhoneNumber(valid), true, `Expected ${valid} to be valid`);
+      assert.equal(validatePhoneNumber(valid), null);
+    }
+
+    for (const landline of [
       '057-522338',
       '०५७-५२२३३८',
       '057-520670',
@@ -33,17 +39,20 @@ describe('Phone and mobile number validation utility', () => {
       '015195477',
       '01-4123456',
     ]) {
-      assert.equal(isValidPhoneNumber(valid), true, `Expected ${valid} to be valid`);
-      assert.equal(validatePhoneNumber(valid), null);
+      assert.equal(isValidPhoneNumber(landline), false, `Expected ${landline} to require allowHotline/allowLandline`);
+      assert.equal(isValidPhoneNumber(landline, { allowHotline: true }), true, `Expected ${landline} to be valid with allowHotline`);
+      assert.equal(validatePhoneNumber(landline, { allowHotline: true }), null);
     }
   });
 
-  test('rejects 977/+977 country codes, international E.164 codes, incomplete mobile numbers, letters, wrong lengths, and repeated/zero dummy digits', () => {
+  test('rejects non-9 10-digit numbers, landlines by default, 977/+977 country codes, international codes, wrong lengths, and repeated/zero dummy digits', () => {
     for (const invalid of [
       '',
       '   ',
       'abc',
       '12345',
+      '0141234567',
+      '8841234567',
       '0000000000',
       '1111111111',
       '9999999999',
@@ -60,6 +69,7 @@ describe('Phone and mobile number validation utility', () => {
       '009779841234567',
       '977-9841234567',
       '9779841234567',
+      '9779827786640',
       '+977-57-520670',
       '+97712345',
       '+14155552671',
@@ -74,6 +84,10 @@ describe('Phone and mobile number validation utility', () => {
 
     assert.equal(isValidPhoneNumber('16600112345', { allowHotline: true }), false);
     assert.equal(isValidPhoneNumber('18105001234', { allowHotline: true }), false);
+    assert.equal(
+      validatePhoneNumber('invalid', { allowHotline: true, invalidMessage: INVALID_HOTLINE_NUMBER_ERROR_EN }),
+      INVALID_HOTLINE_NUMBER_ERROR_EN,
+    );
   });
 
   test('validatePhoneNumber enforces optional vs required modes and custom messages', () => {
@@ -87,17 +101,17 @@ describe('Phone and mobile number validation utility', () => {
     );
   });
 
-  test('sanitizePhoneNumberInput preserves area-code hyphen for landlines, converts Nepali numerals, and caps at 10 chars while typing', () => {
+  test('sanitizePhoneNumberInput strips non-digits for mobile by default, preserves area-code hyphen when allowHotline is true, converts Nepali numerals, and caps at 10 chars', () => {
     assert.equal(PHONE_NUMBER_MAX_LENGTH, 10);
     assert.equal(sanitizePhoneNumberInput('96088546203'), '9608854620');
     assert.equal(sanitizePhoneNumberInput('+977-9841234567'), '9779841234');
     assert.equal(sanitizePhoneNumberInput('98abc41-23 45679'), '9841234567');
     assert.equal(sanitizePhoneNumberInput('९८४१२३४५६७८९'), '9841234567');
-    assert.equal(sanitizePhoneNumberInput('057-'), '057-');
-    assert.equal(sanitizePhoneNumberInput('057-52233899'), '057-522338');
-    assert.equal(sanitizePhoneNumberInput('०५७-५२२३३८'), '057-522338');
-    assert.equal(sanitizePhoneNumberInput('01-51954779'), '01-5195477');
-    assert.equal(sanitizePhoneNumberInput('057522338'), '057522338');
+    assert.equal(sanitizePhoneNumberInput('057-', { allowHotline: true }), '057-');
+    assert.equal(sanitizePhoneNumberInput('057-52233899', { allowHotline: true }), '057-522338');
+    assert.equal(sanitizePhoneNumberInput('०५७-५२२३३८', { allowHotline: true }), '057-522338');
+    assert.equal(sanitizePhoneNumberInput('01-51954779', { allowHotline: true }), '01-5195477');
+    assert.equal(sanitizePhoneNumberInput('057522338', { allowHotline: true }), '057522338');
     assert.equal(sanitizePhoneNumberInput('9841'), '9841');
     assert.equal(sanitizePhoneNumberInput('abc+!@#'), '');
     assert.equal(sanitizePhoneNumberInput(''), '');
@@ -125,14 +139,14 @@ describe('Phone and mobile number validation utility', () => {
     }
   });
 
-  test('BillingEntity validation accepts both Nepali/English landline phone & hotline numbers and 10-digit mobile numbers', () => {
+  test('BillingEntity validation requires 10-digit mobile starting with 9 for phoneNumber and accepts landline for hotlineNumber', () => {
     const error = validateBillingEntity({
       entity: 'नारायणी यातायात व्यवसायी संघ',
       registrationNumber: '८/०३८.०३९',
       panNumber: '६०११६८०५१',
       contactPerson: 'राम बहादुर',
       email: 'info@narayanisangh.com',
-      phoneNumber: '०५७-५२२३३८',
+      phoneNumber: '९८४१२३४५६७',
       hotlineNumber: '०५७-५२०६७०',
       website: '',
       address: 'हेटौंडा -४, पारिजातपथ',

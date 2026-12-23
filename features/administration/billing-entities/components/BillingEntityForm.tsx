@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import {
+  INVALID_HOTLINE_NUMBER_ERROR_EN,
   INVALID_PHONE_NUMBER_ERROR_EN,
   PHONE_NUMBER_MAX_LENGTH,
   sanitizePhoneNumberInput,
@@ -14,6 +15,8 @@ import {
 import {
   DUPLICATE_BILLING_ENTITY_NAME_ERROR,
   findDuplicateBillingEntityByName,
+  INVALID_BILLING_ENTITY_EMAIL_ERROR,
+  isValidBillingEntityEmail,
   validateBillingEntity,
 } from '../schemas/billing-entity.schema';
 import type { BillingEntityFields, BillingEntityRecord } from '../types/billing-entity.types';
@@ -46,8 +49,13 @@ export function BillingEntityForm({
 }) {
   const [form, setForm] = useState(initialValue);
   const [formError, setFormError] = useState<string | null>(null);
+  const isSubmittingRef = useRef(false);
 
   const duplicateEntity = findDuplicateBillingEntityByName(form.entity, existingEntities, editingId);
+  const emailInlineError =
+    form.email.trim() && !isValidBillingEntityEmail(form.email)
+      ? INVALID_BILLING_ENTITY_EMAIL_ERROR
+      : null;
   const phoneInlineError = validatePhoneNumber(form.phoneNumber, {
     required: false,
     invalidMessage: INVALID_PHONE_NUMBER_ERROR_EN,
@@ -55,7 +63,7 @@ export function BillingEntityForm({
   const hotlineInlineError = validatePhoneNumber(form.hotlineNumber, {
     required: false,
     allowHotline: true,
-    invalidMessage: INVALID_PHONE_NUMBER_ERROR_EN,
+    invalidMessage: INVALID_HOTLINE_NUMBER_ERROR_EN,
   });
 
   const update = <K extends keyof BillingEntityFields>(key: K, value: BillingEntityFields[K]) => {
@@ -65,6 +73,7 @@ export function BillingEntityForm({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSubmittingRef.current || isSubmitting) return;
     const error = validateBillingEntity(form, {
       existingEntities,
       excludeId: editingId,
@@ -74,6 +83,7 @@ export function BillingEntityForm({
       return;
     }
 
+    isSubmittingRef.current = true;
     try {
       await onSubmit({
         ...form,
@@ -89,6 +99,8 @@ export function BillingEntityForm({
       });
     } catch (error) {
       setFormError(error instanceof Error ? error.message : 'Could not save billing entity.');
+    } finally {
+      isSubmittingRef.current = false;
     }
   };
 
@@ -100,11 +112,13 @@ export function BillingEntityForm({
             const hasDuplicateError = key === 'entity' && Boolean(duplicateEntity);
             const inlineError = hasDuplicateError
               ? DUPLICATE_BILLING_ENTITY_NAME_ERROR
-              : key === 'phoneNumber'
-                ? phoneInlineError
-                : key === 'hotlineNumber'
-                  ? hotlineInlineError
-                  : null;
+              : key === 'email'
+                ? emailInlineError
+                : key === 'phoneNumber'
+                  ? phoneInlineError
+                  : key === 'hotlineNumber'
+                    ? hotlineInlineError
+                    : null;
             const isPhoneField = key === 'phoneNumber' || key === 'hotlineNumber';
             return (
               <label key={key} className="space-y-1.5 text-sm font-medium text-foreground">
@@ -118,9 +132,11 @@ export function BillingEntityForm({
                   aria-invalid={Boolean(inlineError)}
                   onChange={(event) => update(
                     key,
-                    isPhoneField ? sanitizePhoneNumberInput(event.target.value) : event.target.value,
+                    isPhoneField
+                      ? sanitizePhoneNumberInput(event.target.value, { allowHotline: key === 'hotlineNumber' })
+                      : event.target.value,
                   )}
-                  placeholder={isPhoneField ? '9841234567 / 057-522338' : label}
+                  placeholder={key === 'phoneNumber' ? '9841234567' : key === 'hotlineNumber' ? '9841234567 / 057-522338' : label}
                 />
                 {inlineError ? (
                   <p role="alert" className="text-xs font-normal text-destructive">
@@ -175,7 +191,7 @@ export function BillingEntityForm({
         <Button
           type="submit"
           loading={isSubmitting}
-          disabled={isSubmitting || Boolean(duplicateEntity) || Boolean(phoneInlineError) || Boolean(hotlineInlineError)}
+          disabled={isSubmitting || Boolean(duplicateEntity) || Boolean(emailInlineError) || Boolean(phoneInlineError) || Boolean(hotlineInlineError)}
         >
           {editingId ? 'Save changes' : 'Create entity'}
         </Button>

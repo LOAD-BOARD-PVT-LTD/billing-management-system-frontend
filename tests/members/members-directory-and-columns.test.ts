@@ -643,4 +643,57 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assertContainsText(tableHtml, 'State-4-E-AA-5699');
     assertContainsText(tableHtml, 'स्वयम्');
   });
+
+  test('preserves ACTIVE billingStatus for DISPLACED members and merges tag fallbacks across refresh (#16, #29, #66)', () => {
+    const displacedActive = normalizeMembersProjectedListPayload({
+      rows: [
+        {
+          id: 901,
+          vehicleId: '36090',
+          vehicleNumber: 'OLD-PLATE-1',
+          currentVehicleNumber: 'GA-555-PHA-5555',
+          ownerName: 'Sita Gurung',
+          status: 'DISPLACED',
+          isDisplaced: true,
+          currentTags: [],
+          tags: ['sangh', 'Priority'],
+        },
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 50,
+    }, { tab: 'active' });
+
+    assert.ok(displacedActive);
+    const row = displacedActive.rows[0]!;
+    assert.equal(row.billingStatus, 'ACTIVE');
+    assert.equal(row.isDisplaced, true);
+    assert.equal(row.vehicleNumber, 'GA-555-PHA-5555');
+    assert.deepEqual(row.tags, ['sangh', 'Priority']);
+
+    const badgeHtml = renderComponentHtml(createElement(MemberStatusBadge, {
+      status: row.status,
+      billingStatus: row.billingStatus,
+      isDisplaced: row.isDisplaced,
+      isBlacklisted: row.isBlacklisted,
+    }));
+    assertContainsText(badgeHtml, 'सक्रिय');
+    assertContainsText(badgeHtml, 'विस्थापित');
+    assertExcludesText(badgeHtml, 'निष्क्रिय');
+  });
+
+  test('resolveMembersWithDirectory excludes blacklisted members from inactive tab (#21)', () => {
+    const result = resolveMembersWithDirectory({
+      tab: 'inactive',
+      calculatedRecords: [sampleMember({ vehicleId: '101', isActive: false, status: 'INACTIVE', billingStatus: 'INACTIVE' })],
+      calculatedCounts: sampleCounts,
+      vehicleDetailsById: new Map(),
+      category: parseMembersDirectoryPayload([
+        { vehicleId: '101', status: 'INACTIVE', isActive: false },
+        { vehicleId: '102', status: 'BLACKLISTED', isBlacklisted: true, isActive: false },
+      ], 'INACTIVE'),
+    });
+
+    assert.deepEqual(result.records.map((r) => r.vehicleId), ['101']);
+  });
 });

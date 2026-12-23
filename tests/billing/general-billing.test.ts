@@ -472,5 +472,41 @@ describe('3. General Billing & Feature Flags', () => {
       assert.ok(featureManagement.includes('useGroupedSettingsQuery(undefined, { requireGeneralBilling: true })'));
       assert.ok(platformOverview.includes('useGroupedSettingsQuery(undefined, { requireGeneralBilling: true })'));
     });
+
+    test('renders सदस्य विवरण and सदस्यको नाम in GeneralBillingWorkspace and बिलिङ महिना input + defaultPeriodEndStrategy in VehicleBilling', () => {
+      const generalSource = fs.readFileSync(
+        path.join(process.cwd(), 'features', 'billing', 'components', 'create-bill', 'GeneralBillingWorkspace.tsx'),
+        'utf8',
+      );
+      const vehicleBillingSource = fs.readFileSync(
+        path.join(process.cwd(), 'features', 'billing', 'components', 'create-bill', 'VehicleBilling.tsx'),
+        'utf8',
+      );
+      const vehicleSummarySource = fs.readFileSync(
+        path.join(process.cwd(), 'features', 'billing', 'components', 'vehicle-summary', 'VehicleSummary.tsx'),
+        'utf8',
+      );
+
+      assert.ok(generalSource.includes('सदस्य विवरण'));
+      assert.ok(generalSource.includes('सदस्यको नाम'));
+      assert.equal(generalSource.includes('ग्राहक विवरण'), false);
+      assert.equal(generalSource.includes('ग्राहकको नाम'), false);
+      assert.ok(generalSource.includes('placeholder="9841234567"'));
+      assert.equal(generalSource.includes('057-522338'), false);
+
+      const receiptDetailsSource = fs.readFileSync(
+        path.join(process.cwd(), 'features', 'receipts', 'components', 'ReceiptDetails.tsx'),
+        'utf8',
+      );
+      assert.ok(receiptDetailsSource.includes("|| 'सदस्यको नाम'"));
+      assert.equal(receiptDetailsSource.includes("|| 'ग्राहक'"), false);
+
+      assert.ok(vehicleBillingSource.includes('बिलिङ महिना'));
+      assert.ok(vehicleBillingSource.includes('defaultPeriodEndStrategy'));
+      assert.ok(vehicleBillingSource.includes('resolveBillingAssignedBranchRestriction(assignedBranchId, userRole)'));
+
+      assert.ok(vehicleSummarySource.includes('details?.VehicleId'));
+      assert.ok(vehicleSummarySource.includes('#bluebookdetails'));
+    });
   });
 });

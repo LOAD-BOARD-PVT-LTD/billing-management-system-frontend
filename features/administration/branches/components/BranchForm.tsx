@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -37,6 +37,7 @@ export function BranchForm({
   const [form, setForm] = useState(initialValue);
   const [formError, setFormError] = useState<string | null>(null);
   const [serverFieldError, setServerFieldError] = useState<{ field?: 'name' | 'code' | 'phone'; message: string } | null>(null);
+  const isSubmittingRef = useRef(false);
 
   const duplicateCode = findDuplicateBranchByCode(form.code, existingBranches, editingId);
   const duplicateName = findDuplicateBranchByName(form.name, existingBranches, editingId);
@@ -63,6 +64,7 @@ export function BranchForm({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSubmittingRef.current || isSaving) return;
     const issue = validateBranch(form, {
       existingBranches,
       excludeId: editingId,
@@ -72,6 +74,7 @@ export function BranchForm({
       setFormError(issue.message);
       return;
     }
+    isSubmittingRef.current = true;
     try {
       await onSubmit({
         ...form,
@@ -85,6 +88,8 @@ export function BranchForm({
       const parsed = parseBranchMutationError(error);
       setServerFieldError(parsed.field ? { field: parsed.field, message: parsed.message } : null);
       setFormError(parsed.message);
+    } finally {
+      isSubmittingRef.current = false;
     }
   };
 
@@ -128,7 +133,7 @@ export function BranchForm({
               value={form.phone}
               aria-invalid={Boolean(phoneInlineError)}
               onChange={(event) => update('phone', sanitizePhoneNumberInput(event.target.value))}
-              placeholder="9841234567 / 057-522338"
+              placeholder="9841234567"
             />
             {phoneInlineError ? (
               <p role="alert" className="text-xs font-normal text-destructive">

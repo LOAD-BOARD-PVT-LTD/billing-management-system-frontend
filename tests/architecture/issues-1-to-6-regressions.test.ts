@@ -345,6 +345,41 @@ describe('Issues 1-6 & Frontend Optimization Regressions', () => {
     assert.equal(matches[0].cacheVehicle?.vehicleNumber, 'State-2-I-KK-4321');
     assert.equal(matches[0].previousVehicleNumber, 'State-2-I-KK-4321');
     assert.equal(matches[0].confirmedVehicleNumber, 'State-2-I-KK-4322');
+
+    // Also keeps live updated plate when cache_results has older snapshot without timestamps (#9)
+    const updatedPlateMatches = parseTqmsVehicleSearchMatches({
+      Data: {
+        tqms_results: [{
+          VehicleId: 90204,
+          VehicleNumber: 'KA-9-BA-0205',
+          VehicleType: 'Truck',
+          matchedCacheId: 500,
+          Owners: [{ Name: 'Ram', Phone: '9800000000', SanghBranch: 'Main' }],
+        }],
+        cache_results: [{
+          cache_id: 500,
+          VehicleId: 90204,
+          VehicleNumber: 'KA-9-BA-0204',
+          VehicleType: 'Truck',
+          tqmsSnapshot: {
+            VehicleId: 90204,
+            VehicleNumber: 'KA-9-BA-0204',
+            VehicleType: 'Truck',
+            Owners: [{ Name: 'Ram', Phone: '9800000000', SanghBranch: 'Main' }],
+          },
+          Owners: [{ Name: 'Ram', Phone: '9800000000', SanghBranch: 'Main' }],
+        }],
+      },
+    }, 'KA-9-BA-0205');
+    assert.equal(updatedPlateMatches[0]?.tqmsVehicle.vehicleNumber, 'KA-9-BA-0205');
+    assert.equal(updatedPlateMatches[0]?.previousVehicleNumber, 'KA-9-BA-0204');
+  });
+
+  it('ReceiptList auto-scopes fiscalYear to all on search and keeps totalRecordsCount aligned with filtered scope', () => {
+    const receiptListSource = readWorkspaceFile('features', 'receipts', 'components', 'ReceiptList.tsx');
+    assert.ok(receiptListSource.includes("fiscalYear: 'all'"));
+    assert.ok(receiptListSource.includes('projectedBillsPage.total <= projectedBillsPage.rows.length'));
+    assert.ok(receiptListSource.includes('activeFilteredRecords.length'));
   });
 
   it('Optimizations & Docker: health endpoint, no duplicate DashboardProviders, formatter split, streaming proxy, standalone config', async () => {

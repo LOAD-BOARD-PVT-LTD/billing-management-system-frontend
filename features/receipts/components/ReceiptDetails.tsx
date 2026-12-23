@@ -14,16 +14,23 @@ export function ReceiptDetails({ receipt, open, onOpenChange }: { receipt: Recei
 		receipt.billingType === 'MEMBERSHIP' ? receipt.bill.content.vehicle.operatorName : '',
 		receipt.billingType === 'MEMBERSHIP' ? receipt.bill.content.vehicle.phone : '',
 	);
+	const currentVehicleNumber = receipt.currentVehicleNumber?.trim();
+	const hasUpdatedPlate = Boolean(
+		receipt.billingType !== 'GENERAL'
+		&& currentVehicleNumber
+		&& currentVehicleNumber !== receipt.vehicleNumber.trim(),
+	);
 	const values = [
 		['रसिद नम्बर', receipt.receiptNumber],
 		['बिलको प्रकार', receipt.billingType === 'GENERAL' ? 'सामान्य बिल' : 'सदस्यता बिल'],
 		...(receipt.billingType === 'GENERAL' ? [] : [
 			['सवारी साधन नम्बर', receipt.vehicleNumber],
+			...(hasUpdatedPlate ? [['हालको सवारी नम्बर', currentVehicleNumber]] : []),
 			...(receipt.bill.content.vehicle.route ? [['रुट', receipt.bill.content.vehicle.route]] : []),
 			['अन्तिम अङ्क', receipt.finalDigits],
 		]),
 		...ownerLines.map((line) => [
-			line.label.replace(/:$/u, '') || 'ग्राहक',
+			line.label.replace(/:$/u, '') || 'सदस्यको नाम',
 			`${line.name}${line.suffix}`,
 		]),
 		...(receipt.billingType === 'GENERAL' ? [

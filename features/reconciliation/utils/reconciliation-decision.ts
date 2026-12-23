@@ -247,6 +247,7 @@ function resolveUpdatedVehicleAndPayload(input: ReconciliationDecisionAttempt): 
 			preparedPayload,
 			updatedVehicle: {
 				...tqmsVehicle,
+				...preservedCategoryFields,
 				...(ownersApplied
 					? {}
 					: {
@@ -281,6 +282,7 @@ function resolveUpdatedVehicleAndPayload(input: ReconciliationDecisionAttempt): 
 			preparedPayload,
 			updatedVehicle: {
 				...tqmsVehicle,
+				...preservedCategoryFields,
 				id: billingResource.id,
 				vehicleResourceId: billingResource.id,
 				cacheId: billingVehicle.cacheId?.trim() || billingResource.id,

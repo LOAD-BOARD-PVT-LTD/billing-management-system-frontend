@@ -9,24 +9,21 @@ import {
   removeMemberVehicleBlacklist,
   updateVehicleBlacklist,
 } from '@/features/vehicle/blacklist/api/vehicle-blacklist.api';
-import { useTenantContext } from '@/contexts/tenant-context';
 import { memberKeys } from '@/lib/query/member-keys';
 import { dashboardKeys, vehicleBlacklistKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
-import { getNepaliFiscalYear } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 
-export function useVehicleBlacklist(options?: { enabled?: boolean; fiscalYear?: string }) {
+export function useVehicleBlacklist(options?: { enabled?: boolean; fiscalYear?: string; branchName?: string }) {
   const queryClient = useQueryClient();
-  const { sanghBranch } = useTenantContext();
-  const { bootstrap, isLoading: bootstrapLoading } = useBootstrapContext();
-  const branchName = sanghBranch?.trim() ?? '';
-  const fiscalYear = options?.fiscalYear?.trim()
-    || bootstrap?.fiscalYears?.currentFiscalYear?.trim()
-    || getNepaliFiscalYear(new Date());
+  const { isLoading: bootstrapLoading } = useBootstrapContext();
+  const branchName = options?.branchName?.trim() ?? '';
+  const fiscalYear = options?.fiscalYear?.trim() ?? '';
   const requestedEnabled = options?.enabled ?? true;
   const queryEnabled = requestedEnabled && !bootstrapLoading;
   const invalidateBlacklistQueries = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: vehicleBlacklistKeys.all }),
     queryClient.invalidateQueries({ queryKey: memberKeys.all }),
+    queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
+    queryClient.invalidateQueries({ queryKey: vehicleResourceKeys.all }),
   ]);
 
   const query = useQuery({

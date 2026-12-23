@@ -295,4 +295,20 @@ test('receipts Excel template renders centered header, side-by-side vehicle pref
   assert.ok(sheetXml.includes('शाखा: Loadboard sthaniya'));
   assert.ok(sheetXml.includes('स्थिति: भुक्तानी'));
   assert.ok(sheetXml.includes('customHeight="1"'));
+
+  // Even when input columns have totalAmount before other columns or duplicates, totalAmount aligns as the last column.
+  assert.deepEqual(
+    normalizeReceiptExcelColumns(['receiptNumber', 'totalAmount', 'status', 'totalAmount']),
+    ['receiptNumber', 'status', 'totalAmount'],
+  );
+  const reorderedTemplate = createReceiptsExportTemplate(
+    ['receiptNumber', 'totalAmount', 'status'],
+    '2083/84',
+    'नारायणी यातायात व्यवसायी संघ',
+  );
+  const reorderedXml = new TextDecoder().decode(generateReportExcelBytes(reorderedTemplate, [paid]));
+  const totalHeaderCol = reorderedXml.match(/<c r="([A-Z]+)\d+"[^>]*><is><t xml:space="preserve">कुल रकम<\/t>/u)?.[1];
+  const totalValueCol = reorderedXml.match(/<c r="([A-Z]+)\d+" t="n" s="12"><v>2500<\/v>/u)?.[1];
+  assert.ok(totalHeaderCol && totalValueCol);
+  assert.equal(totalValueCol, totalHeaderCol);
 });

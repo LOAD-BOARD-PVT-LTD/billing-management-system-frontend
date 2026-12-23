@@ -59,7 +59,7 @@ export function useBillDetailPrefetch() {
 
   const ensureFullReceipt = useCallback(
     async (receipt: ReceiptRecord): Promise<ReceiptRecord> => {
-      if (receipt.resourceContent) {
+      if (receipt.resourceContent && receipt.bill.content.items.length > 0) {
         return receipt;
       }
       return fetchBillResourceById(receipt.id);

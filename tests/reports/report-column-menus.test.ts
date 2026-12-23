@@ -192,6 +192,22 @@ describe('report column visibility definitions & template filtering', () => {
 
     assert.deepEqual(
       template.columns.map((column) => column.id),
+      ['serial', 'vehicleNumber', 'finalDigits', 'routePermitExpiry', 'ownerPhone', 'receiptNumber', 'total'],
+    );
+    const withoutFinalDigits = createVehicleCategoryReportTemplate({
+      header: sharedHeader,
+      visibleColumns: [
+        'serial',
+        'vehicleNumber',
+        'routePermitExpiry',
+        'ownerPhone',
+        'receiptNumber',
+        'total',
+      ],
+      includeFinalDigits: false,
+    });
+    assert.deepEqual(
+      withoutFinalDigits.columns.map((column) => column.id),
       ['serial', 'vehicleNumber', 'routePermitExpiry', 'ownerPhone', 'receiptNumber', 'total'],
     );
     const sampleRow = {

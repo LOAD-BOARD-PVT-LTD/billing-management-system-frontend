@@ -19,6 +19,7 @@ import type {
   RolePermissionPolicy,
   UserPermissionOverride,
 } from '@/features/permissions/types/permission.types';
+import { isStandardUserRole } from '@/features/permissions/utils/normalize-permissions';
 
 export const INVOICE_REPAIR_READ_ACTIONS = ['READ'] as const;
 export const INVOICE_REPAIR_UPDATE_ACTIONS = ['UPDATE', 'CORRECT', 'REPAIR_INVOICE'] as const;
@@ -1027,7 +1028,9 @@ export function UserPermissionConfigPanel({
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              {EXTRA_PERMISSION_MODULES.map((mod) => (
+              {EXTRA_PERMISSION_MODULES
+                .filter((mod) => !isStandardUserRole(selectedRole) || mod.id !== 'billingRules')
+                .map((mod) => (
                 <div key={mod.id} className="space-y-2 rounded-lg border border-border/80 bg-muted/15 p-3">
                   <div>
                     <p className="text-xs font-semibold text-foreground">{mod.title}</p>

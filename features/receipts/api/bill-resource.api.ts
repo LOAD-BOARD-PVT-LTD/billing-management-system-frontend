@@ -182,7 +182,43 @@ export function parseBillResource(value: unknown): ReceiptRecord {
   if (!content) throw new Error('Could not read receipt: BillResource.inner_content is missing.');
   const vehicle = asRecord(content.vehicle) ?? {};
   const customer = asRecord(content.customer);
-  const branch = asRecord(content.branch);
+  const branchRecord = asRecord(content.branch);
+  const fallbackBranchName = (
+    (!branchRecord ? text(content.branch) : '')
+    || text(
+      content.branchName
+      ?? content.branch_name
+      ?? content.sanghBranch
+      ?? content.sangh_branch
+      ?? resource.branchName
+      ?? resource.branch_name
+      ?? resource.sanghBranch
+      ?? resource.sangh_branch,
+    )
+  );
+  const fallbackBranchId = text(content.branchId ?? content.branch_id ?? resource.branchId ?? resource.branch_id);
+  const fallbackBranchCode = text(
+    content.BranchCode
+    ?? content.branchCode
+    ?? content.branch_code
+    ?? resource.BranchCode
+    ?? resource.branchCode,
+  );
+  const branch: JsonRecord | null = branchRecord
+    ? {
+        ...branchRecord,
+        name: text(branchRecord.name) || fallbackBranchName || fallbackBranchCode,
+      }
+    : (fallbackBranchName || fallbackBranchCode)
+      ? {
+          id: fallbackBranchId,
+          name: fallbackBranchName || fallbackBranchCode,
+          BranchCode: fallbackBranchCode,
+          address: '',
+          phone: '',
+          contactPerson: '',
+        }
+      : null;
   const createdBy = asRecord(content.createdBy ?? content.created_by);
   const fiscalYearRecord = asRecord(content.fiscalYear ?? content.fiscal_year);
   const fiscalYearString = !fiscalYearRecord
@@ -196,15 +232,6 @@ export function parseBillResource(value: unknown): ReceiptRecord {
     ?? content.fiscalYearName
     ?? content.fiscal_year_name,
   );
-  const fiscalYear = canonicalizeFiscalYearLabel(rawFiscalYear) ?? rawFiscalYear;
-  const rawFiscalYearName = text(
-    fiscalYearRecord?.name
-    ?? fiscalYearRecord?.code
-    ?? fiscalYearString
-    ?? content.fiscalYearName
-    ?? content.fiscal_year_name,
-  );
-  const fiscalYearName = canonicalizeFiscalYearLabel(rawFiscalYearName) ?? (rawFiscalYearName || fiscalYear);
   const externalContent = asRecord(resource.external_content ?? resource.externalContent);
   const dateCandidates = [
     content.billingDate,
@@ -219,7 +246,17 @@ export function parseBillResource(value: unknown): ReceiptRecord {
   const billingDate = dateCandidates.map(validDateValue).find(Boolean)
     ?? dateCandidates.map(dateValue).find(Boolean)
     ?? '';
-  if (!branch || !fiscalYear) {
+  const resolvedRawFiscalYear = rawFiscalYear || (billingDate ? (deriveFiscalYearFromDateString(billingDate) ?? '') : '');
+  const fiscalYear = canonicalizeFiscalYearLabel(resolvedRawFiscalYear) ?? resolvedRawFiscalYear;
+  const rawFiscalYearName = text(
+    fiscalYearRecord?.name
+    ?? fiscalYearRecord?.code
+    ?? fiscalYearString
+    ?? content.fiscalYearName
+    ?? content.fiscal_year_name,
+  );
+  const fiscalYearName = canonicalizeFiscalYearLabel(rawFiscalYearName) ?? (rawFiscalYearName || fiscalYear);
+  if (!branch || !text(branch.name) || !fiscalYear) {
     throw new Error(`Could not read receipt ${id}: branch or fiscal year is missing.`);
   }
   if (!billingDate) {
@@ -261,14 +298,23 @@ export function parseBillResource(value: unknown): ReceiptRecord {
     const itemFiscalYear = canonicalizeFiscalYearLabel(itemFiscalYearRaw) ?? itemFiscalYearRaw;
     const itemRemarks = text(row.remarks);
     const itemNote = text(row.note ?? row.remarks);
+    const rate = row.rate !== undefined && row.rate !== null ? number(row.rate, 0) : undefined;
+    const quantity = row.quantity !== undefined && row.quantity !== null ? number(row.quantity, 0) : undefined;
+    const count = row.count !== undefined && row.count !== null ? number(row.count, 0) : undefined;
+    const billingYears = row.billingYears !== undefined && row.billingYears !== null ? number(row.billingYears, 0) : undefined;
     return {
       feeHeadId: text(row.feeHeadId ?? row.fee_head_id),
-      title: text(row.title ?? row.feeTitle ?? row.description),
+      title: text(row.title ?? row.feeTitle ?? row.fee_title ?? row.feeHeadName ?? row.fee_head_name ?? row.description ?? row.name),
       billingEntityId: text(row.billingEntityId ?? row.billing_entity_id),
       billingEntity: text(row.billingEntity ?? row.billing_entity),
       ruleId: text(row.ruleId ?? row.rule_id) || null,
       amount: number(row.amount),
       ...(billingMonths > 0 ? { billingMonths } : {}),
+      ...(billingYears !== undefined && billingYears > 0 ? { billingYears } : {}),
+      ...(rate !== undefined && Number.isFinite(rate) ? { rate } : {}),
+      ...(quantity !== undefined && quantity > 0 ? { quantity } : {}),
+      ...(count !== undefined && count > 0 ? { count } : {}),
+      ...(Array.isArray(row.periods) ? { periods: row.periods } : {}),
       ...(frequency ? { frequency } : {}),
       ...(period !== undefined ? { period } : {}),
       ...(validity ? { validity } : {}),
@@ -334,9 +380,9 @@ export function parseBillResource(value: unknown): ReceiptRecord {
       },
     } : {}),
     branch: {
-      id: text(branch.id),
+      id: text(branch.id) || fallbackBranchId,
       name: requiredText(branch, 'name', 'branch'),
-      BranchCode: text(branch.BranchCode ?? branch.branchCode ?? branch.code),
+      BranchCode: text(branch.BranchCode ?? branch.branchCode ?? branch.code) || fallbackBranchCode,
       address: text(branch.address),
       phone: text(branch.phone),
       contactPerson: text(branch.contactPerson),
@@ -369,7 +415,20 @@ export function parseBillResource(value: unknown): ReceiptRecord {
       },
     } : {}),
   };
-  const receiptNumber = formatBranchReceiptNumber(normalizedContent.branch.BranchCode, id);
+  const explicitReceiptNumber = text(
+    content.receiptNumber
+    ?? content.receipt_number
+    ?? resource.receiptNumber
+    ?? resource.receipt_number,
+  );
+  const effectiveBranchCode = normalizedContent.branch.BranchCode
+    || (explicitReceiptNumber.includes('.') ? explicitReceiptNumber.slice(0, explicitReceiptNumber.lastIndexOf('.')).trim() : '');
+  if (!normalizedContent.branch.BranchCode && effectiveBranchCode) {
+    normalizedContent.branch.BranchCode = effectiveBranchCode;
+  }
+  const receiptNumber = normalizedContent.branch.BranchCode
+    ? formatBranchReceiptNumber(normalizedContent.branch.BranchCode, id)
+    : (explicitReceiptNumber || id);
   const createdAt = text(resource.createdAt ?? resource.created_at)
     || text(content.paidAt)
     || `${normalizedContent.billingDate}T00:00:00`;

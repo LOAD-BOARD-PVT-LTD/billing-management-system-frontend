@@ -1,7 +1,13 @@
-import { test, describe } from 'node:test';
+import { afterEach, test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  fetchVehicleBlacklist,
+  mapMemberBlacklistRowToRecord,
+} from '@/features/vehicle/blacklist/api/vehicle-blacklist.api';
 import { dedupeVehicleBlacklistRecords } from '@/features/vehicle/blacklist/utils/dedupe-vehicle-blacklist';
 import type { VehicleBlacklistRecord } from '@/features/vehicle/blacklist';
+import { apiClient } from '@/lib/api/client';
+import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 
 function record(overrides: Partial<VehicleBlacklistRecord> = {}): VehicleBlacklistRecord {
   return {
@@ -59,5 +65,80 @@ describe('Vehicle blacklist deduplication', () => {
     ];
 
     assert.deepEqual(dedupeVehicleBlacklistRecords(records), records);
+  });
+});
+
+describe('Vehicle blacklist metadata fallbacks and cross-FY/branch loading (#6, #58)', () => {
+  const originalGet = apiClient.get;
+
+  afterEach(() => {
+    apiClient.get = originalGet;
+  });
+
+  test('mapMemberBlacklistRowToRecord falls back to updatedAt/taggedAt, updatedBy/createdBy, and reason aliases (#6)', () => {
+    const mapped = mapMemberBlacklistRowToRecord({
+      id: '701',
+      vehicleId: 'V701',
+      vehicleNumber: 'GA-1-KHA-701',
+      ownerName: 'Hari Prasad',
+      status: 'ACTIVE',
+      currentTags: ['blacklisted'],
+      metadata: {
+        reason: 'Legacy tag reason',
+        taggedAt: '2026-11-10T09:15:00Z',
+        updatedBy: 'operator@sangh.org',
+      },
+    });
+
+    assert.ok(mapped);
+    assert.equal(mapped.isBlacklisted, true);
+    assert.equal(mapped.blacklistedReason, 'Legacy tag reason');
+    assert.equal(mapped.blacklistedAt, '2026-11-10T09:15:00Z');
+    assert.equal(mapped.blacklistedBy, 'operator@sangh.org');
+  });
+
+  test('fetchVehicleBlacklist omits fiscalYear and branch over-filtering when not explicitly provided (#58)', async () => {
+    let requestedPath = '';
+    apiClient.get = async <T>(path: string): Promise<T> => {
+      requestedPath = path;
+      return {
+        total: 2,
+        page: 1,
+        pageSize: 50,
+        totalPages: 1,
+        rows: [
+          {
+            id: '1',
+            vehicleId: 'V1',
+            vehicleNumber: 'BA-1-KHA-1001',
+            branchName: 'Main Branch',
+            status: 'BLACKLISTED',
+            isBlacklisted: true,
+            blacklistedReason: 'Rule violation',
+          },
+          {
+            id: '2',
+            vehicleId: 'V2',
+            vehicleNumber: 'NA-2-KHA-2002',
+            branchName: 'Birgunj',
+            status: 'BLACKLISTED',
+            isBlacklisted: true,
+            blacklistedReason: 'Audit hold',
+          },
+        ],
+      } as T;
+    };
+
+    const records = await fetchVehicleBlacklist();
+    assert.equal(requestedPath, 'members/list?tab=all_blacklisted&page=1&pageSize=50');
+    assert.equal(records.length, 2);
+
+    const hookSource = readWorkspaceFile('features', 'vehicle', 'blacklist', 'hooks', 'useVehicleBlacklist.ts');
+    assert.equal(hookSource.includes('getNepaliFiscalYear'), false);
+    assert.equal(hookSource.includes('useTenantContext'), false);
+
+    const removeDialogSource = readWorkspaceFile('features', 'vehicle', 'blacklist', 'components', 'VehicleBlacklistRemoveDialog.tsx');
+    assert.ok(removeDialogSource.includes("t('vehicleBlacklist.removeReasonLabel')"));
+    assert.ok(removeDialogSource.includes('aria-required="true"'));
   });
 });

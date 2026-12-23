@@ -28,7 +28,7 @@ export type ReceiptActionAccess = {
 type BranchLookupEntry = Pick<BranchRecord, 'id' | 'code' | 'name'>;
 
 function normalizeToken(value: string | number | null | undefined): string {
-  return String(value ?? '').trim().toLocaleLowerCase();
+  return String(value ?? '').trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
 }
 
 function addBranchEntryTokens(tokens: Set<string>, branch: Partial<BranchLookupEntry>): void {
@@ -234,15 +234,23 @@ export function isReceiptCreatedByUser(
   );
 
   if (creatorUsername && userEmail) {
-    if (creatorUsername === userEmail) return true;
-    if (creatorId && userIds.size > 0) return userIds.has(creatorId) && creatorUsername === userEmail;
-    return false;
+    if (creatorUsername !== userEmail) return false;
+    if (creatorId && userIds.size > 0 && !userIds.has(creatorId)) return false;
+    return true;
   }
   if (creatorId && userIds.size > 0) {
     return userIds.has(creatorId);
   }
   if (creatorUsername) {
     return userIdentifiers.has(creatorUsername);
+  }
+  // Fail closed when user has strong identity (id or email) but receipt only carries a display name
+  // that could collide across users or belong to an Admin when backend omits createdBy.id/username.
+  if (userIds.size > 0 || userEmail) {
+    if (fallbackUserName && userEmail && fallbackUserName === userEmail) {
+      return true;
+    }
+    return false;
   }
   if (creatorName) {
     return userIdentifiers.has(creatorName);

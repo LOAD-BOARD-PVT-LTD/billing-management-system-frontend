@@ -96,6 +96,8 @@ export function BranchesPage() {
           description: refreshError instanceof Error ? refreshError.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
           variant: 'destructive',
         });
+      } else {
+        toast({ title: 'शाखा सूची अद्यावधिक भयो' });
       }
     } catch (refreshError) {
       toast({

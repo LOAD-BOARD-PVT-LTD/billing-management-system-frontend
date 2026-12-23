@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, CarFront, Layers, Link2, Plus, RefreshCw, Search, X } from 'lucide-react';
 
-import { tqmsVehicleTypeKeys } from '@/lib/query/query-keys';
+import { tqmsVehicleTypeKeys, vehicleTypeKeys } from '@/lib/query/query-keys';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -41,16 +41,19 @@ export function VehicleTypeList() {
     if (isRefreshing) return;
     setIsManualRefreshing(true);
     try {
-      const [result] = await Promise.all([
-        reload(),
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: vehicleTypeKeys.lists() }),
         queryClient.invalidateQueries({ queryKey: tqmsVehicleTypeKeys.all }),
       ]);
+      const result = await reload();
       if (result.error) {
         toast({
           title: 'सवारी प्रकार ताजा गर्न सकिएन',
           description: result.error instanceof Error ? result.error.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
           variant: 'destructive',
         });
+      } else {
+        toast({ title: 'सवारी प्रकार सूची अद्यावधिक भयो' });
       }
     } catch (refreshError) {
       toast({

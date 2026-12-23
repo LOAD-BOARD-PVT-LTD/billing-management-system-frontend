@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import type { BillingVehicle } from '@/features/billing/model/types';
+import { toNepaliDigits } from '@/utils/numbers';
 import type { OwnerChangeType, ReconciliationFieldDiff } from '../types/reconciliation.types';
 
 type OwnerChangeDecisionProps = {
@@ -37,12 +38,17 @@ function OwnerSummary({ label, vehicle }: { label: string; vehicle: BillingVehic
 		))
 		: [];
 	const ownerRows = owners.length
-		? owners.map((owner) => {
+		? owners.map((owner, index) => {
 			const name = String(owner.Name ?? owner.name ?? '').trim() || '—';
 			const isDhani = name.toLocaleLowerCase() === vehicle.ownerName.toLocaleLowerCase();
 			const isOperator = name.toLocaleLowerCase() === vehicle.operatorName?.toLocaleLowerCase();
+			const role = owners.length === 1
+				? 'धनी/संचालकको नाम'
+				: owners.length > 2
+					? (index === 0 ? 'संचालकको नाम' : index === 1 ? 'सवारी धनी' : `धनी (${toNepaliDigits(index + 1)})`)
+					: (isOperator && !isDhani ? 'संचालकको नाम' : 'धनीको नाम');
 			return {
-				role: isOperator && !isDhani ? 'संचालकको नाम' : 'धनीको नाम',
+				role,
 				name,
 				id: ownerIdentifier(owner),
 				phone: ownerText(owner.Phone ?? owner.phone),

@@ -59,9 +59,43 @@ function buildOwnerLines(row: AmdaniExportRow): string[] {
   return lines.map((line) => `${line.label ? `${line.label} ` : ''}${line.name}${line.suffix}`.trim());
 }
 
+const MASIK_DURGHATANA_KEY = 'मासिकदुर्घटनाशुल्क';
+
+export function isMasikDurghatanaFeeTitle(value: string | null | undefined): boolean {
+  const normalized = String(value ?? '').normalize('NFKC').replace(/[\s+]+/gu, '');
+  return Boolean(normalized) && normalized.includes(MASIK_DURGHATANA_KEY);
+}
+
+export function resolveAmdaniRemarks(params: {
+  note?: string | null;
+  branchName?: string | null;
+  billingTitle?: string | null;
+  itemTitles?: readonly (string | null | undefined)[];
+  fallback?: string;
+}): string {
+  const fallback = params.fallback ?? '-';
+  const rawNote = String(params.note ?? '').trim();
+  const note = rawNote && rawNote !== '-' && rawNote !== '—' ? rawNote : '';
+  const rawBranch = String(params.branchName ?? '').trim();
+  const branch = rawBranch && rawBranch !== '-' && rawBranch !== '—' ? rawBranch : '';
+  const isSpecialTitle = isMasikDurghatanaFeeTitle(params.billingTitle)
+    || (params.itemTitles ?? []).some((title) => isMasikDurghatanaFeeTitle(title));
+
+  if (isSpecialTitle) {
+    if (branch && note) {
+      if (note === branch || note.startsWith(`${branch} - `)) return note;
+      return `${branch} - ${note}`;
+    }
+    return branch || note || fallback;
+  }
+
+  return note || fallback;
+}
+
 export function buildAmdaniExportRows(
   receipts: ReceiptRecord[],
   orderedReceiptIds?: string[],
+  options?: { billingTitle?: string },
 ): AmdaniExportRow[] {
   const byId = new Map(receipts.map((receipt) => [receipt.id, receipt]));
   const orderedReceipts: ReceiptRecord[] = [];
@@ -98,7 +132,13 @@ export function buildAmdaniExportRows(
       ownerName: receipt.customerName || receipt.bill.content.vehicle.ownerName || '-',
       operatorName: receipt.bill.content.vehicle.operatorName || '',
       phone: receipt.customerPhone || receipt.bill.content.vehicle.smsPhone || receipt.bill.content.vehicle.phone || '-',
-      remarks: receipt.bill.content.note?.trim() || '-',
+      remarks: resolveAmdaniRemarks({
+        note: receipt.bill.content.note,
+        branchName: receipt.branchName || receipt.bill.content.branch?.name,
+        billingTitle: options?.billingTitle,
+        itemTitles: receipt.bill.content.items.map((item) => item.title),
+        fallback: '-',
+      }),
       receiptNumber: receipt.receiptNumber,
       membershipAmount,
       otherAmount,
@@ -112,7 +152,10 @@ export function buildAmdaniExportRows(
   });
 }
 
-export function buildAmdaniExportRowsFromIncomeRows(rows: readonly IncomeReportRow[]): AmdaniExportRow[] {
+export function buildAmdaniExportRowsFromIncomeRows(
+  rows: readonly IncomeReportRow[],
+  options?: { billingTitle?: string },
+): AmdaniExportRow[] {
   return rows.map((row) => ({
     id: row.receiptId,
     vehicleNumber: row.vehicleNumber || '-',
@@ -121,7 +164,13 @@ export function buildAmdaniExportRowsFromIncomeRows(rows: readonly IncomeReportR
     ownerName: row.customerName || '-',
     operatorName: row.operatorName,
     phone: row.customerPhone || '-',
-    remarks: row.note || '-',
+    remarks: resolveAmdaniRemarks({
+      note: row.note,
+      branchName: row.branchName,
+      billingTitle: options?.billingTitle,
+      itemTitles: row.feeTitle ? row.feeTitle.split(',').map((title) => title.trim()) : [],
+      fallback: '-',
+    }),
     receiptNumber: row.receiptNumber,
     membershipAmount: row.membershipIncome,
     otherAmount: row.otherIncome,
@@ -174,6 +223,7 @@ export function createAmdaniReportTemplate(options: {
       title: 'दैनिक आम्दानी',
       leftMeta: officeLine,
       rightMeta: dateLine,
+      metaAlign: 'center',
       continuationLine: `${header.organizationName} | दैनिक आम्दानी | ${dateLine}`,
     },
     columns: [
@@ -189,7 +239,7 @@ export function createAmdaniReportTemplate(options: {
       {
         id: 'vehicleNumber',
         label: 'गाडी नं.',
-        width: 92,
+        width: 84,
         align: 'left',
         pdfValue: (row) => row.vehicleNumber,
         excelValue: (row) => formatVehicleNumberWithoutFinalDigits(row.vehicleNumber, row.finalDigits),
@@ -197,23 +247,22 @@ export function createAmdaniReportTemplate(options: {
       {
         id: 'finalDigits',
         label: 'अन्तिम अंक',
-        width: 40,
+        width: 34,
         align: 'center',
-        pdfHidden: true,
         pdfValue: (row) => toEnglishDigits(row.finalDigits || '') || '-',
         excelValue: (row) => toEnglishDigits(row.finalDigits || '') || '-',
       },
       {
         id: 'vehicleType',
         label: 'सवारी प्रकार',
-        width: 52,
+        width: 50,
         align: 'left',
         pdfValue: (row) => row.vehicleType || '-',
       },
       {
         id: 'ownerName',
         label: 'सवारी धनीको नाम',
-        width: 94,
+        width: 92,
         align: 'left',
         pdfValue: (row) => buildOwnerLines(row).join(' / '),
         excelValue: (row) => buildOwnerLines(row).join('\n'),
@@ -221,14 +270,14 @@ export function createAmdaniReportTemplate(options: {
       {
         id: 'phone',
         label: 'धनीको फोन',
-        width: 54,
+        width: 52,
         align: 'left',
         pdfValue: (row) => row.phone,
       },
       {
         id: 'remarks',
         label: 'कैफियत',
-        width: 58,
+        width: 54,
         align: 'left',
         pdfValue: (row) => row.remarks,
       },

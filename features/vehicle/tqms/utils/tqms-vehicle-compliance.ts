@@ -38,13 +38,13 @@ function parseDateParts(
 	let month: number;
 	let day: number;
 
-	const yearFirstMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/u.exec(text);
+	const yearFirstMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$/u.exec(text);
 	if (yearFirstMatch) {
 		year = Number.parseInt(yearFirstMatch[1] ?? '', 10);
 		month = Number.parseInt(yearFirstMatch[2] ?? '', 10);
 		day = Number.parseInt(yearFirstMatch[3] ?? '', 10);
 	} else {
-		const yearLastMatch = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[T\s].*)?$/u.exec(text);
+		const yearLastMatch = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[T\s].*)?$/u.exec(text);
 		if (!yearLastMatch) return null;
 
 		const first = Number.parseInt(yearLastMatch[1] ?? '', 10);
@@ -230,21 +230,41 @@ export function pickLatestDocumentByType(
 	return chosen;
 }
 
+function readPeriodAliasText(
+	period: CompliancePeriodShape | null | undefined,
+	keys: readonly string[],
+): string {
+	if (!period) return '';
+	for (const key of keys) {
+		const val = asText(period[key]);
+		if (val) return val;
+	}
+	return '';
+}
+
 function enrichPeriodWithDocument<T extends CompliancePeriodShape | null | undefined>(
 	period: T,
 	doc: TqmsVehicleDocument | undefined,
 ): (CompliancePeriodShape & Partial<NonNullable<T>>) | undefined {
 	if (!period && !doc) return undefined;
 
-	const startAd = asText(period?.StartAd) || asText(doc?.Issued?.Ad) || null;
-	const expiryAd = asText(period?.ExpiryAd) || asText(doc?.Expires?.Ad) || null;
-	const startBs = resolveCanonicalBsDate(period?.StartBs, startAd)
+	const startAd = readPeriodAliasText(period, ['StartAd', 'startAd', 'start_ad', 'IssuedAd', 'issuedAd', 'ValidFromAd', 'DateFromAd'])
+		|| asText(doc?.Issued?.Ad)
+		|| null;
+	const expiryAd = readPeriodAliasText(period, ['ExpiryAd', 'expiryAd', 'expiry_ad', 'ExpiresAd', 'expiresAd', 'ExpiryDate', 'expiryDate', 'ValidUntilAd', 'ValidUntil', 'validUntil', 'DateToAd'])
+		|| asText(doc?.Expires?.Ad)
+		|| null;
+	const rawStartBs = readPeriodAliasText(period, ['StartBs', 'startBs', 'start_bs', 'IssuedBs', 'issuedBs', 'ValidFromBs', 'DateFromBs']);
+	const rawExpiryBs = readPeriodAliasText(period, ['ExpiryBs', 'expiryBs', 'expiry_bs', 'ExpiresBs', 'expiresBs', 'ValidUntilBs', 'DateToBs']);
+	const startBs = resolveCanonicalBsDate(rawStartBs, startAd)
 		|| resolveCanonicalBsDate(doc?.Issued?.Bs, doc?.Issued?.Ad)
 		|| null;
-	const expiryBs = resolveCanonicalBsDate(period?.ExpiryBs, expiryAd)
+	const expiryBs = resolveCanonicalBsDate(rawExpiryBs, expiryAd)
 		|| resolveCanonicalBsDate(doc?.Expires?.Bs, doc?.Expires?.Ad)
 		|| null;
-	const downloadUrl = asText(period?.DownloadUrl) || asText(doc?.DownloadUrl) || null;
+	const downloadUrl = readPeriodAliasText(period, ['DownloadUrl', 'downloadUrl', 'download_url'])
+		|| asText(doc?.DownloadUrl)
+		|| null;
 
 	return {
 		...(period ?? {}),
@@ -260,7 +280,10 @@ export function mergeTqmsVehicleDetailsWithDocuments(
 	details: TqmsVehicleDetails,
 	documents: readonly TqmsVehicleDocument[],
 ): TqmsVehicleDetails {
-	const enrichedDocuments = documents.map((doc) => ({
+	const sourceDocuments = documents.length > 0
+		? documents
+		: (Array.isArray(details.Documents) ? details.Documents : []);
+	const enrichedDocuments = sourceDocuments.map((doc) => ({
 		...doc,
 		...(doc.Issued ? {
 			Issued: {
@@ -281,15 +304,20 @@ export function mergeTqmsVehicleDetailsWithDocuments(
 	const routePermitDoc = pickLatestDocumentByType(enrichedDocuments, 'ROUTE_PERMIT');
 	const bluebookDoc = pickLatestDocumentByType(enrichedDocuments, 'BLUEBOOK');
 
-	const existingCompliance = details.Compliance ?? {};
+	const existingCompliance = (details.Compliance ?? {}) as Record<string, CompliancePeriodShape | null | undefined>;
+	const existingInsurance = existingCompliance.Insurance ?? existingCompliance.insurance;
+	const existingCheckPass = existingCompliance.CheckPass ?? existingCompliance.checkPass ?? existingCompliance.check_pass;
+	const existingRoutePermit = existingCompliance.RoutePermit ?? existingCompliance.routePermit ?? existingCompliance.route_permit;
 	const existingBluebook = existingCompliance.Bluebook
 		?? existingCompliance.BlueBook
+		?? existingCompliance.bluebook
+		?? existingCompliance.blueBook
 		?? details.Bluebook
 		?? details.BlueBook;
 
-	const mergedInsurance = enrichPeriodWithDocument(existingCompliance.Insurance, insuranceDoc);
-	const mergedCheckPass = enrichPeriodWithDocument(existingCompliance.CheckPass, checkPassDoc);
-	const mergedRoutePermit = enrichPeriodWithDocument(existingCompliance.RoutePermit, routePermitDoc);
+	const mergedInsurance = enrichPeriodWithDocument(existingInsurance, insuranceDoc);
+	const mergedCheckPass = enrichPeriodWithDocument(existingCheckPass, checkPassDoc);
+	const mergedRoutePermit = enrichPeriodWithDocument(existingRoutePermit, routePermitDoc);
 	const mergedBluebook = enrichPeriodWithDocument(existingBluebook, bluebookDoc);
 
 	const registered = details.Registration?.Registered;

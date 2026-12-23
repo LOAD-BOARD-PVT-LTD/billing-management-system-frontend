@@ -11,6 +11,8 @@ import type { MemberListRecord } from '@/features/members/model/member';
 import { parseBillResource } from '@/features/receipts/api/bill-resource.api';
 import { fetchBillsList } from '@/features/receipts/api/bills-list.api';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
+import { normalizeReceiptApiSearchQuery } from '@/features/receipts/utils/receipt-search';
+import { formatReceiptNumberWithFiscalYear } from '@/lib/receipts/receipt-number-display';
 import {
   searchMemberTransactionVehicles,
   type ServerMemberTransactionVehicleMatch,
@@ -532,16 +534,27 @@ export function filterReceiptsForSearch(
   query: string,
   limit = MAX_RESULTS_PER_GROUP,
 ): ReceiptSearchResult[] {
-  if (!normalizeSearchQuery(query)) return [];
+  const effectiveQuery = normalizeReceiptApiSearchQuery(query) || query;
+  if (!normalizeSearchQuery(effectiveQuery)) return [];
 
   const matched: ReceiptSearchResult[] = [];
   for (const receipt of receipts) {
     const vehicle = receipt.bill?.content?.vehicle;
+    const fyFormatted = receipt.receiptNumber
+      ? formatReceiptNumberWithFiscalYear(receipt.receiptNumber, receipt.fiscalYear)
+      : '';
+    const fyPrefixed = receipt.receiptNumber && receipt.fiscalYear
+      ? `${receipt.fiscalYear}-${receipt.receiptNumber}`
+      : '';
     if (!matchesSearchQuery([
       receipt.id,
       receipt.receiptNumber,
+      fyFormatted,
+      fyPrefixed,
       receipt.memberNumber,
       receipt.vehicleNumber,
+      receipt.currentVehicleNumber ?? '',
+      ...(receipt.linkedVehicleNumbers ?? []),
       receipt.customerName,
       receipt.customerPhone,
       vehicle?.id ?? '',
@@ -550,7 +563,7 @@ export function filterReceiptsForSearch(
       receipt.branchName,
       receipt.paymentMethod,
       receipt.fiscalYear,
-    ], query)) {
+    ], effectiveQuery)) {
       continue;
     }
 
@@ -617,7 +630,7 @@ async function searchBackendReceiptsTargeted(
   query: string,
   signal?: AbortSignal,
 ): Promise<ReceiptSearchResult[]> {
-  const normalized = toEnglishDigits(query).trim();
+  const normalized = normalizeReceiptApiSearchQuery(query) || toEnglishDigits(query).trim();
   if (!normalized) return [];
 
   const projectedBillsPromise = fetchBillsList({
@@ -641,11 +654,12 @@ async function searchBackendReceiptsTargeted(
       signal,
     }),
   ];
-  if (/^\d{1,12}$/u.test(normalized)) {
+  const trailingBillIdMatch = /^(?:[A-Za-z0-9_-]+\.)?(\d{1,12})$/u.exec(normalized);
+  if (trailingBillIdMatch?.[1]) {
     rawResourcePromises.push(
       searchResourceFast(endpoints.resources.bill, {
         field: 'id',
-        value: normalized,
+        value: trailingBillIdMatch[1],
         limit: MAX_RESULTS_PER_GROUP,
         signal,
       }),

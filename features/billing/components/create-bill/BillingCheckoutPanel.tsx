@@ -34,10 +34,12 @@ export interface BillingCheckoutPanelProps {
   blacklistError: string | null;
   assignedBranchId?: string;
   defaultBranchId?: string;
+  userRole?: string | null;
   existingBills: ReceiptRecord[];
   existingBillsError: string | null;
   downloadingReceiptId: string | null;
   onFiscalYearChange: (fiscalYear: string) => void;
+  onBillingMonthsChange?: (months: number) => void;
   onReloadBillingRules: () => void;
   onBillingDetailsChange: (details: BillDetails) => void;
   onUpdateItem: (id: string, changes: Partial<BillingLine>) => void;
@@ -72,10 +74,12 @@ export function BillingCheckoutPanel({
   blacklistError,
   assignedBranchId,
   defaultBranchId,
+  userRole,
   existingBills,
   existingBillsError,
   downloadingReceiptId,
   onFiscalYearChange,
+  onBillingMonthsChange,
   onReloadBillingRules,
   onBillingDetailsChange,
   onUpdateItem,
@@ -108,15 +112,18 @@ export function BillingCheckoutPanel({
         selectedFiscalYear={fiscalYear}
         isLoadingBillingRules={isLoadingBillingRules}
         billingRulesError={billingRulesError}
-        billingMonths={summary.periodBillingMonths}
+        billingMonths={billingMonths}
         hasRecurringRule={summary.hasRecurringBillingRule}
         periodEndStrategy={summary.periodEndStrategy}
+        defaultPeriodEndStrategy={summary.defaultPeriodEndStrategy}
         lockPeriodEndToFiscalYearEnd={summary.shouldLockPeriodEndToFiscalYearEnd}
         onFiscalYearChange={onFiscalYearChange}
+        onBillingMonthsChange={onBillingMonthsChange}
         onReloadBillingRules={onReloadBillingRules}
         onBillingDetailsChange={onBillingDetailsChange}
         assignedBranchId={assignedBranchId}
         defaultBranchId={defaultBranchId}
+        userRole={userRole}
       />
 
       <div className="grid items-start gap-1 xl:grid-cols-[minmax(0,1fr)_300px]">

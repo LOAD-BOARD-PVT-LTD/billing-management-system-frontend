@@ -121,15 +121,19 @@ function normalizeVehicleBase(value: unknown): { vehicle: TqmsRegistryVehicle; b
   const paperOwnerName = text(content.paperOwnerName ?? content.paper_owner_name ?? vehicleOwner?.Name) || null;
   const memberNumber = text(content.memberNumber ?? content.member_number);
 
-  const entry = {
-    branches,
-    vehicle: {
-      id: text(resource?.id ?? resource?.ID ?? vehicleId ?? vehicleNumber),
-      vehicleId,
-      ...(memberNumber ? { memberNumber } : {}),
-      vehicleNumber: vehicleNumber || '—',
-      normalizedVehicleNumber: text(content.NormalizedVehicleNumber),
-      vehicleType: text(content.VehicleType ?? content.vehicleType) || '—',
+      const rawVehicleType = content.VehicleType ?? content.vehicleType;
+      const vehicleTypeRecord = asRecord(rawVehicleType);
+      const vehicleTypeLabel = text(vehicleTypeRecord?.Name ?? vehicleTypeRecord?.name ?? rawVehicleType) || '—';
+
+      const entry = {
+        branches,
+        vehicle: {
+          id: text(resource?.id ?? resource?.ID ?? vehicleId ?? vehicleNumber),
+          vehicleId,
+          ...(memberNumber ? { memberNumber } : {}),
+          vehicleNumber: vehicleNumber || '—',
+          normalizedVehicleNumber: text(content.NormalizedVehicleNumber),
+          vehicleType: vehicleTypeLabel,
       vehicleOwnerName: ownerName,
       operatorName: operator ? text(operator.Name) || null : text(content.operatorName ?? content.sanchalakName) || null,
       ...(paperOwnerName ? { paperOwnerName } : {}),
@@ -227,11 +231,32 @@ export function normalizeProjectedTqmsMemberRegistryPayload(
   payload: unknown,
   params?: ProjectedTqmsMemberRegistryParams,
 ): ProjectedTqmsMemberRegistryPage | null {
+  if (Array.isArray(payload)) {
+    const mapped = parseTqmsMemberRegistry(payload, params?.branch ?? '');
+    return {
+      rows: mapped,
+      total: mapped.length,
+      page: params?.page ?? 1,
+      pageSize: params?.pageSize ?? 25,
+    };
+  }
   const root = asRecord(payload);
   if (!root) return null;
   const data = asRecord(root.data ?? root.Data) ?? root;
-  const rawRows = data.rows ?? data.items ?? root.rows;
-  if (!Array.isArray(rawRows) || typeof data.total !== 'number') return null;
+  const rawRows = data.rows
+    ?? data.items
+    ?? data.records
+    ?? data.vehicles
+    ?? root.rows
+    ?? root.items
+    ?? (Array.isArray(root.data) ? root.data : undefined);
+  if (!Array.isArray(rawRows)) return null;
+  const rawTotal = data.total ?? data.totalCount ?? data.count ?? root.total;
+  const parsedTotal = typeof rawTotal === 'number' && Number.isFinite(rawTotal)
+    ? rawTotal
+    : typeof rawTotal === 'string' && rawTotal.trim() && Number.isFinite(Number(rawTotal.trim()))
+      ? Number(rawTotal.trim())
+      : rawRows.length;
 
   const rows: TqmsRegistryVehicle[] = rawRows
     .map((entry) => asRecord(entry))
@@ -301,7 +326,7 @@ export function normalizeProjectedTqmsMemberRegistryPayload(
   const pageSizeRaw = Number(data.pageSize ?? data.page_size);
   return {
     rows,
-    total: data.total,
+    total: parsedTotal,
     page: Number.isFinite(pageRaw) && pageRaw > 0 ? pageRaw : (params?.page ?? 1),
     pageSize: Number.isFinite(pageSizeRaw) && pageSizeRaw > 0 ? pageSizeRaw : (params?.pageSize ?? 25),
   };

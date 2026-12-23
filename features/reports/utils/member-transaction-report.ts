@@ -58,27 +58,42 @@ export function resolveMemberTransactionOwners(
     cleanProfileText(sources.receiptOwnerName),
     cleanProfileText(sources.receiptOperatorName),
   );
-  if (receiptOwners.hasMultipleOwners) return receiptOwners;
 
   const memberVehicleOwners = getReceiptVehicleOwners(
     cleanProfileText(sources.memberVehicleDhaniName),
     cleanProfileText(sources.memberVehicleSanchalakName),
   );
-  if (memberVehicleOwners.hasMultipleOwners) return memberVehicleOwners;
 
   const tqmsResolved = resolveTqmsVehicleOwners(sources.tqmsOwners);
+  const tqmsOwnerNames = tqmsResolved.owners
+    .map((owner) => cleanProfileText(owner.Name ?? owner.name))
+    .filter(Boolean);
   const tqmsOwners = getReceiptVehicleOwners(
     cleanProfileText(tqmsResolved.ownerName),
     cleanProfileText(tqmsResolved.operatorName),
   );
-  if (tqmsOwners.hasMultipleOwners) return tqmsOwners;
 
-  const fallbackDhani = firstValue(
-    memberVehicleOwners.dhaniName,
-    receiptOwners.dhaniName,
-    tqmsOwners.dhaniName,
-    cleanProfileText(sources.candidateOwnerName),
-  );
+  if (tqmsOwnerNames.length > 2 && receiptOwners.dhaniName) {
+    const receiptDhaniKey = normalizeReportKey(receiptOwners.dhaniName);
+    const matchesCurrentTqmsOwner = tqmsOwnerNames.some(
+      (name) => normalizeReportKey(name) === receiptDhaniKey,
+    );
+    if (matchesCurrentTqmsOwner && receiptOwners.hasMultipleOwners) {
+      return receiptOwners;
+    }
+  }
+
+  if (tqmsOwners.dhaniName) {
+    return tqmsOwners;
+  }
+  if (memberVehicleOwners.dhaniName) {
+    return memberVehicleOwners;
+  }
+  if (receiptOwners.dhaniName) {
+    return receiptOwners;
+  }
+
+  const fallbackDhani = cleanProfileText(sources.candidateOwnerName);
   return getReceiptVehicleOwners(fallbackDhani, '');
 }
 

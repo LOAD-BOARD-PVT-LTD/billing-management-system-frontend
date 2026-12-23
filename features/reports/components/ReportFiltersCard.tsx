@@ -9,6 +9,7 @@ import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { MahasangVehicleTypeGroup } from '@/features/settings/api/mahasang-report-settings.api';
 import type { IncomeReportDateBasis, IncomeReportFilters } from '@/features/reports/types/income-report';
+import { BranchMultiSelect } from '@/features/reports/components/BranchMultiSelect';
 import { VehicleTypeMultiSelect } from '@/features/reports/components/VehicleTypeMultiSelect';
 import { cn } from '@/utils/cn';
 import { toNepaliDigits } from '@/utils/numbers';
@@ -73,6 +74,8 @@ export interface ReportFiltersCardProps {
   filters: IncomeReportFilters;
   fiscalYears: readonly string[];
   branches: readonly string[];
+  selectedBranches?: readonly string[];
+  onBranchesChange?: (next: string[]) => void;
   feeHeads: readonly ReportFilterOption[];
   users?: readonly string[];
   vehicleTypes?: readonly string[];
@@ -96,6 +99,8 @@ export function ReportFiltersCard({
   filters,
   fiscalYears,
   branches,
+  selectedBranches = [],
+  onBranchesChange,
   feeHeads,
   users,
   vehicleTypes,
@@ -150,14 +155,26 @@ export function ReportFiltersCard({
         </div>
 
         {showBranchFilter ? (
-          <ReportFilterSelect
-            id={`${idPrefix}-branch`}
-            label="शाखा"
-            value={filters.branch}
-            allLabel="सबै शाखा"
-            options={branches.map((value) => ({ value, label: value }))}
-            onChange={(value) => onUpdate('branch', value)}
-          />
+          onBranchesChange ? (
+            <BranchMultiSelect
+              id={`${idPrefix}-branch`}
+              label="शाखा"
+              options={branches}
+              selected={selectedBranches}
+              onChange={onBranchesChange}
+              className={REPORT_FILTER_ITEM_CLASS}
+              compact
+            />
+          ) : (
+            <ReportFilterSelect
+              id={`${idPrefix}-branch`}
+              label="शाखा"
+              value={filters.branch}
+              allLabel="सबै शाखा"
+              options={branches.map((value) => ({ value, label: value }))}
+              onChange={(value) => onUpdate('branch', value)}
+            />
+          )
         ) : null}
 
         <ReportFilterSelect

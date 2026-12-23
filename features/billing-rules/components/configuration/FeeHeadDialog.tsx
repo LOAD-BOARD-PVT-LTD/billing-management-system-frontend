@@ -60,7 +60,7 @@ export function FeeHeadDialog({
     }, resolveFiscalYearIdentity)
   ), [existingFeeHeads, resolveFiscalYearIdentity, value.fiscalYear, value.id, value.name]);
 
-  const duplicateError = duplicateFeeHead
+  const duplicateError = !busy && duplicateFeeHead
     ? `"${value.name.trim()}" नामको शुल्क शीर्षक यो आर्थिक वर्षमा पहिले नै छ।`
     : null;
 

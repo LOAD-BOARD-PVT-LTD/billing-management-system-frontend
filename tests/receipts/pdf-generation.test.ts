@@ -801,5 +801,81 @@ describe('5. PDF and Document Output', () => {
         else process.env.INTERNAL_API_TARGET = prevTarget;
       }
     });
+
+    test('synthesizes fallback branch from sanghBranch/branchName for synthetic sandbox bills and returns 422 on corrupt payloads', async () => {
+      const { parseBillResource } = await import('@/features/receipts/api/bill-resource.api');
+      const synthetic = parseBillResource({
+        id: 29349,
+        resource_name: 'BillResource',
+        createdAt: '2026-12-20T10:00:00Z',
+        inner_content: {
+          sanghBranch: 'qa-e2e-sandbox',
+          fiscalYear: '2083/84',
+          billingDate: '2083-09-05',
+          vehicle: { id: 'V-9', vehicleNumber: 'BA-9-SB-2934', ownerName: 'Sandbox Owner' },
+          items: [{ title: 'QA Fee', amount: 500 }],
+          total: 500,
+        },
+      });
+      assert.equal(synthetic.branchName, 'qa-e2e-sandbox');
+      assert.equal(synthetic.receiptNumber, '29349');
+
+      const prevTarget = process.env.INTERNAL_API_TARGET;
+      const originalFetch = globalThis.fetch;
+      process.env.INTERNAL_API_TARGET = 'http://127.0.0.1:59999/api/v1';
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/read/BillResource/29349')) {
+          return new Response(JSON.stringify({
+            id: 29349,
+            resource_name: 'BillResource',
+            createdAt: '2026-12-20T10:00:00Z',
+            inner_content: {
+              sanghBranch: 'qa-e2e-sandbox',
+              fiscalYear: '2083/84',
+              billingDate: '2083-09-05',
+              vehicle: { id: 'V-9', vehicleNumber: 'BA-9-SB-2934', ownerName: 'Sandbox Owner' },
+              items: [{ title: 'QA Fee', amount: 500 }],
+              total: 500,
+            },
+          }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (url.includes('/read/BillResource/29350')) {
+          return new Response(JSON.stringify({ id: 29350, resource_name: 'BillResource', inner_content: null }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.includes('/read/BillingEntityResource')) {
+          return new Response('not found', { status: 404, headers: { 'content-type': 'text/plain' } });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      try {
+        const syntheticReq = new NextRequest('http://billing.lodbod.com/receipts/29349/pdf', {
+          headers: { authorization: 'Bearer test-token', 'x-sangh-branch': 'qa-e2e-sandbox' },
+        });
+        const syntheticRes = await getReceiptPdfRoute(syntheticReq, { params: Promise.resolve({ receiptId: '29349' }) });
+        assert.equal(syntheticRes.status, 200);
+        const bytes = new Uint8Array(await syntheticRes.arrayBuffer());
+        assert.equal(new TextDecoder().decode(bytes.slice(0, 5)), '%PDF-');
+
+        const corruptReq = new NextRequest('http://billing.lodbod.com/receipts/29350/pdf', {
+          headers: { authorization: 'Bearer test-token' },
+        });
+        const corruptRes = await getReceiptPdfRoute(corruptReq, { params: Promise.resolve({ receiptId: '29350' }) });
+        assert.equal(corruptRes.status, 422);
+      } finally {
+        globalThis.fetch = originalFetch;
+        if (prevTarget === undefined) delete process.env.INTERNAL_API_TARGET;
+        else process.env.INTERNAL_API_TARGET = prevTarget;
+      }
+
+      const printableSource = readWorkspaceFile('features', 'receipts', 'components', 'PrintableBillReceipt.tsx');
+      assert.ok(printableSource.includes('actionAccess.canVoid'));
+      assert.ok(printableSource.includes('cancelReceipt('));
+      assert.ok(printableSource.includes('>रद्द'));
+    });
   });
 });

@@ -1,14 +1,23 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Download, ExternalLink, Eye, LoaderCircle, Plus, Printer, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Ban, Download, ExternalLink, Eye, LoaderCircle, Plus, Printer, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/use-toast';
 import type { OrganizationBranch } from '@/constants/organization';
+import { useAuth } from '@/contexts/auth-context';
 import { useOrganization } from '@/contexts/organization-context';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
+import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import type { SavedBill } from '@/features/billing/model/bill.types';
+import { usePermissions } from '@/features/permissions';
+import type { ReceiptRecord } from '@/features/receipts/model/receipt';
+import { resolveReceiptActionPermissions } from '@/features/receipts/utils/receipt-permissions';
+import { useReceiptCancelWindow } from '@/features/settings/hooks/useReceiptCancelWindow';
 import type { CompanyBrandingOptions } from '@/shared/document-generation/types/document.types';
 import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 import {
@@ -16,8 +25,9 @@ import {
   downloadBillPdf,
   resolveArchivedReceiptPdfUrl,
 } from '@/features/receipts/services/receipt-document.service';
-import { recordReceiptPrint } from '@/features/receipts/api/bill-resource.api';
-import { receiptsKeys } from '@/lib/query/query-keys';
+import { cancelReceipt, recordReceiptPrint } from '@/features/receipts/api/bill-resource.api';
+import { memberKeys } from '@/lib/query/member-keys';
+import { dashboardKeys, receiptsKeys, reportsKeys } from '@/lib/query/query-keys';
 
 type PdfState =
   | { status: 'generating' }
@@ -27,6 +37,7 @@ type PdfState =
 export function PrintableBillReceipt({
   bill,
   onBack,
+  onVoided,
   backLabel = 'नयाँ बिल',
   backAction = 'new-bill',
   copies = 1,
@@ -38,6 +49,7 @@ export function PrintableBillReceipt({
 }: {
   bill: SavedBill;
   onBack: () => void;
+  onVoided?: (billId: string) => void;
   backLabel?: string;
   backAction?: 'new-bill' | 'return';
   copies?: number;
@@ -50,9 +62,18 @@ export function PrintableBillReceipt({
   const [pdfState, setPdfState] = useState<PdfState>({ status: 'generating' });
   const [generationAttempt, setGenerationAttempt] = useState(0);
   const [isRecordingPrint, setIsRecordingPrint] = useState(false);
+  const [isVoided, setIsVoided] = useState(voided);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelError, setCancelError] = useState('');
+  const [isCancelling, setIsCancelling] = useState(false);
   const [printResourceContent, setPrintResourceContent] = useState<unknown>(resourceContent ?? bill.content);
   const printFrame = useRef<HTMLIFrameElement>(null);
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const { permissions } = usePermissions();
+  const { records: tenantBranches } = useBranches({ requireCompleteDetails: false });
+  const { policy: cancelWindow, error: cancelWindowError } = useReceiptCancelWindow();
   const { organization } = useOrganization();
   const { records: billingEntities } = useBillingEntities();
   const { toast } = useToast();
@@ -63,11 +84,77 @@ export function PrintableBillReceipt({
   );
   const resolvedBranches = branches ?? organization.branches;
 
+  useEffect(() => {
+    setIsVoided(voided);
+  }, [voided, bill.id]);
+
+  const receiptProxy = useMemo<ReceiptRecord>(() => {
+    const billingType = bill.content.billingType ?? (bill.content.customer ? 'GENERAL' : 'MEMBERSHIP');
+    const isGeneral = billingType === 'GENERAL';
+    const contentRecord = (
+      printResourceContent && typeof printResourceContent === 'object' && !Array.isArray(printResourceContent)
+        ? printResourceContent as Record<string, unknown>
+        : bill.content as unknown as Record<string, unknown>
+    );
+    return {
+      id: bill.id,
+      billingType,
+      customerPhone: bill.content.customer?.phone || bill.content.vehicle.smsPhone || bill.content.vehicle.phone || '',
+      customerPanNumber: bill.content.customer?.panNumber ?? '',
+      receiptNumber: bill.receiptNumber,
+      memberNumber: isGeneral ? '' : bill.content.vehicle.id,
+      fiscalYear: bill.content.fiscalYearName || bill.content.fiscalYear,
+      vehicleNumber: bill.content.vehicle.vehicleNumber,
+      finalDigits: bill.content.vehicle.vehicleNumber.match(/[0-9०-९]+$/u)?.[0] ?? '',
+      customerName: bill.content.customer?.name || bill.content.vehicle.ownerName || '—',
+      organizationName: bill.content.items.find((item) => item.billingEntity)?.billingEntity ?? '',
+      billingDate: bill.content.billingDate,
+      paymentDate: bill.content.billingDate,
+      validUntil: bill.content.periodEnd,
+      paymentMethod: bill.content.paymentMethod,
+      status: isVoided ? 'CANCELLED' : 'PAID',
+      totalAmount: bill.content.total,
+      branchName: bill.content.branch.name,
+      userName: bill.content.createdBy?.name || bill.content.createdBy?.username || '—',
+      bill,
+      resourceContent: contentRecord,
+      externalContent,
+      printedCopyCount: 0,
+    };
+  }, [bill, externalContent, isVoided, printResourceContent]);
+
+  const actionAccess = useMemo(
+    () => resolveReceiptActionPermissions({
+      receipt: receiptProxy,
+      permissions,
+      user,
+      branches: tenantBranches,
+    }),
+    [permissions, receiptProxy, tenantBranches, user],
+  );
+
+  const canCancelWithinWindow = useMemo(() => {
+    if (isVoided || !cancelWindow) return false;
+    if (!cancelWindow.enabled) return true;
+    const paidAt = Date.parse(bill.createdAt);
+    const elapsed = Date.now() - paidAt;
+    return Number.isFinite(paidAt) && elapsed >= 0 && elapsed <= cancelWindow.hours * 60 * 60 * 1000;
+  }, [bill.createdAt, cancelWindow, isVoided]);
+
+  const cancelUnavailableReason = useMemo(() => {
+    if (isVoided) return 'यो रसिद पहिले नै रद्द गरिएको छ';
+    if (cancelWindowError) return 'रद्द समय सीमा सेटिङ लोड नभएकाले रद्द गर्न मिल्दैन';
+    if (!cancelWindow) return 'रद्द समय सीमा सेटिङ लोड हुँदैछ';
+    if (!cancelWindow.enabled) return undefined;
+    if (!Number.isFinite(Date.parse(bill.createdAt))) return 'रसिदको भुक्तानी समय उपलब्ध छैन';
+    return 'रद्द गर्ने समय सीमा सकिएको छ';
+  }, [bill.createdAt, cancelWindow, cancelWindowError, isVoided]);
+
   const generatePdf = useCallback(async () => {
     try {
       const { url } = await createBillPreviewPdf(bill, {
         copies: copyCount,
-        voided,
+        voided: isVoided,
         branding: resolvedBranding,
         branches: resolvedBranches,
       });
@@ -78,7 +165,7 @@ export function PrintableBillReceipt({
         message: error instanceof Error ? error.message : 'रसिदको PDF बनाउन सकिएन।',
       });
     }
-  }, [bill, copyCount, voided, resolvedBranding, resolvedBranches]);
+  }, [bill, copyCount, isVoided, resolvedBranding, resolvedBranches]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => void generatePdf(), 0);
@@ -96,7 +183,7 @@ export function PrintableBillReceipt({
   const downloadPdf = async () => {
     try {
       await downloadBillPdf(bill, {
-        voided,
+        voided: isVoided,
         branding: resolvedBranding,
         branches: resolvedBranches,
       });
@@ -145,6 +232,47 @@ export function PrintableBillReceipt({
     void recordPrint();
   };
 
+  const submitCancellation = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = cancelReason.trim();
+    if (!trimmed) {
+      setCancelError('रसिद रद्द गर्ने कारण लेख्नुहोस्।');
+      return;
+    }
+    setCancelError('');
+    setIsCancelling(true);
+    try {
+      await cancelReceipt(receiptProxy, trimmed);
+      setIsVoided(true);
+      setCancelOpen(false);
+      setCancelReason('');
+      setPdfState({ status: 'generating' });
+      setGenerationAttempt((attempt) => attempt + 1);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: receiptsKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ['bills', 'list'] }),
+        queryClient.invalidateQueries({ queryKey: dashboardKeys.all }),
+        queryClient.invalidateQueries({ queryKey: memberKeys.all }),
+        queryClient.invalidateQueries({ queryKey: reportsKeys.all }),
+      ]);
+      toast({
+        title: 'रसिद रद्द भयो',
+        description: `${bill.receiptNumber} रद्द गरिएको छ।`,
+      });
+      onVoided?.(bill.id);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'रसिद रद्द गर्न सकिएन।';
+      setCancelError(message);
+      toast({
+        title: 'रसिद रद्द गर्न सकिएन',
+        description: message,
+        variant: 'destructive',
+      });
+    } finally {
+      setIsCancelling(false);
+    }
+  };
+
   return (
     <section className="receipt-shell mx-auto max-w-5xl space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -156,14 +284,29 @@ export function PrintableBillReceipt({
           )}
           {backLabel}
         </Button>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={openPreview} disabled={pdfState.status !== 'ready'}>
             <Eye aria-hidden="true" className="mr-2 size-4" />Preview receipt
           </Button>
-          <Button type="button" variant="outline" onClick={printPdf} disabled={pdfState.status !== 'ready' || isRecordingPrint}>
+          <Button type="button" variant="outline" onClick={printPdf} disabled={pdfState.status !== 'ready' || isRecordingPrint || isCancelling}>
             <Printer aria-hidden="true" className="mr-2 size-4" />Print {copyCount > 1 ? `(${copyCount})` : ''}
           </Button>
-          <Button type="button" variant="outline" onClick={downloadPdf} disabled={pdfState.status !== 'ready' || isRecordingPrint}>
+          {actionAccess.canVoid && !isVoided ? (
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                setCancelReason('');
+                setCancelError('');
+                setCancelOpen(true);
+              }}
+              disabled={!canCancelWithinWindow || isRecordingPrint || isCancelling}
+              title={cancelUnavailableReason ?? 'रसिद रद्द'}
+            >
+              <Ban aria-hidden="true" className="mr-2 size-4" />रद्द
+            </Button>
+          ) : null}
+          <Button type="button" variant="outline" onClick={downloadPdf} disabled={pdfState.status !== 'ready' || isRecordingPrint || isCancelling}>
             <Download aria-hidden="true" className="mr-2 size-4" />Download PDF
           </Button>
         </div>
@@ -172,7 +315,7 @@ export function PrintableBillReceipt({
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-lg font-semibold">रसिद पूर्वावलोकन</h1>
-          {bill.content.receiptPdf ? (
+          {bill.content.receiptPdf && !isVoided ? (
             <a
               href={resolveArchivedReceiptPdfUrl(bill)}
               target="_blank"
@@ -209,6 +352,36 @@ export function PrintableBillReceipt({
           />
         )}
       </section>
+
+      {actionAccess.canVoid ? (
+        <Dialog open={cancelOpen} onOpenChange={(open) => { if (!isCancelling) setCancelOpen(open); }}>
+          <DialogContent className="max-w-2xl">
+            <form onSubmit={(event) => void submitCancellation(event)} className="space-y-4">
+              <DialogHeader>
+                <DialogTitle>रसिद रद्द गर्नुहोस्</DialogTitle>
+                <DialogDescription>यो काम फिर्ता गर्न मिल्दैन। रद्द गरिएको रसिद नम्बर पुनः प्रयोग हुँदैन।</DialogDescription>
+              </DialogHeader>
+              <div className="space-y-2">
+                <label htmlFor={`printable-cancel-reason-${bill.id}`} className="text-sm font-medium">रद्द गर्ने कारण</label>
+                <Input
+                  id={`printable-cancel-reason-${bill.id}`}
+                  autoFocus
+                  required
+                  value={cancelReason}
+                  onChange={(event) => setCancelReason(event.target.value)}
+                  placeholder="उदाहरण: गलत रसिद/गलत रकम"
+                  maxLength={500}
+                />
+              </div>
+              {cancelError ? <p role="alert" className="text-sm text-destructive">{cancelError}</p> : null}
+              <DialogFooter>
+                <Button type="button" variant="outline" disabled={isCancelling} onClick={() => setCancelOpen(false)}>रद्द गर्नुहोस्</Button>
+                <Button type="submit" variant="destructive" loading={isCancelling} disabled={!cancelReason.trim()}>रसिद रद्द गर्नुहोस्</Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      ) : null}
 
     </section>
   );

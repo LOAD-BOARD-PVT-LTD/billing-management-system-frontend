@@ -6,6 +6,8 @@ import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables
 import { DataTableColumnHeader } from '@/components/data-tables/DataTableColumnHeader';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useToast } from '@/components/ui/use-toast';
+import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
 import { FeeHeadWiseReportColumnMenu } from '@/features/reports/components/FeeHeadWiseReportColumnMenu';
 import { ReportExportActions } from '@/features/reports/components/ReportExportActions';
@@ -85,11 +87,31 @@ function getOperatorName(receipt: ReceiptRecord): string {
   return '';
 }
 
+const HARD_EXCLUDED_FEE_HEAD_STATUSES = new Set(['AMENDED', 'VOID']);
+
+function isFeeHeadWiseHardExcluded(receipt: ReceiptRecord): boolean {
+  const status = String(receipt.status ?? '').trim().toUpperCase();
+  if (HARD_EXCLUDED_FEE_HEAD_STATUSES.has(status)) return true;
+  const rawBillStatus = String((receipt.bill as { status?: unknown })?.status ?? '').trim().toUpperCase();
+  if (rawBillStatus && HARD_EXCLUDED_FEE_HEAD_STATUSES.has(rawBillStatus)) return true;
+  const contentStatus = String(
+    (receipt.resourceContent as { status?: unknown } | undefined)?.status ?? '',
+  ).trim().toUpperCase();
+  return Boolean(contentStatus && HARD_EXCLUDED_FEE_HEAD_STATUSES.has(contentStatus));
+}
+
 function makeReportRows(receipts: ReceiptRecord[], feeHeads: FeeHead[]): FeeHeadReportRow[] {
   const feeHeadIds = new Set(feeHeads.map((feeHead) => feeHead.id));
   return receipts
-    .filter((receipt) => !isFeeHeadWiseBillExcluded(receipt))
+    .filter((receipt) => !isFeeHeadWiseHardExcluded(receipt))
     .map((receipt, index) => {
+      if (isFeeHeadWiseBillExcluded(receipt)) {
+        return {
+          receipt: receipt.totalAmount === 0 ? receipt : { ...receipt, totalAmount: 0 },
+          rowNumber: index + 1,
+          amounts: {},
+        };
+      }
       const amounts: Record<string, number> = {};
       receipt.bill.content.items.forEach((item) => {
         if (!feeHeadIds.has(item.feeHeadId)) return;
@@ -142,9 +164,11 @@ function FeeHeadList({ feeHeads, allFeeHeads }: { feeHeads: FeeHead[]; allFeeHea
 }
 
 export function FeeHeadWiseReportPage() {
+  const { toast } = useToast();
   const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
   const canReadReceipts = useCan('BillResource', 'READ');
   const canReadBillingRules = useCan('BillingRuleResource', 'READ');
+  const branchesQuery = useBranches({ requireCompleteDetails: false });
   const branchScope = useReportBranchScope();
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
   const reportFilters = useMemo(() => ({
@@ -154,6 +178,8 @@ export function FeeHeadWiseReportPage() {
     feeHead: 'all',
   }), [filters]);
   const validDateRange = hasValidIncomeReportDateRange(filters);
+  const [receiptNumberSort, setReceiptNumberSort] = useState<FeeHeadReceiptSortDirection>(null);
+  const hasDateFilter = Boolean(filters.dateFrom || filters.dateTo);
   const serverQueryParams: ServerReportQueryParams = useMemo(() => ({
     page: 1,
     pageSize: 500,
@@ -165,7 +191,12 @@ export function FeeHeadWiseReportPage() {
     dateFrom: filters.dateFrom || undefined,
     dateTo: filters.dateTo || undefined,
     dateBasis: filters.dateBasis,
-  }), [branchScope.branchId, branchScope.branchName, branchScope.isAssignedBranchUser, filters]);
+    ...(receiptNumberSort
+      ? { sortBy: 'receiptNumber', sortDir: receiptNumberSort }
+      : hasDateFilter
+        ? { sortBy: 'billingDate', sortDir: 'asc' }
+        : {}),
+  }), [branchScope.branchId, branchScope.branchName, branchScope.isAssignedBranchUser, filters, hasDateFilter, receiptNumberSort]);
   const serverQuery = useServerFeeHeadReport(
     serverQueryParams,
     isProjectedApiEnabled && validDateRange && branchScope.status === 'ready',
@@ -194,7 +225,6 @@ export function FeeHeadWiseReportPage() {
   const [includeHeader, setIncludeHeader] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [tableSearch, setTableSearch] = useState('');
-  const [receiptNumberSort, setReceiptNumberSort] = useState<FeeHeadReceiptSortDirection>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const handleReceiptNumberSortChange = (next: FeeHeadReceiptSortDirection) => {
@@ -269,7 +299,7 @@ export function FeeHeadWiseReportPage() {
       filterIncomeReportRows(rawRows, reportFilters).map((row) => row.receiptId),
     );
     return scopedReceipts
-      .filter((receipt) => !isFeeHeadWiseBillExcluded(receipt))
+      .filter((receipt) => !isFeeHeadWiseHardExcluded(receipt))
       .filter((receipt) => matchingReceiptIds.has(receipt.id))
       .filter((receipt) => (
         !selectedFiscalYear
@@ -279,18 +309,52 @@ export function FeeHeadWiseReportPage() {
       ));
   }, [rawRows, reportFilters, scopedReceipts, selectedFiscalYear, validDateRange]);
 
+  const branchNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const branch of branchesQuery.records) {
+      if (branch.id && branch.name) map.set(branch.id.trim().toLocaleLowerCase(), branch.name.trim());
+      if (branch.code && branch.name) map.set(branch.code.trim().toLocaleLowerCase(), branch.name.trim());
+    }
+    return map;
+  }, [branchesQuery.records]);
+
   const serverRows = useMemo(() => {
     if (!canUseServerRows || !validDateRange) return [];
     const fallbackBranch = branchScope.isAssignedBranchUser ? branchScope.branchName ?? '' : '';
     return normalizeServerFeeHeadRows(serverQuery.data?.rows ?? [], fallbackBranch)
-      .filter((row) => !isFeeHeadWiseBillExcluded(row.receipt))
+      .filter((row) => !isFeeHeadWiseHardExcluded(row.receipt))
       .filter((row) => (!row.branchId && !row.branchName) || branchScope.matchesBranch(row.branchId, row.branchName))
-      .map((row, index) => ({
-        receipt: row.receipt,
-        rowNumber: index + 1,
-        amounts: row.amounts,
-      }));
-  }, [branchScope, canUseServerRows, serverQuery.data?.rows, validDateRange]);
+      .map((row, index) => {
+        const resolvedBranchName = row.receipt.branchName
+          || (row.branchId ? branchNameById.get(row.branchId.trim().toLocaleLowerCase()) : undefined)
+          || fallbackBranch;
+        const receiptWithBranch = resolvedBranchName && !row.receipt.branchName
+          ? {
+              ...row.receipt,
+              branchName: resolvedBranchName,
+              bill: {
+                ...row.receipt.bill,
+                content: {
+                  ...row.receipt.bill.content,
+                  branch: { ...row.receipt.bill.content.branch, name: resolvedBranchName },
+                },
+              },
+            }
+          : row.receipt;
+        if (isFeeHeadWiseBillExcluded(receiptWithBranch)) {
+          return {
+            receipt: receiptWithBranch.totalAmount === 0 ? receiptWithBranch : { ...receiptWithBranch, totalAmount: 0 },
+            rowNumber: index + 1,
+            amounts: {},
+          };
+        }
+        return {
+          receipt: receiptWithBranch,
+          rowNumber: index + 1,
+          amounts: row.amounts,
+        };
+      });
+  }, [branchNameById, branchScope, canUseServerRows, serverQuery.data?.rows, validDateRange]);
 
   const legacyRows = useMemo(
     () => (canUseServerRows ? [] : makeReportRows(filteredReceipts, configuredFeeHeads)),
@@ -300,8 +364,9 @@ export function FeeHeadWiseReportPage() {
     () => sortFeeHeadReportRows(
       canUseServerRows ? serverRows : legacyRows,
       receiptNumberSort,
+      { chronologicalFifo: hasDateFilter },
     ).map((row, index) => ({ ...row, rowNumber: index + 1 })),
-    [canUseServerRows, legacyRows, receiptNumberSort, serverRows],
+    [canUseServerRows, hasDateFilter, legacyRows, receiptNumberSort, serverRows],
   );
   const { searchedRows, exactMatchRowIds } = useMemo(() => {
     if (!tableSearch.trim()) {
@@ -362,8 +427,9 @@ export function FeeHeadWiseReportPage() {
     ? `${activeFiscalYearLabel} का सबै शुल्क शीर्षक`
     : 'सबै शुल्क शीर्षक';
   const createExportContext = () => ({
-    rows: allRows.map((row) => ({
+    rows: searchedRows.map((row, index) => ({
       ...row,
+      rowNumber: index + 1,
       operatorName: getOperatorName(row.receipt),
     })),
     template: createFeeHeadWiseReportTemplate({
@@ -376,8 +442,16 @@ export function FeeHeadWiseReportPage() {
     }),
   });
   const exportCsv = () => {
-    const { template, rows } = createExportContext();
-    exportReportExcel(template, rows);
+    try {
+      const { template, rows } = createExportContext();
+      exportReportExcel(template, rows);
+    } catch (cause) {
+      toast({
+        title: 'Excel निर्यात सुरु गर्न सकिएन',
+        description: cause instanceof Error ? cause.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
+    }
   };
   const exportPdf = async () => {
     if (isExportingPdf) return;
@@ -385,6 +459,12 @@ export function FeeHeadWiseReportPage() {
     try {
       const { template, rows } = createExportContext();
       await exportReportPdf(template, rows);
+    } catch (cause) {
+      toast({
+        title: 'PDF निर्यात सुरु गर्न सकिएन',
+        description: cause instanceof Error ? cause.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
     } finally {
       setIsExportingPdf(false);
     }

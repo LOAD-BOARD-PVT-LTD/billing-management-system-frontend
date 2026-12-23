@@ -219,6 +219,7 @@ export function VehicleTypeRuleMatrix({
     resolveFiscalYearIdentity,
   ));
   const [formError, setFormError] = useState('');
+  const activeBillingEntities = billingEntities.filter((entity) => entity.status === 'ACTIVE');
   const normalizedFiscalYear = normalizeFiscalYear(fiscalYear, resolveFiscalYearIdentity);
   const allYearRules = initialRules.filter((rule) =>
     rule.scope === 'VEHICLE_TYPE'
@@ -536,22 +537,37 @@ export function VehicleTypeRuleMatrix({
                           </SelectContent>
                         </Select>
                         <div>
-                          <Select
-                            value={column.billingEntityId || yearRules.find((rule) => rule.feeHeadId === column.feeHeadId)?.billingEntityId || defaultBillingEntityId}
-                            onValueChange={(billingEntityId) => updateColumn(column.id, { billingEntityId })}
-                            disabled={isLoadingBillingEntities || billingEntities.length === 0}
-                          >
-                            <SelectTrigger aria-label="Billing Entity छान्नुहोस्">
-                              <SelectValue placeholder="Billing Entity" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {billingEntities.map((entity) => (
-                                <SelectItem key={entity.id} value={entity.id}>
-                                  {entity.entity}{entity.status === 'INACTIVE' ? ' · निष्क्रिय' : ''}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                          {(() => {
+                            const selectedEntityId = column.billingEntityId
+                              || yearRules.find((rule) => rule.feeHeadId === column.feeHeadId)?.billingEntityId
+                              || defaultBillingEntityId;
+                            const legacyInactiveEntity = selectedEntityId
+                              ? billingEntities.find(
+                                (entity) => entity.id === selectedEntityId && entity.status === 'INACTIVE',
+                              )
+                              : undefined;
+                            const columnSelectableEntities = legacyInactiveEntity && initialRule
+                              ? [...activeBillingEntities, legacyInactiveEntity]
+                              : activeBillingEntities;
+                            return (
+                              <Select
+                                value={selectedEntityId}
+                                onValueChange={(billingEntityId) => updateColumn(column.id, { billingEntityId })}
+                                disabled={isLoadingBillingEntities || columnSelectableEntities.length === 0}
+                              >
+                                <SelectTrigger aria-label="Billing Entity छान्नुहोस्">
+                                  <SelectValue placeholder="Billing Entity" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {columnSelectableEntities.map((entity) => (
+                                    <SelectItem key={entity.id} value={entity.id}>
+                                      {entity.entity}{entity.status === 'INACTIVE' ? ' · निष्क्रिय' : ''}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            );
+                          })()}
                         </div>
                         <Select
                           value={column.frequency}

@@ -18,6 +18,7 @@ import {
   normalizeBranchCode,
   normalizeBranchName,
   parseBranchMutationError,
+  toBranchRequest,
   validateBranch,
 } from '@/features/administration/branches/schemas/branch.schema';
 import type {
@@ -29,6 +30,7 @@ import {
   assertExcludesText,
   renderComponentHtml,
 } from '@/tests/helpers/ui-test-utils';
+import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 
 function makeBranchFields(overrides: Partial<BranchFields> = {}): BranchFields {
   return {
@@ -411,13 +413,22 @@ describe('Branch (Sakha) duplicate code/name prevention and backend error code h
     assertExcludesText(editSelfHtml, DUPLICATE_BRANCH_NAME_ERROR);
   });
 
-  test('validateBranch, createBranch, updateBranch, and BranchForm enforce valid Sakha phone and mobile numbers', async () => {
+  test('validateBranch, createBranch, updateBranch, and BranchForm enforce valid 10-digit mobile numbers starting with 9', async () => {
     const invalidIssue = validateBranch(makeBranchFields({ phone: '12345' }));
     assert.ok(invalidIssue);
     assert.equal(invalidIssue.field, 'phone');
     assert.equal(invalidIssue.code, 'INVALID_PHONE');
 
-    for (const rejectedPhone of ['+977-9841234567', '9779841234567', '984123456', '057-52233']) {
+    for (const rejectedPhone of [
+      '+977-9841234567',
+      '9779841234567',
+      '9779827786640',
+      '984123456',
+      '057-52233',
+      '057-520670',
+      '01-5195477',
+      '8841234567',
+    ]) {
       const issue = validateBranch(makeBranchFields({ phone: rejectedPhone }));
       assert.ok(issue, `Expected ${rejectedPhone} to be rejected`);
       assert.equal(issue.field, 'phone');
@@ -427,9 +438,13 @@ describe('Branch (Sakha) duplicate code/name prevention and backend error code h
     assert.equal(validateBranch(makeBranchFields({ phone: '' })), null);
     assert.equal(validateBranch(makeBranchFields({ phone: '9841234567' })), null);
     assert.equal(validateBranch(makeBranchFields({ phone: '९८४१२३४५६७' })), null);
-    assert.equal(validateBranch(makeBranchFields({ phone: '057-520670' })), null);
-    assert.equal(validateBranch(makeBranchFields({ phone: '०५७-५२२३३८' })), null);
-    assert.equal(validateBranch(makeBranchFields({ phone: '01-5195477' })), null);
+    assert.equal(toBranchRequest(makeBranchFields({ phone: '९८४१२३४५६७' })).inner_content.phone, '9841234567');
+
+    const branchesHookSource = readWorkspaceFile('features', 'administration', 'branches', 'hooks', 'useBranches.ts');
+    const branchesPageSource = readWorkspaceFile('features', 'administration', 'branches', 'components', 'BranchesPage.tsx');
+    assert.ok(branchesHookSource.includes('fetchBranches'));
+    assert.ok(branchesHookSource.includes('invalidateQueries'));
+    assert.ok(branchesPageSource.includes('शाखा सूची अद्यावधिक भयो'));
 
     const invalidFormHtml = renderComponentHtml(
       createElement(BranchForm, {

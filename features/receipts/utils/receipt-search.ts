@@ -162,6 +162,10 @@ export function extractReceiptSearchFields(receipt: ReceiptRecord): string[] {
     if (receipt.fiscalYear) {
       push(`${receipt.fiscalYear}-${receipt.receiptNumber}`);
     }
+    const dotIdx = receipt.receiptNumber.lastIndexOf('.');
+    if (dotIdx !== -1 && dotIdx < receipt.receiptNumber.length - 1) {
+      push(receipt.receiptNumber.slice(dotIdx + 1));
+    }
   }
 
   push(receipt.vehicleNumber);

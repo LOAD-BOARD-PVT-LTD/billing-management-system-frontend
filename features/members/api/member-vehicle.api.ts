@@ -168,11 +168,21 @@ export function parseMemberVehicleResource(value: unknown): MemberVehicleDetails
     ...asRecord(resource?.metadata),
     ...asRecord(content?.metadata),
   };
-  const tags = Array.isArray(metadata.tags)
-    ? metadata.tags.filter((tag): tag is string => typeof tag === 'string').map((tag) => tag.trim())
-    : Array.isArray(content?.tags)
-      ? content.tags.filter((tag): tag is string => typeof tag === 'string').map((tag) => tag.trim())
-      : [];
+  const tagSources = [
+    metadata.tags,
+    content?.tags,
+    content?.currentTags,
+    content?.current_tags,
+    resource?.currentTags,
+    resource?.current_tags,
+  ];
+  const tags = Array.from(new Set(
+    tagSources.flatMap((source) => (
+      Array.isArray(source)
+        ? source.filter((tag): tag is string => typeof tag === 'string').map((tag) => tag.trim()).filter(Boolean)
+        : []
+    )),
+  ));
   const owners = Array.isArray(content?.Owners)
     ? content.Owners.map(asRecord).filter((owner): owner is JsonRecord => owner !== null)
     : [];

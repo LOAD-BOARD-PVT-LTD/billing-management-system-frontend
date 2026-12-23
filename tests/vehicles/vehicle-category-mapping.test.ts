@@ -99,4 +99,30 @@ describe('Vehicle category billing gate mapping lookup', () => {
 		assert.equal(unresolved.resolvedCategory, null);
 		assert.equal(unresolved.needsTqmsLookup, true);
 	});
+
+	it('matches punctuation/hyphen/digit variants and vehicleCategoryName without triggering mapping popup', () => {
+		const variantCategories: VehicleTypeRecord[] = [
+			{ id: 'cat-1', category: 'Heavy Tipper', vehicleTypes: ['Tipper-10 Wheeler', 'BA 111 JHA 2222'] },
+		];
+
+		assert.equal(
+			findMappedVehicleCategory(variantCategories, '', ['Tipper 10 Wheeler'])?.id,
+			'cat-1',
+		);
+		assert.equal(
+			findMappedVehicleCategory(variantCategories, '', ['BA-१११-JHA-२२२२'])?.id,
+			'cat-1',
+		);
+
+		const resolvedByCategoryName = resolveVehicleCategoryMapping({
+			categories: variantCategories,
+			directCategoryId: '',
+			vehicleType: 'Unknown Variant',
+			vehicleTypeId: '',
+			vehicleCategoryName: 'Heavy Tipper',
+			isLoadingCategories: false,
+		});
+		assert.equal(resolvedByCategoryName.resolvedCategory?.id, 'cat-1');
+		assert.equal(resolvedByCategoryName.needsTqmsLookup, false);
+	});
 });

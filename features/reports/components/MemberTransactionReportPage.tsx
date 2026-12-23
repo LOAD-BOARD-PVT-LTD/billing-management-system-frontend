@@ -15,6 +15,7 @@ import { useToast } from '@/components/ui/use-toast';
 import { parseMemberVehicleDetails, type MemberVehicleDetails } from '@/features/members/api/member-vehicle.api';
 import { calculateMembers } from '@/features/members/utils/member-calculations';
 import { useTqmsVehicleDetails } from '@/features/billing/hooks/useTqmsVehicleDetails';
+import { resolveTqmsVehicleOwners } from '@/features/billing/utils/resolve-tqms-vehicle-owners';
 import { useFiscalYearManagement } from '@/features/settings/hooks/useFiscalYearManagement';
 import { useVehicleReceipts } from '@/features/receipts/hooks/use-receipts';
 import { searchMemberTransactionVehicles } from '@/features/reports/api/reports-v1.api';
@@ -354,12 +355,14 @@ export function MemberTransactionReportPage() {
   const latestReceipt = [...selectedRows].sort((a, b) =>
     b.receipt.paymentDate.localeCompare(a.receipt.paymentDate),
   )[0]?.receipt;
+  const tqmsOwnersInput = tqmsVehicle?.Owners ?? tqmsVehicle?.owners;
+  const tqmsResolvedOwners = resolveTqmsVehicleOwners(tqmsOwnersInput);
   const resolvedOwners = resolveMemberTransactionOwners({
     receiptOwnerName: latestReceipt?.bill.content.vehicle.ownerName,
     receiptOperatorName: latestReceipt?.bill.content.vehicle.operatorName,
     memberVehicleDhaniName: selectedVehicle?.sawariDhaniName,
     memberVehicleSanchalakName: selectedVehicle?.sanchalakName,
-    tqmsOwners: tqmsVehicle?.Owners ?? tqmsVehicle?.owners,
+    tqmsOwners: tqmsOwnersInput,
     candidateOwnerName: selectedCandidate?.ownerName,
   });
   const printDate = latestReceipt?.lastPrintedAt
@@ -370,9 +373,19 @@ export function MemberTransactionReportPage() {
       vehicleNumber: toEnglishDigits(selectedVehicle?.vehicleNumber || selectedCandidate.vehicleNumber),
       ownerName: resolvedOwners.dhaniName,
       operatorName: resolvedOwners.sanchalakName,
-      phone: toEnglishDigits(selectedVehicle?.phone || selectedCandidate.phone || latestReceipt?.customerPhone || ''),
+      phone: toEnglishDigits(
+        tqmsResolvedOwners.phone
+        || selectedVehicle?.phone
+        || selectedCandidate.phone
+        || latestReceipt?.customerPhone
+        || '',
+      ),
       insuranceNumber: insurance?.PolicyNumber ?? '',
-      address: selectedVehicle?.address || selectedCandidate.address || latestReceipt?.bill.content.vehicle.address || '',
+      address: tqmsResolvedOwners.ownerAddress
+        || selectedVehicle?.address
+        || selectedCandidate.address
+        || latestReceipt?.bill.content.vehicle.address
+        || '',
       insuranceDate: formatComplianceDate(insurance?.StartBs, insurance?.StartAd, insurance?.ExpiryBs, insurance?.ExpiryAd),
       printDate,
       vehicleType: selectedVehicle?.tqmsVehicleType || selectedCandidate.vehicleType,

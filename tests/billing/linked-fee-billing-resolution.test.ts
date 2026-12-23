@@ -132,3 +132,117 @@ test('finds covered fees by the persisted TQMS vehicle ID and the selected fisca
 
 	assert.deepEqual([...coveredFeeHeadIds], ['fee-b']);
 });
+
+test('normalizes fiscalYear across hyphen, slash, and Nepali numeral formats in linked fee coverage and billing summary', async () => {
+	const { computeWorkspaceBillingSummary } = await import('@/features/billing/utils/compute-workspace-billing-summary');
+	const covered = getCoveredLinkedFeeHeadIds([
+		{
+			status: 'PAID',
+			bill: {
+				content: {
+					vehicle: { id: 'tqms-1' },
+					fiscalYear: '2082-83',
+					fiscalYearName: '२०८२/८३',
+					items: [{ feeHeadId: 'fee-b' }],
+				},
+			},
+		},
+	], 'tqms-1', '2082/83');
+	assert.deepEqual([...covered], ['fee-b']);
+
+	const summary = computeWorkspaceBillingSummary({
+		vehicle: {
+			id: 'v-1',
+			tqmsVehicleId: 'tqms-1',
+			tqmsVehicleTypeId: '1',
+			vehicleNumber: 'BA-1-KA-1111',
+			vehicleType: 'Truck',
+			ownerName: 'Owner',
+			phone: '9800000000',
+			smsPhone: '9800000000',
+			ownerAddress: 'Hetauda',
+			branch: 'Main',
+			fiscalYear: '2082/83',
+			billingDate: '2025-08-01',
+			periodStart: '2025-08-01',
+			periodEnd: '2025-08-31',
+			billingMonths: 1,
+			company: '',
+			companyShare: '',
+			rate: '',
+			rateDate: '',
+			previousPeriod: '',
+			remainingPeriod: '',
+			resourceContent: {},
+		},
+		mappedCategoryId: 'cat-1',
+		fiscalYear: '2082/83',
+		billingMonths: 1,
+		discount: 0,
+		billingDetails: null,
+		allFeeHeads: [
+			{ id: 'fee-a', fiscalYear: '2082-83', name: 'Source Fee', status: 'ACTIVE', displayOrder: 0 },
+			{ id: 'fee-b', fiscalYear: '२०८२/८३', name: 'Linked Fee', status: 'ACTIVE', displayOrder: 1 },
+		],
+		allRules: [
+			{
+				id: 'rule-a',
+				feeHeadId: 'fee-a',
+				fiscalYear: '2082-83',
+				billingEntityId: 'e-1',
+				scope: 'COMMON',
+				vehicleCategoryId: null,
+				frequency: 'PERIODIC',
+				period: 'MONTH',
+				validity: 'END_OF_MONTH',
+				amount: 1000,
+				status: 'ACTIVE',
+			},
+			{
+				id: 'rule-b',
+				feeHeadId: 'fee-b',
+				fiscalYear: '२०८२/८३',
+				billingEntityId: 'e-1',
+				scope: 'COMMON',
+				vehicleCategoryId: null,
+				frequency: 'ONE_TIME',
+				period: null,
+				validity: 'SAME_DAY',
+				amount: 500,
+				status: 'ACTIVE',
+			},
+		],
+		billingEntities: [],
+		manualItems: [],
+		itemOverrides: {},
+		selectedItemIds: new Set(['rule-a']),
+		suppressedLinkedItemIds: new Set(),
+		existingBills: [],
+		linkedFeeRuleSettings: {
+			enabled: true,
+			rules: [
+				{
+					id: 'link-1',
+					fiscalYear: '2082-83',
+					sourceFeeHeadId: 'fee-a',
+					linkedFeeHeadId: 'fee-b',
+					active: true,
+					oncePerFiscalYear: false,
+				},
+			],
+		},
+		vatSettings: null,
+		isLoadingRules: false,
+		isLoadingLinkedFeeRules: false,
+		linkedFeeRulesError: null,
+		isLoadingVatSettings: false,
+		vatSettingsError: null,
+		isCheckingBlacklist: false,
+		blacklistError: null,
+		isBlacklisted: false,
+	});
+
+	assert.equal(summary.selectedLinkedItemIds.has('rule-b'), true);
+	assert.equal(summary.autoLinkedItemIds.has('rule-b'), true);
+	assert.equal(summary.defaultPeriodEndStrategy, 'END_OF_MONTH');
+});

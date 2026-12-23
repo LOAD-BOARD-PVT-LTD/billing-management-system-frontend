@@ -6,7 +6,9 @@ import type {
   IncomeReportRow,
 } from '@/features/reports/types/income-report';
 import { canonicalizeReportFiscalYear, matchesReportUserFilter } from '@/features/reports/utils/report-filter-options';
+import { getReceiptBillIdSortValue } from '@/lib/receipts/receipt-bill-sort';
 import { getNepaliFiscalYear } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
+import { toEnglishDigits } from '@/utils/numbers';
 
 export const CLEARED_DATE_FILTER_PARAM = 'none';
 
@@ -176,6 +178,77 @@ export function filterIncomeReportRows(
       && (filters.feeHead === 'all' || row.feeHeadId === filters.feeHead || row.feeTitle === filters.feeHead)
       && (!filters.dateFrom || date >= filters.dateFrom)
       && (!filters.dateTo || date <= filters.dateTo);
+  });
+}
+
+export type IncomeReportSortState<TColumn extends string = string> = {
+  column: TColumn;
+  direction: 'asc' | 'desc' | null;
+  manualOverride: boolean;
+};
+
+export function resolveIncomeReportSortOnDateFilterChange<TColumn extends string>(
+  current: IncomeReportSortState<TColumn>,
+  prevHasDateFilter: boolean,
+  nextHasDateFilter: boolean,
+  defaultColumn: TColumn,
+): IncomeReportSortState<TColumn> {
+  if (!prevHasDateFilter && nextHasDateFilter) {
+    return { column: defaultColumn, direction: 'asc', manualOverride: false };
+  }
+  if (!current.manualOverride && prevHasDateFilter && !nextHasDateFilter) {
+    return { column: defaultColumn, direction: 'desc', manualOverride: false };
+  }
+  return current;
+}
+
+export function sortIncomeReportRows(
+  rows: readonly IncomeReportRow[],
+  sortColumn: keyof Pick<
+    IncomeReportRow,
+    'vehicleNumber' | 'vehicleType' | 'customerName' | 'customerPhone' | 'receiptNumber' | 'membershipIncome' | 'otherIncome' | 'receiptTotal' | 'billingMonths' | 'paymentMethod' | 'paymentDate' | 'periodStart' | 'periodEnd'
+  >,
+  sortDirection: 'asc' | 'desc' | null,
+): IncomeReportRow[] {
+  if (!sortDirection) return [...rows];
+  const direction = sortDirection === 'asc' ? 1 : -1;
+  return [...rows].sort((first, second) => {
+    const left = first[sortColumn];
+    const right = second[sortColumn];
+    let cmp = 0;
+    if (typeof left === 'number' && typeof right === 'number') {
+      cmp = left - right;
+    } else if (sortColumn === 'receiptNumber') {
+      const leftOrder = getReceiptBillIdSortValue(first.receiptNumber, first.receiptId);
+      const rightOrder = getReceiptBillIdSortValue(second.receiptNumber, second.receiptId);
+      if (leftOrder !== null && rightOrder !== null && leftOrder !== rightOrder) {
+        cmp = leftOrder < rightOrder ? -1 : 1;
+      } else {
+        cmp = toEnglishDigits(String(left ?? '')).localeCompare(
+          toEnglishDigits(String(right ?? '')),
+          'en',
+          { numeric: true, sensitivity: 'base' },
+        );
+      }
+    } else {
+      cmp = toEnglishDigits(String(left ?? '')).localeCompare(
+        toEnglishDigits(String(right ?? '')),
+        'ne',
+        { numeric: true, sensitivity: 'base' },
+      );
+    }
+    if (cmp !== 0) return cmp * direction;
+
+    const firstOrder = getReceiptBillIdSortValue(first.receiptNumber, first.receiptId);
+    const secondOrder = getReceiptBillIdSortValue(second.receiptNumber, second.receiptId);
+    if (firstOrder !== null && secondOrder !== null && firstOrder !== secondOrder) {
+      return (firstOrder < secondOrder ? -1 : 1) * direction;
+    }
+    return toEnglishDigits(first.receiptNumber).localeCompare(
+      toEnglishDigits(second.receiptNumber),
+      'en',
+      { numeric: true, sensitivity: 'base' },
+    ) * direction;
   });
 }
 

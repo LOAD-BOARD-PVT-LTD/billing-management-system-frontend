@@ -165,4 +165,24 @@ describe('Receipt filter options (branches & users)', () => {
     assert.equal(formatReceiptBranchOptionLabel('Checking Test', branches), 'Checking Test (निष्क्रिय)');
     assert.equal(formatReceiptBranchOptionLabel('checking test', branches), 'checking test (निष्क्रिय)');
   });
+
+  it('filters inactive system branches without receipts and canonicalizes branch codes/IDs from server filterOptions (#68)', () => {
+    const branches = [
+      { id: '1', code: 'MAIN', name: 'Main Branch', status: 'ACTIVE' as const, isActive: true },
+      { id: '2', code: 'CIT', name: 'Chitwan', status: 'ACTIVE' as const, isActive: true },
+      { id: '3', code: 'OLD', name: 'Old Inactive', status: 'INACTIVE' as const, isActive: false },
+    ];
+    const options = buildReceiptFilterOptions(
+      [createTestReceipt('1', { branchName: 'CIT' })],
+      branches,
+      [],
+      'all',
+      {
+        branches: ['MAIN', '1', 'Main  Branch', '2'],
+        users: [],
+      },
+    );
+
+    assert.deepEqual(options.branches, ['Chitwan', 'Main Branch']);
+  });
 });

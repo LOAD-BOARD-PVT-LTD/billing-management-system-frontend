@@ -27,13 +27,19 @@ export function getCoveredLinkedFeeHeadIds(
 	vehicleNumber?: string,
 ): Set<string> {
 	const normalizedTargetNumber = normalizeVehicleNumberToken(vehicleNumber);
+	const normalizedTargetFiscalYear = normalizeFiscalYear(fiscalYear);
 	return new Set(receipts
 		.filter((receipt) => {
 			if (receipt.status !== 'PAID') return false;
-			if (
-				receipt.bill.content.fiscalYear !== fiscalYear
-				&& receipt.bill.content.fiscalYearName !== fiscalYear
-			) {
+			const receiptFy = receipt.bill.content.fiscalYear;
+			const receiptFyName = receipt.bill.content.fiscalYearName;
+			const fyMatches = receiptFy === fiscalYear
+				|| receiptFyName === fiscalYear
+				|| (normalizedTargetFiscalYear !== '' && (
+					normalizeFiscalYear(receiptFy) === normalizedTargetFiscalYear
+					|| (receiptFyName ? normalizeFiscalYear(receiptFyName) === normalizedTargetFiscalYear : false)
+				));
+			if (!fyMatches) {
 				return false;
 			}
 			if (receipt.bill.content.vehicle.id === vehicleId) return true;

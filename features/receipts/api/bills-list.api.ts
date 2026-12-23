@@ -158,7 +158,15 @@ function summaryRowToReceiptRecord(row: JsonRecord): ReceiptRecord | null {
   const currentVehicleNumber = readText(row, ['currentVehicleNumber', 'current_vehicle_number']);
   const linkedVehicleNumbers = readStringArray(row.linkedVehicleNumbers ?? row.linked_vehicle_numbers);
   const vehicleUid = readText(row, ['vehicleUid', 'vehicle_uid']);
-  const customerName = readText(row, ['customerName', 'ownerName', 'dhaniName', 'customer_name'], '—');
+  const customerRecord = asRecord(parseJsonIfString(row.customer));
+  const ownerRecord = asRecord(parseJsonIfString(row.owner));
+  const customerName = readText(
+    row,
+    ['customerName', 'ownerName', 'dhaniName', 'vehicleOwnerName', 'customer_name', 'owner_name'],
+  )
+    || readText(customerRecord, ['name', 'fullName'])
+    || readText(ownerRecord, ['name', 'Name', 'fullName'])
+    || '—';
   const ownerNames = readOwnerNames(row);
   const operatorName = readText(row, ['operatorName', 'sanchalakName', 'operator_name']);
   const phone = readText(row, ['phone', 'customerPhone', 'customer_phone']);

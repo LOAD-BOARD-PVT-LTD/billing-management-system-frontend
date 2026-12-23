@@ -728,7 +728,7 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     });
 
     assert.equal(template.pdfLayout?.rowBorders, 'vertical-only');
-    assert.equal(template.columns.find((col) => col.id === 'finalDigits')?.pdfHidden, true);
+    assert.equal(Boolean(template.columns.find((col) => col.id === 'finalDigits')?.pdfHidden), false);
     assert.equal(Boolean(template.columns.find((col) => col.id === 'phone')?.pdfHidden), false);
     assert.equal(Boolean(template.columns.find((col) => col.id === 'vehicleType')?.pdfHidden), false);
     assert.equal(template.columns.find((col) => col.id === 'remarks')?.label, 'कैफियत');

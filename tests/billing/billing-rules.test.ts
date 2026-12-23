@@ -13,6 +13,7 @@ import { apiClient } from '@/lib/api/client';
 import type { BillingRule, BillingRuleConfig } from '@/features/billing-rules/model/types';
 import { assertUniqueFeeHeadNames, findDuplicateFeeHead } from '@/features/billing-rules/utils/fee-head-name-validation';
 import { appendNewRuleFeeHeadsToDisplayOrder, sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
+import { sortBillingRules } from '@/features/billing-rules/utils/rule-grouping';
 import { billingRuleSchema, findCrossScopeFeeHeadRule, findDuplicateRule, validateBillingRuleConfig, validateBillingRuleRecord } from '@/features/billing-rules/schemas/billingRuleSchema';
 import { validateLinkedFeeRules } from '@/features/settings/api/linked-fee-rules.api';
 import {
@@ -1934,6 +1935,37 @@ describe('1. Billing Rule Configuration', () => {
       assert.ok(pageSource.includes('isClosingEditRoute'));
       assert.ok(pageSource.includes('resolveActiveEditingRule'));
       assert.ok(matrixSource.includes('resolveVehicleMatrixRuleIds'));
+    });
+
+    test('orders Common Rules by feeHead displayOrder by default (#8), filters inactive entities in rule forms (#17), and guards fee-head double submit (#67)', () => {
+      const feeHeads = [
+        { id: 'fh-1', name: 'सदस्यता शुल्क', fiscalYear: '2083/84', status: 'ACTIVE' as const, displayOrder: 1 },
+        { id: 'fh-2', name: 'हितकोष शुल्क', fiscalYear: '2083/84', status: 'ACTIVE' as const, displayOrder: 2 },
+        { id: 'fh-new', name: 'अतिरिक्त शुल्क', fiscalYear: '2083/84', status: 'ACTIVE' as const, displayOrder: 6 },
+      ];
+      const rules: BillingRule[] = [
+        { id: 'r-new', feeHeadId: 'fh-new', fiscalYear: '2083/84', billingEntityId: 'be-1', scope: 'COMMON', vehicleCategoryId: null, frequency: 'ONE_TIME', period: null, validity: 'SAME_DAY', amount: 100, status: 'ACTIVE' },
+        { id: 'r-2', feeHeadId: 'fh-2', fiscalYear: '2083/84', billingEntityId: 'be-1', scope: 'COMMON', vehicleCategoryId: null, frequency: 'ONE_TIME', period: null, validity: 'SAME_DAY', amount: 200, status: 'ACTIVE' },
+        { id: 'r-1', feeHeadId: 'fh-1', fiscalYear: '2083/84', billingEntityId: 'be-1', scope: 'COMMON', vehicleCategoryId: null, frequency: 'ONE_TIME', period: null, validity: 'SAME_DAY', amount: 300, status: 'ACTIVE' },
+      ];
+      const cfg: BillingRuleConfig = { version: 1, feeHeads, fiscalYears: [], rules };
+
+      // Default unsorted view (direction: null) follows displayOrder so fh-new (displayOrder 6) is last, not first alphabetically
+      const defaultSorted = sortBillingRules(rules, cfg, { column: 'feeHead', direction: null });
+      assert.deepEqual(defaultSorted.map((r) => r.feeHeadId), ['fh-1', 'fh-2', 'fh-new']);
+
+      const pageSource = readWorkspaceFile('features', 'billing-rules', 'components', 'BillingRulesPage.tsx');
+      const formSource = readWorkspaceFile('features', 'billing-rules', 'components', 'BillingRuleForm.tsx');
+      const matrixSource = readWorkspaceFile('features', 'billing-rules', 'components', 'VehicleTypeRuleMatrix.tsx');
+      const feeHeadMgrSource = readWorkspaceFile('features', 'billing-rules', 'components', 'configuration', 'FeeHeadManager.tsx');
+      const feeHeadDlgSource = readWorkspaceFile('features', 'billing-rules', 'components', 'configuration', 'FeeHeadDialog.tsx');
+
+      assert.ok(pageSource.includes("useState<'asc' | 'desc' | null>(null)"));
+      assert.ok(formSource.includes("billingEntities.filter((entity) => entity.status === 'ACTIVE')"));
+      assert.ok(matrixSource.includes("billingEntities.filter((entity) => entity.status === 'ACTIVE')"));
+      assert.ok(feeHeadMgrSource.includes('isSubmittingInline'));
+      assert.ok(feeHeadMgrSource.includes('!inlineSubmitting && inlineDuplicateFeeHead'));
+      assert.ok(feeHeadDlgSource.includes('!busy && duplicateFeeHead'));
     });
   });
 });

@@ -347,8 +347,27 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
       path.join(process.cwd(), 'components', 'common', 'layout', 'SidebarNav.tsx'),
       'utf8',
     );
-    assert.ok(sidebarSource.includes('const hideAdminSection = isStandardUser && !isAdmin;'));
+    assert.ok(sidebarSource.includes('const hideAdminSection = isStandardUser || !isAdminOrSuperAdmin;'));
     assert.ok(sidebarSource.includes('buildPermissionNav(t, canAny, { hideAdminSection })'));
+
+    // Role.User and non-Admin roles cannot access प्रशासन routes via canAccessRoute even with lookup READ grants
+    assert.equal(canAccessRoute('/dashboard/billing-rules', userWithLookupReads), false);
+    assert.equal(canAccessRoute('/dashboard/branches', userWithLookupReads), false);
+    assert.equal(canAccessRoute('/dashboard/billing-entities', userWithLookupReads), false);
+    assert.equal(canAccessRoute('/dashboard/vehicle-types', userWithLookupReads), false);
+    assert.equal(canAccessRoute('/dashboard/users', userWithLookupReads), false);
+    assert.equal(canAccessRoute('/dashboard/billing-new', userWithLookupReads), true);
+
+    assert.equal(canAccessRoute('/dashboard/billing-rules', adminWithPermissions), true);
+    assert.equal(canAccessRoute('/dashboard/branches', adminWithPermissions), true);
+    assert.equal(canAccessRoute('/dashboard/users', adminWithPermissions), true);
+
+    const operatorNav = buildPermissionNav(
+      (key) => key,
+      (reqs) => canAny(userWithLookupReads, reqs),
+      { role: 'Operator' },
+    );
+    assert.equal(operatorNav.admin.length, 0);
   });
 
   it('shows branch filter for org-wide User policy, enforces OWN_BRANCH default, and respects EFFECTIVE bootstrap permissions', () => {

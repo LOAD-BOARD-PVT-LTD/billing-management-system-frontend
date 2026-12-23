@@ -51,14 +51,32 @@ export function useBranches(options?: { enabled?: boolean; requireCompleteDetail
     ]),
   });
 
-  const loadError = hasBootstrapBranches
+  const loadError = hasBootstrapBranches && !query.data
     ? null
     : (query.error instanceof Error ? query.error.message : bootstrapError?.message ?? null);
 
+  const reload = async () => {
+    await queryClient.invalidateQueries({ queryKey: BRANCHES_QUERY_KEY });
+    await queryClient.invalidateQueries({ queryKey: bootstrapKeys.all });
+    if (hasBootstrapBranches) {
+      const [bootstrapResult] = await Promise.all([
+        refetchBootstrap(),
+        queryClient.fetchQuery({
+          queryKey: BRANCHES_QUERY_KEY,
+          queryFn: fetchBranches,
+        }).then(() => ({ error: null })).catch((err: unknown) => ({ error: err })),
+      ]);
+      return bootstrapResult;
+    }
+    return query.refetch();
+  };
+
   return {
-    records: hasBootstrapBranches ? (bootstrapBranches ?? EMPTY_BRANCHES) : (query.data ?? EMPTY_BRANCHES),
-    isLoading: hasBootstrapBranches ? false : (isEnabled && !isUnauthenticated && bootstrapLoading) || query.isLoading,
-    isFetching: hasBootstrapBranches ? bootstrapFetching : query.isFetching,
+    records: query.data ?? (hasBootstrapBranches ? bootstrapBranches : undefined) ?? EMPTY_BRANCHES,
+    isLoading: hasBootstrapBranches && !query.data
+      ? false
+      : (isEnabled && !isUnauthenticated && bootstrapLoading) || query.isLoading,
+    isFetching: (hasBootstrapBranches ? bootstrapFetching : false) || query.isFetching,
     isSaving: createMutation.isPending || updateMutation.isPending,
     loadError,
     error: loadError
@@ -69,6 +87,6 @@ export function useBranches(options?: { enabled?: boolean; requireCompleteDetail
           : null),
     create: createMutation.mutateAsync,
     update: (id: string, fields: BranchFields) => updateMutation.mutateAsync({ id, fields }),
-    reload: hasBootstrapBranches ? () => refetchBootstrap() : () => query.refetch(),
+    reload,
   };
 }

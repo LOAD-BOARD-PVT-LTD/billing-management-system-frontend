@@ -42,6 +42,9 @@ export function useUsers(options?: { enabled?: boolean }) {
           : null,
     create: (fields: UserFields) => createMutation.mutateAsync(fields),
     update: (id: string, fields: UserUpdateFields) => updateMutation.mutateAsync({ id, fields }),
-    reload: () => query.refetch(),
+    reload: async () => {
+      await queryClient.invalidateQueries({ queryKey: USERS_QUERY_KEY });
+      return query.refetch();
+    },
   };
 }

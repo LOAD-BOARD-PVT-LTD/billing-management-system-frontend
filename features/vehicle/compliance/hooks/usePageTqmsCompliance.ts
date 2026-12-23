@@ -7,6 +7,7 @@ import type { TqmsVehicleDetails } from '@/features/billing/schemas/tqms-vehicle
 import type { ArrearsListRow } from '@/features/vehicle/compliance/utils/arrears-list';
 import {
   hasSufficientDocumentCompliance,
+  tqmsDetailsToVehicleCompliance,
   type DocumentViewKey,
 } from '@/features/vehicle/compliance/utils/arrears-table-helpers';
 import {
@@ -128,8 +129,14 @@ export function usePageTqmsCompliance({
     if (batchQuery.isPending) return [];
     const batchData = batchQuery.data;
     if (!batchData) return vehicleNumbersToHydrate;
-    return vehicleNumbersToHydrate.filter((plate) => !batchData.has(plate));
-  }, [batchQuery.data, batchQuery.isPending, useBatchEndpoint, vehicleNumbersToHydrate]);
+    return vehicleNumbersToHydrate.filter((plate) => {
+      const batchDetails = batchData.get(plate);
+      if (!batchDetails) return true;
+      if (!documentKey) return false;
+      const period = tqmsDetailsToVehicleCompliance(batchDetails)[documentKey];
+      return !period.expiryBs && !period.expiryAd;
+    });
+  }, [batchQuery.data, batchQuery.isPending, documentKey, useBatchEndpoint, vehicleNumbersToHydrate]);
 
   const results = useQueries({
     queries: fallbackVehicleNumbers.map((vehicleNumber) => ({

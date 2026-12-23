@@ -3,7 +3,7 @@ import type { UserRecord } from '@/features/administration/users/types/user.type
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 
 function normalizeOptionKey(value: string | null | undefined): string {
-  return String(value ?? '').trim().toLocaleLowerCase();
+  return String(value ?? '').trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
 }
 
 function isDisplayableOption(value: string): boolean {
@@ -58,16 +58,33 @@ export function formatReceiptBranchOptionLabel(
 
 export function buildReceiptFilterOptions(
   records: readonly Pick<ReceiptRecord, 'branchName' | 'userName'>[],
-  systemBranches: readonly (Pick<BranchRecord, 'name'> & { id?: string })[] = [],
+  systemBranches: readonly (Pick<BranchRecord, 'name'> & { id?: string; code?: string; status?: BranchRecord['status']; isActive?: boolean })[] = [],
   systemUsers: readonly (Pick<UserRecord, 'name' | 'email'> & { branchId?: string | null; branchName?: string | null })[] = [],
   selectedBranch = 'all',
   serverFilterOptions?: ReceiptServerFilterOptions,
 ): { branches: string[]; users: string[] } {
+  const activeSystemBranches = systemBranches.filter(
+    (branch) => branch.isActive !== false && branch.status !== 'INACTIVE',
+  );
+  const canonicalizeBranchName = (rawName: string | null | undefined): string => {
+    const trimmed = String(rawName ?? '').trim();
+    if (!trimmed) return '';
+    const key = normalizeOptionKey(trimmed);
+    const matched = (
+      activeSystemBranches.find((branch) => (
+        [branch.id, branch.code, branch.name].some((token) => token && normalizeOptionKey(token) === key)
+      ))
+      ?? systemBranches.find((branch) => (
+        [branch.id, branch.code, branch.name].some((token) => token && normalizeOptionKey(token) === key)
+      ))
+    );
+    return matched ? matched.name.trim() : trimmed;
+  };
   const branches = collectUniqueOptions(
-    systemBranches.map((branch) => branch.name),
+    activeSystemBranches.map((branch) => branch.name),
     [
-      ...(serverFilterOptions?.branches ?? []),
-      ...records.map((record) => record.branchName),
+      ...(serverFilterOptions?.branches ?? []).map(canonicalizeBranchName),
+      ...records.map((record) => canonicalizeBranchName(record.branchName)),
     ],
   );
 

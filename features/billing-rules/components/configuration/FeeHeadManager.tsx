@@ -46,6 +46,7 @@ export function FeeHeadManager({
   const [editing, setEditing] = useState<FeeHead | null>(null);
   const [deactivating, setDeactivating] = useState<FeeHead | null>(null);
   const [isChangingStatus, setIsChangingStatus] = useState(false);
+  const [isSubmittingInline, setIsSubmittingInline] = useState(false);
   const isSubmittingFeeHeadRef = useRef(false);
   const [emptyValue] = useState<FeeHead>(() => ({ id: '', code: '', fiscalYear: null, name: '', status: 'ACTIVE' }));
   const { toast } = useToast();
@@ -78,7 +79,8 @@ export function FeeHeadManager({
     }, resolveFiscalYearIdentity)
   ), [effectiveInlineFiscalYear, feeHeads, inlineName, resolveFiscalYearIdentity]);
 
-  const inlineDuplicateError = inlineDuplicateFeeHead
+  const inlineSubmitting = isSaving || isSubmittingInline;
+  const inlineDuplicateError = !inlineSubmitting && inlineDuplicateFeeHead
     ? `"${inlineName.trim()}" नामको शुल्क शीर्षक यो आर्थिक वर्षमा पहिले नै छ।`
     : null;
 
@@ -99,6 +101,7 @@ export function FeeHeadManager({
     const trimmedName = inlineName.trim();
     if (
       isSubmittingFeeHeadRef.current
+      || isSubmittingInline
       || isSaving
       || !trimmedName
       || !effectiveInlineFiscalYear
@@ -107,6 +110,7 @@ export function FeeHeadManager({
       return;
     }
     isSubmittingFeeHeadRef.current = true;
+    setIsSubmittingInline(true);
     try {
       await onCreate({
         id: crypto.randomUUID(),
@@ -117,6 +121,10 @@ export function FeeHeadManager({
       });
       setInlineName('');
       setIsAddingInline(false);
+      toast({
+        title: 'शुल्क शीर्षक सुरक्षित भयो',
+        description: trimmedName,
+      });
     } catch (error) {
       toast({
         title: 'शुल्क शीर्षक सुरक्षित हुन सकेन',
@@ -125,6 +133,7 @@ export function FeeHeadManager({
       });
     } finally {
       isSubmittingFeeHeadRef.current = false;
+      setIsSubmittingInline(false);
     }
   };
 
@@ -205,14 +214,14 @@ export function FeeHeadManager({
           <Input
             ref={inlineInputRef}
             value={inlineName}
-            disabled={isSaving}
+            disabled={inlineSubmitting}
             placeholder="नयाँ शुल्क शीर्षकको नाम लेख्नुहोस्..."
             aria-label="नयाँ शुल्क शीर्षकको नाम"
             aria-invalid={Boolean(inlineDuplicateError)}
             className="h-8 min-w-[180px] flex-1 text-xs"
             onChange={(event) => setInlineName(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Escape' && !isSaving) {
+              if (event.key === 'Escape' && !inlineSubmitting) {
                 setIsAddingInline(false);
                 setInlineName('');
               }
@@ -221,7 +230,7 @@ export function FeeHeadManager({
           <Select
             value={effectiveInlineFiscalYear ?? '__unassigned__'}
             onValueChange={(next) => setInlineFiscalYear(next === '__unassigned__' ? null : next)}
-            disabled={isSaving}
+            disabled={inlineSubmitting}
           >
             <SelectTrigger
               aria-label="नयाँ शुल्क शीर्षक आर्थिक वर्ष"
@@ -242,7 +251,7 @@ export function FeeHeadManager({
             type="submit"
             size="icon"
             className="h-8 w-8 shrink-0"
-            disabled={isSaving || !inlineName.trim() || !effectiveInlineFiscalYear || Boolean(inlineDuplicateFeeHead)}
+            disabled={inlineSubmitting || !inlineName.trim() || !effectiveInlineFiscalYear || Boolean(inlineDuplicateFeeHead)}
             aria-label="सुरक्षित गर्नुहोस्"
             title="सुरक्षित गर्नुहोस्"
           >
@@ -253,7 +262,7 @@ export function FeeHeadManager({
             variant="outline"
             size="icon"
             className="h-8 w-8 shrink-0"
-            disabled={isSaving}
+            disabled={inlineSubmitting}
             aria-label="रद्द गर्नुहोस्"
             title="रद्द गर्नुहोस्"
             onClick={() => {

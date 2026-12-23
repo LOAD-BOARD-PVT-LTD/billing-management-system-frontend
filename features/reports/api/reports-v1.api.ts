@@ -15,6 +15,7 @@ export type ServerReportExportFormat = 'xlsx' | 'csv' | 'pdf';
 export interface ServerReportQueryParams {
   fiscalYear?: string;
   branch?: string;
+  branches?: string[];
   vehicleType?: string;
   vehicleTypes?: string[];
   paymentMethod?: string;
@@ -34,6 +35,7 @@ export interface ServerReportFilterOptionItem {
 export interface ServerReportFilterOptions {
   fiscalYears: string[];
   branches: string[];
+  users?: string[];
   vehicleTypes: string[];
   paymentMethods: string[];
   statuses: string[];
@@ -149,6 +151,7 @@ function normalizeFilterOptions(payload: unknown): ServerReportFilterOptions {
   return {
     fiscalYears: readStringList(data, ['fiscalYears', 'fiscal_years']),
     branches: readStringList(data, ['branches', 'sanghBranches', 'sangh_branches']),
+    users: readStringList(data, ['users', 'userNames', 'collectedBy']),
     vehicleTypes: readStringList(data, ['vehicleTypes', 'vehicle_types', 'vehicleCategories', 'vehicle_categories']),
     paymentMethods: readStringList(data, ['paymentMethods', 'payment_methods']),
     statuses: readStringList(data, ['statuses']),
@@ -294,6 +297,18 @@ export function normalizeMahasangPostBody(params?: ServerReportQueryParams): Rec
   if (!params) return {};
   const body: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(params)) {
+    if (key === 'branches') {
+      if (value === undefined || value === null) continue;
+      const normalized = Array.isArray(value)
+        ? value.map((entry) => String(entry).trim()).filter(Boolean)
+        : typeof value === 'string'
+          ? value.split(',').map((entry) => entry.trim()).filter(Boolean)
+          : [];
+      if (normalized.length > 0) {
+        body.branches = normalized;
+      }
+      continue;
+    }
     if (key === 'vehicleTypes') {
       if (value === undefined || value === null) continue;
       const normalized = Array.isArray(value)

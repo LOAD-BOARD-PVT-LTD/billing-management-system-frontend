@@ -255,10 +255,20 @@ export function normalizeServerVehicleCategoryRows(
     const currentVehicleNumber = readText(rec, ['currentVehicleNumber']);
     const vehicleType = readText(rec, ['vehicleType', 'tqmsVehicleType'], '—');
     const category = readText(rec, ['category', 'billingCategory'], 'वर्ग उपलब्ध छैन');
-    const route = readText(rec, ['route'], '—');
-    const rawExpiry = readText(rec, ['routePermitExpiry']);
-    const routePermitExpiry = rawExpiry
-      ? formatTqmsDateToBs(rawExpiry, rawExpiry, { fallback: rawExpiry })
+    const routePermitObj = asRecord(parseJsonIfString(rec.routePermit ?? rec.route_permit))
+      ?? asRecord(parseJsonIfString(asRecord(parseJsonIfString(rec.compliance ?? rec.Compliance))?.routePermit))
+      ?? asRecord(parseJsonIfString(asRecord(parseJsonIfString(rec.compliance ?? rec.Compliance))?.RoutePermit));
+    const route = readText(rec, ['route', 'routeName', 'route_name'])
+      || readText(routePermitObj, ['route', 'Route', 'routeName', 'RouteName'])
+      || '—';
+    const rawExpiryBs = readText(rec, ['routePermitExpiryBs', 'route_permit_expiry_bs'])
+      || readText(routePermitObj, ['ExpiryBs', 'expiryBs', 'expiry_bs']);
+    const rawExpiryAd = readText(rec, ['routePermitExpiry', 'route_permit_expiry', 'routePermitExpiryAd', 'route_permit_expiry_ad'])
+      || readText(routePermitObj, ['ExpiryAd', 'expiryAd', 'expiry_ad', 'expiryDate', 'ExpiryDate', 'validUntil', 'ValidUntil']);
+    const routePermitExpiry = rawExpiryBs || rawExpiryAd
+      ? formatTqmsDateToBs(rawExpiryBs || rawExpiryAd, rawExpiryAd || rawExpiryBs, {
+          fallback: rawExpiryBs || rawExpiryAd,
+        })
       : '—';
     const ownerName = readText(rec, ['ownerName', 'customerName'], '—');
     const operatorName = readText(rec, ['operatorName']);

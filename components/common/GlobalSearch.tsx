@@ -177,47 +177,53 @@ export function GlobalSearch() {
     return t('globalSearch.noResults');
   }, [activeDebouncedSearch, errorMessage, isLoading, trimmedSearch, t]);
 
-  const handleMemberSelect = (member: MemberSearchResult) => {
+  const closeAndReset = () => {
     setOpen(false);
+    setSearchTerm('');
+    setDebouncedSearch('');
+  };
+
+  const handleMemberSelect = (member: MemberSearchResult) => {
     const targetSearch = member.vehicleNumber || member.membershipNumber || member.name || trimmedSearch;
+    closeAndReset();
     router.push(`/dashboard/members?search=${encodeURIComponent(targetSearch)}`);
   };
 
   const handleBillingRuleSelect = (rule: BillingRuleSearchResult) => {
-    setOpen(false);
     const params = new URLSearchParams();
     params.set('search', rule.ruleName);
+    closeAndReset();
     router.push(`/dashboard/billing-rules?${params.toString()}`);
   };
 
   const handleReceiptSelect = (receipt: ReceiptSearchResult) => {
-    setOpen(false);
     const fallback = trimmedSearch || receipt.vehicleNumber || '';
     const target =
       receipt.receiptNumber || receipt.vehicleNumber || receipt.membershipNumber || fallback;
+    closeAndReset();
     router.push(`/dashboard/receipts?search=${encodeURIComponent(target)}`);
   };
 
   const handleOwnerSelect = (owner: OwnerSearchResult) => {
-    setOpen(false);
     const targetSearch = owner.phone || owner.name || owner.vehicles[0] || trimmedSearch;
+    closeAndReset();
     router.push(`/dashboard/tqms-owner-directory?search=${encodeURIComponent(targetSearch)}`);
   };
 
   const handleBranchSelect = (branch: BranchSearchResult) => {
-    setOpen(false);
     void branch;
+    closeAndReset();
     router.push('/dashboard/branches');
   };
 
   const handleVehicleTypeSelect = (vehicleType: VehicleTypeSearchResult) => {
-    setOpen(false);
     void vehicleType;
+    closeAndReset();
     router.push('/dashboard/vehicle-types');
   };
 
   const handlePageSelect = (page: PageSearchResult) => {
-    setOpen(false);
+    closeAndReset();
     router.push(page.href);
   };
 

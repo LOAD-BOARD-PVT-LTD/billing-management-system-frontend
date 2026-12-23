@@ -84,7 +84,7 @@ export function ReceiptRepairView({
 	onLoadReceipt,
 	paymentMethodOptions = [],
 }: ReceiptRepairViewProps) {
-	const hasInitialFullDetails = Boolean(receipt.resourceContent) || !onLoadReceipt;
+	const hasInitialFullDetails = (Boolean(receipt.resourceContent) && receipt.bill.content.items.length > 0) || !onLoadReceipt;
 	const [loadedReceipt, setLoadedReceipt] = useState<ReceiptRecord | null>(
 		hasInitialFullDetails ? receipt : null,
 	);
@@ -101,7 +101,7 @@ export function ReceiptRepairView({
 	const [isSaving, setIsSaving] = useState(false);
 
 	useEffect(() => {
-		if (receipt.resourceContent || !onLoadReceipt) {
+		if ((receipt.resourceContent && receipt.bill.content.items.length > 0) || !onLoadReceipt) {
 			return;
 		}
 		let cancelled = false;
@@ -455,6 +455,114 @@ export function ReceiptRepairView({
 								rows={3}
 								maxLength={500}
 							/>
+						</div>
+					</section>
+
+					<section className="space-y-3 rounded-lg border border-border/80 bg-card p-4 shadow-sm sm:p-5" aria-label="परिवर्तनको समीक्षा">
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<h2 className="font-semibold">परिवर्तनको समीक्षा</h2>
+							<span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
+								hasChanges
+									? 'border border-amber-200 bg-amber-50 text-amber-800'
+									: 'border border-border bg-muted/40 text-muted-foreground'
+							}`}>
+								{hasChanges ? 'परिवर्तन गरिएको' : 'कुनै परिवर्तन छैन'}
+							</span>
+						</div>
+						<div className="overflow-x-auto rounded-lg border">
+							<table className="w-full min-w-[36rem] text-sm">
+								<thead className="bg-muted/40 text-left">
+									<tr>
+										<th className="px-3 py-2 font-medium">विवरण</th>
+										<th className="px-3 py-2 font-medium">हालको विवरण</th>
+										<th className="px-3 py-2 font-medium">तपाईंको सुधार</th>
+									</tr>
+								</thead>
+								<tbody className="divide-y">
+									{(() => {
+										const methodChanged = correctionValues.paymentMethod.trim() !== originalValues.paymentMethod.trim();
+										const billingDateChanged = correctionValues.billingDate.trim() !== originalValues.billingDate.trim();
+										const showPeriodEndRow = activeReceipt.billingType === 'MEMBERSHIP' || Boolean(originalValues.periodEnd);
+										const periodEndChanged = correctionValues.periodEnd.trim() !== originalValues.periodEnd.trim();
+										const itemsChanged = correctionValues.items.length !== originalValues.items.length
+											|| correctionValues.items.some((item, index) => {
+												const prev = originalValues.items[index];
+												return !prev || item.title.trim() !== prev.title.trim() || item.amount !== prev.amount;
+											});
+										const noteChanged = (correctionValues.note ?? '').trim() !== (originalValues.note ?? '').trim();
+										const originalBillingDateLabel = originalValues.billingDate
+											? toNepaliDigits(formatReceiptDate(originalValues.billingDate))
+											: '—';
+										const nextBillingDateLabel = correctionValues.billingDate
+											? toNepaliDigits(formatReceiptDate(correctionValues.billingDate))
+											: '—';
+										const originalPeriodEndLabel = originalValues.periodEnd
+											? toNepaliDigits(formatReceiptDate(originalValues.periodEnd))
+											: '—';
+										const nextPeriodEndLabel = correctionValues.periodEnd
+											? toNepaliDigits(formatReceiptDate(correctionValues.periodEnd))
+											: '—';
+
+										return (
+											<>
+												<tr className={methodChanged ? 'bg-amber-50/40' : undefined}>
+													<td className="px-3 py-2 font-medium">भुक्तानी प्रकार</td>
+													<td className="px-3 py-2 text-muted-foreground">{originalValues.paymentMethod || '—'}</td>
+													<td className={`px-3 py-2 ${methodChanged ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>
+														{correctionValues.paymentMethod || '—'}
+													</td>
+												</tr>
+												<tr className={billingDateChanged ? 'bg-amber-50/40' : undefined}>
+													<td className="px-3 py-2 font-medium">भुक्तानी मिति</td>
+													<td className="px-3 py-2 text-muted-foreground">{originalBillingDateLabel}</td>
+													<td className={`px-3 py-2 ${billingDateChanged ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>
+														{nextBillingDateLabel}
+													</td>
+												</tr>
+												{showPeriodEndRow ? (
+													<tr className={periodEndChanged ? 'bg-amber-50/40' : undefined}>
+														<td className="px-3 py-2 font-medium">सम्म मिति (BS)</td>
+														<td className="px-3 py-2 text-muted-foreground">{originalPeriodEndLabel}</td>
+														<td className={`px-3 py-2 ${periodEndChanged ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>
+															{nextPeriodEndLabel}
+														</td>
+													</tr>
+												) : null}
+												<tr className={itemsChanged ? 'bg-amber-50/40' : undefined}>
+													<td className="px-3 py-2 align-top font-medium">शुल्क शीर्षक र कुल रकम</td>
+													<td className="px-3 py-2 align-top text-muted-foreground">
+														<ul className="space-y-0.5 text-xs">
+															{originalValues.items.map((item, idx) => (
+																<li key={`orig-${item.feeHeadId}-${idx}`}>
+																	{item.title}: {formatAmount(item.amount)}
+																</li>
+															))}
+														</ul>
+														<p className="mt-1 font-medium text-foreground">कुल: {formatAmount(activeReceipt.totalAmount)}</p>
+													</td>
+													<td className={`px-3 py-2 align-top ${itemsChanged ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>
+														<ul className="space-y-0.5 text-xs">
+															{correctionValues.items.map((item, idx) => (
+																<li key={`next-${item.feeHeadId}-${idx}`}>
+																	{item.title}: {formatAmount(item.amount)}
+																</li>
+															))}
+														</ul>
+														<p className="mt-1 font-semibold text-foreground">कुल: {formatAmount(total)}</p>
+													</td>
+												</tr>
+												<tr className={noteChanged ? 'bg-amber-50/40' : undefined}>
+													<td className="px-3 py-2 font-medium">टिप्पणी</td>
+													<td className="px-3 py-2 text-muted-foreground">{originalValues.note?.trim() || '—'}</td>
+													<td className={`px-3 py-2 ${noteChanged ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>
+														{correctionValues.note?.trim() || '—'}
+													</td>
+												</tr>
+											</>
+										);
+									})()}
+								</tbody>
+							</table>
 						</div>
 					</section>
 

@@ -25,11 +25,21 @@ function readText(record: JsonRecord | null, keys: readonly string[]): string | 
 function normalizeDatePeriod(raw: unknown): NonNullable<TqmsVehicleDetails['Compliance']>['Bluebook'] | undefined {
 	const rec = asRecord(parseJsonIfString(raw));
 	if (!rec) return undefined;
-	const StartBs = readText(rec, ['StartBs', 'startBs', 'start_bs']) ?? null;
-	const StartAd = readText(rec, ['StartAd', 'startAd', 'start_ad']) ?? null;
-	const ExpiryBs = readText(rec, ['ExpiryBs', 'expiryBs', 'expiry_bs']) ?? null;
-	const ExpiryAd = readText(rec, ['ExpiryAd', 'expiryAd', 'expiry_ad']) ?? null;
-	const DownloadUrl = readText(rec, ['DownloadUrl', 'downloadUrl', 'download_url']) ?? null;
+	const issued = asRecord(parseJsonIfString(rec.Issued ?? rec.issued));
+	const expires = asRecord(parseJsonIfString(rec.Expires ?? rec.expires));
+	const StartBs = readText(rec, ['StartBs', 'startBs', 'start_bs', 'IssuedBs', 'issuedBs', 'ValidFromBs', 'validFromBs', 'DateFromBs'])
+		?? readText(issued, ['Bs', 'bs'])
+		?? null;
+	const StartAd = readText(rec, ['StartAd', 'startAd', 'start_ad', 'IssuedAd', 'issuedAd', 'IssuedDate', 'issuedDate', 'ValidFromAd', 'validFromAd', 'ValidFrom', 'validFrom', 'DateFromAd', 'DateFrom', 'dateFrom'])
+		?? readText(issued, ['Ad', 'ad'])
+		?? null;
+	const ExpiryBs = readText(rec, ['ExpiryBs', 'expiryBs', 'expiry_bs', 'ExpiresBs', 'expiresBs', 'ValidUntilBs', 'validUntilBs', 'DateToBs'])
+		?? readText(expires, ['Bs', 'bs'])
+		?? null;
+	const ExpiryAd = readText(rec, ['ExpiryAd', 'expiryAd', 'expiry_ad', 'ExpiresAd', 'expiresAd', 'ExpiryDate', 'expiryDate', 'expiry_date', 'ValidUntilAd', 'validUntilAd', 'ValidUntil', 'validUntil', 'valid_until', 'DateToAd', 'DateTo', 'dateTo'])
+		?? readText(expires, ['Ad', 'ad'])
+		?? null;
+	const DownloadUrl = readText(rec, ['DownloadUrl', 'downloadUrl', 'download_url', 'documentUrl']) ?? null;
 	if (!StartBs && !StartAd && !ExpiryBs && !ExpiryAd && !DownloadUrl) return undefined;
 	return { StartBs, StartAd, ExpiryBs, ExpiryAd, DownloadUrl };
 }
@@ -51,7 +61,14 @@ function normalizeBatchItemDetails(
 	const checkPassPeriod = normalizeDatePeriod(rawCompliance?.CheckPass ?? rawCompliance?.checkPass ?? rawCompliance?.check_pass);
 	const routePermitRec = asRecord(parseJsonIfString(rawCompliance?.RoutePermit ?? rawCompliance?.routePermit ?? rawCompliance?.route_permit));
 	const bluebookPeriod = normalizeDatePeriod(
-		rawCompliance?.Bluebook ?? rawCompliance?.BlueBook ?? rawCompliance?.bluebook ?? data.Bluebook ?? data.BlueBook ?? data.bluebook,
+		rawCompliance?.Bluebook
+		?? rawCompliance?.BlueBook
+		?? rawCompliance?.bluebook
+		?? rawCompliance?.blueBook
+		?? rawCompliance?.blue_book
+		?? data.Bluebook
+		?? data.BlueBook
+		?? data.bluebook,
 	);
 
 	const insuranceBase = normalizeDatePeriod(insuranceRec);
@@ -84,9 +101,11 @@ function normalizeBatchItemDetails(
 		}
 		: undefined;
 
+	const rawOwners = data.Owners ?? data.owners;
 	const baseDetails: TqmsVehicleDetails = {
 		VehicleId: (data.VehicleId ?? data.vehicleId ?? data.vehicle_id) as string | number | null | undefined,
 		VehicleNumber: vehicleNumber,
+		...(Array.isArray(rawOwners) ? { Owners: rawOwners } : {}),
 		...(Insurance || checkPassPeriod || RoutePermit || bluebookPeriod
 			? {
 				Compliance: {
@@ -216,6 +235,8 @@ export async function getTqmsVehicleDetails(
 	}
 
 	const details = parseTqmsVehicleDetailsResponse(detailsResult.value);
-	const documents = documentsResult.status === 'fulfilled' ? documentsResult.value : [];
+	const fetchedDocs = documentsResult.status === 'fulfilled' ? documentsResult.value : [];
+	const embeddedDocs = Array.isArray(details.Documents) ? details.Documents : [];
+	const documents = fetchedDocs.length > 0 ? fetchedDocs : embeddedDocs;
 	return mergeTqmsVehicleDetailsWithDocuments(details, documents);
 }

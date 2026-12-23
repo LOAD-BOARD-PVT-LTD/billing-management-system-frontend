@@ -101,7 +101,11 @@ export function ReceiptList() {
 		sortDir: '',
 		search: '',
 	});
-	const fiscalYear = queryState.fiscalYear || defaultFiscalYear;
+	const rawUrlFiscalYear = typeof window !== 'undefined'
+		? (new URLSearchParams(window.location.search).get('fiscalYear') ?? '')
+		: '';
+	const fiscalYear = queryState.fiscalYear
+		|| (queryState.search.trim() && !rawUrlFiscalYear ? 'all' : defaultFiscalYear);
 	const setFiscalYear = (value: string) => setQueryValues({ fiscalYear: value, page: '1' });
 	const page = Math.max(1, Number.parseInt(queryState.page, 10) || 1);
 	const setPage = (value: number) => setQueryValues({ page: String(Math.max(1, value)) });
@@ -161,6 +165,7 @@ export function ReceiptList() {
 	const { filters, updateFilter, flushSearch: flushHookSearch, clearFilters, filteredRecords: baseFilteredRecords, isFiltered } = useReceiptFilters([], fiscalYear);
 	const [debouncedSearch, setDebouncedSearch] = useState(queryState.search);
 	const syncedUrlSearchRef = useRef(queryState.search);
+	const prevSearchActiveRef = useRef(Boolean(queryState.search.trim()));
 
 	useEffect(() => {
 		if (queryState.search !== syncedUrlSearchRef.current) {
@@ -181,19 +186,41 @@ export function ReceiptList() {
 	useEffect(() => {
 		if (filters.search !== debouncedSearch) return;
 		const trimmed = debouncedSearch.trim();
+		const isSearchActive = Boolean(trimmed);
+		const wasSearchActive = prevSearchActiveRef.current;
+		prevSearchActiveRef.current = isSearchActive;
 		if (trimmed !== syncedUrlSearchRef.current) {
 			syncedUrlSearchRef.current = trimmed;
-			setQueryValues({ search: trimmed, page: '1' });
+			if (isSearchActive && !wasSearchActive && queryState.fiscalYear !== 'all') {
+				setQueryValues({ search: trimmed, fiscalYear: 'all', page: '1' });
+			} else if (!isSearchActive && wasSearchActive && queryState.fiscalYear === 'all') {
+				setQueryValues({ search: '', fiscalYear: '', page: '1' });
+			} else {
+				setQueryValues({ search: trimmed, page: '1' });
+			}
+		} else if (isSearchActive && !wasSearchActive && !queryState.fiscalYear) {
+			setQueryValues({ fiscalYear: 'all', page: '1' });
 		}
-	}, [debouncedSearch, filters.search, setQueryValues]);
+	}, [debouncedSearch, filters.search, queryState.fiscalYear, setQueryValues]);
 
 	const commitSearch = () => {
 		flushHookSearch();
 		setDebouncedSearch(filters.search);
 		const trimmed = filters.search.trim();
+		const isSearchActive = Boolean(trimmed);
+		const wasSearchActive = prevSearchActiveRef.current;
+		prevSearchActiveRef.current = isSearchActive;
 		if (trimmed !== syncedUrlSearchRef.current) {
 			syncedUrlSearchRef.current = trimmed;
-			setQueryValues({ search: trimmed, page: '1' });
+			if (isSearchActive && !wasSearchActive && queryState.fiscalYear !== 'all') {
+				setQueryValues({ search: trimmed, fiscalYear: 'all', page: '1' });
+			} else if (!isSearchActive && wasSearchActive && queryState.fiscalYear === 'all') {
+				setQueryValues({ search: '', fiscalYear: '', page: '1' });
+			} else {
+				setQueryValues({ search: trimmed, page: '1' });
+			}
+		} else if (isSearchActive && !queryState.fiscalYear) {
+			setQueryValues({ fiscalYear: 'all', page: '1' });
 		}
 	};
 
@@ -226,14 +253,17 @@ export function ReceiptList() {
 		fiscalYear !== 'all' ? fiscalYear : undefined,
 		needsSeparateFilterOptions,
 	);
+	const { records: users, reload: reloadUsers } = useUsers({
+		enabled: showUserFilter && canReadReceipts,
+	});
 	const filterOptionsData = filterOptionsQuery.data?.filterOptions;
 	const serverUsers = useMemo(
 		() => cachedFilterOptions?.users ?? filterOptionsData?.users ?? [],
 		[cachedFilterOptions, filterOptionsData],
 	);
 	const resolvedApiUser = useMemo(
-		() => resolveReceiptApiUserFilter(filters.user, [], serverUsers),
-		[filters.user, serverUsers],
+		() => resolveReceiptApiUserFilter(filters.user, users, serverUsers),
+		[filters.user, serverUsers, users],
 	);
 	const billsListQuery = useBillsList({
 		page,
@@ -299,9 +329,6 @@ export function ReceiptList() {
 			!isProjectedApiEnabled
 			|| (billsListQuery.isFetched && !billsListQuery.isFetching && billsListQuery.data === null)
 		);
-	const { records: users, reload: reloadUsers } = useUsers({
-		enabled: shouldRunLegacyReceipts && showUserFilter,
-	});
 
 	const { records: streamRecords, isLoading: legacyLoading, isFetching: legacyFetching, error: legacyError, reload: legacyReload } = useReceipts({
 		fiscalYear: fiscalYear !== 'all' ? fiscalYear : undefined,
@@ -390,7 +417,14 @@ export function ReceiptList() {
 	const totalRecordsCount = hasPunctuationOnlySearch
 		? 0
 		: isServerSinglePage && projectedBillsPage
-			? projectedBillsPage.total
+			? (
+				projectedBillsPage.total <= projectedBillsPage.rows.length
+					? sortedRecords.length
+					: Math.max(
+						sortedRecords.length,
+						projectedBillsPage.total - Math.max(0, projectedBillsPage.rows.length - activeFilteredRecords.length),
+					)
+			)
 			: sortedRecords.length;
 	const pageCount = Math.max(1, Math.ceil(totalRecordsCount / pageSize));
 	const currentPage = Math.min(page, pageCount);
@@ -613,7 +647,7 @@ export function ReceiptList() {
 			const tasks: Array<Promise<unknown>> = [
 				reloadBranches(),
 			];
-			if (shouldRunLegacyReceipts && showUserFilter) {
+			if (showUserFilter && canReadReceipts) {
 				tasks.push(reloadUsers());
 			}
 			if (!bootstrap?.settingsResolved) {
@@ -769,7 +803,13 @@ export function ReceiptList() {
 				showUserFilter={showUserFilter}
 				onUpdate={updateReceiptFilter}
 				onSearchCommit={commitSearch}
-				onClear={() => { clearFilters(); setDebouncedSearch(''); syncedUrlSearchRef.current = ''; setQueryValues({ search: '', page: '1' }); }}
+				onClear={() => {
+					clearFilters();
+					setDebouncedSearch('');
+					syncedUrlSearchRef.current = '';
+					prevSearchActiveRef.current = false;
+					setQueryValues({ search: '', fiscalYear: '', page: '1' });
+				}}
 				isFiltered={isFiltered}
 			/>
 

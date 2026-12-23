@@ -83,7 +83,20 @@ export function sortBillingRules(
   sort: BillingRuleSort,
   vehicleCategories: VehicleTypeRecord[] = [],
 ): BillingRule[] {
-  if (!sort.direction) return rules;
+  if (!sort.direction) {
+    const orderByFeeHeadId = new Map<string, number>();
+    config.feeHeads.forEach((feeHead, idx) => {
+      orderByFeeHeadId.set(feeHead.id, feeHead.displayOrder ?? idx + 1_000_000);
+    });
+    return rules
+      .map((rule, index) => ({ rule, index }))
+      .sort((left, right) => {
+        const leftOrder = orderByFeeHeadId.get(left.rule.feeHeadId) ?? Number.MAX_SAFE_INTEGER;
+        const rightOrder = orderByFeeHeadId.get(right.rule.feeHeadId) ?? Number.MAX_SAFE_INTEGER;
+        return leftOrder - rightOrder || left.index - right.index;
+      })
+      .map(({ rule }) => rule);
+  }
 
   const feeHeads = new Map(config.feeHeads.map((feeHead) => [feeHead.id, feeHead.name]));
   const categories = new Map(vehicleCategories.map((category) => [category.id, category.category]));

@@ -33,6 +33,8 @@ export function BillingEntitiesPage() {
           description: result.error instanceof Error ? result.error.message : 'Could not refresh billing entities.',
           variant: 'destructive',
         });
+      } else {
+        toast({ title: 'Billing entities refreshed' });
       }
     } catch (refreshError) {
       toast({

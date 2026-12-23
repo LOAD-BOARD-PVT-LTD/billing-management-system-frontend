@@ -8,6 +8,7 @@ import { TableActionIconButton } from '@/components/ui/table-action-icon-button'
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
 import type { BillingRule, FeeHead, FiscalYear, Scope } from '@/features/billing-rules/model/types';
 import { getPeriodForFrequency, getPeriodLabel, getValidityLabel } from '@/features/billing-rules/utils/rule-period-policy';
+import { sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
 import { groupVehicleTypeRules, type BillingRuleSortColumn } from '@/features/billing-rules/utils/rule-grouping';
 import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
 
@@ -80,7 +81,7 @@ export function BillingRulesDataTable({
 
   if (scope === 'VEHICLE_TYPE') {
     const configuredVehicleFeeHeadIds = new Set(vehicleTypeFeeHeadIds);
-    const visibleFeeHeads = feeHeads.filter((feeHead) =>
+    const visibleFeeHeads = sortFeeHeadsByDisplayOrder(feeHeads).filter((feeHead) =>
       configuredVehicleFeeHeadIds.has(feeHead.id)
       && (fiscalYearFilter === 'all' || feeHead.fiscalYear === null || feeHead.fiscalYear === fiscalYearFilter),
     );
