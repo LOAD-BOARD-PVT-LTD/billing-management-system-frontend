@@ -321,9 +321,9 @@ describe('3. General Billing & Feature Flags', () => {
       );
 
       assert.equal(generalSource.includes('setBillingDate'), false);
-      assert.ok(generalSource.includes('<NepaliDatePicker value={billingDate} isDisabled />'));
+      assert.match(generalSource, /<NepaliDatePicker\s+value=\{billingDate\}\s+isDisabled\s*\/>/u);
       assert.equal(vehicleSource.includes('setBillingDate'), false);
-      assert.ok(vehicleSource.includes('value={billingDate}\n\t\t\t\t\t\tisDisabled'));
+      assert.match(vehicleSource, /<NepaliDatePicker\s+value=\{billingDate\}\s+isDisabled\b/u);
     });
 
     test('removes ग्राहक खोज्नुहोस् and per-item टिप्पणी from General Billing UI while keeping कैफियत and receipt label compat', () => {
