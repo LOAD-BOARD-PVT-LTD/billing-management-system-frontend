@@ -1,6 +1,6 @@
 'use client';
 
-import { Eye, Pencil, ShieldOff } from 'lucide-react';
+import { Eye, ShieldOff } from 'lucide-react';
 import { DataTable, type DataTableColumn } from '@/components/data-tables/DataTable';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -20,7 +20,6 @@ type VehicleBlacklistTableProps = {
   records: VehicleBlacklistRecord[];
   isLoading: boolean;
   onView: (record: VehicleBlacklistRecord) => void;
-  onEdit: (record: VehicleBlacklistRecord) => void;
   onRemove: (record: VehicleBlacklistRecord) => void;
 };
 
@@ -28,7 +27,6 @@ export function VehicleBlacklistTable({
   records,
   isLoading,
   onView,
-  onEdit,
   onRemove,
 }: VehicleBlacklistTableProps) {
   const { t } = useTranslations();
@@ -137,14 +135,6 @@ export function VehicleBlacklistTable({
                 </TableActionIconButton>
               </TooltipTrigger>
               <TooltipContent side="top">{t('vehicleBlacklist.viewAction')}</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <TableActionIconButton aria-label={t('vehicleBlacklist.editAction')} onClick={() => onEdit(record)}>
-                  <Pencil className="size-4" aria-hidden="true" />
-                </TableActionIconButton>
-              </TooltipTrigger>
-              <TooltipContent side="top">{t('vehicleBlacklist.editAction')}</TooltipContent>
             </Tooltip>
             {record.isBlacklisted ? (
               <Tooltip>

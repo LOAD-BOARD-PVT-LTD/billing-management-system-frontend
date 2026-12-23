@@ -66,24 +66,25 @@ describe('Member displacement uses PATCH /api/v1/vehicles/{id}/displacement', ()
 		});
 	});
 
-	it('requires a non-empty reason when displacing and reserves Nepali displacement tag names', async () => {
-		let patchCalls = 0;
-		apiClient.patch = async <T>(): Promise<T> => {
-			patchCalls += 1;
-			return undefined as T;
+	it('allows displacing without a reason, omits empty reason from PATCH payload, and reserves Nepali tag names', async () => {
+		let patchedPath = '';
+		let patchedBody: Record<string, unknown> | undefined;
+		apiClient.patch = async <T>(path: string, body?: unknown): Promise<T> => {
+			patchedPath = path;
+			patchedBody = body as Record<string, unknown>;
+			return { success: true, version: 5 } as T;
 		};
 
-		await assert.rejects(
-			tagMemberDisplaced({
-				...vehicle,
-				vehicleResourceId: 'vehicle-resource-1',
-				reason: '   \n\t ',
-				taggedAt: '2026-11-16T10:00:00.000Z',
-				performedBy: 'admin@example.com',
-			}),
-			/reason is required/i,
-		);
-		assert.equal(patchCalls, 0);
+		await tagMemberDisplaced({
+			...vehicle,
+			vehicleResourceId: 'vehicle-resource-1',
+			reason: '   \n\t ',
+			taggedAt: '2026-11-16T10:00:00.000Z',
+			performedBy: 'admin@example.com',
+		});
+
+		assert.equal(patchedPath, 'vehicles/vehicle-resource-1/displacement');
+		assert.deepEqual(patchedBody, { isDisplaced: true });
 		assert.equal(isSystemVehicleTag('विस्थापित'), true);
 		assert.equal(isSystemVehicleTag('कालोसूची'), true);
 	});
@@ -230,7 +231,7 @@ describe('Member displacement uses PATCH /api/v1/vehicles/{id}/displacement', ()
 		assert.deepEqual(vehicle.previousVehicleIds, ['V1']);
 	});
 
-	it('requires a displacement reason via confirmation dialogs in MembersPage and MembersDialogs', () => {
+	it('toggles displaced tag directly in MembersPage without reason requirement or confirmation dialogs', () => {
 		const membersPageSource = fs.readFileSync(
 			path.join(process.cwd(), 'features', 'members', 'components', 'MembersPage.tsx'),
 			'utf8',
@@ -240,13 +241,13 @@ describe('Member displacement uses PATCH /api/v1/vehicles/{id}/displacement', ()
 			'utf8',
 		);
 
-		assert.ok(membersPageSource.includes('विस्थापितको कारण आवश्यक छ'));
-		assert.ok(membersPageSource.includes('tagTarget'));
-		assert.ok(membersPageSource.includes('removeTarget'));
-		assert.ok(membersPageSource.includes('onTagDisplaced={setTagTarget}'));
-		assert.ok(membersPageSource.includes('onRemoveDisplaced={setRemoveTarget}'));
-		assert.ok(membersDialogsSource.includes('विस्थापित ट्याग लगाउनुहोस्'));
-		assert.ok(membersDialogsSource.includes('विस्थापित ट्याग हटाउनुहोस्'));
+		assert.equal(membersPageSource.includes('विस्थापितको कारण आवश्यक छ'), false);
+		assert.equal(membersPageSource.includes('tagTarget'), false);
+		assert.equal(membersPageSource.includes('removeTarget'), false);
+		assert.ok(membersPageSource.includes('onTagDisplaced={(record) => { void handleTagDisplaced(record); }}'));
+		assert.ok(membersPageSource.includes('onRemoveDisplaced={(record) => { void handleRemoveDisplaced(record); }}'));
+		assert.equal(membersDialogsSource.includes('विस्थापित ट्याग लगाउनुहोस्'), false);
+		assert.equal(membersDialogsSource.includes('विस्थापित ट्याग हटाउनुहोस्'), false);
 	});
 
 	it('sends PATCH /vehicles/{id}/displacement with required reason on tag and isDisplaced=false on remove', async () => {

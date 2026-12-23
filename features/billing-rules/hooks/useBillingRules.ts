@@ -105,6 +105,8 @@ export function useBillingRules(options?: { enabled?: boolean }) {
 
   const load = useCallback(() => query.refetch(), [query]);
 
+  const loadError = query.error instanceof Error ? query.error.message : null;
+
   return {
     config: resolvedConfig,
     resourceId: query.data?.resourceId ?? null,
@@ -113,7 +115,8 @@ export function useBillingRules(options?: { enabled?: boolean }) {
     isFetching: query.isFetching,
     hasLoaded: query.isSuccess,
     isSaving: saveMutation.isPending,
-    error: query.error instanceof Error ? query.error.message : saveMutation.error instanceof Error ? saveMutation.error.message : null,
+    loadError,
+    error: loadError ?? (saveMutation.error instanceof Error ? saveMutation.error.message : null),
     load,
     save: runSingleFlightSave,
     update: ({ config: nextConfig }: { id: string; config: BillingRuleConfig }) => runSingleFlightSave(nextConfig),

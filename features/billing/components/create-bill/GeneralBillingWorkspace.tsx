@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { FileText, Plus, Trash2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -21,6 +21,7 @@ import {
   isBillingBranchAllowed,
   resolveBillingAssignedBranchRestriction,
 } from '@/features/billing/utils/billing-branch-access';
+import { isZeroAmountText } from '@/features/billing/utils/amount-input';
 import type { BillCustomer, BillDetails, SavedBill } from '@/features/billing/model/bill.types';
 import { PrintableBillReceipt } from '@/features/receipts/components/PrintableBillReceipt';
 import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
@@ -81,6 +82,7 @@ export function GeneralBillingWorkspace() {
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [savedBill, setSavedBill] = useState<SavedBill | null>(null);
+  const suppressChargeAmountMouseUpRef = useRef<string | null>(null);
 
   const userAssignedBranchId = authUser?.branchId?.trim() || bootstrapBranchId || currentUser?.branchId?.trim() || '';
   const restrictedAssignedBranchId = resolveBillingAssignedBranchRestriction(userAssignedBranchId, authUser?.role) ?? '';
@@ -346,7 +348,36 @@ export function GeneralBillingWorkspace() {
             {charges.map((charge) => (
               <div key={charge.id} className="grid items-start gap-2 md:grid-cols-[minmax(0,1fr)_minmax(10rem,0.45fr)_2.5rem]">
                 <Input aria-label="शुल्क विवरण" value={charge.description} onChange={(event) => updateCharge(charge.id, { description: event.target.value })} placeholder="शुल्क विवरण लेख्नुहोस्" maxLength={200} />
-                <Input aria-label="शुल्क रकम" type="number" min="0" step="0.01" value={charge.amount} onChange={(event) => updateCharge(charge.id, { amount: event.target.value })} placeholder="रकम लेख्नुहोस्" />
+                <Input
+                  aria-label="शुल्क रकम"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={charge.amount}
+                  onFocus={(event) => {
+                    if (charge.amount.trim() !== '' && isZeroAmountText(charge.amount)) {
+                      updateCharge(charge.id, { amount: '' });
+                      return;
+                    }
+                    if (charge.amount !== '') {
+                      suppressChargeAmountMouseUpRef.current = charge.id;
+                      event.currentTarget.select();
+                    }
+                  }}
+                  onMouseUp={(event) => {
+                    if (suppressChargeAmountMouseUpRef.current === charge.id) {
+                      event.preventDefault();
+                      suppressChargeAmountMouseUpRef.current = null;
+                    }
+                  }}
+                  onBlur={() => {
+                    if (suppressChargeAmountMouseUpRef.current === charge.id) {
+                      suppressChargeAmountMouseUpRef.current = null;
+                    }
+                  }}
+                  onChange={(event) => updateCharge(charge.id, { amount: event.target.value })}
+                  placeholder="रकम लेख्नुहोस्"
+                />
                 <Button type="button" variant="outline" size="icon" aria-label="शुल्क हटाउनुहोस्" disabled={charges.length === 1} onClick={() => setCharges((current) => current.filter((item) => item.id !== charge.id))}>
                   <Trash2 aria-hidden="true" className="size-4" />
                 </Button>

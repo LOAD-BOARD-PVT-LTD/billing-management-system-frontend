@@ -30,6 +30,11 @@ import {
 } from '@/tests/helpers/ui-test-utils';
 import { FeeHeadManager } from '@/features/billing-rules/components/configuration/FeeHeadManager';
 import { BillingRuleDetailsDialog } from '@/features/billing-rules/components/BillingRuleDetailsDialog';
+import {
+  decodeEditRuleId,
+  resolveActiveEditingRule,
+  resolveVehicleMatrixRuleIds,
+} from '@/features/billing-rules/utils/vehicle-rule-edit-state';
 
 describe('1. Billing Rule Configuration', () => {
   const originalGet = apiClient.get;
@@ -1790,6 +1795,145 @@ describe('1. Billing Rule Configuration', () => {
         sortFeeHeadsByDisplayOrder(preserved).map((fh) => fh.id),
         ['fh-unruled-common', 'fh-1', 'fh-2', 'fh-unruled-vehicle'],
       );
+    });
+
+    test('retains active editing rule across optimistic deletion/redirect and decodes encoded edit IDs', () => {
+      const ruleA: BillingRule = {
+        id: 'rule/205',
+        feeHeadId: 'fh-158',
+        fiscalYear: '2083/84',
+        billingEntityId: 'be-10',
+        scope: 'VEHICLE_TYPE',
+        vehicleCategoryId: 'vc-10',
+        frequency: 'PERIODIC',
+        period: 'MONTH',
+        validity: 'SAME_DAY',
+        amount: 5000,
+        status: 'ACTIVE',
+      };
+      const ruleB: BillingRule = {
+        ...ruleA,
+        id: 'rule-206',
+        feeHeadId: 'fh-160',
+      };
+
+      assert.equal(decodeEditRuleId('rule%2F205'), 'rule/205');
+      assert.equal(decodeEditRuleId('%E0%A4%'), '%E0%A4%');
+
+      const liveMatch = resolveActiveEditingRule({
+        editRuleId: 'rule%2F205',
+        rules: [ruleA, ruleB],
+        retainedRule: null,
+      });
+      assert.equal(liveMatch.normalizedEditRuleId, 'rule/205');
+      assert.equal(liveMatch.liveEditingRule?.id, 'rule/205');
+      assert.equal(liveMatch.editingRule?.id, 'rule/205');
+
+      const retainedFallback = resolveActiveEditingRule({
+        editRuleId: 'rule%2F205',
+        rules: [ruleB],
+        retainedRule: { editRuleId: 'rule/205', rule: ruleA },
+      });
+      assert.equal(retainedFallback.liveEditingRule, null);
+      assert.equal(retainedFallback.editingRule?.id, 'rule/205');
+
+      const genuinelyMissing = resolveActiveEditingRule({
+        editRuleId: 'missing-id',
+        rules: [ruleB],
+        retainedRule: { editRuleId: 'rule/205', rule: ruleA },
+      });
+      assert.equal(genuinelyMissing.liveEditingRule, null);
+      assert.equal(genuinelyMissing.editingRule, null);
+    });
+
+    test('reuses sourceRuleId on in-place vehicle rule fee-head changes without ID collisions', () => {
+      const ruleA: BillingRule = {
+        id: '205',
+        feeHeadId: 'fh-a',
+        fiscalYear: '2083/84',
+        billingEntityId: 'be-10',
+        scope: 'VEHICLE_TYPE',
+        vehicleCategoryId: 'vc-10',
+        frequency: 'PERIODIC',
+        period: 'MONTH',
+        validity: 'SAME_DAY',
+        amount: 5000,
+        status: 'ACTIVE',
+      };
+      const ruleB: BillingRule = {
+        ...ruleA,
+        id: '206',
+        feeHeadId: 'fh-b',
+      };
+      let nextGenerated = 0;
+      const createId = () => `gen-${++nextGenerated}`;
+
+      // 1. Changing single column fee head reuses sourceRuleId (PUT instead of POST+DELETE)
+      const inPlace = resolveVehicleMatrixRuleIds({
+        rows: [{ id: 'r1', vehicleCategoryId: 'vc-10' }],
+        columns: [{ id: 'c1', feeHeadId: 'fh-c', sourceRuleId: '205' }],
+        initialRule: ruleA,
+        allYearRules: [ruleA],
+        yearRules: [ruleA],
+        createId,
+      });
+      assert.equal(inPlace.get('r1::c1'), '205');
+      assert.equal(nextGenerated, 0);
+
+      // 2. Column 0 switches A -> C while Column 1 selects A: Column 1 keeps '205', Column 0 gets a new ID
+      const noCollision = resolveVehicleMatrixRuleIds({
+        rows: [{ id: 'r1', vehicleCategoryId: 'vc-10' }],
+        columns: [
+          { id: 'c1', feeHeadId: 'fh-c', sourceRuleId: '205' },
+          { id: 'c2', feeHeadId: 'fh-a', sourceRuleId: '206' },
+        ],
+        initialRule: ruleA,
+        allYearRules: [ruleA, ruleB],
+        yearRules: [ruleA, ruleB],
+        createId,
+      });
+      assert.equal(noCollision.get('r1::c2'), '205');
+      assert.equal(noCollision.get('r1::c1'), 'gen-1');
+
+      // 3. Adding a second row or changing vehicle category/year allocates new IDs
+      const newCategoryAndRow = resolveVehicleMatrixRuleIds({
+        rows: [
+          { id: 'r1', vehicleCategoryId: 'vc-99' },
+          { id: 'r2', vehicleCategoryId: 'vc-10' },
+        ],
+        columns: [{ id: 'c1', feeHeadId: 'fh-c', sourceRuleId: '205' }],
+        initialRule: ruleA,
+        allYearRules: [ruleA],
+        yearRules: [ruleA],
+        createId,
+      });
+      assert.equal(newCategoryAndRow.get('r1::c1'), 'gen-2');
+      assert.equal(newCategoryAndRow.get('r2::c1'), '205');
+
+      const changedYear = resolveVehicleMatrixRuleIds({
+        rows: [{ id: 'r1', vehicleCategoryId: 'vc-10' }],
+        columns: [{ id: 'c1', feeHeadId: 'fh-c', sourceRuleId: '205' }],
+        initialRule: ruleA,
+        allYearRules: [],
+        yearRules: [],
+        createId,
+      });
+      assert.equal(changedYear.get('r1::c1'), 'gen-3');
+    });
+
+    test('wires loadError, retainedEditingRule, isClosingEditRoute, and matrix rule-ID resolution in billing rule editor', () => {
+      const pageSource = readWorkspaceFile('features', 'billing-rules', 'components', 'BillingRulesPage.tsx');
+      const matrixSource = readWorkspaceFile('features', 'billing-rules', 'components', 'VehicleTypeRuleMatrix.tsx');
+      const hookSource = readWorkspaceFile('features', 'billing-rules', 'hooks', 'useBillingRules.ts');
+      const configHookSource = readWorkspaceFile('features', 'billing-rules', 'hooks', 'useBillingRuleConfig.ts');
+
+      assert.ok(hookSource.includes('loadError,'));
+      assert.ok(configHookSource.includes('loadError,'));
+      assert.ok(pageSource.includes('loadError'));
+      assert.ok(pageSource.includes('retainedEditingRule'));
+      assert.ok(pageSource.includes('isClosingEditRoute'));
+      assert.ok(pageSource.includes('resolveActiveEditingRule'));
+      assert.ok(matrixSource.includes('resolveVehicleMatrixRuleIds'));
     });
   });
 });

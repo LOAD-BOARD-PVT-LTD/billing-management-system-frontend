@@ -749,9 +749,6 @@ export async function updateVehicleDisplacement(
 	vehicleResourceId?: string,
 ): Promise<void> {
 	const trimmedReason = input.reason?.trim() ?? '';
-	if (input.isDisplaced && !trimmedReason) {
-		throw new Error('A reason is required when marking a vehicle as displaced.');
-	}
 	const directResourceId = vehicleResourceId?.trim() ?? '';
 	let targetResourceId = directResourceId;
 	let expectedVersion: number | null = input.expectedVersion ?? null;
@@ -767,7 +764,7 @@ export async function updateVehicleDisplacement(
 
 	const payload: Record<string, unknown> = {
 		isDisplaced: input.isDisplaced,
-		...(input.isDisplaced ? { reason: trimmedReason } : {}),
+		...(input.isDisplaced && trimmedReason ? { reason: trimmedReason } : {}),
 		...(expectedVersion !== null ? { expectedVersion } : {}),
 	};
 

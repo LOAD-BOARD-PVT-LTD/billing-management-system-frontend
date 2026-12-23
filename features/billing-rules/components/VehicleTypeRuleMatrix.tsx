@@ -23,6 +23,7 @@ import {
   type FiscalYearIdentityResolver,
 } from '@/features/billing-rules/utils/fee-head-name-validation';
 import { getPeriodForFrequency, getValidityForFrequency, validityOptionsByFrequency } from '@/features/billing-rules/utils/rule-period-policy';
+import { resolveVehicleMatrixRuleIds } from '@/features/billing-rules/utils/vehicle-rule-edit-state';
 import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-type.types';
 import { FileUploader, toStoredFileReference, type StoredFileReference, type UploadedFileReference } from '@/shared/files';
 
@@ -64,6 +65,7 @@ interface VehicleTypeRuleMatrixProps {
 interface FeeHeadColumn {
   id: string;
   feeHeadId: string;
+  sourceRuleId?: string;
   billingEntityId: string;
   frequency: Frequency;
   period: Period | null;
@@ -101,6 +103,7 @@ function makeColumn(feeHeadId = '', rule?: BillingRule, defaultBillingEntityId =
   return {
     id: crypto.randomUUID(),
     feeHeadId,
+    sourceRuleId: rule?.id,
     billingEntityId: rule?.billingEntityId ?? defaultBillingEntityId,
     frequency,
     period: getPeriodForFrequency(frequency, validity),
@@ -338,6 +341,13 @@ export function VehicleTypeRuleMatrix({
       return;
     }
 
+    const resolvedRuleIds = resolveVehicleMatrixRuleIds({
+      rows,
+      columns,
+      initialRule,
+      allYearRules,
+      yearRules,
+    });
     const entries: VehicleRuleEntry[] = [];
     for (const row of rows) {
       for (const column of columns) {
@@ -352,25 +362,16 @@ export function VehicleTypeRuleMatrix({
           setFormError(`${feeHead.name} को रकम शून्य वा त्यसभन्दा बढी हुनुपर्छ।`);
           return;
         }
-        const existingActive = initialRule
-          ? allYearRules.find((rule) =>
-              rule.status === 'ACTIVE'
-              && rule.feeHeadId === feeHead.id
-              && rule.vehicleCategoryId === row.vehicleCategoryId,
-            ) ?? allYearRules.find((rule) =>
-              rule.id === initialRule.id
-              && rule.feeHeadId === feeHead.id
-              && rule.vehicleCategoryId === row.vehicleCategoryId,
-            )
-          : undefined;
-        const billingEntityId = column.billingEntityId || existingActive?.billingEntityId || defaultBillingEntityId;
+        const assignedRuleId = resolvedRuleIds.get(`${row.id}::${column.id}`) ?? crypto.randomUUID();
+        const existingRule = allYearRules.find((rule) => rule.id === assignedRuleId);
+        const billingEntityId = column.billingEntityId || existingRule?.billingEntityId || defaultBillingEntityId;
         if (!billingEntityId) {
           setFormError(`${feeHead.name} का लागि Billing Entity चयन गर्नुहोस्।`);
           return;
         }
         const normalizedValidity = getValidityForFrequency(column.frequency, column.validity);
         const candidateRule: BillingRule = {
-          id: existingActive?.id ?? crypto.randomUUID(),
+          id: assignedRuleId,
           feeHeadId: feeHead.id,
           fiscalYear,
           billingEntityId,
@@ -520,7 +521,8 @@ export function VehicleTypeRuleMatrix({
                             updateColumn(column.id, {
                               ...defaultColumn,
                               id: column.id,
-                              billingEntityId: existing?.billingEntityId ?? defaultBillingEntityId,
+                              sourceRuleId: existing?.id ?? column.sourceRuleId,
+                              billingEntityId: existing?.billingEntityId ?? (column.billingEntityId || defaultBillingEntityId),
                             });
                           }}
                         >

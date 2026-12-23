@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -6,6 +6,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { FeeHead } from '@/features/billing-rules/model/types';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
 import type { BillingLine } from '@/features/billing/model/types';
+import {
+	getFocusedAmountDraft,
+	parseBillingAmountInput,
+} from '@/features/billing/utils/amount-input';
 
 type BillingItemRowProps = {
 	index: number;
@@ -43,6 +47,9 @@ export const BillingItemRow = memo(function BillingItemRow({
 	onDeleteManualItem,
 }: BillingItemRowProps) {
 	const [isAmountFocused, setIsAmountFocused] = useState(false);
+	const [amountDraft, setAmountDraft] = useState<string | null>(null);
+	const suppressNextMouseUpRef = useRef(false);
+	const displayedAmount = isAmountFocused && amountDraft !== null ? amountDraft : String(item.amount);
 
 	return (
 		<div
@@ -127,13 +134,36 @@ export const BillingItemRow = memo(function BillingItemRow({
 					type="number"
 					min="0"
 					step="1"
-					value={item.amount}
+					placeholder="0"
+					value={displayedAmount}
 					onClick={() => {
 						if (allowSelection && !isLinkedAutoSelected) onSelectForReceipt(item.id);
 					}}
-					onFocus={() => setIsAmountFocused(true)}
-					onBlur={() => setIsAmountFocused(false)}
-					onChange={(event) => onChange(item.id, { amount: Math.max(0, Number(event.target.value) || 0) })}
+					onFocus={(event) => {
+						setIsAmountFocused(true);
+						const nextDraft = getFocusedAmountDraft(item.amount);
+						setAmountDraft(nextDraft);
+						if (nextDraft !== '') {
+							suppressNextMouseUpRef.current = true;
+							event.currentTarget.select();
+						}
+					}}
+					onMouseUp={(event) => {
+						if (suppressNextMouseUpRef.current) {
+							event.preventDefault();
+							suppressNextMouseUpRef.current = false;
+						}
+					}}
+					onBlur={() => {
+						suppressNextMouseUpRef.current = false;
+						setIsAmountFocused(false);
+						setAmountDraft(null);
+					}}
+					onChange={(event) => {
+						const raw = event.target.value;
+						setAmountDraft(raw);
+						onChange(item.id, { amount: parseBillingAmountInput(raw) });
+					}}
 					disabled={!allowManualAmountOverride}
 					title={!allowManualAmountOverride ? 'यो शाखामा रसिद रकम परिवर्तन गर्न अनुमति छैन।' : undefined}
 					className={isLinkedAutoSelected

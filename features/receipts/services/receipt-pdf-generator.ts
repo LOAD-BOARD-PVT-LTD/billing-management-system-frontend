@@ -725,11 +725,6 @@ function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
     bill.content.items as readonly ReceiptPdfItem[],
     bill.content.fiscalYearName || bill.content.fiscalYear,
   );
-  const vatAmount = Number.isFinite(bill.content.vatAmount) ? (bill.content.vatAmount ?? 0) : 0;
-  const vatRatePct = Number.isFinite(bill.content.vatRatePct) ? (bill.content.vatRatePct ?? 0) : 0;
-  const vatLabel = vatRatePct > 0
-    ? `मू.अ.कर (${toNepaliDigits(String(vatRatePct))}%)`
-    : 'मू.अ.कर';
   const totalRowHeight = Math.max(
     24,
     bill.content.billingType !== 'GENERAL' && bill.content.vehicle.route
@@ -744,7 +739,6 @@ function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
   const tableEnd = tableTop + 22
     + itemRows.reduce((sum, height) => sum + height, 0)
     + (bill.content.discount > 0 ? 23 : 0)
-    + (vatAmount > 0 ? 23 : 0)
     + totalRowHeight;
   const amountWordsText = `अक्षरेपी: ${formatAmountInNepaliWords(bill.content.total)} ।`;
   const remarksLabelText = `कैफियत: ${formatReceiptCombinedRemarks(bill.content.paymentMethod, bill.content.note)}`;
@@ -762,8 +756,6 @@ function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
     tableEnd,
     consolidatedItems,
     itemRows,
-    vatAmount,
-    vatLabel,
     totalRowHeight,
     remarkRows,
     amountWordsText,
@@ -899,15 +891,6 @@ function drawReceipt(
       { text: '' },
       { text: `-${formatDocumentCurrency(content.discount)}`, align: 'right' },
       { text: `-${formatDocumentCurrency(content.discount)}`, align: 'right' },
-      { text: '' },
-    ], fonts);
-  }
-  if (layout.vatAmount > 0) {
-    top = drawTableRow(page, top, 23, layout.widths, [
-      { text: '', align: 'center' },
-      { text: layout.vatLabel },
-      { text: '', align: 'right' },
-      { text: formatDocumentCurrency(layout.vatAmount), align: 'right' },
       { text: '' },
     ], fonts);
   }

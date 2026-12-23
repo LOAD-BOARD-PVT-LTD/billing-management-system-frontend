@@ -8,7 +8,7 @@ import { useToast } from '@/components/ui/use-toast';
 import { useAuth } from '@/contexts/auth-context';
 import { useOrganization } from '@/contexts/organization-context';
 import type { VehicleBlacklistCreateInput } from '@/features/vehicle/blacklist/components/VehicleBlacklistCreateForm';
-import type { VehicleBlacklistRecord, VehicleStatusMetadata } from '@/features/vehicle/blacklist';
+import type { VehicleBlacklistRecord } from '@/features/vehicle/blacklist';
 import { useVehicleBlacklist } from '@/features/vehicle/blacklist/hooks/useVehicleBlacklist';
 import { exportVehicleBlacklist } from '@/features/vehicle/blacklist/utils/vehicle-blacklist-export';
 import { useTranslations } from '@/utils/translations';
@@ -31,7 +31,6 @@ export function VehicleBlacklistPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [detail, setDetail] = useState<VehicleBlacklistRecord | null>(null);
-  const [editing, setEditing] = useState<VehicleBlacklistRecord | null>(null);
   const [removing, setRemoving] = useState<VehicleBlacklistRecord | null>(null);
 
   const filteredRecords = useMemo(() => {
@@ -70,21 +69,6 @@ export function VehicleBlacklistPage() {
       performedBy: user?.email ?? null,
     });
     toast({ title: t('vehicleBlacklist.added') });
-  };
-
-  const handleEdit = async (record: VehicleBlacklistRecord, metadata: VehicleStatusMetadata) => {
-    await updateRecord({
-      vehicleId: record.vehicleId,
-      vehicleNumber: record.vehicleNumber,
-      vehicleResourceId: record.vehicleResourceId || record.id,
-      metadata,
-      performedBy: user?.email ?? null,
-      existingTags: record.tags,
-      wasBlacklisted: record.isBlacklisted,
-      expectedVersion: record.expectedVersion ?? null,
-    });
-    toast({ title: t('vehicleBlacklist.updated') });
-    setEditing(null);
   };
 
   const handleRemove = async (record: VehicleBlacklistRecord, reason: string) => {
@@ -143,7 +127,6 @@ export function VehicleBlacklistPage() {
         records={pageRecords}
         isLoading={isLoading}
         onView={setDetail}
-        onEdit={(record) => setEditing(record)}
         onRemove={(record) => setRemoving(record)}
       />
 
@@ -164,13 +147,10 @@ export function VehicleBlacklistPage() {
 
       <VehicleBlacklistDialogs
         detail={detail}
-        editing={editing}
         removing={removing}
         isSaving={isSaving}
         onCloseDetail={() => setDetail(null)}
-        onCloseEdit={() => setEditing(null)}
         onCloseRemove={() => setRemoving(null)}
-        onSaveEdit={handleEdit}
         onConfirmRemove={handleRemove}
       />
     </section>

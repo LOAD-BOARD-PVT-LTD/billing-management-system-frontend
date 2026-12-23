@@ -22,9 +22,10 @@ import {
   findCrossScopeFeeHeadRule,
   findDuplicateRule,
 } from '@/features/billing-rules/schemas/billingRuleSchema';
-import { buildFiscalYearIdentityResolver } from '@/features/billing-rules/utils/fee-head-name-validation';
+import { buildFiscalYearIdentityResolver, normalizeFiscalYear } from '@/features/billing-rules/utils/fee-head-name-validation';
 import { appendNewRuleFeeHeadsToDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
 import { filterBillingRules, groupVehicleTypeRules, sortBillingRules, type BillingRuleSortColumn } from '@/features/billing-rules/utils/rule-grouping';
+import { resolveActiveEditingRule, type RetainedEditingRule } from '@/features/billing-rules/utils/vehicle-rule-edit-state';
 import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 import { useTranslations } from '@/utils/translations';
 import { useVehicleTypes } from '@/features/vehicle/type/hooks/useVehicleTypes';
@@ -43,7 +44,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
     isFetching,
     hasLoaded,
     isSaving,
-    error,
+    loadError,
     reload,
     save,
     addFeeHead,
@@ -112,11 +113,15 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
   const [viewingRule, setViewingRule] = useState<BillingRule | null>(null);
   const [statusRule, setStatusRule] = useState<BillingRule | null>(null);
   const [deletingRule, setDeletingRule] = useState<BillingRule | null>(null);
+  const [retainedEditingRule, setRetainedEditingRule] = useState<RetainedEditingRule | null>(null);
+  const [isClosingEditRoute, setIsClosingEditRoute] = useState(false);
 
-  const editingRule = editRuleId
-    ? config.rules.find((rule) => rule.id === editRuleId) ?? null
-    : null;
-  const isRuleEditorOpen = Boolean(editRuleId) || ruleEditorOpen;
+  const { normalizedEditRuleId, editingRule } = resolveActiveEditingRule({
+    editRuleId,
+    rules: config.rules,
+    retainedRule: retainedEditingRule,
+  });
+  const isRuleEditorOpen = Boolean(normalizedEditRuleId) || ruleEditorOpen;
 
   const availableFiscalYears = config.fiscalYears;
   const defaultFiscalYear = availableFiscalYears.find((year) => year.status === 'ACTIVE' && year.isDefault)
@@ -260,6 +265,9 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
       rules: updatedRules,
     };
     try {
+      if (normalizedEditRuleId && editingRule) {
+        setRetainedEditingRule({ editRuleId: normalizedEditRuleId, rule: editingRule });
+      }
       await save(nextConfig);
       toast({
         title: editingRule ? 'बिलिङ नियम परिवर्तन सुरक्षित भयो' : 'बिलिङ नियम सिर्जना भयो',
@@ -267,6 +275,8 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
       });
       closeRuleEditor();
     } catch (saveError) {
+      setRetainedEditingRule(null);
+      setIsClosingEditRoute(false);
       toast({
         title: 'बिलिङ नियम सुरक्षित हुन सकेन',
         description: saveError instanceof Error ? saveError.message : 'कृपया फेरि प्रयास गर्नुहोस्।',
@@ -361,9 +371,10 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
     const rulesById = new Map(config.rules.map((rule) => [rule.id, rule]));
     for (const { rule } of entries) rulesById.set(rule.id, rule);
     const submittedRuleIds = new Set(entries.map(({ rule }) => rule.id));
+    const normalizedSubmissionFiscalYear = normalizeFiscalYear(fiscalYear, resolveFiscalYearIdentity);
     for (const rule of config.rules) {
       if (rule.scope === 'VEHICLE_TYPE'
-        && rule.fiscalYear === fiscalYear
+        && normalizeFiscalYear(rule.fiscalYear, resolveFiscalYearIdentity) === normalizedSubmissionFiscalYear
         && editingVehicleCategoryId
         && rule.vehicleCategoryId === editingVehicleCategoryId
         && !submittedRuleIds.has(rule.id)) {
@@ -374,6 +385,9 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
     const nextRules = Array.from(rulesById.values());
 
     try {
+      if (normalizedEditRuleId && editingRule) {
+        setRetainedEditingRule({ editRuleId: normalizedEditRuleId, rule: editingRule });
+      }
       await save({
         ...config,
         feeHeads: appendNewRuleFeeHeadsToDisplayOrder(
@@ -392,6 +406,8 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
       });
       closeRuleEditor();
     } catch (saveError) {
+      setRetainedEditingRule(null);
+      setIsClosingEditRoute(false);
       toast({
         title: 'बिलिङ नियम सुरक्षित हुन सकेन',
         description: saveError instanceof Error ? saveError.message : 'कृपया फेरि प्रयास गर्नुहोस्।',
@@ -442,7 +458,8 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
   };
 
   const closeRuleEditor = () => {
-    if (editRuleId) {
+    if (normalizedEditRuleId) {
+      setIsClosingEditRoute(true);
       router.replace('/dashboard/billing-rules');
       return;
     }
@@ -617,21 +634,21 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
       {isRuleEditorOpen ? (
         <section className="space-y-5 rounded-lg border border-border bg-card p-4 shadow-sm sm:p-6" aria-label="बिलिङ नियम सम्पादन">
           <div>
-            <h2 className="text-xl font-semibold text-foreground">{editRuleId || editingRule ? 'बिलिङ नियम सम्पादन' : 'नयाँ बिलिङ नियम'}</h2>
+            <h2 className="text-xl font-semibold text-foreground">{normalizedEditRuleId || editingRule ? 'बिलिङ नियम सम्पादन' : 'नयाँ बिलिङ नियम'}</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              {editRuleId || editingRule ? 'नियमका विवरण परिवर्तन गरी सुरक्षित गर्नुहोस्।' : 'नयाँ Common Rule वा Vehicle Type Rule तयार गर्नुहोस्।'}
+              {normalizedEditRuleId || editingRule ? 'नियमका विवरण परिवर्तन गरी सुरक्षित गर्नुहोस्।' : 'नयाँ Common Rule वा Vehicle Type Rule तयार गर्नुहोस्।'}
             </p>
           </div>
-          {editRuleId && error ? (
+          {normalizedEditRuleId && loadError ? (
             <ErrorState
               title="बिलिङ नियम लोड हुन सकेन"
-              description={error}
+              description={loadError}
               retryLabel="फेरि प्रयास गर्नुहोस्"
               onRetry={() => void reload()}
             />
-          ) : editRuleId && !hasLoaded ? (
+          ) : normalizedEditRuleId && !hasLoaded ? (
             <p role="status" className="text-sm text-muted-foreground">बिलिङ नियम लोड हुँदैछ...</p>
-          ) : editRuleId && !editingRule ? (
+          ) : normalizedEditRuleId && !editingRule && !isSaving && !isClosingEditRoute ? (
             <ErrorState
               title="बिलिङ नियम भेटिएन"
               description="यो नियम हटाइएको वा उपलब्ध नभएको हुन सक्छ।"
@@ -651,7 +668,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
               onReloadBillingEntities={() => void reloadBillingEntities()}
               currentFiscalYear={editingRule?.fiscalYear ?? fiscalYearFilter}
               currentScope={editingRule?.scope ?? createRuleScope}
-              isSaving={isSaving}
+              isSaving={isSaving || isClosingEditRoute}
               onCancel={closeRuleEditor}
               onSubmit={handleSaveRule}
               onSubmitCommonRules={handleSaveCommonRules}
@@ -659,10 +676,10 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
             />
           )}
         </section>
-      ) : error ? (
+      ) : loadError ? (
         <ErrorState
           title="बिलिङ नियम लोड हुन सकेन"
-          description={error}
+          description={loadError}
           retryLabel="फेरि प्रयास गर्नुहोस्"
           onRetry={() => void reload()}
         />

@@ -508,7 +508,9 @@ describe('5. PDF and Document Output', () => {
       assert.ok(generatorSource.includes('drawLabeledDetail(page, leftEntry, MARGIN + 10, detailTop, leftWidth - 20, 10, fonts, layout.leftLabelOffset)'));
       assert.ok(generatorSource.includes('अक्षरेपी: ${formatAmountInNepaliWords(bill.content.total)} ।'));
       assert.ok(generatorSource.includes('formatReceiptCombinedRemarks(bill.content.paymentMethod, bill.content.note)'));
-      assert.ok(generatorSource.includes('layout.vatAmount > 0'));
+      assert.equal(generatorSource.includes('मू.अ.कर'), false);
+      assert.equal(generatorSource.includes('vatLabel'), false);
+      assert.equal(generatorSource.includes('vatAmount'), false);
       assert.ok(generatorSource.includes('consolidateReceiptItems('));
       assert.ok(generatorSource.includes('drawRightText(page, BILL_FOOTER_LABELS.receiverSignature, rightEdge'));
 
@@ -655,7 +657,7 @@ describe('5. PDF and Document Output', () => {
       assert.equal(formatReceiptCombinedRemarks('बैंक', '   '), 'बैंक');
     });
 
-    test('renders VAT row and consolidated table into valid PDF bytes when vatAmount > 0', async () => {
+    test('omits VAT row and renders consolidated table into valid PDF bytes even when vatAmount > 0', async () => {
       const fontBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/fonts/Fontasy_Himali_TT.ttf'));
       const logoBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/narayani-logo.jpeg'));
       const loadAsset = async (assetPath: string) => (
@@ -704,7 +706,10 @@ describe('5. PDF and Document Output', () => {
       const docWithVat = await PDFDocument.load(bytesWithVat);
       assert.equal(docWithVat.getPageCount(), 2);
       assert.equal(docWithoutVat.getPageCount(), 2);
-      assert.ok(bytesWithVat.length > bytesWithoutVat.length);
+      assert.equal(docWithVat.getPage(0).getHeight(), docWithoutVat.getPage(0).getHeight());
+      const generatorSource = readWorkspaceFile('features', 'receipts', 'services', 'receipt-pdf-generator.ts');
+      assert.equal(generatorSource.includes('मू.अ.कर'), false);
+      assert.equal(generatorSource.includes('vatAmount'), false);
     });
 
     test('handles plain-text backend 404 without stack overflow and forwards tenant headers for sandbox PDF route', async () => {
