@@ -17,7 +17,10 @@ import {
 
 import { MAHASANGH_REPORT_MODE, resolveIncomeReportRoute } from '@/components/common/layout/navigation/income-report-route';
 import type { PermissionRequirement } from '@/features/permissions/types/permission.types';
-import { isAdminOrSuperAdminRole } from '@/features/permissions/utils/normalize-permissions';
+import {
+  isAdminOrSuperAdminRole,
+  isSuperAdminRole,
+} from '@/features/permissions/utils/normalize-permissions';
 import { USER_MENU_LINKS } from './user-menu-links';
 
 type SidebarHref = `/${string}`;
@@ -28,6 +31,7 @@ export type NavItemConfig = {
   href: SidebarHref;
   icon: LucideIcon;
   adminOnly?: boolean;
+  superAdminOnly?: boolean;
   permission?: readonly PermissionRequirement[];
   shortcut?: string;
 };
@@ -89,6 +93,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
     label: 'सवारी जानकारी',
     href: '/dashboard/vehicle-information',
     icon: Car,
+    superAdminOnly: true,
     permission: [
       { resource: 'VehicleResource', action: 'READ' },
       { resource: 'MemberResource', action: 'READ' },
@@ -201,7 +206,12 @@ export const REPORT_NAV_ITEMS: NavItemConfig[] = [
 
 export const QUICK_ACTIONS: NavItemConfig[] = [];
 
-export function buildPrimaryNav(t: (key: string) => string, isAdmin: boolean) {
+export function buildPrimaryNav(
+  t: (key: string) => string,
+  isAdmin: boolean,
+  isSuperAdmin = false,
+) {
+  const isRoleAllowed = (item: NavItemConfig) => !item.superAdminOnly || isSuperAdmin;
   const mapItem = (item: NavItemConfig) => ({
     key: item.key,
     href: item.href,
@@ -210,18 +220,21 @@ export function buildPrimaryNav(t: (key: string) => string, isAdmin: boolean) {
   });
 
   return {
-    main: NAV_ITEMS.filter((item) => !item.adminOnly).map(mapItem),
-    reports: REPORT_NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin).map(mapItem),
-    admin: isAdmin ? NAV_ITEMS.filter((item) => item.adminOnly).map(mapItem) : [],
+    main: NAV_ITEMS.filter((item) => !item.adminOnly && isRoleAllowed(item)).map(mapItem),
+    reports: REPORT_NAV_ITEMS.filter((item) => (!item.adminOnly || isAdmin) && isRoleAllowed(item)).map(mapItem),
+    admin: isAdmin ? NAV_ITEMS.filter((item) => item.adminOnly && isRoleAllowed(item)).map(mapItem) : [],
   };
 }
 
 export function buildPermissionNav(
   t: (key: string) => string,
   canAny: (requirements: readonly PermissionRequirement[]) => boolean,
-  options?: { hideAdminSection?: boolean; role?: string | null },
+  options?: { hideAdminSection?: boolean; role?: string | null; isSuperAdmin?: boolean },
 ) {
-  const isPermitted = (item: NavItemConfig) => Boolean(item.permission && canAny(item.permission));
+  const isSuperAdmin = Boolean(options?.isSuperAdmin || isSuperAdminRole(options?.role));
+  const isPermitted = (item: NavItemConfig) => Boolean(
+    (!item.superAdminOnly || isSuperAdmin) && item.permission && canAny(item.permission),
+  );
   const hideAdminSection = Boolean(
     options?.hideAdminSection
     || (options?.role !== undefined && options?.role !== null && !isAdminOrSuperAdminRole(options.role)),
@@ -251,8 +264,25 @@ export function buildQuickActions(t: (key: string) => string, isAdmin: boolean) 
   }));
 }
 
-export function canAccessDashboardPath(pathname: string, isAdmin: boolean): boolean {
-  if (isAdmin) return true;
+export function canAccessDashboardPath(
+  pathname: string,
+  isAdmin: boolean,
+  isSuperAdmin = false,
+): boolean {
+  const superAdminOnlyPaths = [...NAV_ITEMS, ...REPORT_NAV_ITEMS]
+    .filter((item) => item.superAdminOnly)
+    .map((item) => item.href.split('?')[0]);
+
+  if (
+    !isSuperAdmin
+    && superAdminOnlyPaths.some(
+      (path) => pathname === path || pathname.startsWith(`${path}/`),
+    )
+  ) {
+    return false;
+  }
+
+  if (isAdmin || isSuperAdmin) return true;
 
   const adminOnlyPaths = [...NAV_ITEMS, ...REPORT_NAV_ITEMS]
     .filter((item) => item.adminOnly)

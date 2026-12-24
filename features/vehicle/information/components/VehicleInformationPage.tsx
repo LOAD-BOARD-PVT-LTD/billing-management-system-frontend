@@ -30,6 +30,8 @@ import {
   formatVehicleTagLabel,
 } from '@/features/billing/api/vehicle-resource.api';
 import { MemberStatusBadge } from '@/features/members/components/MemberStatusBadge';
+import { ForbiddenState } from '@/features/permissions';
+import { isSuperAdminRole } from '@/features/permissions/utils/normalize-permissions';
 import { useDisplacedTaggingSetting } from '@/features/settings/hooks/useDisplacedTaggingSetting';
 import { useVehicleInformation } from '@/features/vehicle/information/hooks/useVehicleInformation';
 import type {
@@ -40,6 +42,7 @@ import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useUrlQueryState } from '@/hooks/use-url-query-state';
 import { formatDocumentNepaliDate } from '@/shared/document-generation/utils/format-date';
 import { exportReportExcel, type ReportExportTemplate } from '@/shared/report-export';
+import { Role } from '@/types/auth';
 import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 import { toNepaliDigits } from '@/utils/numbers';
 
@@ -101,7 +104,8 @@ function exportVehicleInformation(rows: VehicleInformationRow[], organizationNam
 
 export function VehicleInformationPage() {
   const { toast } = useToast();
-  const { user } = useAuth();
+  const { user, hasRole } = useAuth();
+  const isSuperAdmin = hasRole(Role.SuperAdmin) || isSuperAdminRole(user?.role);
   const { organization } = useOrganization();
   const tenant = useOptionalTenantContext();
   const { bootstrap, isLoading: bootstrapLoading } = useBootstrapContext();
@@ -162,7 +166,7 @@ export function VehicleInformationPage() {
       fiscalYear: activeFiscalYear,
       search: debouncedSearch.trim() || undefined,
     },
-    { enabled: !bootstrapLoading },
+    { enabled: isSuperAdmin && !bootstrapLoading },
   );
 
   const openAction = (action: PendingAction) => {
@@ -441,6 +445,15 @@ export function VehicleInformationPage() {
       : pendingAction?.kind === 'displace'
         ? 'विस्थापित चिन्ह लगाउनुहोस्'
         : 'विस्थापित ट्याग हटाउनुहोस्';
+
+  if (!isSuperAdmin) {
+    return (
+      <ForbiddenState
+        backHref="/dashboard"
+        reason="सवारी जानकारी मोड्युल SuperAdmin को लागि मात्र उपलब्ध छ।"
+      />
+    );
+  }
 
   return (
     <section className="space-y-5 pb-8">

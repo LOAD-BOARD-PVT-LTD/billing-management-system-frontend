@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  compareFeeHeadReceiptNumbers,
   groupFeeHeadReportRowsByDate,
   sortFeeHeadReportRows,
 } from '@/features/reports/utils/fee-head-report-sort';
+import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 
 type SampleRow = {
   receipt: {
@@ -20,63 +22,93 @@ function makeRow(id: string, billingDate: string, receiptNumber: string): Sample
 }
 
 describe('FeeHeadWiseReport receipt number sorting', () => {
-  const rows: SampleRow[] = [
-    makeRow('r1', '2026-12-10', 'MAIN.100'),
-    makeRow('r2', '2026-12-12', 'MAIN.9'),
-    makeRow('r3', '2026-12-11', 'MAIN.10'),
-    makeRow('r4', '2026-12-12', 'MAIN.१०'),
-    makeRow('r5', '2026-12-09', ''),
-    makeRow('r6', '2026-12-11', 'MAIN.९'),
-  ];
+  it('treats dot-separated numeric receipt numbers as sequence integers rather than decimals (including Nepali digits)', () => {
+    // 6.99 => 699, 05.599 => 5599, 6.981 => 6981, 6.1000 => 61000
+    assert.ok(compareFeeHeadReceiptNumbers('6.99', '6.981', 1) < 0);
+    assert.ok(compareFeeHeadReceiptNumbers('05.599', '6.981', 1) < 0);
+    assert.ok(compareFeeHeadReceiptNumbers('6.981', '6.1000', 1) < 0);
+    assert.equal(compareFeeHeadReceiptNumbers('६.९८१', '6.981', -1), 0);
+    assert.ok(compareFeeHeadReceiptNumbers('6.1000', '6.981', -1) < 0);
+  });
 
-  it('sorts ascending by numeric-aware receipt number (handling Nepali numerals and blanks last)', () => {
-    const sorted = sortFeeHeadReportRows(rows, 'asc');
+  it('places prefixed codes after purely numeric receipts and blanks last in both asc and desc', () => {
+    const sameDayRows: SampleRow[] = [
+      makeRow('p1', '2026-12-10', 'MAIN.28'),
+      makeRow('n1', '2026-12-10', '6.99'),
+      makeRow('n2', '2026-12-10', '6.981'),
+      makeRow('b1', '2026-12-10', ''),
+      makeRow('p2', '2026-12-10', 'MAIN.100'),
+      makeRow('n3', '2026-12-10', '05.599'),
+      makeRow('n4', '2026-12-10', '६.१०००'),
+      makeRow('p3', '2026-12-10', 'T02.50'),
+    ];
+
     assert.deepEqual(
-      sorted.map((row) => row.receipt.id),
-      ['r6', 'r2', 'r3', 'r4', 'r1', 'r5'],
+      sortFeeHeadReportRows(sameDayRows, 'desc').map((row) => row.receipt.id),
+      ['n4', 'n2', 'n3', 'n1', 'p3', 'p2', 'p1', 'b1'],
+    );
+    assert.deepEqual(
+      sortFeeHeadReportRows(sameDayRows, 'asc').map((row) => row.receipt.id),
+      ['n1', 'n3', 'n2', 'n4', 'p1', 'p2', 'p3', 'b1'],
     );
   });
 
-  it('sorts descending by numeric-aware receipt number (handling Nepali numerals and blanks last)', () => {
-    const sorted = sortFeeHeadReportRows(rows, 'desc');
+  it('keeps multi-day date groups cleanly grouped and sorts receipts within each date group', () => {
+    const multiDayRows: SampleRow[] = [
+      makeRow('d1-p1', '2026-12-10', 'MAIN.28'),
+      makeRow('d2-n1', '2026-12-12', '6.99'),
+      makeRow('d1-n2', '2026-12-10', '6.981'),
+      makeRow('d2-p2', '2026-12-12', 'T02.50'),
+      makeRow('d1-n1', '2026-12-10', '6.99'),
+      makeRow('d2-n2', '2026-12-12', '6.1000'),
+    ];
+
+    const descSorted = sortFeeHeadReportRows(multiDayRows, 'desc');
+    const descGroups = groupFeeHeadReportRowsByDate(descSorted, false);
     assert.deepEqual(
-      sorted.map((row) => row.receipt.id),
-      ['r1', 'r4', 'r3', 'r2', 'r6', 'r5'],
+      descGroups.map((group) => ({ date: group.date, ids: group.rows.map((r) => r.receipt.id) })),
+      [
+        { date: '2026-12-12', ids: ['d2-n2', 'd2-n1', 'd2-p2'] },
+        { date: '2026-12-10', ids: ['d1-n2', 'd1-n1', 'd1-p1'] },
+      ],
+    );
+
+    const ascSorted = sortFeeHeadReportRows(multiDayRows, 'asc');
+    const ascGroups = groupFeeHeadReportRowsByDate(ascSorted, false);
+    assert.deepEqual(
+      ascGroups.map((group) => ({ date: group.date, ids: group.rows.map((r) => r.receipt.id) })),
+      [
+        { date: '2026-12-10', ids: ['d1-n1', 'd1-n2', 'd1-p1'] },
+        { date: '2026-12-12', ids: ['d2-n1', 'd2-n2', 'd2-p2'] },
+      ],
     );
   });
 
-  it('preserves default date-descending then receipt-number-descending order when sortDirection is null', () => {
-    const sorted = sortFeeHeadReportRows(rows, null);
+  it('defaults to descending order when sortDirection is null and preserves chronologicalFifo option', () => {
+    const rows: SampleRow[] = [
+      makeRow('r1', '2026-12-10', 'MAIN.100'),
+      makeRow('r2', '2026-12-12', 'MAIN.9'),
+      makeRow('r3', '2026-12-11', 'MAIN.10'),
+      makeRow('r4', '2026-12-12', 'MAIN.१०'),
+      makeRow('r5', '2026-12-09', ''),
+      makeRow('r6', '2026-12-11', 'MAIN.९'),
+    ];
+
     assert.deepEqual(
-      sorted.map((row) => row.receipt.id),
+      sortFeeHeadReportRows(rows, null).map((row) => row.receipt.id),
       ['r4', 'r2', 'r3', 'r6', 'r1', 'r5'],
     );
+    assert.deepEqual(
+      sortFeeHeadReportRows(rows, null, { chronologicalFifo: true }).map((row) => row.receipt.id),
+      ['r5', 'r1', 'r6', 'r3', 'r2', 'r4'],
+    );
   });
 
-  it('groups contiguous date runs when preserving receipt sort order and merges by date otherwise', () => {
-    const sortedAsc = sortFeeHeadReportRows([
-      makeRow('a', '2026-12-10', 'MAIN.1'),
-      makeRow('b', '2026-12-12', 'MAIN.2'),
-      makeRow('c', '2026-12-10', 'MAIN.3'),
-    ], 'asc');
-
-    const preservedGroups = groupFeeHeadReportRowsByDate(sortedAsc, true);
-    assert.deepEqual(
-      preservedGroups.map((group) => ({ date: group.date, ids: group.rows.map((r) => r.receipt.id) })),
-      [
-        { date: '2026-12-10', ids: ['a'] },
-        { date: '2026-12-12', ids: ['b'] },
-        { date: '2026-12-10', ids: ['c'] },
-      ],
-    );
-
-    const mergedGroups = groupFeeHeadReportRowsByDate(sortedAsc, false);
-    assert.deepEqual(
-      mergedGroups.map((group) => ({ date: group.date, ids: group.rows.map((r) => r.receipt.id) })),
-      [
-        { date: '2026-12-10', ids: ['a', 'c'] },
-        { date: '2026-12-12', ids: ['b'] },
-      ],
-    );
+  it('wires FeeHeadWiseReportPage to default descending sort and merged date grouping without sort refetches', () => {
+    const pageSource = readWorkspaceFile('features', 'reports', 'components', 'FeeHeadWiseReportPage.tsx');
+    assert.ok(pageSource.includes("useState<'asc' | 'desc'>('desc')"));
+    assert.ok(pageSource.includes('groupFeeHeadReportRowsByDate(pageRows, false)'));
+    assert.ok(pageSource.includes("setReceiptNumberSort('desc')"));
+    assert.equal(pageSource.includes("sortBy: 'receiptNumber'"), false);
   });
 });

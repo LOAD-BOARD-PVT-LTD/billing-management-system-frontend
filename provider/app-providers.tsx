@@ -18,8 +18,10 @@ import { TenantProvider, useTenantContext } from '@/contexts/tenant-context';
 import type { OrganizationConfig } from '@/constants/organization';
 import { syncSessionCookie } from '@/features/auth/api/token-storage';
 import type { BootstrapPayload } from '@/features/bootstrap/api/bootstrap.api';
+import { seedBootstrapCaches } from '@/features/bootstrap/utils/seed-bootstrap-caches';
 import { createQueryClient } from '@/lib/query/query-client';
 import { registerCreateCacheInvalidation } from '@/lib/query/create-cache-invalidation';
+import { bootstrapKeys } from '@/lib/query/query-keys';
 import { ThemeProvider } from '@/components/ui/theme-provider';
 import { TenantOrganizationSync } from '@/provider/tenant-organization-sync';
 import type { User } from '@/types/auth';
@@ -80,7 +82,17 @@ export function Providers({
   initialBootstrap?: BootstrapPayload | null;
   dehydratedState?: DehydratedState;
 }) {
-  const [queryClient] = useState(() => createQueryClient());
+  const [queryClient] = useState(() => {
+    const client = createQueryClient();
+    if (initialUser && initialBootstrap) {
+      client.setQueryData(
+        bootstrapKeys.session(initialUser.id, initialUser.tenantId),
+        initialBootstrap,
+      );
+      seedBootstrapCaches(client, initialBootstrap, initialUser);
+    }
+    return client;
+  });
 
   useEffect(() => registerCreateCacheInvalidation(queryClient), [queryClient]);
 

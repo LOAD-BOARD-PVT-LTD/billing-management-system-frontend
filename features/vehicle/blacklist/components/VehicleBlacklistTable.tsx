@@ -3,26 +3,29 @@
 import { Eye, ShieldOff } from 'lucide-react';
 import { DataTable, type DataTableColumn } from '@/components/data-tables/DataTable';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { TableActionIconButton } from '@/components/ui/table-action-icon-button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import type { VehicleBlacklistRecord } from '@/features/vehicle/blacklist';
+import {
+  formatBlacklistBsDate,
+  isBillingMemberBlacklistRecord,
+  type BlacklistMembershipFilter,
+} from '@/features/vehicle/blacklist/utils/blacklist-history';
 import { useTranslations } from '@/utils/translations';
 import { toNepaliDigits } from '@/utils/numbers';
-
-function displayDate(value: string | null): string {
-  if (!value) return '—';
-  const trimmed = value.trim();
-  if (/^20[5-9]\d[-/]/u.test(trimmed)) {
-    return toNepaliDigits(trimmed.replaceAll('/', '-'));
-  }
-  const date = new Date(trimmed);
-  return Number.isNaN(date.getTime()) ? toNepaliDigits(trimmed) : toNepaliDigits(date.toLocaleDateString('ne-NP'));
-}
 
 type VehicleBlacklistTableProps = {
   records: VehicleBlacklistRecord[];
   isLoading: boolean;
+  membershipFilter: BlacklistMembershipFilter;
+  membershipCounts: {
+    all: number;
+    member: number;
+    nonMember: number;
+  };
+  onMembershipFilterChange: (filter: BlacklistMembershipFilter) => void;
   onView: (record: VehicleBlacklistRecord) => void;
   onRemove: (record: VehicleBlacklistRecord) => void;
 };
@@ -30,10 +33,23 @@ type VehicleBlacklistTableProps = {
 export function VehicleBlacklistTable({
   records,
   isLoading,
+  membershipFilter,
+  membershipCounts,
+  onMembershipFilterChange,
   onView,
   onRemove,
 }: VehicleBlacklistTableProps) {
   const { t } = useTranslations();
+
+  const filterOptions: Array<{
+    value: BlacklistMembershipFilter;
+    label: string;
+    count: number;
+  }> = [
+    { value: 'all', label: 'सबै', count: membershipCounts.all },
+    { value: 'member', label: 'सदस्य कालोसूची', count: membershipCounts.member },
+    { value: 'non-member', label: 'गैर-सदस्य कालोसूची', count: membershipCounts.nonMember },
+  ];
 
   const columns: DataTableColumn<VehicleBlacklistRecord>[] = [
     {
@@ -68,13 +84,21 @@ export function VehicleBlacklistTable({
     {
       id: 'membership',
       header: 'Billing सदस्यता सम्बन्ध',
-      cell: (record) => (
-        <Badge variant="secondary" className="whitespace-nowrap">
-          {record.blacklistSource === 'billing-member'
-            ? t('vehicleBlacklist.membershipBillingMember')
-            : t('vehicleBlacklist.membershipNoBilling')}
-        </Badge>
-      ),
+      cell: (record) => {
+        const isMember = isBillingMemberBlacklistRecord(record);
+        return (
+          <div className="space-y-0.5">
+            <Badge variant={isMember ? 'secondary' : 'outline'} className="whitespace-nowrap">
+              {isMember
+                ? t('vehicleBlacklist.membershipBillingMember')
+                : t('vehicleBlacklist.membershipNoBilling')}
+            </Badge>
+            {isMember && record.memberNumber ? (
+              <p className="text-[11px] text-muted-foreground">{record.memberNumber}</p>
+            ) : null}
+          </div>
+        );
+      },
       headerClassName: 'min-w-48',
     },
     {
@@ -92,7 +116,7 @@ export function VehicleBlacklistTable({
     {
       id: 'updatedAt',
       header: t('vehicleBlacklist.updatedLabel'),
-      cell: (record) => displayDate(record.blacklistedAt),
+      cell: (record) => formatBlacklistBsDate(record.blacklistedAt),
       headerClassName: 'min-w-36',
     },
     {
@@ -163,11 +187,42 @@ export function VehicleBlacklistTable({
 
   return (
     <Card className="overflow-hidden rounded-xl shadow-sm hover:shadow-sm">
-      <CardHeader className="space-y-1 border-b bg-muted/40 px-4 py-3">
-        <CardTitle className="text-base">{t('vehicleBlacklist.listTitle')}</CardTitle>
-        <p className="text-xs text-muted-foreground">
-          {t('vehicleBlacklist.listDescription', { count: toNepaliDigits(records.length) })}
-        </p>
+      <CardHeader className="flex flex-col gap-3 border-b bg-muted/40 px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="space-y-1">
+          <CardTitle className="text-base">{t('vehicleBlacklist.listTitle')}</CardTitle>
+          <p className="text-xs text-muted-foreground">
+            {t('vehicleBlacklist.listDescription', { count: toNepaliDigits(records.length) })}
+          </p>
+        </div>
+        <div
+          role="group"
+          aria-label="कालोसूची सदस्यता फिल्टर"
+          className="inline-flex flex-wrap items-center gap-1.5"
+        >
+          {filterOptions.map((option) => {
+            const active = membershipFilter === option.value;
+            return (
+              <Button
+                key={option.value}
+                type="button"
+                size="sm"
+                variant={active ? 'default' : 'outline'}
+                aria-pressed={active}
+                onClick={() => onMembershipFilterChange(option.value)}
+                className="h-8 gap-1.5 px-3 text-xs"
+              >
+                <span>{option.label}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums ${
+                    active ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-muted-foreground'
+                  }`}
+                >
+                  {toNepaliDigits(option.count)}
+                </span>
+              </Button>
+            );
+          })}
+        </div>
       </CardHeader>
       <CardContent className="p-3">
         <DataTable

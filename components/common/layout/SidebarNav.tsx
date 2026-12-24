@@ -31,7 +31,10 @@ import { buildPermissionNav, buildPrimaryNav, buildQuickActions, isSidebarNavIte
 import { getPermissionUserMenuLinks, type UserMenuLinkKey } from '@/components/common/layout/navigation/user-menu-links';
 import { usePermissions } from '@/features/permissions';
 import type { PermissionRequirement } from '@/features/permissions/types/permission.types';
-import { isAdminOrSuperAdminRole } from '@/features/permissions/utils/normalize-permissions';
+import {
+  isAdminOrSuperAdminRole,
+  isSuperAdminRole,
+} from '@/features/permissions/utils/normalize-permissions';
 import { Role } from '@/types/auth';
 import { useTranslations } from '@/utils/translations';
 import type { LucideIcon } from 'lucide-react';
@@ -44,7 +47,7 @@ import type { Route } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useEffect } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 
 type SidebarHref = `/${string}`;
 type UserMenuItem = { key: UserMenuLinkKey; icon: LucideIcon; label: string; href: SidebarHref };
@@ -413,21 +416,32 @@ function SidebarUserMenu(props: SidebarUserMenuProps) {
   );
 }
 
-export function useSidebarNavData() {
+function SidebarSearchParamsReader({ onChange }: { onChange: (query: string) => void }) {
+  const searchParams = useSearchParams();
+  const query = searchParams.toString();
+
+  useEffect(() => {
+    onChange(query);
+  }, [onChange, query]);
+
+  return null;
+}
+
+function useBaseSidebarNavData(searchQuery: string) {
   const { user, logout, hasRole } = useAuth();
   const { canAny } = usePermissions();
   const pathname = usePathname();
-  const searchParams = useSearchParams();
   const { t } = useTranslations();
 
   const { organization } = useOrganization();
   const organizationName = organization.nameNepali || t('system.organizationFallback');
   const isAdmin = hasRole(Role.Admin);
+  const isSuperAdmin = hasRole(Role.SuperAdmin) || isSuperAdminRole(user?.role);
   const isAdminOrSuperAdmin = isAdmin || isAdminOrSuperAdminRole(user?.role);
   const isStandardUser = hasRole(Role.User);
   const hideAdminSection = isStandardUser || !isAdminOrSuperAdmin;
 
-  const permissionNav = buildPermissionNav(t, canAny, { hideAdminSection });
+  const permissionNav = buildPermissionNav(t, canAny, { hideAdminSection, isSuperAdmin });
   const fallbackUserNav = isStandardUser ? buildPrimaryNav(t, false) : null;
   const mainNavItems =
     permissionNav.main.length > 0
@@ -451,7 +465,7 @@ export function useSidebarNavData() {
   const userMenu = buildUserMenu(t, userName, logout, roleLabel, canAny, hideAdminSection);
 
   return {
-    currentUrl: `${pathname}${searchParams.size ? `?${searchParams.toString()}` : ''}`,
+    currentUrl: `${pathname}${searchQuery ? `?${searchQuery}` : ''}`,
     labels,
     branding,
     mainNavItems,
@@ -462,8 +476,14 @@ export function useSidebarNavData() {
   };
 }
 
+export function useSidebarNavData() {
+  const searchParams = useSearchParams();
+  return useBaseSidebarNavData(searchParams.toString());
+}
+
 export function SidebarNav() {
-  const { currentUrl, labels, branding, mainNavItems, reportNavItems, adminNavItems, quickActions, userMenu } = useSidebarNavData();
+  const [searchQuery, setSearchQuery] = useState('');
+  const { currentUrl, labels, branding, mainNavItems, reportNavItems, adminNavItems, quickActions, userMenu } = useBaseSidebarNavData(searchQuery);
   const router = useRouter();
 
   useEffect(() => {
@@ -483,6 +503,9 @@ export function SidebarNav() {
 
   return (
     <Sidebar collapsible="icon">
+      <Suspense fallback={null}>
+        <SidebarSearchParamsReader onChange={setSearchQuery} />
+      </Suspense>
 <SidebarHeader className="border-b border-border">
         <SidebarBranding {...branding} />
       </SidebarHeader>

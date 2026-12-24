@@ -10,6 +10,11 @@ import { useOrganization } from '@/contexts/organization-context';
 import type { VehicleBlacklistCreateInput } from '@/features/vehicle/blacklist/components/VehicleBlacklistCreateForm';
 import type { VehicleBlacklistRecord } from '@/features/vehicle/blacklist';
 import { useVehicleBlacklist } from '@/features/vehicle/blacklist/hooks/useVehicleBlacklist';
+import {
+  filterBlacklistRecordsByMembership,
+  isBillingMemberBlacklistRecord,
+  type BlacklistMembershipFilter,
+} from '@/features/vehicle/blacklist/utils/blacklist-history';
 import { exportVehicleBlacklist } from '@/features/vehicle/blacklist/utils/vehicle-blacklist-export';
 import { useTranslations } from '@/utils/translations';
 import { VehicleBlacklistCreateForm } from './VehicleBlacklistCreateForm';
@@ -28,17 +33,32 @@ export function VehicleBlacklistPage() {
   const { toast } = useToast();
   const { records, isLoading, isRefreshing, error, reload, createRecord, updateRecord, isSaving } = useVehicleBlacklist();
   const [search, setSearch] = useState('');
+  const [membershipFilter, setMembershipFilter] = useState<BlacklistMembershipFilter>('all');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [detail, setDetail] = useState<VehicleBlacklistRecord | null>(null);
   const [removing, setRemoving] = useState<VehicleBlacklistRecord | null>(null);
 
+  const activeRecords = useMemo(
+    () => records.filter((record) => record.isBlacklisted),
+    [records],
+  );
+
+  const membershipCounts = useMemo(() => {
+    const member = activeRecords.filter(isBillingMemberBlacklistRecord).length;
+    return {
+      all: activeRecords.length,
+      member,
+      nonMember: activeRecords.length - member,
+    };
+  }, [activeRecords]);
+
   const filteredRecords = useMemo(() => {
     const normalizedSearch = search.trim().toLocaleLowerCase();
-    return records
-      .filter((record) => record.isBlacklisted)
+    return filterBlacklistRecordsByMembership(activeRecords, membershipFilter)
       .filter((record) => !normalizedSearch || [
         record.vehicleNumber,
+        record.memberNumber ?? '',
         record.ownerName,
         record.phone,
         record.branch,
@@ -50,7 +70,7 @@ export function VehicleBlacklistPage() {
         ...record.tags,
       ].join(' ').toLocaleLowerCase().includes(normalizedSearch))
       .sort((left, right) => (right.blacklistedAt ?? '').localeCompare(left.blacklistedAt ?? ''));
-  }, [records, search]);
+  }, [activeRecords, membershipFilter, search]);
 
   const pageCount = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
   const currentPage = Math.min(page, pageCount);
@@ -126,6 +146,12 @@ export function VehicleBlacklistPage() {
       <VehicleBlacklistTable
         records={pageRecords}
         isLoading={isLoading}
+        membershipFilter={membershipFilter}
+        membershipCounts={membershipCounts}
+        onMembershipFilterChange={(filter) => {
+          setMembershipFilter(filter);
+          setPage(1);
+        }}
         onView={setDetail}
         onRemove={(record) => setRemoving(record)}
       />

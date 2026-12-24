@@ -7,9 +7,14 @@ import { createBranch, fetchBranches, updateBranch } from '../api/branches.api';
 import type { BranchFields } from '../types/branch.types';
 
 const BRANCHES_QUERY_KEY = administrationKeys.branches();
+const ALL_BRANCHES_QUERY_KEY = administrationKeys.branchesAll();
 const EMPTY_BRANCHES: Awaited<ReturnType<typeof fetchBranches>> = [];
 
-export function useBranches(options?: { enabled?: boolean; requireCompleteDetails?: boolean }) {
+export function useBranches(options?: {
+  enabled?: boolean;
+  requireCompleteDetails?: boolean;
+  includeAll?: boolean;
+}) {
   const queryClient = useQueryClient();
   const {
     bootstrap,
@@ -20,6 +25,7 @@ export function useBranches(options?: { enabled?: boolean; requireCompleteDetail
     refetch: refetchBootstrap,
   } = useBootstrapContext();
   const requireCompleteDetails = options?.requireCompleteDetails ?? true;
+  const includeAll = options?.includeAll ?? false;
   const hasBootstrapBranches = Boolean(
     bootstrap
     && bootstrap.branches.length > 0
@@ -27,37 +33,61 @@ export function useBranches(options?: { enabled?: boolean; requireCompleteDetail
   );
   const bootstrapBranches = bootstrap?.branches;
   const isEnabled = options?.enabled ?? true;
-  const shouldFetchFallback = isEnabled && !isUnauthenticated && !bootstrapLoading && !hasBootstrapBranches;
+  const activeQueryKey = includeAll ? ALL_BRANCHES_QUERY_KEY : BRANCHES_QUERY_KEY;
+  const shouldFetch = includeAll
+    ? isEnabled && !isUnauthenticated
+    : isEnabled && !isUnauthenticated && !bootstrapLoading && !hasBootstrapBranches;
 
   const query = useQuery({
-    queryKey: BRANCHES_QUERY_KEY,
+    queryKey: activeQueryKey,
     queryFn: fetchBranches,
-    enabled: shouldFetchFallback,
+    enabled: shouldFetch,
   });
   const createMutation = useMutation({
-    mutationFn: (fields: BranchFields) => createBranch(fields, hasBootstrapBranches ? bootstrapBranches : undefined),
+    mutationFn: (fields: BranchFields) => createBranch(
+      fields,
+      query.data ?? (hasBootstrapBranches ? bootstrapBranches : undefined),
+    ),
     onSuccess: () => Promise.all([
       queryClient.invalidateQueries({ queryKey: BRANCHES_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: ALL_BRANCHES_QUERY_KEY }),
       queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
     ]),
   });
   const updateMutation = useMutation({
     mutationFn: ({ id, fields }: { id: string; fields: BranchFields }) => (
-      updateBranch(id, fields, hasBootstrapBranches ? bootstrapBranches : undefined)
+      updateBranch(
+        id,
+        fields,
+        query.data ?? (hasBootstrapBranches ? bootstrapBranches : undefined),
+      )
     ),
     onSuccess: () => Promise.all([
       queryClient.invalidateQueries({ queryKey: BRANCHES_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: ALL_BRANCHES_QUERY_KEY }),
       queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
     ]),
   });
 
-  const loadError = hasBootstrapBranches && !query.data
-    ? null
-    : (query.error instanceof Error ? query.error.message : bootstrapError?.message ?? null);
+  const loadError = includeAll
+    ? (query.error instanceof Error ? query.error.message : null)
+    : hasBootstrapBranches && !query.data
+      ? null
+      : (query.error instanceof Error ? query.error.message : bootstrapError?.message ?? null);
 
   const reload = async () => {
-    await queryClient.invalidateQueries({ queryKey: BRANCHES_QUERY_KEY });
-    await queryClient.invalidateQueries({ queryKey: bootstrapKeys.all });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: BRANCHES_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: ALL_BRANCHES_QUERY_KEY }),
+      queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
+    ]);
+    if (includeAll) {
+      const [branchResult] = await Promise.all([
+        query.refetch(),
+        refetchBootstrap(),
+      ]);
+      return branchResult;
+    }
     if (hasBootstrapBranches) {
       const [bootstrapResult] = await Promise.all([
         refetchBootstrap(),
@@ -73,10 +103,14 @@ export function useBranches(options?: { enabled?: boolean; requireCompleteDetail
 
   return {
     records: query.data ?? (hasBootstrapBranches ? bootstrapBranches : undefined) ?? EMPTY_BRANCHES,
-    isLoading: hasBootstrapBranches && !query.data
+    isLoading: query.data !== undefined
       ? false
-      : (isEnabled && !isUnauthenticated && bootstrapLoading) || query.isLoading,
-    isFetching: (hasBootstrapBranches ? bootstrapFetching : false) || query.isFetching,
+      : hasBootstrapBranches
+        ? false
+        : (isEnabled && !isUnauthenticated && bootstrapLoading) || query.isLoading,
+    isFetching: includeAll
+      ? query.isFetching
+      : (hasBootstrapBranches ? bootstrapFetching : false) || query.isFetching,
     isSaving: createMutation.isPending || updateMutation.isPending,
     loadError,
     error: loadError

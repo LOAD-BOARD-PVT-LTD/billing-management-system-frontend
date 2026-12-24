@@ -183,60 +183,59 @@ const Sidebar = React.forwardRef<
     )
   }
 
-  if (isMobile) {
-    return (
-      <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
-        <SheetContent
-          data-sidebar="sidebar"
-          data-variant={variant}
-          data-state={openMobile ? "expanded" : "collapsed"}
-          className={cn(
-            "w-[--sidebar-width] bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden",
-            side === "right" ? "sm:mr-0" : "sm:ml-0",
-            className
-          )}
-          style={
-            {
-              "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
-            } as React.CSSProperties
-          }
-        >
-          <SheetTitle className="sr-only">Navigation</SheetTitle>
-          <div className="flex h-full w-full flex-col">{children}</div>
-        </SheetContent>
-      </Sheet>
-    )
-  }
-
   return (
-    <div
-      ref={ref}
-      data-sidebar="sidebar"
-      data-state={state}
-      data-variant={variant}
-      data-collapsible={state === "collapsed" ? collapsible : ""}
-      className={cn(
-        "group peer hidden md:block text-sidebar-foreground",
-        "sticky top-0 h-svh",
-        className
-      )}
-      style={
-        {
-          "--sidebar-width": SIDEBAR_WIDTH,
-          "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
-          width: sidebarWidth,
-          transition: "width 200ms ease-linear",
-        } as React.CSSProperties
-      }
-      {...props}
-    >
+    <>
       <div
+        ref={ref}
         data-sidebar="sidebar"
-        className="flex h-full w-full flex-col bg-sidebar group-data-[collapsible=offcanvas]:border-r group-data-[collapsible=offcanvas]:border-sidebar-border"
+        data-state={state}
+        data-variant={variant}
+        data-collapsible={state === "collapsed" ? collapsible : ""}
+        className={cn(
+          "group peer hidden md:block text-sidebar-foreground",
+          "sticky top-0 h-svh",
+          className
+        )}
+        style={
+          {
+            "--sidebar-width": SIDEBAR_WIDTH,
+            "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
+            width: sidebarWidth,
+            transition: "width 200ms linear",
+          } as React.CSSProperties
+        }
+        {...props}
       >
-        {children}
+        <div
+          data-sidebar="sidebar"
+          className="flex h-full w-full flex-col bg-sidebar group-data-[collapsible=offcanvas]:border-r group-data-[collapsible=offcanvas]:border-sidebar-border"
+        >
+          {children}
+        </div>
       </div>
-    </div>
+      {isMobile ? (
+        <Sheet open={openMobile} onOpenChange={setOpenMobile}>
+          <SheetContent
+            data-sidebar="sidebar"
+            data-variant={variant}
+            data-state={openMobile ? "expanded" : "collapsed"}
+            className={cn(
+              "w-[--sidebar-width] bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden",
+              side === "right" ? "sm:mr-0" : "sm:ml-0",
+              className
+            )}
+            style={
+              {
+                "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
+              } as React.CSSProperties
+            }
+          >
+            <SheetTitle className="sr-only">Navigation</SheetTitle>
+            <div className="flex h-full w-full flex-col">{children}</div>
+          </SheetContent>
+        </Sheet>
+      ) : null}
+    </>
   )
 })
 Sidebar.displayName = "Sidebar"

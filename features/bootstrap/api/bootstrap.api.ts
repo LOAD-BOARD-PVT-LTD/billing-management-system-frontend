@@ -67,24 +67,37 @@ function parseBootstrapBranch(raw: unknown): BranchRecord | null {
   const outer = asRecord(parseJsonIfString(raw));
   if (!outer) return null;
   const inner = asRecord(parseJsonIfString(outer.inner_content ?? outer.innerContent)) ?? outer;
-  const id = readText(outer, ['id', 'ID']) || readText(inner, ['id']);
-  const name = readText(inner, ['name']);
+  const id = readText(outer, ['id', 'ID', 'resource_id']) || readText(inner, ['id', 'ID']);
+  const code = readText(inner, ['code', 'BranchCode', 'branchCode', 'branch_code']);
+  const name = readText(inner, ['name', 'branchName', 'BranchName', 'branch_name', 'title', 'label']) || code;
   if (!id || !name) return null;
   const statusRaw = readText(inner, ['status']).toUpperCase();
+  const isInactive =
+    statusRaw === 'INACTIVE'
+    || statusRaw === 'DISABLED'
+    || inner.isActive === false
+    || inner.is_active === false;
+  const rawBillingEntityIds = inner.billingEntityIds ?? inner.billing_entity_ids;
   return {
     id,
     name,
-    code: readText(inner, ['code', 'BranchCode', 'branchCode']) || name,
+    code: code || name,
     address: readText(inner, ['address']),
     phone: readText(inner, ['phone']),
     contactPerson: readText(inner, ['contactPerson', 'contact_person']),
-    billingEntityIds: Array.isArray(inner.billingEntityIds)
-      ? inner.billingEntityIds.map((entry) => String(entry)).filter(Boolean)
+    billingEntityIds: Array.isArray(rawBillingEntityIds)
+      ? rawBillingEntityIds
+          .map((entry) => {
+            if (typeof entry === 'number' && Number.isFinite(entry)) return String(entry);
+            if (typeof entry === 'string') return entry.trim();
+            return '';
+          })
+          .filter(Boolean)
       : [],
     allowManualReceiptAmountOverride: Boolean(
       inner.allowManualReceiptAmountOverride ?? inner.allow_manual_receipt_amount_override,
     ),
-    status: statusRaw === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
+    status: isInactive ? 'INACTIVE' : 'ACTIVE',
   };
 }
 

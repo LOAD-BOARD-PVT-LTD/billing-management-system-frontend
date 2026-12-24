@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
 	fetchTqmsVehicleTypes,
 	syncTqmsVehicleTypes,
+	type TqmsSyncStreamOptions,
 } from '@/features/vehicle/mappings/tqms-vehicle-type/api/tqms-vehicle-type.api';
 import type { TqmsVehicleTypeOption } from '@/features/vehicle/mappings/tqms-vehicle-type/types/tqms-vehicle-type.types';
 import { tqmsVehicleTypeKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
@@ -15,7 +16,7 @@ export function useTqmsVehicleTypes(enabled: boolean) {
 		enabled,
 	});
 	const syncMutation = useMutation({
-		mutationFn: syncTqmsVehicleTypes,
+		mutationFn: (options?: TqmsSyncStreamOptions) => syncTqmsVehicleTypes(options),
 		onSuccess: async () => {
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: tqmsVehicleTypeKeys.lists() }),

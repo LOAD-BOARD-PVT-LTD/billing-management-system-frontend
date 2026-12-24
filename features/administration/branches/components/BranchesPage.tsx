@@ -71,7 +71,7 @@ function KpiCard({ title, value, detail, icon: Icon, tone, progress }: {
 }
 
 export function BranchesPage() {
-  const { records, isLoading, isFetching, isSaving, loadError, create, update, reload } = useBranches();
+  const { records, isLoading, isFetching, isSaving, loadError, create, update, reload } = useBranches({ includeAll: true });
   const { records: entities, isFetching: isFetchingEntities, error: entityError, reload: reloadEntities } = useBillingEntities();
   const { toast } = useToast();
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);

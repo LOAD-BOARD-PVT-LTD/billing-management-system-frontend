@@ -21,7 +21,11 @@ import {
   resolveFilterVisibility,
 } from '@/features/permissions';
 import { normalizeBootstrapPayload } from '@/features/bootstrap/api/bootstrap.api';
-import { buildPermissionNav } from '@/components/common/layout/navigation/sidebar-config';
+import {
+  buildPermissionNav,
+  buildPrimaryNav,
+  canAccessDashboardPath,
+} from '@/components/common/layout/navigation/sidebar-config';
 import {
   buildPolicyInputFromAccessDraft,
   extractUserAccessPermissionsDraft,
@@ -348,7 +352,7 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
       'utf8',
     );
     assert.ok(sidebarSource.includes('const hideAdminSection = isStandardUser || !isAdminOrSuperAdmin;'));
-    assert.ok(sidebarSource.includes('buildPermissionNav(t, canAny, { hideAdminSection })'));
+    assert.ok(sidebarSource.includes('buildPermissionNav(t, canAny, { hideAdminSection, isSuperAdmin })'));
 
     // Role.User and non-Admin roles cannot access प्रशासन routes via canAccessRoute even with lookup READ grants
     assert.equal(canAccessRoute('/dashboard/billing-rules', userWithLookupReads), false);
@@ -545,5 +549,84 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
     });
     assert.equal(evaluatePermission(evaluated, { resource: 'BillResource', action: 'READ' }), false);
     assert.equal(canAccessRoute('/dashboard/receipts', evaluated), false);
+  });
+
+  it('restricts /dashboard/vehicle-information strictly to SuperAdmin across route guards and navigation', () => {
+    const adminWildcard = normalizePermissionsResponse({
+      role: 'Admin',
+      status: 'ACTIVE',
+      branchIds: ['*'],
+      allow: { '*': ['*'] },
+    });
+    const operatorWithVehicleRead = normalizePermissionsResponse({
+      role: 'Operator',
+      status: 'ACTIVE',
+      allow: { VehicleResource: ['READ'], MemberResource: ['READ'] },
+    });
+    const cashierWithVehicleRead = normalizePermissionsResponse({
+      role: 'Cashier',
+      status: 'ACTIVE',
+      allow: { VehicleResource: ['READ'], MemberResource: ['READ'] },
+    });
+    const standardUser = normalizePermissionsResponse(
+      {
+        role: 'User',
+        status: 'ACTIVE',
+        allow: { VehicleResource: ['READ'], MemberResource: ['READ'] },
+      },
+      { tenantId: 'narayani', role: 'User' },
+    );
+    const superAdmin = normalizePermissionsResponse(
+      null,
+      { tenantId: 'narayani', role: 'SuperAdmin' },
+    );
+    const superAdminVariant = normalizePermissionsResponse(
+      null,
+      { tenantId: 'narayani', role: 'super_admin' },
+    );
+
+    for (const restricted of [adminWildcard, operatorWithVehicleRead, cashierWithVehicleRead, standardUser]) {
+      assert.equal(canAccessRoute('/dashboard/vehicle-information', restricted), false);
+      assert.equal(canAccessRoute('/dashboard/vehicle-information/detail', restricted), false);
+    }
+
+    assert.equal(canAccessRoute('/dashboard/vehicle-information', superAdmin), true);
+    assert.equal(canAccessRoute('/dashboard/vehicle-information/detail', superAdmin), true);
+    assert.equal(canAccessRoute('/dashboard/vehicle-information', superAdminVariant), true);
+
+    const adminNav = buildPermissionNav(
+      (key) => key,
+      (reqs) => canAny(adminWildcard, reqs),
+      { hideAdminSection: false, isSuperAdmin: false },
+    );
+    const userNav = buildPermissionNav(
+      (key) => key,
+      (reqs) => canAny(standardUser, reqs),
+      { hideAdminSection: true, isSuperAdmin: false },
+    );
+    const superAdminNav = buildPermissionNav(
+      (key) => key,
+      (reqs) => canAny(superAdmin, reqs),
+      { hideAdminSection: false, isSuperAdmin: true },
+    );
+    const superAdminByRoleNav = buildPermissionNav(
+      (key) => key,
+      (reqs) => canAny(superAdminVariant, reqs),
+      { role: 'super_admin' },
+    );
+
+    assert.equal(adminNav.main.some((item) => item.href === '/dashboard/vehicle-information'), false);
+    assert.equal(userNav.main.some((item) => item.href === '/dashboard/vehicle-information'), false);
+    assert.equal(superAdminNav.main.some((item) => item.href === '/dashboard/vehicle-information'), true);
+    assert.equal(superAdminByRoleNav.main.some((item) => item.href === '/dashboard/vehicle-information'), true);
+
+    assert.equal(buildPrimaryNav((key) => key, true).main.some((item) => item.href === '/dashboard/vehicle-information'), false);
+    assert.equal(buildPrimaryNav((key) => key, false).main.some((item) => item.href === '/dashboard/vehicle-information'), false);
+    assert.equal(buildPrimaryNav((key) => key, true, true).main.some((item) => item.href === '/dashboard/vehicle-information'), true);
+
+    assert.equal(canAccessDashboardPath('/dashboard/vehicle-information', false), false);
+    assert.equal(canAccessDashboardPath('/dashboard/vehicle-information', true), false);
+    assert.equal(canAccessDashboardPath('/dashboard/vehicle-information/detail', true), false);
+    assert.equal(canAccessDashboardPath('/dashboard/vehicle-information', true, true), true);
   });
 });

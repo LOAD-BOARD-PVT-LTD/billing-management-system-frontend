@@ -17,6 +17,7 @@ import {
   findDuplicateBranchByName,
   normalizeBranchCode,
   normalizeBranchName,
+  parseBranchList,
   parseBranchMutationError,
   toBranchRequest,
   validateBranch,
@@ -491,5 +492,74 @@ describe('Branch (Sakha) duplicate code/name prevention and backend error code h
     } finally {
       restore();
     }
+  });
+
+  test('parseBranchList returns all valid active, inactive, duplicate-code, and variant-shaped branches sorted by ID', () => {
+    const parsed = parseBranchList({
+      branches: [
+        {
+          id: 12,
+          resource_name: 'BranchResource',
+          inner_content: { name: 'L sakha', code: 'LB-01', status: 'ACTIVE', billingEntityIds: [10, null, ''] },
+        },
+        {
+          id: 11,
+          resource_name: 'BranchResource',
+          innerContent: { name: 'sakha karyalaye', code: 'LB-01', status: 'INACTIVE' },
+        },
+        {
+          ID: '2',
+          resource_name: null,
+          branch_name: 'Kathmandu',
+          branch_code: '05',
+          isActive: false,
+          billing_entity_ids: [{ id: 1 }, 3, undefined],
+        },
+        {
+          id: 5,
+          resource_name: 'BranchResource',
+          inner_content: { code: 'CODE-ONLY', status: 'DISABLED' },
+        },
+        {
+          id: 11,
+          resource_name: 'BranchResource',
+          inner_content: { name: 'sakha karyalaye duplicate id', code: 'LB-01', status: 'INACTIVE' },
+        },
+        {
+          id: 99,
+          resource_name: 'BranchResource',
+          inner_content: {},
+        },
+      ],
+    });
+
+    assert.equal(parsed.length, 4);
+    assert.deepEqual(
+      parsed.map((branch) => ({
+        id: branch.id,
+        name: branch.name,
+        code: branch.code,
+        status: branch.status,
+        billingEntityIds: branch.billingEntityIds,
+      })),
+      [
+        { id: '2', name: 'Kathmandu', code: '05', status: 'INACTIVE', billingEntityIds: ['1', '3'] },
+        { id: '5', name: 'CODE-ONLY', code: 'CODE-ONLY', status: 'INACTIVE', billingEntityIds: [] },
+        { id: '11', name: 'sakha karyalaye', code: 'LB-01', status: 'INACTIVE', billingEntityIds: [] },
+        { id: '12', name: 'L sakha', code: 'LB-01', status: 'ACTIVE', billingEntityIds: ['10'] },
+      ],
+    );
+  });
+
+  test('BranchesPage, useBranches, SSR route, and Providers wire full BranchResource loading and synchronous bootstrap seeding', () => {
+    const branchesPageSource = readWorkspaceFile('features', 'administration', 'branches', 'components', 'BranchesPage.tsx');
+    const branchesHookSource = readWorkspaceFile('features', 'administration', 'branches', 'hooks', 'useBranches.ts');
+    const branchesRouteSource = readWorkspaceFile('app', '(dashboard)', 'dashboard', 'branches', 'page.tsx');
+    const providersSource = readWorkspaceFile('provider', 'app-providers.tsx');
+
+    assert.ok(branchesPageSource.includes('useBranches({ includeAll: true })'));
+    assert.ok(branchesHookSource.includes('administrationKeys.branchesAll()'));
+    assert.ok(branchesRouteSource.includes('prefetchServerBranches'));
+    assert.ok(providersSource.includes('seedBootstrapCaches(client, initialBootstrap, initialUser)'));
   });
 });

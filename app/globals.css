@@ -505,6 +505,19 @@
   animation: report-dot-blink 1s ease-in-out infinite;
 }
 
+@keyframes tqms-sync-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.animate-tqms-shimmer {
+  animation: tqms-sync-shimmer 1.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

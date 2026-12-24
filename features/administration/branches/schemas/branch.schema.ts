@@ -30,24 +30,84 @@ function readOptionalText(value: unknown): string {
   return '';
 }
 
+function normalizeBillingEntityIds(raw: unknown): Array<number | string> {
+  if (!Array.isArray(raw)) return [];
+  const ids: Array<number | string> = [];
+  for (const item of raw) {
+    if (typeof item === 'number' && Number.isFinite(item)) {
+      ids.push(item);
+      continue;
+    }
+    if (typeof item === 'string' && item.trim()) {
+      ids.push(item.trim());
+      continue;
+    }
+    if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const nestedId = (item as Record<string, unknown>).id;
+      if (typeof nestedId === 'number' && Number.isFinite(nestedId)) {
+        ids.push(nestedId);
+      } else if (typeof nestedId === 'string' && nestedId.trim()) {
+        ids.push(nestedId.trim());
+      }
+    }
+  }
+  return ids;
+}
+
 function normalizeBranchReadContent(raw: unknown): unknown {
   const parsed = parseJson(raw);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed;
   const record = parsed as Record<string, unknown>;
-  const name = readOptionalText(record.name ?? record.branchName ?? record.BranchName);
-  const code = readOptionalText(record.code ?? record.BranchCode ?? record.branchCode) || name;
+  const rawCode = readOptionalText(
+    record.code ?? record.BranchCode ?? record.branchCode ?? record.branch_code,
+  );
+  const rawName = readOptionalText(
+    record.name
+    ?? record.branchName
+    ?? record.BranchName
+    ?? record.branch_name
+    ?? record.title
+    ?? record.label,
+  );
+  const name = rawName || rawCode;
+  const code = rawCode || rawName;
   const statusRaw = readOptionalText(record.status).toUpperCase();
+  const isInactive =
+    statusRaw === 'INACTIVE'
+    || statusRaw === 'DISABLED'
+    || record.isActive === false
+    || record.is_active === false;
   return {
     name,
     code,
     address: readOptionalText(record.address),
     phone: readOptionalText(record.phone),
     contactPerson: readOptionalText(record.contactPerson ?? record.contact_person),
-    billingEntityIds: Array.isArray(record.billingEntityIds) ? record.billingEntityIds : [],
+    billingEntityIds: normalizeBillingEntityIds(
+      record.billingEntityIds ?? record.billing_entity_ids,
+    ),
     allowManualReceiptAmountOverride: Boolean(
       record.allowManualReceiptAmountOverride ?? record.allow_manual_receipt_amount_override,
     ),
-    status: statusRaw === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
+    status: isInactive ? 'INACTIVE' : 'ACTIVE',
+  };
+}
+
+function normalizeBranchResource(raw: unknown): unknown {
+  const parsed = parseJson(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed;
+  const outer = parsed as Record<string, unknown>;
+  const hasInner = 'inner_content' in outer || 'innerContent' in outer;
+  const innerRaw = hasInner ? parseJson(outer.inner_content ?? outer.innerContent) : outer;
+  const innerObj = innerRaw && typeof innerRaw === 'object' && !Array.isArray(innerRaw)
+    ? (innerRaw as Record<string, unknown>)
+    : null;
+  const id = outer.id ?? outer.ID ?? outer.resource_id ?? innerObj?.id ?? innerObj?.ID;
+  return {
+    id,
+    resource_name: outer.resource_name === 'BranchResource' ? 'BranchResource' : undefined,
+    inner_content: innerRaw,
+    external_content: outer.external_content ?? null,
   };
 }
 
@@ -83,7 +143,7 @@ export function toBranchRequest(fields: BranchFields, id?: string) {
 }
 
 export function parseBranch(value: unknown): BranchRecord {
-  const result = branchResourceSchema.safeParse(parseJson(value));
+  const result = branchResourceSchema.safeParse(normalizeBranchResource(value));
   if (!result.success) {
     const issue = result.error.issues[0];
     const details = issue
@@ -114,9 +174,14 @@ function resourceList(value: unknown): unknown[] {
     throw new Error('Could not read branches: expected a list response.');
   }
   const record = parsed as Record<string, unknown>;
-  if (record.resource_name === 'BranchResource' && 'inner_content' in record) return [record];
+  if (record.resource_name === 'BranchResource' && ('inner_content' in record || 'innerContent' in record)) {
+    return [record];
+  }
+  if ('id' in record && ('name' in record || 'code' in record)) {
+    return [record];
+  }
 
-  for (const key of ['data', 'items', 'results']) {
+  for (const key of ['data', 'items', 'results', 'branches', 'rows', 'resources']) {
     const nested = record[key];
     if (Array.isArray(nested) || (nested && typeof nested === 'object') || typeof nested === 'string') {
       return resourceList(nested);
@@ -125,16 +190,28 @@ function resourceList(value: unknown): unknown[] {
   throw new Error('Could not read branches: expected a list response.');
 }
 
+function compareBranchIds(leftId: string, rightId: string): number {
+  const leftNumeric = /^\d+$/u.test(leftId);
+  const rightNumeric = /^\d+$/u.test(rightId);
+  if (leftNumeric && rightNumeric) {
+    return Number(leftId) - Number(rightId);
+  }
+  return leftId.localeCompare(rightId, undefined, { numeric: true });
+}
+
 export function parseBranchList(value: unknown): BranchRecord[] {
-  const parsedList: BranchRecord[] = [];
+  const parsedById = new Map<string, BranchRecord>();
   for (const row of resourceList(value)) {
     try {
-      parsedList.push(parseBranch(row));
+      const branch = parseBranch(row);
+      if (!parsedById.has(branch.id)) {
+        parsedById.set(branch.id, branch);
+      }
     } catch {
       // Skip malformed/empty historical rows so valid branches still load cleanly.
     }
   }
-  return parsedList;
+  return Array.from(parsedById.values()).sort((left, right) => compareBranchIds(left.id, right.id));
 }
 
 export const DUPLICATE_BRANCH_CODE_ERROR =

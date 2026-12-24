@@ -178,8 +178,7 @@ export function FeeHeadWiseReportPage() {
     feeHead: 'all',
   }), [filters]);
   const validDateRange = hasValidIncomeReportDateRange(filters);
-  const [receiptNumberSort, setReceiptNumberSort] = useState<FeeHeadReceiptSortDirection>(null);
-  const hasDateFilter = Boolean(filters.dateFrom || filters.dateTo);
+  const [receiptNumberSort, setReceiptNumberSort] = useState<'asc' | 'desc'>('desc');
   const serverQueryParams: ServerReportQueryParams = useMemo(() => ({
     page: 1,
     pageSize: 500,
@@ -191,12 +190,7 @@ export function FeeHeadWiseReportPage() {
     dateFrom: filters.dateFrom || undefined,
     dateTo: filters.dateTo || undefined,
     dateBasis: filters.dateBasis,
-    ...(receiptNumberSort
-      ? { sortBy: 'receiptNumber', sortDir: receiptNumberSort }
-      : hasDateFilter
-        ? { sortBy: 'billingDate', sortDir: 'asc' }
-        : {}),
-  }), [branchScope.branchId, branchScope.branchName, branchScope.isAssignedBranchUser, filters, hasDateFilter, receiptNumberSort]);
+  }), [branchScope.branchId, branchScope.branchName, branchScope.isAssignedBranchUser, filters]);
   const serverQuery = useServerFeeHeadReport(
     serverQueryParams,
     isProjectedApiEnabled && validDateRange && branchScope.status === 'ready',
@@ -228,7 +222,7 @@ export function FeeHeadWiseReportPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const handleReceiptNumberSortChange = (next: FeeHeadReceiptSortDirection) => {
-    setReceiptNumberSort(next);
+    setReceiptNumberSort(next ?? 'asc');
     setPage(1);
   };
   const { visibleColumns, applyColumns } = useFeeHeadWiseReportColumns();
@@ -364,9 +358,8 @@ export function FeeHeadWiseReportPage() {
     () => sortFeeHeadReportRows(
       canUseServerRows ? serverRows : legacyRows,
       receiptNumberSort,
-      { chronologicalFifo: hasDateFilter },
     ).map((row, index) => ({ ...row, rowNumber: index + 1 })),
-    [canUseServerRows, hasDateFilter, legacyRows, receiptNumberSort, serverRows],
+    [canUseServerRows, legacyRows, receiptNumberSort, serverRows],
   );
   const { searchedRows, exactMatchRowIds } = useMemo(() => {
     if (!tableSearch.trim()) {
@@ -570,7 +563,7 @@ export function FeeHeadWiseReportPage() {
         showUserFilter={false}
         showFeeHeadFilter={false}
         onUpdate={updateReportFilter}
-        onClear={() => { clearFilters(); setTableSearch(''); setReceiptNumberSort(null); setPage(1); }}
+        onClear={() => { clearFilters(); setTableSearch(''); setReceiptNumberSort('desc'); setPage(1); }}
         actions={(
           <ReportExportActions
             onRefresh={() => void retry()}
@@ -622,20 +615,17 @@ export function FeeHeadWiseReportPage() {
               countLabel="जम्मा रेकर्ड"
             />
             <Select
-              value={receiptNumberSort ?? 'default'}
+              value={receiptNumberSort}
               onValueChange={(value) => {
-                handleReceiptNumberSortChange(
-                  value === 'asc' || value === 'desc' ? value : null,
-                );
+                handleReceiptNumberSortChange(value === 'asc' ? 'asc' : 'desc');
               }}
             >
               <SelectTrigger className="h-8 w-auto min-w-44 text-xs" aria-label="रसिद नं. क्रम">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="default">क्रम: पूर्वनिर्धारित</SelectItem>
-                <SelectItem value="asc">रसिद नं.: बढ्दो क्रम</SelectItem>
                 <SelectItem value="desc">रसिद नं.: घट्दो क्रम</SelectItem>
+                <SelectItem value="asc">रसिद नं.: बढ्दो क्रम</SelectItem>
               </SelectContent>
             </Select>
             <FeeHeadWiseReportColumnMenu
@@ -683,7 +673,7 @@ export function FeeHeadWiseReportPage() {
                 <TableRow><TableCell colSpan={headerColumns} className="py-10 text-center text-sm text-muted-foreground">छानिएका फिल्टरसँग मिल्ने विवरण भेटिएन।</TableCell></TableRow>
               ) : (
                 (() => {
-                  const dateGroups = groupFeeHeadReportRowsByDate(pageRows, receiptNumberSort !== null);
+                  const dateGroups = groupFeeHeadReportRowsByDate(pageRows, false);
                   return dateGroups.map(({ date, rows: dateRows }, groupIndex) => {
                     const dateTotals = totalsForRows(dateRows, visibleFeeHeads);
                     return [

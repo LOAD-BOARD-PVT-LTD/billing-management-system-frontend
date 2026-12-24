@@ -153,8 +153,9 @@ describe('Milestone 4 ClickUp report fixes', () => {
     );
 
     const feeHeadSource = readWorkspaceFile('features', 'reports', 'components', 'FeeHeadWiseReportPage.tsx');
-    assert.ok(feeHeadSource.includes('chronologicalFifo: hasDateFilter'));
-    assert.ok(feeHeadSource.includes("sortBy: 'receiptNumber', sortDir: receiptNumberSort"));
+    assert.ok(feeHeadSource.includes("useState<'asc' | 'desc'>('desc')"));
+    assert.ok(feeHeadSource.includes('sortFeeHeadReportRows('));
+    assert.ok(feeHeadSource.includes('groupFeeHeadReportRowsByDate(pageRows, false)'));
   });
 
   it('#35: supports multi-select branches in BranchMultiSelect, ReportFiltersCard, filterMahasangReceipts, and POST body', () => {

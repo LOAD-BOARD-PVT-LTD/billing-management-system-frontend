@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import type { QueryClient } from '@tanstack/react-query';
 
 import { DEFAULT_PAGE_SIZE } from '@/components/data-tables/pagination-constants';
+import { parseBranchList } from '@/features/administration/branches/schemas/branch.schema';
 import { seedBootstrapCaches } from '@/features/bootstrap/utils/seed-bootstrap-caches';
 import { parseUserFromAccessToken } from '@/features/auth/api/auth-client';
 import { AUTH_SESSION_COOKIE_NAMES } from '@/features/auth/api/token-storage';
@@ -544,6 +545,7 @@ function mapServerBlacklistRow(value: unknown): VehicleBlacklistRecord | null {
 
   const id = readText(row, ['vehicleResourceId', 'vehicle_resource_id', 'cacheId', 'cache_id', 'id']) || vehicleId;
   const memberNumber = readText(row, ['memberNumber', 'member_number']);
+  const billNumber = readText(row, ['billNumber', 'bill_number']);
   const statusText = asText(row.status).toUpperCase();
   const isBlacklisted = (
     row.isBlacklisted === true
@@ -558,6 +560,8 @@ function mapServerBlacklistRow(value: unknown): VehicleBlacklistRecord | null {
 
   return {
     id,
+    memberNumber,
+    billNumber,
     vehicleId: vehicleId || id,
     vehicleNumber,
     vehicleType: readText(row, ['vehicleType', 'vehicle_type', 'tqmsVehicleType', 'tqms_vehicle_type']),
@@ -1266,4 +1270,23 @@ export async function prefetchServerUsers(
 
   // Intentionally do NOT prefetch auditKeys.loginLogs here (search/AuditTrailResource/action/LOGIN/200 hangs >12s).
   await Promise.all(tasks);
+}
+
+export async function prefetchServerBranches(
+  queryClient: QueryClient,
+  session: ServerSessionContext,
+  bootstrap: BootstrapPayload | null,
+): Promise<void> {
+  const permissions = getEffectiveServerPermissions(session, bootstrap);
+  const canReadBranches = !permissions || evaluatePermission(permissions, { resource: 'BranchResource', action: 'READ' });
+  if (!canReadBranches) return;
+
+  const payload = await serverFetchJson<unknown>(endpoints.resources.branch.list(), { session });
+  if (!payload) return;
+
+  try {
+    queryClient.setQueryData(administrationKeys.branchesAll(), parseBranchList(payload));
+  } catch {
+    // Fall back to client query if payload shape differs.
+  }
 }

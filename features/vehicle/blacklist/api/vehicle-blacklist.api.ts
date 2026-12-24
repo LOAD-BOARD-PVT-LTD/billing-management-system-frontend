@@ -5,8 +5,13 @@ import {
 } from '@/features/billing/api/vehicle-resource.api';
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { isNotFoundError } from '@/lib/api/errors';
 import { matchesTqmsSanghBranch } from '@/features/settings/api/tqms-sangh-branch-filter.api';
 import type { VehicleBlacklistRecord, VehicleStatusMetadata } from '@/features/vehicle/blacklist';
+import {
+  parseVehicleBlacklistHistory,
+  type BlacklistHistorySummary,
+} from '@/features/vehicle/blacklist/utils/blacklist-history';
 import { dedupeVehicleBlacklistRecords } from '@/features/vehicle/blacklist/utils/dedupe-vehicle-blacklist';
 
 type JsonRecord = Record<string, unknown>;
@@ -88,6 +93,7 @@ export function mapMemberBlacklistRowToRecord(value: unknown): VehicleBlacklistR
   ]);
   const id = vehicleResourceId || vehicleId;
   const memberNumber = readTextField(row, ['memberNumber', 'member_number']);
+  const billNumber = readTextField(row, ['billNumber', 'bill_number']);
   const statusText = asText(row.status).toUpperCase();
   const rawTags = readStringTags(
     row.currentTags ?? row.current_tags ?? row.tags ?? metadata?.tags ?? opMetadata?.tags,
@@ -135,6 +141,8 @@ export function mapMemberBlacklistRowToRecord(value: unknown): VehicleBlacklistR
   return {
     id,
     ...(vehicleResourceId ? { vehicleResourceId } : {}),
+    memberNumber,
+    billNumber,
     vehicleId: vehicleId || id,
     vehicleNumber,
     vehicleType: readTextField(row, ['vehicleType', 'vehicle_type', 'tqmsVehicleType', 'tqms_vehicle_type']),
@@ -260,6 +268,30 @@ export async function fetchVehicleBlacklist(
     .filter((record) => record.isBlacklisted)
     .filter((record) => !resolvedBranch || !record.branch || matchesTqmsSanghBranch(record.branch, resolvedBranch)))
     .sort((left, right) => (right.blacklistedAt ?? '').localeCompare(left.blacklistedAt ?? ''));
+}
+
+export async function fetchVehicleBlacklistHistory(
+  record: VehicleBlacklistRecord,
+  signal?: AbortSignal,
+): Promise<BlacklistHistorySummary> {
+  const candidates = Array.from(
+    new Set([record.vehicleId.trim(), record.vehicleNumber.trim()].filter(Boolean)),
+  );
+  for (const identifier of candidates) {
+    try {
+      const payload = await apiClient.get<unknown>(
+        endpoints.vehicles.historyByIdentifier(identifier),
+        { signal },
+      );
+      return parseVehicleBlacklistHistory(payload, record);
+    } catch (error) {
+      if (isNotFoundError(error)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  return parseVehicleBlacklistHistory(null, record);
 }
 
 async function resolveBlacklistTarget(input: {

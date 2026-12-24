@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -142,5 +144,22 @@ describe('Vehicle Information row merging & mapping', () => {
     assert.equal(row.isBlacklisted, true);
     assert.equal(row.blacklistedReason, 'TQMS flag');
     assert.equal(row.blacklistSource, 'tqms');
+  });
+
+  test('enforces SuperAdmin-only access in the route entry and page component', () => {
+    const routeSource = fs.readFileSync(
+      path.join(process.cwd(), 'app', '(dashboard)', 'dashboard', 'vehicle-information', 'page.tsx'),
+      'utf8',
+    );
+    const pageSource = fs.readFileSync(
+      path.join(process.cwd(), 'features', 'vehicle', 'information', 'components', 'VehicleInformationPage.tsx'),
+      'utf8',
+    );
+
+    assert.ok(routeSource.includes('isSuperAdminRole(session.user.role)'));
+    assert.ok(routeSource.includes('<ForbiddenState'));
+    assert.ok(pageSource.includes('isSuperAdminRole(user?.role)'));
+    assert.ok(pageSource.includes('enabled: isSuperAdmin && !bootstrapLoading'));
+    assert.ok(pageSource.includes('if (!isSuperAdmin)'));
   });
 });

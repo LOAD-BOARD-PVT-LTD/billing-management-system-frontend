@@ -10,9 +10,10 @@ import {
 } from '@/features/billing-rules/api/billingRuleResource';
 import { billingRulesApi } from '@/features/billing-rules/api/billingRulesApi';
 import { apiClient } from '@/lib/api/client';
-import type { BillingRule, BillingRuleConfig } from '@/features/billing-rules/model/types';
+import type { BillingRule, BillingRuleConfig, FeeHead } from '@/features/billing-rules/model/types';
 import { assertUniqueFeeHeadNames, findDuplicateFeeHead } from '@/features/billing-rules/utils/fee-head-name-validation';
 import { appendNewRuleFeeHeadsToDisplayOrder, sortFeeHeadsByDisplayOrder } from '@/features/billing-rules/utils/fee-head-order';
+import { computeWorkspaceBillingSummary } from '@/features/billing/utils/compute-workspace-billing-summary';
 import { sortBillingRules } from '@/features/billing-rules/utils/rule-grouping';
 import { billingRuleSchema, findCrossScopeFeeHeadRule, findDuplicateRule, validateBillingRuleConfig, validateBillingRuleRecord } from '@/features/billing-rules/schemas/billingRuleSchema';
 import { validateLinkedFeeRules } from '@/features/settings/api/linked-fee-rules.api';
@@ -1729,12 +1730,13 @@ describe('1. Billing Rule Configuration', () => {
       assert.equal(typeof detailsHtml, 'string');
     });
 
-    test('places newly added Common and Vehicle Type rule fee heads at the last displayOrder while preserving configured FeeHeadManager order', () => {
+    test('places newly added Common rule fee heads last and newly added Vehicle Type rule fee heads on top while preserving configured FeeHeadManager order', () => {
       const feeHeads = [
         { id: 'fh-1', name: 'सदस्यता शुल्क', fiscalYear: '2083/84', status: 'ACTIVE' as const, displayOrder: 1 },
         { id: 'fh-unruled-common', name: 'नयाँ सामान्य शुल्क', fiscalYear: '2083/84', status: 'ACTIVE' as const, displayOrder: 2 },
         { id: 'fh-2', name: 'विलम्ब शुल्क', fiscalYear: '2083/84', status: 'ACTIVE' as const, displayOrder: 3 },
         { id: 'fh-unruled-vehicle', name: 'नयाँ सवारी शुल्क', fiscalYear: '2083/84', status: 'ACTIVE' as const },
+        { id: 'fh-other-year', name: 'अर्को वर्ष शुल्क', fiscalYear: '2082/83', status: 'ACTIVE' as const, displayOrder: 0 },
       ];
       const baseRuleFields = {
         fiscalYear: '2083/84',
@@ -1748,8 +1750,75 @@ describe('1. Billing Rule Configuration', () => {
         { ...baseRuleFields, id: 'r-1', feeHeadId: 'fh-1', scope: 'COMMON', vehicleCategoryId: null, amount: 1000 },
         { ...baseRuleFields, id: 'r-2', feeHeadId: 'fh-2', scope: 'VEHICLE_TYPE', vehicleCategoryId: 'vc-1', amount: 500 },
       ];
+      const billingEntities = [
+        {
+          id: 'be-1',
+          entity: 'Narayani Sangh',
+          registrationNumber: '1',
+          panNumber: '1',
+          contactPerson: 'Admin',
+          email: 'info@example.com',
+          phoneNumber: '9800000001',
+          hotlineNumber: '',
+          website: '',
+          address: 'Hetauda',
+          status: 'ACTIVE' as const,
+          isDefault: true,
+        },
+      ];
+      const summarizeItems = (allFeeHeads: FeeHead[], allRules: BillingRule[]) => (
+        computeWorkspaceBillingSummary({
+          vehicle: {
+            id: 'v-1',
+            tqmsVehicleId: '101',
+            tqmsVehicleTypeId: 'vt-1',
+            vehicleNumber: 'NA-1-KHA-1001',
+            vehicleType: 'Truck',
+            ownerName: 'Ram',
+            phone: '9800000001',
+            smsPhone: '9800000001',
+            ownerAddress: 'Hetauda',
+            branch: 'Main',
+            fiscalYear: '2083/84',
+            billingDate: '2026-12-24',
+            periodStart: '2026-12-24',
+            periodEnd: '2026-12-24',
+            billingMonths: 1,
+            company: '',
+            companyShare: '',
+            rate: '',
+            rateDate: '',
+            previousPeriod: '',
+            remainingPeriod: '',
+            resourceContent: {},
+          },
+          mappedCategoryId: 'vc-1',
+          fiscalYear: '2083/84',
+          billingMonths: 1,
+          discount: 0,
+          billingDetails: null,
+          allFeeHeads,
+          allRules,
+          billingEntities,
+          manualItems: [],
+          itemOverrides: {},
+          selectedItemIds: new Set(),
+          suppressedLinkedItemIds: new Set(),
+          existingBills: [],
+          linkedFeeRuleSettings: null,
+          vatSettings: null,
+          isLoadingRules: false,
+          isLoadingLinkedFeeRules: false,
+          linkedFeeRulesError: null,
+          isLoadingVatSettings: false,
+          vatSettingsError: null,
+          isCheckingBlacklist: false,
+          blacklistError: null,
+          isBlacklisted: false,
+        }).items.map((item) => item.feeHeadId)
+      );
 
-      // Adding a new COMMON rule moves fh-unruled-common after existing rules (displayOrder 4)
+      // 1. Adding a new COMMON rule moves fh-unruled-common to the last position (displayOrder 4)
       const rulesWithCommon: BillingRule[] = [
         ...previousRules,
         { ...baseRuleFields, id: 'r-3', feeHeadId: 'fh-unruled-common', scope: 'COMMON', vehicleCategoryId: null, amount: 250 },
@@ -1760,12 +1829,16 @@ describe('1. Billing Rule Configuration', () => {
         rulesWithCommon,
       );
       assert.deepEqual(
-        sortFeeHeadsByDisplayOrder(afterCommonAdd).map((fh) => fh.id),
+        sortFeeHeadsByDisplayOrder(afterCommonAdd).filter((fh) => fh.fiscalYear === '2083/84').map((fh) => fh.id),
         ['fh-1', 'fh-2', 'fh-unruled-common', 'fh-unruled-vehicle'],
       );
       assert.equal(afterCommonAdd.find((fh) => fh.id === 'fh-unruled-common')?.displayOrder, 4);
+      assert.deepEqual(
+        summarizeItems(afterCommonAdd, rulesWithCommon),
+        ['fh-1', 'fh-2', 'fh-unruled-common'],
+      );
 
-      // Next, adding a new VEHICLE_TYPE rule places fh-unruled-vehicle last (displayOrder 5)
+      // 2. Adding a new VEHICLE_TYPE rule places fh-unruled-vehicle on top (displayOrder 0) without shifting existing orders >= 1
       const allRules: BillingRule[] = [
         ...rulesWithCommon,
         { ...baseRuleFields, id: 'r-4', feeHeadId: 'fh-unruled-vehicle', scope: 'VEHICLE_TYPE', vehicleCategoryId: 'vc-1', amount: 300 },
@@ -1776,25 +1849,87 @@ describe('1. Billing Rule Configuration', () => {
         allRules,
       );
       assert.deepEqual(
-        sortFeeHeadsByDisplayOrder(afterVehicleAdd).map((fh) => fh.id),
-        ['fh-1', 'fh-2', 'fh-unruled-common', 'fh-unruled-vehicle'],
+        sortFeeHeadsByDisplayOrder(afterVehicleAdd).filter((fh) => fh.fiscalYear === '2083/84').map((fh) => fh.id),
+        ['fh-unruled-vehicle', 'fh-1', 'fh-2', 'fh-unruled-common'],
       );
-      assert.equal(afterVehicleAdd.find((fh) => fh.id === 'fh-unruled-vehicle')?.displayOrder, 5);
+      assert.equal(afterVehicleAdd.find((fh) => fh.id === 'fh-unruled-vehicle')?.displayOrder, 0);
+      assert.equal(afterVehicleAdd.find((fh) => fh.id === 'fh-1')?.displayOrder, 1);
+      assert.equal(afterVehicleAdd.find((fh) => fh.id === 'fh-2')?.displayOrder, 3);
+      assert.equal(afterVehicleAdd.find((fh) => fh.id === 'fh-unruled-common')?.displayOrder, 4);
+      assert.equal(afterVehicleAdd.find((fh) => fh.id === 'fh-other-year')?.displayOrder, 0);
+      assert.deepEqual(
+        summarizeItems(afterVehicleAdd, allRules),
+        ['fh-unruled-vehicle', 'fh-1', 'fh-2', 'fh-unruled-common'],
+      );
 
-      // Once reordered in FeeHeadManager, subsequent rule edits preserve the custom displayOrder
-      const reorderedInManager = afterVehicleAdd.map((fh) => (
-        fh.id === 'fh-unruled-common' ? { ...fh, displayOrder: 1 } :
-        fh.id === 'fh-1' ? { ...fh, displayOrder: 2 } :
+      // 3. Adding another new VEHICLE_TYPE rule when minOrder === 0 keeps all orders >= 0 and bumps only the colliding prefix
+      const withSecondVehicleHead = [
+        ...afterVehicleAdd,
+        { id: 'fh-vehicle-2', name: 'नयाँ सवारी शुल्क २', fiscalYear: '2083/84', status: 'ACTIVE' as const },
+      ];
+      const withSecondVehicleRule: BillingRule[] = [
+        ...allRules,
+        { ...baseRuleFields, id: 'r-5', feeHeadId: 'fh-vehicle-2', scope: 'VEHICLE_TYPE', vehicleCategoryId: 'vc-1', amount: 450 },
+      ];
+      const afterSecondVehicleAdd = appendNewRuleFeeHeadsToDisplayOrder(
+        withSecondVehicleHead,
+        allRules,
+        withSecondVehicleRule,
+      );
+      assert.equal(afterSecondVehicleAdd.find((fh) => fh.id === 'fh-vehicle-2')?.displayOrder, 0);
+      assert.equal(afterSecondVehicleAdd.find((fh) => fh.id === 'fh-unruled-vehicle')?.displayOrder, 1);
+      assert.equal(afterSecondVehicleAdd.find((fh) => fh.id === 'fh-1')?.displayOrder, 2);
+      assert.equal(afterSecondVehicleAdd.find((fh) => fh.id === 'fh-2')?.displayOrder, 3);
+      assert.equal(afterSecondVehicleAdd.find((fh) => fh.id === 'fh-unruled-common')?.displayOrder, 4);
+      assert.equal(afterSecondVehicleAdd.find((fh) => fh.id === 'fh-other-year')?.displayOrder, 0);
+      assert.ok(afterSecondVehicleAdd.every((fh) => (fh.displayOrder ?? 0) >= 0));
+      assert.deepEqual(
+        summarizeItems(afterSecondVehicleAdd, withSecondVehicleRule),
+        ['fh-vehicle-2', 'fh-unruled-vehicle', 'fh-1', 'fh-2', 'fh-unruled-common'],
+      );
+
+      // 4. Adding a new COMMON rule when an existing ruled fee head lacks displayOrder still puts the new COMMON rule strictly last
+      const withUnindexedExistingRule = appendNewRuleFeeHeadsToDisplayOrder(
+        [
+          { id: 'fh-existing-ordered', name: 'A', fiscalYear: '2083/84', status: 'ACTIVE' as const, displayOrder: 0 },
+          { id: 'fh-existing-unindexed', name: 'B', fiscalYear: '2083/84', status: 'ACTIVE' as const },
+          { id: 'fh-new-common', name: 'C', fiscalYear: '2083/84', status: 'ACTIVE' as const },
+        ],
+        [
+          { ...baseRuleFields, id: 'ru-1', feeHeadId: 'fh-existing-ordered', scope: 'VEHICLE_TYPE', vehicleCategoryId: 'vc-1', amount: 100 },
+          { ...baseRuleFields, id: 'ru-2', feeHeadId: 'fh-existing-unindexed', scope: 'COMMON', vehicleCategoryId: null, amount: 200 },
+        ],
+        [
+          { ...baseRuleFields, id: 'ru-1', feeHeadId: 'fh-existing-ordered', scope: 'VEHICLE_TYPE', vehicleCategoryId: 'vc-1', amount: 100 },
+          { ...baseRuleFields, id: 'ru-2', feeHeadId: 'fh-existing-unindexed', scope: 'COMMON', vehicleCategoryId: null, amount: 200 },
+          { ...baseRuleFields, id: 'ru-3', feeHeadId: 'fh-new-common', scope: 'COMMON', vehicleCategoryId: null, amount: 300 },
+        ],
+      );
+      assert.deepEqual(
+        sortFeeHeadsByDisplayOrder(withUnindexedExistingRule).map((fh) => fh.id),
+        ['fh-existing-ordered', 'fh-existing-unindexed', 'fh-new-common'],
+      );
+
+      // 5. Once reordered in FeeHeadManager, rule edits and adding another category rate to an existing VEHICLE_TYPE head preserve custom displayOrder
+      const reorderedInManager = afterSecondVehicleAdd.map((fh) => (
+        fh.id === 'fh-unruled-common' ? { ...fh, displayOrder: 0 } :
+        fh.id === 'fh-vehicle-2' ? { ...fh, displayOrder: 1 } :
+        fh.id === 'fh-unruled-vehicle' ? { ...fh, displayOrder: 2 } :
+        fh.id === 'fh-1' ? { ...fh, displayOrder: 3 } :
+        fh.id === 'fh-2' ? { ...fh, displayOrder: 4 } :
         fh
       ));
       const preserved = appendNewRuleFeeHeadsToDisplayOrder(
         reorderedInManager,
-        allRules,
-        allRules.map((rule) => (rule.id === 'r-3' ? { ...rule, amount: 400 } : rule)),
+        withSecondVehicleRule,
+        [
+          ...withSecondVehicleRule.map((rule) => (rule.id === 'r-3' ? { ...rule, amount: 400 } : rule)),
+          { ...baseRuleFields, id: 'r-6', feeHeadId: 'fh-unruled-vehicle', scope: 'VEHICLE_TYPE', vehicleCategoryId: 'vc-2', amount: 600 },
+        ],
       );
       assert.deepEqual(
-        sortFeeHeadsByDisplayOrder(preserved).map((fh) => fh.id),
-        ['fh-unruled-common', 'fh-1', 'fh-2', 'fh-unruled-vehicle'],
+        sortFeeHeadsByDisplayOrder(preserved).filter((fh) => fh.fiscalYear === '2083/84').map((fh) => fh.id),
+        ['fh-unruled-common', 'fh-vehicle-2', 'fh-unruled-vehicle', 'fh-1', 'fh-2'],
       );
     });
 

@@ -12,13 +12,53 @@ function compareText(left: string, right: string): number {
   return naturalCollator.compare(left, right);
 }
 
-function compareReceiptNumbers(left: string, right: string, multiplier: 1 | -1): number {
-  const leftNormalized = normalizeFeeHeadReceiptNumber(left);
-  const rightNormalized = normalizeFeeHeadReceiptNumber(right);
-  if (!leftNormalized && !rightNormalized) return 0;
-  if (!leftNormalized) return 1;
-  if (!rightNormalized) return -1;
-  return compareText(leftNormalized, rightNormalized) * multiplier;
+export type FeeHeadReceiptSortKey =
+  | { kind: 'numeric'; rank: 0; sequence: bigint; normalized: string }
+  | { kind: 'prefixed'; rank: 1; normalized: string }
+  | { kind: 'blank'; rank: 2; normalized: '' };
+
+const NUMERIC_SEQUENCE_PATTERN = /^\d+(?:\.\d+)*$/u;
+
+export function parseFeeHeadReceiptSortKey(value: string | null | undefined): FeeHeadReceiptSortKey {
+  const normalized = normalizeFeeHeadReceiptNumber(value);
+  if (!normalized) {
+    return { kind: 'blank', rank: 2, normalized: '' };
+  }
+  if (NUMERIC_SEQUENCE_PATTERN.test(normalized)) {
+    return {
+      kind: 'numeric',
+      rank: 0,
+      sequence: BigInt(normalized.replace(/\./gu, '')),
+      normalized,
+    };
+  }
+  return { kind: 'prefixed', rank: 1, normalized };
+}
+
+export function compareFeeHeadReceiptNumbers(
+  left: string | null | undefined,
+  right: string | null | undefined,
+  multiplier: 1 | -1,
+): number {
+  const leftKey = parseFeeHeadReceiptSortKey(left);
+  const rightKey = parseFeeHeadReceiptSortKey(right);
+  if (leftKey.rank !== rightKey.rank) {
+    return leftKey.rank - rightKey.rank;
+  }
+  if (leftKey.kind === 'blank' && rightKey.kind === 'blank') {
+    return 0;
+  }
+  if (leftKey.kind === 'numeric' && rightKey.kind === 'numeric') {
+    const seqDiff = leftKey.sequence < rightKey.sequence
+      ? -1
+      : leftKey.sequence > rightKey.sequence
+        ? 1
+        : 0;
+    const diff = seqDiff || compareText(leftKey.normalized, rightKey.normalized);
+    return diff === 0 ? 0 : diff * multiplier;
+  }
+  const diff = compareText(leftKey.normalized, rightKey.normalized);
+  return diff === 0 ? 0 : diff * multiplier;
 }
 
 export function sortFeeHeadReportRows<
@@ -29,25 +69,13 @@ export function sortFeeHeadReportRows<
   options?: { chronologicalFifo?: boolean },
 ): T[] {
   const copy = [...rows];
-  if (sortDirection === null) {
-    if (options?.chronologicalFifo) {
-      return copy.sort((first, second) => (
-        first.receipt.billingDate.localeCompare(second.receipt.billingDate)
-        || compareReceiptNumbers(first.receipt.receiptNumber, second.receipt.receiptNumber, 1)
-        || compareText(first.receipt.id, second.receipt.id)
-      ));
-    }
-    return copy.sort((first, second) => (
-      second.receipt.billingDate.localeCompare(first.receipt.billingDate)
-      || compareReceiptNumbers(first.receipt.receiptNumber, second.receipt.receiptNumber, -1)
-      || compareText(second.receipt.id, first.receipt.id)
-    ));
-  }
+  const multiplier: 1 | -1 = sortDirection === 'asc' || (sortDirection === null && options?.chronologicalFifo)
+    ? 1
+    : -1;
 
-  const multiplier: 1 | -1 = sortDirection === 'asc' ? 1 : -1;
   return copy.sort((first, second) => (
-    compareReceiptNumbers(first.receipt.receiptNumber, second.receipt.receiptNumber, multiplier)
-    || first.receipt.billingDate.localeCompare(second.receipt.billingDate) * multiplier
+    first.receipt.billingDate.localeCompare(second.receipt.billingDate) * multiplier
+    || compareFeeHeadReceiptNumbers(first.receipt.receiptNumber, second.receipt.receiptNumber, multiplier)
     || compareText(first.receipt.id, second.receipt.id) * multiplier
   ));
 }

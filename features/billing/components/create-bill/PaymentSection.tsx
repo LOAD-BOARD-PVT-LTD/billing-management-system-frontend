@@ -29,7 +29,6 @@ export const PaymentSection = memo(function PaymentSection({
 	vatRatePct = 0,
 	vatEnabled = false,
 	vatApplicable = vatAmount > 0,
-	onDiscountChange,
 	onSave,
 	isSaving,
 	isCheckingDuplicate,
@@ -66,7 +65,7 @@ export const PaymentSection = memo(function PaymentSection({
 						<Button
 							type="button"
 							size="xs"
-							className="h-8 whitespace-nowrap px-3 text-sm"
+							className="h-8 min-w-[142px] whitespace-nowrap px-3 text-sm"
 							disabled={isSaving || isCheckingDuplicate || disableSubmit}
 							loading={isSaving || isCheckingDuplicate}
 							onClick={() => onSave(paymentMethod, note)}
@@ -76,11 +75,23 @@ export const PaymentSection = memo(function PaymentSection({
 					</div>
 				</div>
 			</div>
-			{disabledReason && (
-				<p role="status" className="mt-1 border-t border-border pt-0.5 text-[11px] text-amber-800">
-					सेभ गर्दा यी कुरा सच्याउनुहोस्: {disabledReason}
-				</p>
-			)}
+			<div
+				className={`mt-1 flex h-5 min-w-0 items-center border-t pt-0.5 text-[11px] leading-4 ${
+					disabledReason ? 'border-border text-amber-800' : 'select-none border-transparent text-transparent'
+				}`}
+			>
+				{disabledReason ? (
+					<p
+						role="status"
+						className="min-w-0 truncate"
+						title={`सेभ गर्दा यी कुरा सच्याउनुहोस्: ${disabledReason}`}
+					>
+						सेभ गर्दा यी कुरा सच्याउनुहोस्: {disabledReason}
+					</p>
+				) : (
+					<span aria-hidden="true">&nbsp;</span>
+				)}
+			</div>
 			{error && <p role="alert" className="mt-1 border-t border-border pt-0.5 text-[11px] text-destructive">बिल सुरक्षित गर्न सकिएन: {error}</p>}
 		</section>
 	);

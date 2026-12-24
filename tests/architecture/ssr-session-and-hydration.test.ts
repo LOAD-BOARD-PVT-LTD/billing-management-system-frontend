@@ -10,6 +10,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { DELETE, GET, POST } from '@/app/api/auth/session/route';
 import { AuthProvider, useAuth } from '@/contexts/auth-context';
 import { BootstrapProvider, useBootstrapContext } from '@/contexts/bootstrap-context';
+import { Sidebar, SidebarProvider } from '@/components/ui/sidebar';
 import { AUTH_SESSION_COOKIE_NAMES } from '@/features/auth/api/token-storage';
 import { normalizeBootstrapPayload } from '@/features/bootstrap/api/bootstrap.api';
 import { createQueryClient } from '@/lib/query/query-client';
@@ -151,13 +152,15 @@ describe('Next.js 16 Dashboard SSR session cookies & provider hydration', () => 
       React.createElement(
         QueryClientProvider,
         { client: queryClient },
-        React.createElement(AuthProvider, {
-          initialUser: serverUser,
-          children: React.createElement(BootstrapProvider, {
-            initialBootstrap: serverBootstrap,
-            children: React.createElement(Probe),
-          }),
-        }),
+        React.createElement(
+          AuthProvider as React.ComponentType<Omit<React.ComponentProps<typeof AuthProvider>, 'children'>>,
+          { initialUser: serverUser },
+          React.createElement(
+            BootstrapProvider as React.ComponentType<Omit<React.ComponentProps<typeof BootstrapProvider>, 'children'>>,
+            { initialBootstrap: serverBootstrap },
+            React.createElement(Probe),
+          ),
+        ),
       ),
     );
     queryClient.clear();
@@ -193,5 +196,29 @@ describe('Next.js 16 Dashboard SSR session cookies & provider hydration', () => 
         `${relPath} must accept async searchParams`,
       );
     }
+  });
+
+  it('keeps desktop Sidebar SSR markup consistent across viewports and removes Suspense around SidebarNav', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(
+        SidebarProvider,
+        null,
+        React.createElement(Sidebar, { collapsible: 'icon' }, 'Nav'),
+      ),
+    );
+    assert.ok(html.includes('data-sidebar="sidebar"'));
+    assert.ok(html.includes('transition:width 200ms linear'));
+    assert.equal(html.includes('ease-linear'), false);
+
+    const sidebarSource = readWorkspaceFile('components', 'ui', 'sidebar.tsx');
+    assert.equal(/if\s*\(\s*isMobile\s*\)\s*\{\s*return\b/u.test(sidebarSource), false);
+    assert.ok(sidebarSource.includes('transition: "width 200ms linear"'));
+
+    const shellSource = readWorkspaceFile('app', '(dashboard)', 'dashboard', 'DashboardShell.tsx');
+    assert.equal(/<Suspense fallback=\{null\}>\s*<SidebarNav\s*\/>\s*<\/Suspense>/u.test(shellSource), false);
+
+    const sidebarNavSource = readWorkspaceFile('components', 'common', 'layout', 'SidebarNav.tsx');
+    assert.ok(sidebarNavSource.includes('SidebarSearchParamsReader'));
+    assert.ok(sidebarNavSource.includes('useBaseSidebarNavData'));
   });
 });

@@ -13,6 +13,8 @@ export interface VehicleStatusMetadata {
 export interface VehicleBlacklistRecord extends VehicleStatusMetadata {
   id: string;
   vehicleResourceId?: string;
+  memberNumber?: string;
+  billNumber?: string;
   vehicleId: string;
   vehicleNumber: string;
   vehicleType: string;

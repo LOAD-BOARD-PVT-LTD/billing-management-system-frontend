@@ -96,6 +96,7 @@ export const administrationKeys = {
   all: ['administration'] as const,
   billingEntities: () => [...administrationKeys.all, 'billing-entities'] as const,
   branches: () => [...administrationKeys.all, 'branches'] as const,
+  branchesAll: () => [...administrationKeys.all, 'branches', 'all'] as const,
   users: () => [...administrationKeys.all, 'users'] as const,
 };
 

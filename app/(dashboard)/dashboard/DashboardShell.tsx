@@ -167,9 +167,7 @@ export function DashboardShell({
 
   return (
     <SidebarProvider>
-      <Suspense fallback={null}>
-        <SidebarNav />
-      </Suspense>
+      <SidebarNav />
       <SidebarInset>
         {isSessionLoading ? (
           <div className="flex min-h-[60vh] flex-1 items-center justify-center p-6">

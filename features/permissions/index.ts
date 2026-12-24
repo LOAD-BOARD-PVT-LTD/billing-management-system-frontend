@@ -49,8 +49,10 @@ export {
 } from '@/features/permissions/utils/permission-helpers';
 export {
   canAccessRoute,
+  isSuperAdminOnlyDashboardPath,
   resolveRoutePermissionRule,
   ROUTE_PERMISSION_RULES,
+  SUPER_ADMIN_ONLY_DASHBOARD_ROUTES,
 } from '@/features/permissions/utils/route-permissions';
 export {
   checkPermissionRemote,
