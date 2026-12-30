@@ -57,7 +57,7 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
   const { user, isAuthenticated, isLoading: authLoading, authReady } = useAuth();
   const { bootstrap, isLoading: bootstrapLoading, refetch: refetchBootstrap } = useBootstrapContext();
   const isSuperAdmin = isSuperAdminRole(user?.role);
-  const hasBootstrapPermissions = Boolean(bootstrap?.permissions);
+  const hasBootstrapPermissions = Boolean(bootstrap?.permissions?.loaded);
 
   const query = useQuery({
     queryKey: permissionsKeys.me(user?.id, user?.tenantId, user?.role),

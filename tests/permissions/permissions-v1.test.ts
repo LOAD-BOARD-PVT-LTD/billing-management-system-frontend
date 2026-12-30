@@ -21,6 +21,8 @@ import {
   resolveFilterVisibility,
 } from '@/features/permissions';
 import { normalizeBootstrapPayload } from '@/features/bootstrap/api/bootstrap.api';
+import { seedBootstrapCaches } from '@/features/bootstrap/utils/seed-bootstrap-caches';
+import { permissionsKeys } from '@/lib/query/query-keys';
 import {
   buildPermissionNav,
   buildPrimaryNav,
@@ -628,5 +630,121 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
     assert.equal(canAccessDashboardPath('/dashboard/vehicle-information', true), false);
     assert.equal(canAccessDashboardPath('/dashboard/vehicle-information/detail', true), false);
     assert.equal(canAccessDashboardPath('/dashboard/vehicle-information', true, true), true);
+  });
+
+  it('handles legacy PermissionResource in bootstrap without blocking Admin effectivePermissions or overwriting valid caches', () => {
+    const lumbiniUser = {
+      id: 'admin@lumbinisangh.com',
+      tenantId: 'lumbini-truck-yatayat-byawasayi-sangh',
+      role: 'Admin' as const,
+      branchId: '23',
+    };
+    const legacyPermissionResource = {
+      id: 7,
+      resource_name: 'PermissionResource',
+      inner_content: {
+        userId: 7,
+        userRole: 'Admin',
+        userPermissions: {},
+        sthaniyaBranch: 'Lumbini Truck Yatayat Byawasayi Sangh',
+        Allowed: [{ actions: 'all', resources: 'all' }],
+      },
+      external_content: {
+        createdTime: '2026-11-24T10:27:20Z',
+      },
+    };
+    const lumbiniEffectivePermissions = {
+      schemaVersion: '1.0',
+      scopeType: 'EFFECTIVE',
+      tenantId: 'lumbini-truck-yatayat-byawasayi-sangh',
+      userId: '7',
+      role: 'Admin',
+      status: 'ACTIVE',
+      assignedBranchId: '1',
+      branchScope: 'ALL_BRANCHES',
+      branchIds: ['*'],
+      hasUserOverride: false,
+      allow: {
+        BillResource: ['CREATE', 'READ', 'UPDATE', 'CANCEL', 'CORRECT', 'PRINT', 'REPRINT'],
+        MemberResource: ['CREATE', 'READ', 'UPDATE'],
+        ReportResource: ['READ', 'EXPORT'],
+        SettingResource: ['READ', 'UPDATE'],
+        UserResource: ['CREATE', 'READ', 'UPDATE'],
+        VehicleResource: ['CREATE', 'READ', 'UPDATE'],
+      },
+      deny: {
+        BillResource: ['DELETE', 'REPAIR_INVOICE', 'VOID'],
+        SettingResource: ['MANAGE_FISCAL_YEAR', 'MANAGE_SMS'],
+      },
+      requireAudit: ['BillResource:CANCEL'],
+    };
+
+    // 1. Legacy-only PermissionResource in /bootstrap yields null so fallback works
+    const legacyOnlyBootstrap = normalizeBootstrapPayload(
+      {
+        user: { id: 7, role: 'Admin', tenantId: lumbiniUser.tenantId, branchId: '23' },
+        permissions: legacyPermissionResource,
+      },
+      lumbiniUser,
+    );
+    assert.ok(legacyOnlyBootstrap);
+    assert.equal(legacyOnlyBootstrap.permissions, null);
+
+    // 2. When both legacy permissions and v1 effectivePermissions are present, v1 wins with denies intact
+    const combinedBootstrap = normalizeBootstrapPayload(
+      {
+        user: { id: 7, role: 'Admin', tenantId: lumbiniUser.tenantId, branchId: '23' },
+        permissions: legacyPermissionResource,
+        effectivePermissions: lumbiniEffectivePermissions,
+      },
+      lumbiniUser,
+    );
+    assert.ok(combinedBootstrap?.permissions);
+    assert.equal(combinedBootstrap.permissions.loaded, true);
+    assert.equal(combinedBootstrap.permissions.source, 'v1');
+    assert.equal(combinedBootstrap.permissions.status, 'ACTIVE');
+    for (const route of [
+      '/dashboard',
+      '/dashboard/billing-new',
+      '/dashboard/receipts',
+      '/dashboard/members',
+      '/dashboard/settings',
+      '/dashboard/users',
+    ]) {
+      assert.equal(canAccessRoute(route, combinedBootstrap.permissions), true, `Expected Admin access to ${route}`);
+    }
+    assert.equal(evaluatePermission(combinedBootstrap.permissions, { resource: 'BillResource', action: 'DELETE' }), false);
+    assert.equal(evaluatePermission(combinedBootstrap.permissions, { resource: 'BillResource', action: 'REPAIR_INVOICE' }), false);
+    assert.equal(evaluatePermission(combinedBootstrap.permissions, { resource: 'SettingResource', action: 'MANAGE_SMS' }), false);
+    assert.equal(canAccessRoute('/dashboard/vehicle-information', combinedBootstrap.permissions), false);
+
+    // 3. Explicitly INACTIVE v1 policy stays loaded=true and denies access
+    const inactiveBootstrap = normalizeBootstrapPayload(
+      {
+        user: { id: 7, role: 'Admin', tenantId: lumbiniUser.tenantId, branchId: '23' },
+        permissions: { ...lumbiniEffectivePermissions, status: 'INACTIVE' },
+      },
+      lumbiniUser,
+    );
+    assert.ok(inactiveBootstrap?.permissions);
+    assert.equal(inactiveBootstrap.permissions.loaded, true);
+    assert.equal(inactiveBootstrap.permissions.status, 'INACTIVE');
+    assert.equal(canAccessRoute('/dashboard', inactiveBootstrap.permissions), false);
+
+    // 4. seedBootstrapCaches does not overwrite an existing valid permissions entry when bootstrap.permissions is null or unloaded
+    const queryClient = new QueryClient();
+    const permKey = permissionsKeys.me(lumbiniUser.id, lumbiniUser.tenantId, lumbiniUser.role);
+    queryClient.setQueryData(permKey, combinedBootstrap.permissions);
+
+    seedBootstrapCaches(queryClient, legacyOnlyBootstrap, lumbiniUser);
+    assert.deepEqual(queryClient.getQueryData(permKey), combinedBootstrap.permissions);
+
+    seedBootstrapCaches(
+      queryClient,
+      { ...legacyOnlyBootstrap, permissions: EMPTY_DENY_ALL_PERMISSIONS },
+      lumbiniUser,
+    );
+    assert.deepEqual(queryClient.getQueryData(permKey), combinedBootstrap.permissions);
+    queryClient.clear();
   });
 });

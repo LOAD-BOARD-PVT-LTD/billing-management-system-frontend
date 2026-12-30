@@ -29,6 +29,7 @@ type BackendLoginResponse = {
   sanghBranch?: string;
   SanghBranch?: string;
   sangh_branch?: string;
+  effectivePermissions?: unknown;
   permissionPolicy?: unknown;
   permissionResource?: unknown;
   allBranches?: boolean;
@@ -234,7 +235,7 @@ export async function loginRequest(
     branchId: user.branchId ?? null,
   });
 
-  const embeddedPermissions = result.permissionResource ?? result.permissionPolicy;
+  const embeddedPermissions = result.effectivePermissions ?? result.permissionPolicy ?? result.permissionResource;
   const embeddedAccess = Array.isArray(result.sthaniyaBranches) || result.allBranches !== undefined
     ? {
         sthaniyaBranches: Array.isArray(result.sthaniyaBranches) ? result.sthaniyaBranches : [],

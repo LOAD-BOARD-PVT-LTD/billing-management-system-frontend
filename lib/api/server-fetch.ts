@@ -27,6 +27,7 @@ import {
   createSuperAdminPermissions,
   isSuperAdminRole,
   normalizePermissionCatalog,
+  normalizePermissionsResponse,
   normalizeRolePolicy,
 } from '@/features/permissions/utils/normalize-permissions';
 import { evaluatePermission } from '@/features/permissions/utils/permission-helpers';
@@ -295,7 +296,20 @@ export const getServerBootstrap = cache(async (): Promise<BootstrapPayload | nul
   const payload = await serverFetchJson<unknown>(endpoints.bootstrap, { session });
   if (!payload) return null;
 
-  return normalizeBootstrapPayload(payload, session.user);
+  const normalized = normalizeBootstrapPayload(payload, session.user);
+  if (normalized && !normalized.permissions?.loaded && !isSuperAdminRole(session.user.role)) {
+    const permissionsPayload = await serverFetchJson<unknown>(endpoints.permissions.me, { session });
+    if (permissionsPayload) {
+      const normalizedPermissions = normalizePermissionsResponse(permissionsPayload, session.user);
+      if (normalizedPermissions.loaded) {
+        return {
+          ...normalized,
+          permissions: normalizedPermissions,
+        };
+      }
+    }
+  }
+  return normalized;
 });
 
 export function resolveServerFiscalYear(

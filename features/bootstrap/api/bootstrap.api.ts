@@ -158,6 +158,8 @@ export function normalizeBootstrapPayload(
 
   const hasKnownBootstrapSection = (
     'permissions' in data
+    || 'effectivePermissions' in data
+    || 'permissionPolicy' in data
     || 'access' in data
     || 'branches' in data
     || 'billingEntities' in data
@@ -184,10 +186,21 @@ export function normalizeBootstrapPayload(
       }
     : null;
 
-  const rawPermissions = data.permissions ?? data.permissionPolicy ?? data.permissionResource;
-  const permissions = rawPermissions
-    ? normalizePermissionsResponse(rawPermissions, normalizedUserContext)
-    : null;
+  const permissionCandidates = [
+    data.effectivePermissions,
+    data.permissionPolicy,
+    data.permissions,
+    data.permissionResource,
+  ];
+  let permissions: NormalizedPermissions | null = null;
+  for (const candidate of permissionCandidates) {
+    if (!candidate) continue;
+    const normalized = normalizePermissionsResponse(candidate, normalizedUserContext);
+    if (normalized.loaded) {
+      permissions = normalized;
+      break;
+    }
+  }
 
   const rawAccess = data.access;
   const access = rawAccess && typeof rawAccess === 'object'

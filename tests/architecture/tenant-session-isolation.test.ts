@@ -266,4 +266,67 @@ describe('Tenant session isolation and logout cleanup', () => {
       null,
     );
   });
+
+  it('loginRequest prioritizes effectivePermissions over legacy permissionResource', async () => {
+    const env = setupBrowserStorageEnv();
+    restoreEnv = env.restore;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const adminToken = createFakeJwt({
+      sub: 'admin@lumbinisangh.com',
+      email: 'admin@lumbinisangh.com',
+      role: 'Admin',
+      tenantId: 'lumbini-truck-yatayat-byawasayi-sangh',
+      sanghBranch: 'Lumbini Truck Yatayat Byawasayi Sangh',
+      branchId: '1',
+      exp: nowSec + 3600,
+    });
+    const effectivePermissions = {
+      schemaVersion: '1.0',
+      scopeType: 'EFFECTIVE',
+      tenantId: 'lumbini-truck-yatayat-byawasayi-sangh',
+      userId: '7',
+      role: 'Admin',
+      status: 'ACTIVE',
+      assignedBranchId: '1',
+      branchScope: 'ALL_BRANCHES',
+      branchIds: ['*'],
+      allow: { BillResource: ['CREATE', 'READ'] },
+      deny: { BillResource: ['DELETE', 'REPAIR_INVOICE'] },
+    };
+    const legacyPermissionResource = {
+      id: 7,
+      resource_name: 'PermissionResource',
+      inner_content: {
+        userId: 7,
+        userRole: 'Admin',
+        userPermissions: {},
+        Allowed: [{ actions: 'all', resources: 'all' }],
+      },
+    };
+
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/backend-api/auth/login')) {
+        return new Response(
+          JSON.stringify({
+            id: 7,
+            email: 'admin@lumbinisangh.com',
+            role: 'Admin',
+            token: adminToken,
+            tenantId: 'lumbini-truck-yatayat-byawasayi-sangh',
+            sanghBranch: 'Lumbini Truck Yatayat Byawasayi Sangh',
+            branchId: '1',
+            permissionResource: legacyPermissionResource,
+            effectivePermissions,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(null, { status: 200 });
+    };
+
+    const result = await loginRequest({ email: 'admin@lumbinisangh.com', password: 'pw' });
+    assert.deepEqual(result.embeddedPermissions, effectivePermissions);
+  });
 });

@@ -17,7 +17,7 @@ export function seedBootstrapCaches(
 ): void {
   if (!bootstrap || !user) return;
   const updatedAt = Date.now();
-  if (bootstrap.permissions) {
+  if (bootstrap.permissions?.loaded) {
     queryClient.setQueryData(
       permissionsKeys.me(user.id, user.tenantId, user.role),
       bootstrap.permissions,
