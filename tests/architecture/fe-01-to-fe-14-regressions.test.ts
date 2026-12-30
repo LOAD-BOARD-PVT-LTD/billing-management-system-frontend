@@ -215,15 +215,15 @@ describe('FE-01 to FE-14 regressions & conflict resolutions', () => {
     assert.ok(hookSource.includes('enabled: enabled && !tenantBranch'));
   });
 
-  test('FE-08 & FE-12: Samanya uses टिप्पणी label, suppresses note in PDF remarks, and prefixes भुक्तानी प्रकार (...)', () => {
+  test('FE-08 & FE-12: Samanya uses टिप्पणी label, suppresses note in PDF remarks, and formats paymentMethod | tippani', () => {
     const generalSource = readWorkspaceFile('features', 'billing', 'components', 'create-bill', 'GeneralBillingWorkspace.tsx');
     assert.ok(generalSource.includes('टिप्पणी (ऐच्छिक)'));
 
     const pdfGenSource = readWorkspaceFile('features', 'receipts', 'services', 'receipt-pdf-generator.ts');
     assert.ok(pdfGenSource.includes("formatReceiptCombinedRemarks(bill.content.paymentMethod, isGeneralBill ? '' : bill.content.note)"));
 
-    assert.equal(formatReceiptCombinedRemarks('Cash', ''), 'भुक्तानी प्रकार (नगद)');
-    assert.equal(formatReceiptCombinedRemarks('नगद', 'टिप्पणी'), 'भुक्तानी प्रकार (नगद) | टिप्पणी');
+    assert.equal(formatReceiptCombinedRemarks('Cash', ''), 'नगद');
+    assert.equal(formatReceiptCombinedRemarks('नगद', 'टिप्पणी'), 'नगद | टिप्पणी');
 
     const printableSource = readWorkspaceFile('features', 'receipts', 'components', 'PrintableBillReceipt.tsx');
     assert.equal(printableSource.includes('setIsVoided(voided)'), false);

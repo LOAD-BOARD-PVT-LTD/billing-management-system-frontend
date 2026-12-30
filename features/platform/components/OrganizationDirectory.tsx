@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Building2, MoreHorizontal, Plus, RefreshCw, Search } from 'lucide-react';
 
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -128,9 +129,15 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
     }
   };
 
+  const activeCount = useMemo(
+    () => organizations.filter((organization) => organization.status === 'ACTIVE').length,
+    [organizations],
+  );
+  const inactiveCount = organizations.length - activeCount;
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+      <div className="animate-dash-enter flex flex-col justify-between gap-3 rounded-2xl border border-border/80 bg-gradient-to-r from-white via-white to-[#FFF6F0]/60 p-4 shadow-xs sm:flex-row sm:items-center sm:p-5">
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#EA5A29]">
             Multi-tenant directory
@@ -169,6 +176,23 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
           </Button>
         </div>
       </div>
+
+      {!editorState ? (
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Card className="dash-card-interactive rounded-xl border-border/80 bg-white p-4 shadow-none hover:border-[#EA5A29]/30 hover:shadow-xs">
+            <p className="text-xs font-medium text-muted-foreground">Total Entities</p>
+            <p className="mt-1.5 text-2xl font-bold tracking-tight tabular-nums text-[#111215]">{organizations.length}</p>
+          </Card>
+          <Card className="dash-card-interactive rounded-xl border-border/80 bg-white p-4 shadow-none hover:border-emerald-300/60 hover:shadow-xs">
+            <p className="text-xs font-medium text-muted-foreground">Active</p>
+            <p className="mt-1.5 text-2xl font-bold tracking-tight tabular-nums text-emerald-700">{activeCount}</p>
+          </Card>
+          <Card className="dash-card-interactive rounded-xl border-border/80 bg-white p-4 shadow-none hover:border-slate-300 hover:shadow-xs">
+            <p className="text-xs font-medium text-muted-foreground">Inactive</p>
+            <p className="mt-1.5 text-2xl font-bold tracking-tight tabular-nums text-slate-600">{inactiveCount}</p>
+          </Card>
+        </div>
+      ) : null}
 
       {editorState ? (
         <OrganizationFormPanel
@@ -287,13 +311,11 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
             </thead>
             <tbody className="divide-y divide-border">
               {isLoading ? (
-                Array.from({ length: 4 }).map((_, idx) => (
-                  <tr key={idx}>
-                    <td colSpan={7} className="px-4 py-3">
-                      <div className="h-6 animate-pulse rounded bg-slate-100" />
-                    </td>
-                  </tr>
-                ))
+                <tr>
+                  <td colSpan={7} className="px-4">
+                    <LoadingSpinner size="sm" label="Loading organizations..." className="justify-center py-10" />
+                  </td>
+                </tr>
               ) : pageRows.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-12 text-center">

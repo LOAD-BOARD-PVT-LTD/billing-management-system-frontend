@@ -25,7 +25,7 @@ export const DEFAULT_COMPANY_BRANDING: CompanyBrandingOptions = {
 export type ResolvableBrandingEntity = Pick<
   BillingEntityRecord,
   'id' | 'registrationNumber' | 'panNumber'
-> & Partial<Pick<BillingEntityRecord, 'entity' | 'address' | 'isDefault' | 'status' | 'logoUrl'>>;
+> & Partial<Pick<BillingEntityRecord, 'entity' | 'address' | 'isDefault' | 'status' | 'logoUrl' | 'email'>>;
 
 function readBrandingText(record: Record<string, unknown>, keys: readonly string[]): string {
   for (const key of keys) {
@@ -81,6 +81,7 @@ export function extractBrandingEntities(payload: unknown): ResolvableBrandingEnt
       'registration_number',
     ]);
     const panNumber = readBrandingText(inner, ['PAN number', 'panNumber', 'pan_number', 'pan']);
+    const email = readBrandingText(inner, ['Email', 'email']);
     const rawLogoUrl = readBrandingText(inner, ['logoUrl', 'logo_url', 'LogoUrl', 'logo']);
     const logoUrl = rawLogoUrl && isValidBillingEntityLogoUrl(rawLogoUrl) ? rawLogoUrl : undefined;
 
@@ -92,6 +93,7 @@ export function extractBrandingEntities(payload: unknown): ResolvableBrandingEnt
       status,
       registrationNumber,
       panNumber,
+      ...(email ? { email } : {}),
       ...(logoUrl ? { logoUrl } : {}),
     });
   }
@@ -179,14 +181,27 @@ export function resolveBillBranding(
         .filter((branch) => branch.name.length > 0 && branch.phoneNumbers.length > 0)
       : undefined
   );
+  const email = (
+    activeTemplate?.emailOverride?.trim()
+    || itemEntity?.email?.trim()
+    || defaultEntity?.email?.trim()
+    || undefined
+  );
+  const organizationNameEnglish = activeTemplate?.organizationNameEnglish?.trim() || undefined;
+  const noticeTitle = activeTemplate?.noticeTitle?.trim() || undefined;
+  const noticeLines = (activeTemplate?.noticeLines ?? [])
+    .map((line) => line.trim())
+    .filter(Boolean);
   const receiptTitle = activeTemplate?.receiptTitle?.trim() || 'नगदी रसिद';
   const footerNote = activeTemplate?.footerNote?.trim() || undefined;
 
   return {
     ...(name ? { name } : {}),
+    ...(organizationNameEnglish ? { organizationNameEnglish } : {}),
     ...(officeAddress ? { officeAddress } : {}),
     ...(regionalOfficeText ? { regionalOfficeText } : { regionalOfficeText: '' }),
     ...(organizationPurpose ? { organizationPurpose } : {}),
+    ...(email ? { email } : {}),
     ...(registrationNumber ? { registrationNumber } : {}),
     ...(panNumber ? { panNumber } : {}),
     ...(logoUrl ? { logoUrl } : {}),
@@ -196,7 +211,10 @@ export function resolveBillBranding(
     ...(activeTemplate?.showPanNumber !== undefined ? { showPanNumber: activeTemplate.showPanNumber } : {}),
     ...(activeTemplate?.showRegistrationNumber !== undefined ? { showRegistrationNumber: activeTemplate.showRegistrationNumber } : {}),
     ...(activeTemplate?.showBranchContacts !== undefined ? { showBranchContacts: activeTemplate.showBranchContacts } : {}),
+    ...(activeTemplate?.showWatermark !== undefined ? { showWatermark: activeTemplate.showWatermark } : {}),
     ...(contactBranches && contactBranches.length > 0 ? { contactBranches } : {}),
+    ...(noticeTitle ? { noticeTitle } : {}),
+    ...(noticeLines.length > 0 ? { noticeLines } : {}),
     ...(footerNote ? { footerNote } : {}),
   };
 }

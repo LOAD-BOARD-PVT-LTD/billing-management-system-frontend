@@ -46,7 +46,14 @@ export interface LodbodIntegrationSettings {
   allowedFeeHeadIds: string[];
 }
 
-export type ReceiptTemplatePreset = 'classic_standard' | 'modern_bordered' | 'compact_thermal';
+export type ReceiptTemplatePreset = 'classic_standard' | 'modern_bordered' | 'compact_thermal' | 'lumbini_official';
+
+export const LUMBINI_DEFAULT_NOTICE_LINES: readonly string[] = [
+  'संघबाट दुर्घटना सुविधा प्राप्त गर्न दर्ता, मासिक शुल्क तथा तेश्रो पक्ष बीमा अनिवार्य गरिएको छ।',
+  'मासिक शुल्कको म्याद समाप्त हुनासाथ पुनः मासिक शुल्क काट्नुहोला अन्यथा संघ जवाफदेही हुने छैन।',
+  'संघको बसन्तपुर धर्मकाटाँमा अनिवार्य तौल गराउनुपर्नेछ। अन्यथा संघबाट दुर्घटना सुविधाबाट बन्चित हुने छ।',
+  'बिलबुक, जाँचपास, परमिट कागज पत्र फेल भएको खण्डमा जवाफदेही स्वयम् गाडी धनीको हुनेछ, संघको जवाफदेही हुनेछैन।',
+];
 
 export interface ReceiptTemplateContactBranch {
   name: string;
@@ -56,30 +63,40 @@ export interface ReceiptTemplateContactBranch {
 export interface ReceiptTemplateSettings {
   layout: ReceiptTemplatePreset;
   organizationNameOverride: string;
+  organizationNameEnglish: string;
   officeAddressOverride: string;
   regionalOfficeText: string;
+  emailOverride: string;
   organizationPurpose: string;
   receiptTitle: string;
   showLogo: boolean;
   showPanNumber: boolean;
   showRegistrationNumber: boolean;
   showBranchContacts: boolean;
+  showWatermark: boolean;
   contactBranches: ReceiptTemplateContactBranch[];
+  noticeTitle: string;
+  noticeLines: string[];
   footerNote: string;
 }
 
 export const DEFAULT_RECEIPT_TEMPLATE_SETTINGS: ReceiptTemplateSettings = {
   layout: 'classic_standard',
   organizationNameOverride: '',
+  organizationNameEnglish: '',
   officeAddressOverride: '',
   regionalOfficeText: '',
+  emailOverride: '',
   organizationPurpose: 'सदस्यता / सदस्यता नवीकरण / हितकोष शुल्क',
   receiptTitle: 'नगदी रसिद',
   showLogo: true,
   showPanNumber: true,
   showRegistrationNumber: true,
   showBranchContacts: true,
+  showWatermark: true,
   contactBranches: [],
+  noticeTitle: 'नोट:',
+  noticeLines: [],
   footerNote: '',
 };
 
@@ -315,10 +332,24 @@ function normalizeLodbodIntegrationSettings(raw: unknown): LodbodIntegrationSett
 }
 
 function normalizeReceiptTemplatePreset(value: unknown): ReceiptTemplatePreset {
-  if (value === 'modern_bordered' || value === 'compact_thermal' || value === 'classic_standard') {
+  if (
+    value === 'modern_bordered'
+    || value === 'compact_thermal'
+    || value === 'lumbini_official'
+    || value === 'classic_standard'
+  ) {
     return value;
   }
   return 'classic_standard';
+}
+
+function normalizeReceiptTemplateNoticeLines(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is string => typeof entry === 'string')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .slice(0, 10);
 }
 
 function normalizeReceiptTemplateContactBranches(value: unknown): ReceiptTemplateContactBranch[] {
@@ -348,6 +379,7 @@ export function normalizeReceiptTemplateRecord(raw: unknown): ReceiptTemplateSet
     return {
       ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
       contactBranches: [],
+      noticeLines: [],
     };
   }
   const readStr = (key: string, fallback: string) => (
@@ -359,15 +391,20 @@ export function normalizeReceiptTemplateRecord(raw: unknown): ReceiptTemplateSet
   return {
     layout: normalizeReceiptTemplatePreset(rec.layout),
     organizationNameOverride: readStr('organizationNameOverride', ''),
+    organizationNameEnglish: readStr('organizationNameEnglish', ''),
     officeAddressOverride: readStr('officeAddressOverride', ''),
     regionalOfficeText: readStr('regionalOfficeText', ''),
+    emailOverride: readStr('emailOverride', ''),
     organizationPurpose: readStr('organizationPurpose', DEFAULT_RECEIPT_TEMPLATE_SETTINGS.organizationPurpose),
     receiptTitle: readStr('receiptTitle', DEFAULT_RECEIPT_TEMPLATE_SETTINGS.receiptTitle) || DEFAULT_RECEIPT_TEMPLATE_SETTINGS.receiptTitle,
     showLogo: readBool('showLogo', true),
     showPanNumber: readBool('showPanNumber', true),
     showRegistrationNumber: readBool('showRegistrationNumber', true),
     showBranchContacts: readBool('showBranchContacts', true),
+    showWatermark: readBool('showWatermark', true),
     contactBranches: normalizeReceiptTemplateContactBranches(rec.contactBranches),
+    noticeTitle: readStr('noticeTitle', DEFAULT_RECEIPT_TEMPLATE_SETTINGS.noticeTitle) || DEFAULT_RECEIPT_TEMPLATE_SETTINGS.noticeTitle,
+    noticeLines: normalizeReceiptTemplateNoticeLines(rec.noticeLines),
     footerNote: readStr('footerNote', ''),
   };
 }

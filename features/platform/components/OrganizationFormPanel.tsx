@@ -167,6 +167,7 @@ export function OrganizationFormPanel({
         value: updater({
           ...base,
           contactBranches: base.contactBranches.map((entry) => ({ ...entry })),
+          noticeLines: [...base.noticeLines],
         }),
       };
     });
@@ -718,6 +719,7 @@ export function OrganizationFormPanel({
                     disabled={isBusy}
                     organizationName={fields.entity}
                     officeAddress={fields.address}
+                    email={fields.email}
                     logoUrl={resolvedLogoPreviewUrl}
                     panNumber={fields.panNumber}
                     registrationNumber={fields.registrationNumber}

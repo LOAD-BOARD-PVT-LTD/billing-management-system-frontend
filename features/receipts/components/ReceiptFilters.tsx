@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
-import { FilterX, Search, SlidersHorizontal } from 'lucide-react';
+import { FilterX, Search } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -63,10 +63,10 @@ export function ReceiptFilters({
   );
 
   return (
-    <section aria-label="रसिद खोज तथा फिल्टर" className="rounded-lg border border-border/80 bg-card p-4 shadow-sm">
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(15rem,1.6fr)_repeat(2,minmax(10rem,0.75fr))]">
-        <div className="space-y-1.5">
-          <label htmlFor="receipt-search" className="text-xs font-medium">खोज</label>
+    <section aria-label="रसिद खोज तथा फिल्टर" className="rounded-lg border border-border/80 bg-card p-3 shadow-sm">
+      <div className="flex flex-wrap items-end gap-2 lg:flex-nowrap">
+        <div className="min-w-[12rem] flex-[1.6_1_0%] space-y-1 lg:min-w-0">
+          <label htmlFor="receipt-search" className="block truncate text-xs font-medium leading-tight">खोज</label>
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <Input
@@ -81,24 +81,78 @@ export function ReceiptFilters({
                 }
               }}
               placeholder="रसिद नं. / सवारी नं. / धनी-संचालक नाम / फोन..."
-              className="h-10 pl-9"
+              className="h-9 pl-9 text-xs"
             />
           </div>
         </div>
-        <fieldset className="min-w-0 space-y-1.5"><legend className="text-xs font-medium">भु. मिति (बाट)</legend><NepaliDatePicker value={fromLocalDateValue(filters.dateFrom)} onChange={(date) => onUpdate('dateFrom', toLocalDateValue(date))} placeholder="मिति छान्नुहोस्..." /></fieldset>
-        <fieldset className="min-w-0 space-y-1.5"><legend className="text-xs font-medium">भु. मिति (सम्म)</legend><NepaliDatePicker value={fromLocalDateValue(filters.dateTo)} onChange={(date) => onUpdate('dateTo', toLocalDateValue(date))} placeholder="मिति छान्नुहोस्..." /></fieldset>
-      </div>
-      <div className="mt-3 border-t border-border pt-3">
-        <div className="mb-3 flex items-center gap-2 text-xs font-medium text-muted-foreground"><SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />फिल्टर</div>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[repeat(3,minmax(10rem,1fr))_auto]">
-          {showBranchFilter ? (
-            <div className="space-y-1.5"><label htmlFor="receipt-branch" className="text-xs font-medium">शाखा</label><Select value={filters.branch} onValueChange={(value) => onUpdate('branch', value)}><SelectTrigger id="receipt-branch" className="h-10"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">सबै शाखा</SelectItem>{branchOptions.map((branch) => <SelectItem key={branch} value={branch}>{formatReceiptBranchOptionLabel(branch, branches)}</SelectItem>)}</SelectContent></Select></div>
-          ) : null}
-          {showUserFilter ? (
-            <div className="space-y-1.5"><label htmlFor="receipt-user" className="text-xs font-medium">प्रयोगकर्ता</label><Select value={filters.user} onValueChange={(value) => onUpdate('user', value)}><SelectTrigger id="receipt-user" className="h-10"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">सबै प्रयोगकर्ता</SelectItem>{userOptions.map((user) => <SelectItem key={user} value={user}>{user}</SelectItem>)}</SelectContent></Select></div>
-          ) : null}
-          <div className="space-y-1.5"><label htmlFor="receipt-status" className="text-xs font-medium">स्थिति</label><Select value={filters.status} onValueChange={(value) => onUpdate('status', value)}><SelectTrigger id="receipt-status" className="h-10"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">सबै स्थिति</SelectItem><SelectItem value="PAID">भुक्तानी</SelectItem><SelectItem value="PENDING">बाँकी</SelectItem><SelectItem value="CANCELLED">रद्द</SelectItem></SelectContent></Select></div>
-          <div className="flex items-end"><Button type="button" variant="ghost" size="sm" disabled={!isFiltered} onClick={onClear} className="gap-2 text-muted-foreground"><FilterX className="h-4 w-4" aria-hidden="true" />फिल्टर हटाउनुहोस्</Button></div>
+        <div className="min-w-[8.5rem] flex-[1_1_0%] space-y-1 lg:min-w-0">
+          <label htmlFor="receipt-date-from" className="block truncate text-xs font-medium leading-tight">भु. मिति (बाट)</label>
+          <NepaliDatePicker
+            id="receipt-date-from"
+            className="h-9 px-2.5 text-xs"
+            value={fromLocalDateValue(filters.dateFrom)}
+            onChange={(date) => onUpdate('dateFrom', toLocalDateValue(date))}
+            placeholder="मिति छान्नुहोस्"
+          />
+        </div>
+        <div className="min-w-[8.5rem] flex-[1_1_0%] space-y-1 lg:min-w-0">
+          <label htmlFor="receipt-date-to" className="block truncate text-xs font-medium leading-tight">भु. मिति (सम्म)</label>
+          <NepaliDatePicker
+            id="receipt-date-to"
+            className="h-9 px-2.5 text-xs"
+            value={fromLocalDateValue(filters.dateTo)}
+            onChange={(date) => onUpdate('dateTo', toLocalDateValue(date))}
+            placeholder="मिति छान्नुहोस्"
+          />
+        </div>
+        {showBranchFilter ? (
+          <div className="min-w-[8rem] flex-[0.95_1_0%] space-y-1 lg:min-w-0">
+            <label htmlFor="receipt-branch" className="block truncate text-xs font-medium leading-tight">शाखा</label>
+            <Select value={filters.branch} onValueChange={(value) => onUpdate('branch', value)}>
+              <SelectTrigger id="receipt-branch" className="h-9 px-2.5 text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">सबै शाखा</SelectItem>
+                {branchOptions.map((branch) => <SelectItem key={branch} value={branch}>{formatReceiptBranchOptionLabel(branch, branches)}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        ) : null}
+        {showUserFilter ? (
+          <div className="min-w-[8rem] flex-[0.95_1_0%] space-y-1 lg:min-w-0">
+            <label htmlFor="receipt-user" className="block truncate text-xs font-medium leading-tight">प्रयोगकर्ता</label>
+            <Select value={filters.user} onValueChange={(value) => onUpdate('user', value)}>
+              <SelectTrigger id="receipt-user" className="h-9 px-2.5 text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">सबै प्रयोगकर्ता</SelectItem>
+                {userOptions.map((user) => <SelectItem key={user} value={user}>{user}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        ) : null}
+        <div className="min-w-[7rem] flex-[0.8_1_0%] space-y-1 lg:min-w-0">
+          <label htmlFor="receipt-status" className="block truncate text-xs font-medium leading-tight">स्थिति</label>
+          <Select value={filters.status} onValueChange={(value) => onUpdate('status', value)}>
+            <SelectTrigger id="receipt-status" className="h-9 px-2.5 text-xs"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">सबै स्थिति</SelectItem>
+              <SelectItem value="PAID">भुक्तानी</SelectItem>
+              <SelectItem value="PENDING">बाँकी</SelectItem>
+              <SelectItem value="CANCELLED">रद्द</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="shrink-0">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={!isFiltered}
+            onClick={onClear}
+            className="h-9 gap-1.5 whitespace-nowrap px-2.5 text-xs text-muted-foreground"
+          >
+            <FilterX className="h-3.5 w-3.5" aria-hidden="true" />
+            फिल्टर हटाउनुहोस्
+          </Button>
         </div>
       </div>
     </section>

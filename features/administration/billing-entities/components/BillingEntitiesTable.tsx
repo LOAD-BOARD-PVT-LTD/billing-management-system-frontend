@@ -47,14 +47,14 @@ export function BillingEntitiesTable({
     <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Entity</TableHead>
-            <TableHead>Registration / PAN</TableHead>
-            <TableHead>Contact</TableHead>
-            <TableHead>Address</TableHead>
-            <TableHead>Default</TableHead>
-            <TableHead className="whitespace-nowrap">VAT / Non-VAT</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead className="w-16 text-right">Action</TableHead>
+            <TableHead>बिलिङ इकाइ</TableHead>
+            <TableHead>दर्ता नं. / प्यान नं.</TableHead>
+            <TableHead>सम्पर्क</TableHead>
+            <TableHead>ठेगाना</TableHead>
+            <TableHead>मुख्य</TableHead>
+            <TableHead className="whitespace-nowrap">भ्याट / गैर-भ्याट</TableHead>
+            <TableHead>अवस्था</TableHead>
+            <TableHead className="w-16 text-right">कार्य</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -64,9 +64,9 @@ export function BillingEntitiesTable({
             const isPrimaryLocked = isConfigFallbackPrimary || (record.isDefault && (!canManageEntities || !canManagePrimaryEntity));
             const isRowLocked = !canManageEntities || isPrimaryLocked;
             const editLockedTitle = isPrimaryLocked
-              ? 'मुख्य Entity SuperAdmin प्लेटफर्मबाट मात्र सम्पादन गर्न मिल्छ।'
+              ? 'मुख्य इकाइ SuperAdmin प्लेटफर्मबाट मात्र सम्पादन गर्न मिल्छ।'
               : isRowLocked
-                ? 'Billing Entity SuperAdmin प्लेटफर्मबाट मात्र सम्पादन गर्न मिल्छ।'
+                ? 'बिलिङ इकाइ SuperAdmin प्लेटफर्मबाट मात्र सम्पादन गर्न मिल्छ।'
                 : undefined;
             return (
             <TableRow
@@ -88,7 +88,7 @@ export function BillingEntitiesTable({
                     <div className="font-medium text-foreground">{record.entity}</div>
                     <div className="text-xs text-muted-foreground">
                       {isPrimaryLocked
-                        ? 'मुख्य Entity SuperAdmin / organization configuration बाट व्यवस्थापन हुन्छ।'
+                        ? 'मुख्य इकाइ SuperAdmin / संस्था सेटिङ्सबाट व्यवस्थापन हुन्छ।'
                         : record.email}
                     </div>
                   </div>
@@ -96,14 +96,14 @@ export function BillingEntitiesTable({
               </TableCell>
               <TableCell>
                 <div>{record.registrationNumber}</div>
-                <div className="text-xs text-muted-foreground">PAN: {record.panNumber}</div>
+                <div className="text-xs text-muted-foreground">प्यान नं.: {record.panNumber}</div>
               </TableCell>
               <TableCell>
                 <div>{record.contactPerson}</div>
                 <div className="text-xs text-muted-foreground">{record.phoneNumber}</div>
               </TableCell>
               <TableCell className="max-w-52 whitespace-normal">{record.address}</TableCell>
-              <TableCell>{record.isDefault ? <Badge variant="default">Default</Badge> : '—'}</TableCell>
+              <TableCell>{record.isDefault ? <Badge variant="default">मुख्य</Badge> : '—'}</TableCell>
               <TableCell className="whitespace-nowrap">
                 {isVatApplied ? (
                   <Badge
@@ -132,7 +132,7 @@ export function BillingEntitiesTable({
                   )}
                 >
                   <SelectTrigger
-                    aria-label={`Change ${record.entity} status`}
+                    aria-label={`${record.entity} को अवस्था परिवर्तन गर्नुहोस्`}
                     className="h-8 w-32 border-0 p-0 shadow-none focus:ring-0"
                   >
                     <Badge variant={record.status === 'ACTIVE' ? 'success' : 'secondary'}>
@@ -140,8 +140,8 @@ export function BillingEntitiesTable({
                     </Badge>
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="ACTIVE">Active</SelectItem>
-                    <SelectItem value="INACTIVE">Inactive</SelectItem>
+                    <SelectItem value="ACTIVE">सक्रिय</SelectItem>
+                    <SelectItem value="INACTIVE">निष्क्रिय</SelectItem>
                   </SelectContent>
                 </Select>
               </TableCell>
@@ -153,7 +153,7 @@ export function BillingEntitiesTable({
                     size="icon-sm"
                     disabled={isRowLocked}
                     title={editLockedTitle}
-                    aria-label={`Edit ${record.entity}`}
+                    aria-label={`${record.entity} सम्पादन गर्नुहोस्`}
                     onClick={() => onEdit(record)}
                   >
                     <PencilLine className="h-4 w-4" />

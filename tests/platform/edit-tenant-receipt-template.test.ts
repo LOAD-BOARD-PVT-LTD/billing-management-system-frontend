@@ -14,10 +14,15 @@ import { OrganizationFormPanel } from '@/features/platform/components/Organizati
 import { ReceiptTemplateEditor } from '@/features/platform/components/ReceiptTemplateEditor';
 import {
   DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
+  LUMBINI_DEFAULT_NOTICE_LINES,
   fetchGroupedSettingsDocument,
+  normalizeReceiptTemplateRecord,
   updateGroupedSettingsSection,
 } from '@/features/settings/api/grouped-settings.api';
-import { saveReceiptTemplateSettings } from '@/features/settings/api/receipt-template.api';
+import {
+  saveReceiptTemplateSettings,
+  validateReceiptTemplateSettings,
+} from '@/features/settings/api/receipt-template.api';
 import { clearInFlightGetRequests } from '@/lib/api/request';
 import { assertNoForbiddenPatterns, readWorkspaceFile } from '@/tests/helpers/source-assertions';
 import { assertContainsText, assertExcludesText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
@@ -251,11 +256,13 @@ describe('Milestone 2: SuperAdmin Edit Tenant, Tenant Sangh Logo Upload & Embedd
       }),
     );
 
-    assertContainsText(editorHtml, 'Live Receipt Header Preview');
+    assertContainsText(editorHtml, 'Live Full Bill Preview');
     assertContainsText(editorHtml, 'लुम्बिनी ट्रक यातायात व्यवसायी संघ');
     assertContainsText(editorHtml, 'लुम्बिनी नगदी रसिद');
     assertContainsText(editorHtml, 'बुटवल: 071-555111');
     assertContainsText(editorHtml, 'blob:http://localhost/lumbini-preview');
+    assertContainsText(editorHtml, 'Preview Real PDF');
+    assertContainsText(editorHtml, 'Lumbini Official');
 
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -291,7 +298,7 @@ describe('Milestone 2: SuperAdmin Edit Tenant, Tenant Sangh Logo Upload & Embedd
     );
 
     assertContainsText(assignedEditHtml, 'Billing Receipt Template');
-    assertContainsText(assignedEditHtml, 'Live Receipt Header Preview');
+    assertContainsText(assignedEditHtml, 'Live Full Bill Preview');
     assertExcludesText(assignedEditHtml, 'Assign a Sangh tenant');
 
     const unassignedEditHtml = renderComponentHtml(
@@ -323,7 +330,135 @@ describe('Milestone 2: SuperAdmin Edit Tenant, Tenant Sangh Logo Upload & Embedd
     );
 
     assertContainsText(unassignedEditHtml, 'Assign a Sangh tenant');
-    assertExcludesText(unassignedEditHtml, 'Live Receipt Header Preview');
+    assertExcludesText(unassignedEditHtml, 'Live Full Bill Preview');
+  });
+
+  it('supports lumbini_official preset round-trip, validation, and full-bill live preview rendering', async () => {
+    const normalized = normalizeReceiptTemplateRecord({
+      layout: 'lumbini_official',
+      organizationNameEnglish: '  Lumbini Truck Transport Entrepreneurs Association  ',
+      emailOverride: '  lumbiniyatayat@gmail.com  ',
+      showWatermark: true,
+      noticeTitle: '  नोट:  ',
+      noticeLines: [...LUMBINI_DEFAULT_NOTICE_LINES, '   ', 'Extra line'],
+    });
+    assert.equal(normalized.layout, 'lumbini_official');
+    assert.equal(normalized.organizationNameEnglish, 'Lumbini Truck Transport Entrepreneurs Association');
+    assert.equal(normalized.emailOverride, 'lumbiniyatayat@gmail.com');
+    assert.equal(normalized.showWatermark, true);
+    assert.equal(normalized.noticeTitle, 'नोट:');
+    assert.equal(normalized.noticeLines.length, 5);
+
+    assert.match(
+      validateReceiptTemplateSettings({
+        ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
+        noticeLines: Array.from({ length: 11 }, (_, idx) => `Line ${idx + 1}`),
+      }) ?? '',
+      /at most 10/iu,
+    );
+    assert.match(
+      validateReceiptTemplateSettings({
+        ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
+        noticeLines: ['अ'.repeat(261)],
+      }) ?? '',
+      /260 characters/iu,
+    );
+
+    const requests: Array<{ method: string; body?: string }> = [];
+    const restore = setupMockFetch(async (_input, init) => {
+      const method = init?.method ?? 'GET';
+      requests.push({ method, body: typeof init?.body === 'string' ? init.body : undefined });
+      if (method === 'GET') {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 88,
+              resource_name: 'SettingResource',
+              inner_content: {
+                schemaVersion: 1,
+                integrations: { tqms: { SanghBranch: 'Lumbini-sangh' } },
+              },
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('', { status: 200 });
+    });
+
+    try {
+      const saved = await saveReceiptTemplateSettings(
+        {
+          ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
+          layout: 'lumbini_official',
+          organizationNameEnglish: 'Lumbini Truck Transport Entrepreneurs Association',
+          emailOverride: 'lumbiniyatayat@gmail.com',
+          showWatermark: true,
+          noticeTitle: 'नोट:',
+          noticeLines: [...LUMBINI_DEFAULT_NOTICE_LINES],
+          contactBranches: [{ name: 'भैरहवा', phones: '071-570088, 071-570386' }],
+        },
+        'Lumbini-sangh',
+      );
+      assert.equal(saved.settings.layout, 'lumbini_official');
+      assert.equal(saved.settings.noticeLines.length, 4);
+      const putRequest = requests.find((entry) => entry.method === 'PUT');
+      const putPayload = JSON.parse(putRequest?.body ?? '{}') as {
+        inner_content?: { receipts?: { template?: Record<string, unknown> } };
+      };
+      assert.equal(putPayload.inner_content?.receipts?.template?.layout, 'lumbini_official');
+      assert.equal(
+        putPayload.inner_content?.receipts?.template?.organizationNameEnglish,
+        'Lumbini Truck Transport Entrepreneurs Association',
+      );
+      assert.equal(
+        putPayload.inner_content?.receipts?.template?.emailOverride,
+        'lumbiniyatayat@gmail.com',
+      );
+      assert.deepEqual(
+        putPayload.inner_content?.receipts?.template?.noticeLines,
+        [...LUMBINI_DEFAULT_NOTICE_LINES],
+      );
+    } finally {
+      restore();
+    }
+
+    const lumbiniPreviewHtml = renderComponentHtml(
+      createElement(ReceiptTemplateEditor, {
+        template: {
+          ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
+          layout: 'lumbini_official',
+          organizationNameEnglish: 'Lumbini Truck Transport Entrepreneurs Association',
+          emailOverride: 'lumbiniyatayat@gmail.com',
+          showWatermark: true,
+          noticeTitle: 'नोट:',
+          noticeLines: [...LUMBINI_DEFAULT_NOTICE_LINES],
+          contactBranches: [{ name: 'भैरहवा', phones: '071-570088, 071-570386' }],
+        },
+        onChange: () => {},
+        organizationName: 'लुम्बिनी ट्रक यातायात व्यवसायी संघ',
+        officeAddress: 'प्रधान कार्यालय सिद्धार्थनगर-८, भैरहवा, रूपन्देही',
+        email: 'fallback@lumbini.example',
+        registrationNumber: '1592/067/068',
+        logoUrl: 'blob:http://localhost/lumbini-logo',
+      }),
+    );
+
+    assertContainsText(lumbiniPreviewHtml, 'Live Full Bill Preview');
+    assertContainsText(lumbiniPreviewHtml, 'Lumbini Official');
+    assertContainsText(lumbiniPreviewHtml, 'Preview Real PDF');
+    assertContainsText(lumbiniPreviewHtml, 'Lumbini Truck Transport Entrepreneurs Association');
+    assertContainsText(lumbiniPreviewHtml, 'Email: lumbiniyatayat@gmail.com');
+    assertContainsText(lumbiniPreviewHtml, 'कार्यालय सम्पर्क :');
+    assertContainsText(lumbiniPreviewHtml, 'फोन : ०७१-५७००८८');
+    assertContainsText(lumbiniPreviewHtml, 'जम्मा रकम:');
+    assertContainsText(lumbiniPreviewHtml, 'अक्षरेपी:');
+    assertContainsText(lumbiniPreviewHtml, 'नोट:');
+    assertContainsText(lumbiniPreviewHtml, LUMBINI_DEFAULT_NOTICE_LINES[0]);
+    assertContainsText(lumbiniPreviewHtml, 'जारी गर्ने');
+    assertContainsText(lumbiniPreviewHtml, 'दस्तखत गर्ने');
+    assertContainsText(lumbiniPreviewHtml, 'शुल्क विवरण');
+    assertContainsText(lumbiniPreviewHtml, 'अवधि');
   });
 
   it('enforces Platform UI invariants, deferred upload, partial-failure handling, and Workspace sanghBranch wiring', () => {

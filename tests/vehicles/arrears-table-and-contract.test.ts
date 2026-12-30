@@ -778,6 +778,12 @@ describe('Bakyauta Myad table formatting, multi-owner logic, and API contract', 
     const pageSource = readWorkspaceFile('features', 'vehicle', 'compliance', 'components', 'VehicleCompliancePage.tsx');
     assert.ok(pageSource.includes("documentKey !== 'bluebook' && documentKey !== 'checkPass'"));
     assert.ok(pageSource.includes("!['bluebook', 'checkPass', 'routePermit'].includes(viewType)"));
+    assert.ok(pageSource.includes("viewType !== 'neverBilled'"));
+    assert.ok(pageSource.includes("const showReceiptActionButton = !isDocumentView && viewType !== 'neverBilled';"));
+    assert.ok(pageSource.includes('{showReceiptActionButton ? ('));
+    assert.ok(pageSource.includes('const showTableSkeleton ='));
+    assert.ok(pageSource.includes('Array.from({ length: 5 }'));
+    assert.equal(pageSource.includes('LoadingSpinner'), false);
     assert.equal(pageSource.includes('धनीको नाम: '), false);
     assert.ok(pageSource.includes("downloadArrearsReport('pdf'"));
   });

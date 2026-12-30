@@ -32,7 +32,10 @@ export type ReceiptPdfItem = BillResourceContent['items'][number] & {
 
 export interface ConsolidatedReceiptRow {
   sn: string;
+  baseTitle: string;
   description: string;
+  units: number;
+  unitsFormatted: string;
   unitRate: number;
   totalAmount: number;
   rateFormatted: string;
@@ -223,7 +226,10 @@ export function consolidateReceiptItems(
 
     return {
       sn: formatReceiptSerialNumber(index + 1),
+      baseTitle: group.baseTitle,
       description,
+      units: group.totalUnits,
+      unitsFormatted: unitCountNp,
       unitRate: group.unitRate,
       totalAmount: group.totalAmount,
       rateFormatted: formatDocumentCurrency(group.unitRate),
@@ -238,13 +244,12 @@ export function formatReceiptCombinedRemarks(
   note?: string | null,
 ): string {
   const paymentLabel = formatReceiptPaymentMethod(paymentMethod);
-  const formattedPayment = paymentLabel ? `भुक्तानी प्रकार (${paymentLabel})` : '';
   const rawNote = formatReceiptRemarks(note);
   const notePart = rawNote === '—' ? '' : rawNote;
-  if (formattedPayment && notePart) {
-    return paymentLabel === notePart ? formattedPayment : `${formattedPayment} | ${notePart}`;
+  if (paymentLabel && notePart) {
+    return paymentLabel === notePart ? paymentLabel : `${paymentLabel} | ${notePart}`;
   }
-  return formattedPayment || notePart || '—';
+  return paymentLabel || notePart || '—';
 }
 
 const PAGE_WIDTH = 841.89;
@@ -252,10 +257,15 @@ const PAGE_HEIGHT = 595.28;
 const MARGIN = 32;
 const BODY_COLOR = rgb(0.04, 0.04, 0.04);
 const LINE_COLOR = rgb(0.08, 0.08, 0.08);
+const LUMBINI_PRIMARY = rgb(0.141, 0.278, 0.561);
+const LUMBINI_BORDER = rgb(0.678, 0.725, 0.808);
+const LUMBINI_HEADER_BG = rgb(0.929, 0.945, 0.973);
+const WHITE_COLOR = rgb(1, 1, 1);
 export const HEADER_RULE_THICKNESS = 1.15;
 export const SUBHEADER_RULE_THICKNESS = 1.0;
 export const BOX_BORDER_THICKNESS = 0.95;
 export const SIGNATURE_LINE_THICKNESS = 0.65;
+export const RECEIPT_CONTACTS_RIGHT_BORDER_MARGIN_PT = 1.5 * 72;
 const SUMMARY_BOX_GAP = 8;
 const DEVANAGARI_CHAR = /[\u0900-\u097F\u200C\u200D]/u;
 
@@ -428,8 +438,8 @@ function drawWrappedText(
   return lines.length * (size + 4);
 }
 
-function drawRightText(page: PDFPage, text: string, rightX: number, top: number, size: number, fonts: ReceiptFonts, bold = false): void {
-  drawLineText(page, text, rightX - textWidth(text, size, fonts, bold), top, size, fonts, bold);
+function drawRightText(page: PDFPage, text: string, rightX: number, top: number, size: number, fonts: ReceiptFonts, bold = false, color = BODY_COLOR): void {
+  drawLineText(page, text, rightX - textWidth(text, size, fonts, bold), top, size, fonts, bold, color);
 }
 
 function drawCenteredText(page: PDFPage, text: string, centerX: number, top: number, size: number, fonts: ReceiptFonts, bold = false, color = BODY_COLOR): void {
@@ -515,6 +525,19 @@ function drawLogo(page: PDFPage, logo: PDFImage, x: number, top: number, size: n
   });
 }
 
+function drawWatermarkLogo(page: PDFPage, logo: PDFImage, centerX: number, centerYFromTop: number, size: number): void {
+  const scale = Math.min(size / logo.width, size / logo.height);
+  const width = logo.width * scale;
+  const height = logo.height * scale;
+  page.drawImage(logo, {
+    x: centerX - width / 2,
+    y: page.getHeight() - centerYFromTop - height / 2,
+    width,
+    height,
+    opacity: 0.08,
+  });
+}
+
 function drawCellText(
   page: PDFPage,
   text: string,
@@ -526,6 +549,7 @@ function drawCellText(
   fonts: ReceiptFonts,
   align: 'left' | 'center' | 'right' = 'left',
   bold = false,
+  color = BODY_COLOR,
 ): void {
   const lines = wrapText(text, width - 10, size, fonts, bold);
   const lineHeight = size + 3;
@@ -538,7 +562,7 @@ function drawCellText(
       : align === 'right'
         ? x + width - lineWidth - 6
         : x + 6;
-    drawLineText(page, line, textX, top + verticalOffset + index * lineHeight, size, fonts, bold);
+    drawLineText(page, line, textX, top + verticalOffset + index * lineHeight, size, fonts, bold, color);
   });
 }
 
@@ -827,6 +851,586 @@ function drawReceiptFooter(
   }
 }
 
+function resolveReceiptContacts(
+  brand: CompanyBrandingOptions,
+  branches: readonly OrganizationBranch[],
+  isDefaultNarayani: boolean,
+): readonly OrganizationBranch[] {
+  if (brand.showBranchContacts === false) return [];
+  const templateContacts = (brand.contactBranches ?? []).filter(
+    (entry) => entry.name.trim().length > 0 && entry.phoneNumbers.length > 0,
+  );
+  if (templateContacts.length > 0) return templateContacts;
+  const tenantBranchContacts = branches.filter(
+    (entry) => entry.name.trim().length > 0 && entry.phoneNumbers.length > 0,
+  );
+  if (tenantBranchContacts.length > 0) return tenantBranchContacts;
+  return isDefaultNarayani ? getReceiptConstantContacts() : [];
+}
+
+function formatLumbiniContactLines(contacts: readonly OrganizationBranch[]): string[] {
+  if (contacts.length === 0) return [];
+  if (contacts.length === 1) {
+    return contacts[0].phoneNumbers.map((phone, index) => (
+      `${index === 0 ? 'फोन' : '"'} : ${toNepaliDigits(phone)}`
+    ));
+  }
+  return contacts.map(({ name, phoneNumbers }) => (
+    `${name}: ${phoneNumbers.map((phone) => toNepaliDigits(phone)).join(', ')}`
+  ));
+}
+
+function lumbiniReceiptLayout(
+  bill: SavedBill,
+  fonts: ReceiptFonts,
+  brand: CompanyBrandingOptions,
+  branches: readonly OrganizationBranch[],
+) {
+  const content = bill.content;
+  const innerWidth = PAGE_WIDTH - MARGIN * 2;
+  const isDefaultNarayani = brand.name === DEFAULT_COMPANY_BRANDING.name;
+  const isGeneralBill = content.billingType === 'GENERAL';
+  const frameTop = 20;
+  const logoCellWidth = 124;
+  const contactCellWidth = 172;
+  const centerCellWidth = innerWidth - logoCellWidth - contactCellWidth;
+
+  const englishLines = brand.organizationNameEnglish?.trim()
+    ? wrapText(brand.organizationNameEnglish.trim(), centerCellWidth - 18, 10.5, fonts)
+    : [];
+  const addressLines = brand.officeAddress?.trim()
+    ? wrapText(brand.officeAddress.trim(), centerCellWidth - 18, 10, fonts)
+    : [];
+  const emailLine = brand.email?.trim() ? `Email: ${brand.email.trim()}` : '';
+  const contactLines = formatLumbiniContactLines(resolveReceiptContacts(brand, branches, isDefaultNarayani));
+
+  const centerTextHeight = 10
+    + (brand.showRegistrationNumber !== false && brand.registrationNumber ? 15 : 0)
+    + 24
+    + englishLines.length * 14
+    + addressLines.length * 14
+    + (emailLine ? 14 : 0)
+    + 10;
+  const contactTextHeight = contactLines.length > 0 ? 12 + 16 + contactLines.length * 13.5 + 10 : 0;
+  const headerHeight = Math.max(108, centerTextHeight, contactTextHeight);
+
+  const metaStripTop = frameTop + headerHeight;
+  const metaStripHeight = 28;
+  const infoStartTop = metaStripTop + metaStripHeight + 16;
+
+  const customerName = content.customer?.name || content.vehicle.ownerName || '—';
+  const customerPhone = content.customer?.phone || content.vehicle.smsPhone || content.vehicle.phone || '—';
+  const customerAddress = content.customer?.address || content.vehicle.address || '—';
+  const ownerLines = getBillOwnerDisplayLines(
+    content.vehicle.ownerName,
+    content.vehicle.operatorName,
+    customerPhone === '—' ? '' : customerPhone,
+  );
+  const infoRows: LabeledDetail[] = [
+    ...(isGeneralBill
+      ? [{ label: 'नाम:', value: customerName }]
+      : ownerLines.map((line) => ({
+          label: line.label === 'धनीको नाम:' ? 'नाम:' : line.label,
+          value: line.name,
+        }))),
+    { label: 'ठेगाना:', value: customerAddress },
+    { label: 'फोन नम्बर:', value: customerPhone },
+    ...(isGeneralBill
+      ? (content.customer?.panNumber
+          ? [{ label: 'पान नं.:', value: toNepaliDigits(content.customer.panNumber) }]
+          : [])
+      : [{
+          label: 'सवारी नं.:',
+          value: `${content.vehicle.vehicleNumber || '—'}${content.vehicle.vehicleType ? ` (${content.vehicle.vehicleType})` : ''}`,
+        }]),
+  ];
+
+  const infoLabelOffset = Math.max(
+    68,
+    ...infoRows.map((entry) => textWidth(`${entry.label} `, 10, fonts, true)),
+  );
+  const infoContentWidth = innerWidth - 40;
+  let infoCursor = infoStartTop;
+  for (const row of infoRows) {
+    infoCursor += measureLabeledDetailHeight(row, infoContentWidth, 10, fonts, infoLabelOffset) + 4;
+  }
+  const periodRowTop = infoCursor + 2;
+  const tableTop = periodRowTop + 26;
+
+  const colWidths = [44, innerWidth - 44 - 66 - 104 - 104 - 108 - 32, 66, 104, 104, 108];
+  const tableX = MARGIN + 16;
+  const consolidatedItems = consolidateReceiptItems(
+    content.items as readonly ReceiptPdfItem[],
+    content.fiscalYearName || content.fiscalYear,
+  );
+  const itemRowHeights = consolidatedItems.map((item) => Math.max(
+    26,
+    wrapText(item.baseTitle, colWidths[1] - 12, 9.5, fonts).length * 13 + 10,
+    item.remarks ? wrapText(item.remarks, colWidths[5] - 12, 9.5, fonts).length * 13 + 10 : 26,
+  ));
+  const tableHeaderHeight = 25;
+  const discountHeight = content.discount > 0 ? 22 : 0;
+  const tableBottom = tableTop
+    + tableHeaderHeight
+    + itemRowHeights.reduce((sum, height) => sum + height, 0)
+    + discountHeight;
+  const totalRowTop = tableBottom + 6;
+  const remarksTop = totalRowTop + 24;
+
+  const paymentLabel = formatReceiptPaymentMethod(content.paymentMethod) || '—';
+  const rawNote = isGeneralBill ? '' : formatReceiptRemarks(content.note);
+  const cleanNote = rawNote === '—' ? '' : rawNote;
+  const remarkLines: string[] = [
+    `कैफियत: ${paymentLabel}`,
+    `अक्षरेपी: ${formatAmountInNepaliWords(content.total)}।`,
+    ...(cleanNote ? [`टिप्पणी: ${cleanNote}`] : []),
+  ];
+  const wrappedRemarkLines = remarkLines.flatMap((line) => wrapText(line, innerWidth - 32, 9.5, fonts));
+  const remarksHeight = wrappedRemarkLines.length * 14 + 10;
+
+  const configuredNotices = (brand.noticeLines ?? []).map((line) => line.trim()).filter(Boolean);
+  const fallbackFooterLines = configuredNotices.length === 0 && brand.footerNote?.trim()
+    ? [brand.footerNote.trim()]
+    : [];
+  const activeNoticeLines = configuredNotices.length > 0 ? configuredNotices : fallbackFooterLines;
+  const noticeLabelWidth = 80;
+  const noticeBodyWidth = innerWidth - noticeLabelWidth - 28;
+  const wrappedNoticeBullets = activeNoticeLines.flatMap((line) => (
+    wrapText(`- ${line}`, noticeBodyWidth, 9, fonts)
+  ));
+  const noticeTop = remarksTop + remarksHeight + 16;
+  const noticeHeight = activeNoticeLines.length > 0
+    ? Math.max(58, wrappedNoticeBullets.length * 13.5 + 18)
+    : 0;
+
+  const signatureAreaTop = noticeTop + (noticeHeight > 0 ? noticeHeight + 22 : 12);
+  const signatureLineTop = signatureAreaTop + 44;
+  const frameBottom = signatureLineTop + 34;
+
+  return {
+    innerWidth,
+    frameTop,
+    frameBottom,
+    headerHeight,
+    logoCellWidth,
+    centerCellWidth,
+    contactCellWidth,
+    englishLines,
+    addressLines,
+    emailLine,
+    contactLines,
+    metaStripTop,
+    metaStripHeight,
+    infoStartTop,
+    infoRows,
+    infoLabelOffset,
+    infoContentWidth,
+    periodRowTop,
+    tableX,
+    colWidths,
+    tableTop,
+    tableHeaderHeight,
+    tableBottom,
+    consolidatedItems,
+    itemRowHeights,
+    discountHeight,
+    totalRowTop,
+    remarksTop,
+    wrappedRemarkLines,
+    noticeTop,
+    noticeHeight,
+    noticeLabelWidth,
+    activeNoticeLines,
+    wrappedNoticeBullets,
+    hasDedicatedNotices: configuredNotices.length > 0,
+    signatureAreaTop,
+    signatureLineTop,
+    pageHeight: Math.max(PAGE_HEIGHT, frameBottom + 20),
+  };
+}
+
+function drawLumbiniReceipt(
+  page: PDFPage,
+  bill: SavedBill,
+  fonts: ReceiptFonts,
+  logo: PDFImage | null,
+  copyNumber: number,
+  copyCount: number,
+  voided: boolean,
+  brandingOverrides: Partial<CompanyBrandingOptions>,
+  branches: readonly OrganizationBranch[],
+  showCopyLabel: boolean,
+  viewedAt: string,
+): void {
+  const content = bill.content;
+  const brand: CompanyBrandingOptions = { ...DEFAULT_COMPANY_BRANDING, ...brandingOverrides };
+  const layout = lumbiniReceiptLayout(bill, fonts, brand, branches);
+  const branch = resolveOrganizationBranch(content.branch.name, branches);
+  const branchName = branch?.name || content.branch.name.trim();
+  const pageHeight = page.getHeight();
+  const centerX = PAGE_WIDTH / 2;
+
+  // Outer frame
+  page.drawRectangle({
+    x: MARGIN,
+    y: pageHeight - layout.frameBottom,
+    width: layout.innerWidth,
+    height: layout.frameBottom - layout.frameTop,
+    borderColor: LUMBINI_BORDER,
+    borderWidth: 1.0,
+  });
+
+  // Subtle centered organization logo watermark behind the receipt body
+  if (brand.showWatermark !== false && logo) {
+    const bodyCenterY = (layout.metaStripTop + layout.metaStripHeight + layout.frameBottom) / 2;
+    drawWatermarkLogo(page, logo, centerX, bodyCenterY, 340);
+  }
+
+  // 3-column header grid
+  const headerBottomY = pageHeight - layout.frameTop - layout.headerHeight;
+  page.drawRectangle({
+    x: MARGIN,
+    y: headerBottomY,
+    width: layout.innerWidth,
+    height: layout.headerHeight,
+    borderColor: LUMBINI_BORDER,
+    borderWidth: 0.9,
+  });
+  const logoDividerX = MARGIN + layout.logoCellWidth;
+  const contactCellX = logoDividerX + layout.centerCellWidth;
+  page.drawLine({
+    start: { x: logoDividerX, y: pageHeight - layout.frameTop },
+    end: { x: logoDividerX, y: headerBottomY },
+    thickness: 0.85,
+    color: LUMBINI_BORDER,
+  });
+  page.drawLine({
+    start: { x: contactCellX, y: pageHeight - layout.frameTop },
+    end: { x: contactCellX, y: headerBottomY },
+    thickness: 0.85,
+    color: LUMBINI_BORDER,
+  });
+
+  if (brand.showLogo !== false && logo) {
+    const logoSize = Math.min(94, layout.headerHeight - 10);
+    drawLogo(
+      page,
+      logo,
+      MARGIN + (layout.logoCellWidth - logoSize) / 2,
+      layout.frameTop + (layout.headerHeight - logoSize) / 2,
+      logoSize,
+    );
+  }
+
+  const centerTextX = logoDividerX + 14;
+  let headerCursor = layout.frameTop + 10;
+  if (brand.showRegistrationNumber !== false && brand.registrationNumber) {
+    drawLineText(
+      page,
+      `रजि.नं. ${toNepaliDigits(brand.registrationNumber)}`,
+      centerTextX,
+      headerCursor,
+      9,
+      fonts,
+      false,
+      BODY_COLOR,
+    );
+    headerCursor += 14;
+  }
+  drawLineText(page, brand.name, centerTextX, headerCursor, 18, fonts, true, LUMBINI_PRIMARY);
+  headerCursor += 24;
+  for (const line of layout.englishLines) {
+    drawLineText(page, line, centerTextX, headerCursor, 10.5, fonts, false, BODY_COLOR);
+    headerCursor += 14;
+  }
+  for (const line of layout.addressLines) {
+    drawLineText(page, line, centerTextX, headerCursor, 10, fonts, false, BODY_COLOR);
+    headerCursor += 14;
+  }
+  if (layout.emailLine) {
+    drawLineText(page, layout.emailLine, centerTextX, headerCursor, 9.5, fonts, false, BODY_COLOR);
+  }
+
+  if (layout.contactLines.length > 0) {
+    let contactCursor = layout.frameTop + 12;
+    drawLineText(page, 'कार्यालय सम्पर्क :', contactCellX + 12, contactCursor, 9.5, fonts, true, LUMBINI_PRIMARY);
+    contactCursor += 16;
+    for (const line of layout.contactLines) {
+      drawLineText(page, line, contactCellX + 12, contactCursor, 8.8, fonts, false, BODY_COLOR);
+      contactCursor += 13.5;
+    }
+  }
+
+  // Sub-header meta strip with solid blue center title pill
+  const metaBottomY = pageHeight - layout.metaStripTop - layout.metaStripHeight;
+  page.drawRectangle({
+    x: MARGIN,
+    y: metaBottomY,
+    width: layout.innerWidth,
+    height: layout.metaStripHeight,
+    borderColor: LUMBINI_BORDER,
+    borderWidth: 0.9,
+  });
+  const pillWidth = 154;
+  const pillX = centerX - pillWidth / 2;
+  page.drawRectangle({
+    x: pillX,
+    y: metaBottomY,
+    width: pillWidth,
+    height: layout.metaStripHeight,
+    color: LUMBINI_PRIMARY,
+  });
+  drawCellText(
+    page,
+    brand.receiptTitle?.trim() || 'नगदी रसिद',
+    pillX,
+    layout.metaStripTop,
+    pillWidth,
+    layout.metaStripHeight,
+    13,
+    fonts,
+    'center',
+    true,
+    WHITE_COLOR,
+  );
+
+  const formattedBillNumber = formatReceiptBillNumber(bill.receiptNumber, content.branch.BranchCode);
+  const fyLabel = formatReceiptFiscalYear(content.fiscalYearName, content.fiscalYear);
+  const receiptMetaLeft = `र.नं. ${formattedBillNumber}${fyLabel ? ` (${fyLabel})` : ''}`;
+  drawCellText(page, receiptMetaLeft, MARGIN + 6, layout.metaStripTop, pillX - MARGIN - 12, layout.metaStripHeight, 10, fonts, 'left', true);
+
+  const panSuffix = brand.showPanNumber !== false && brand.panNumber
+    ? ` | पान नं.: ${toNepaliDigits(brand.panNumber)}`
+    : '';
+  const rightMetaText = `शाखा : ${branchName || '—'}${panSuffix}`;
+  drawCellText(
+    page,
+    rightMetaText,
+    pillX + pillWidth + 10,
+    layout.metaStripTop,
+    PAGE_WIDTH - MARGIN - (pillX + pillWidth) - 16,
+    layout.metaStripHeight,
+    10,
+    fonts,
+    'left',
+    false,
+  );
+
+  // Customer / Vehicle details
+  let infoCursor = layout.infoStartTop;
+  for (const row of layout.infoRows) {
+    infoCursor += drawLabeledDetail(
+      page,
+      row,
+      MARGIN + 20,
+      infoCursor,
+      layout.infoContentWidth,
+      10,
+      fonts,
+      layout.infoLabelOffset,
+    ) + 4;
+  }
+
+  const periodRange = content.periodStart || content.periodEnd
+    ? `अवधि: ${formatDocumentNepaliDate(content.periodStart)} | ${formatDocumentNepaliDate(content.periodEnd)}`
+    : '';
+  if (periodRange) {
+    drawLineText(page, periodRange, MARGIN + 88, layout.periodRowTop, 10, fonts);
+  }
+  const dateCopySuffix = showCopyLabel && copyCount > 1
+    ? ` (प्रतिलिपि ${toNepaliDigits(String(copyNumber))})`
+    : '';
+  drawRightText(
+    page,
+    `मिति: ${formatDocumentNepaliDate(content.billingDate)}${dateCopySuffix}`,
+    PAGE_WIDTH - MARGIN - 20,
+    layout.periodRowTop,
+    10,
+    fonts,
+  );
+
+  // 6-column fee table
+  const headers = ['क्र.सं.', 'शुल्क विवरण', 'अवधि', 'दर', 'रकम', 'कैफियत'];
+  let tableCursor = layout.tableTop;
+  let cellX = layout.tableX;
+  const tableHeaderBottomY = pageHeight - tableCursor - layout.tableHeaderHeight;
+  headers.forEach((label, index) => {
+    const width = layout.colWidths[index];
+    page.drawRectangle({
+      x: cellX,
+      y: tableHeaderBottomY,
+      width,
+      height: layout.tableHeaderHeight,
+      color: LUMBINI_HEADER_BG,
+      borderColor: LUMBINI_BORDER,
+      borderWidth: 0.85,
+    });
+    drawCellText(
+      page,
+      label,
+      cellX,
+      tableCursor,
+      width,
+      layout.tableHeaderHeight,
+      10,
+      fonts,
+      index === 1 ? 'left' : index === 3 || index === 4 ? 'right' : 'center',
+      true,
+    );
+    cellX += width;
+  });
+  tableCursor += layout.tableHeaderHeight;
+
+  layout.consolidatedItems.forEach((item, rowIndex) => {
+    const rowHeight = layout.itemRowHeights[rowIndex];
+    const rowBottomY = pageHeight - tableCursor - rowHeight;
+    let colX = layout.tableX;
+    const rowValues: Array<{ text: string; align: 'left' | 'center' | 'right' }> = [
+      { text: item.sn, align: 'center' },
+      { text: item.baseTitle, align: 'left' },
+      { text: item.unitsFormatted, align: 'center' },
+      { text: item.rateFormatted, align: 'right' },
+      { text: item.amountFormatted, align: 'right' },
+      { text: item.remarks, align: 'left' },
+    ];
+    rowValues.forEach((val, colIndex) => {
+      const width = layout.colWidths[colIndex];
+      page.drawRectangle({
+        x: colX,
+        y: rowBottomY,
+        width,
+        height: rowHeight,
+        borderColor: LUMBINI_BORDER,
+        borderWidth: 0.8,
+      });
+      drawCellText(page, val.text, colX, tableCursor, width, rowHeight, 9.5, fonts, val.align);
+      colX += width;
+    });
+    tableCursor += rowHeight;
+  });
+
+  if (content.discount > 0) {
+    const discountBottomY = pageHeight - tableCursor - layout.discountHeight;
+    let colX = layout.tableX;
+    const discountCells: Array<{ text: string; align: 'left' | 'center' | 'right' }> = [
+      { text: '', align: 'center' },
+      { text: 'छुट', align: 'left' },
+      { text: '', align: 'center' },
+      { text: `-${formatDocumentCurrency(content.discount)}`, align: 'right' },
+      { text: `-${formatDocumentCurrency(content.discount)}`, align: 'right' },
+      { text: '', align: 'left' },
+    ];
+    discountCells.forEach((val, colIndex) => {
+      const width = layout.colWidths[colIndex];
+      page.drawRectangle({
+        x: colX,
+        y: discountBottomY,
+        width,
+        height: layout.discountHeight,
+        borderColor: LUMBINI_BORDER,
+        borderWidth: 0.8,
+      });
+      drawCellText(page, val.text, colX, tableCursor, width, layout.discountHeight, 9.5, fonts, val.align);
+      colX += width;
+    });
+    tableCursor += layout.discountHeight;
+  }
+
+  // Right-aligned total beneath दर and रकम columns
+  const rateRightX = layout.tableX + layout.colWidths[0] + layout.colWidths[1] + layout.colWidths[2] + layout.colWidths[3] - 6;
+  const amountRightX = layout.tableX + layout.colWidths[0] + layout.colWidths[1] + layout.colWidths[2] + layout.colWidths[3] + layout.colWidths[4] - 6;
+  drawRightText(page, 'जम्मा रकम:', rateRightX, layout.totalRowTop, 10, fonts, false, BODY_COLOR);
+  drawRightText(page, formatDocumentCurrency(content.total), amountRightX, layout.totalRowTop, 10.5, fonts, true, BODY_COLOR);
+
+  // Remarks / Amount in words / Tippanee
+  let remarkCursor = layout.remarksTop;
+  for (const line of layout.wrappedRemarkLines) {
+    drawLineText(page, line, MARGIN + 16, remarkCursor, 9.5, fonts);
+    remarkCursor += 14;
+  }
+
+  // Blue-accented नोट: box
+  if (layout.noticeHeight > 0) {
+    const noticeBottomY = pageHeight - layout.noticeTop - layout.noticeHeight;
+    page.drawRectangle({
+      x: MARGIN,
+      y: noticeBottomY,
+      width: layout.innerWidth,
+      height: layout.noticeHeight,
+      borderColor: LUMBINI_BORDER,
+      borderWidth: 0.9,
+    });
+    page.drawRectangle({
+      x: MARGIN,
+      y: noticeBottomY,
+      width: layout.noticeLabelWidth,
+      height: layout.noticeHeight,
+      color: LUMBINI_PRIMARY,
+    });
+    drawLineText(
+      page,
+      brand.noticeTitle?.trim() || 'नोट:',
+      MARGIN + 14,
+      layout.noticeTop + 14,
+      10.5,
+      fonts,
+      true,
+      WHITE_COLOR,
+    );
+    let noticeLineCursor = layout.noticeTop + 10;
+    for (const line of layout.wrappedNoticeBullets) {
+      drawLineText(page, line, MARGIN + layout.noticeLabelWidth + 14, noticeLineCursor, 9, fonts);
+      noticeLineCursor += 13.5;
+    }
+  }
+
+  // Signatures
+  const details = getBillFooterDetails(content, viewedAt);
+  const leftSigX = MARGIN + 20;
+  const sigWidth = 128;
+  const rightEdgeX = PAGE_WIDTH - MARGIN - 20;
+  const rightSigX = rightEdgeX - sigWidth;
+  const sigLineY = pageHeight - layout.signatureLineTop;
+
+  drawLineText(page, 'जारी गर्ने', leftSigX, layout.signatureAreaTop, 10, fonts, true);
+  drawRightText(page, 'दस्तखत गर्ने', rightEdgeX, layout.signatureAreaTop, 10, fonts, true);
+
+  page.drawLine({
+    start: { x: leftSigX, y: sigLineY },
+    end: { x: leftSigX + sigWidth, y: sigLineY },
+    thickness: SIGNATURE_LINE_THICKNESS,
+    color: LUMBINI_BORDER,
+  });
+  page.drawLine({
+    start: { x: rightSigX, y: sigLineY },
+    end: { x: rightEdgeX, y: sigLineY },
+    thickness: SIGNATURE_LINE_THICKNESS,
+    color: LUMBINI_BORDER,
+  });
+
+  if (details.issuedBy) {
+    drawLineText(page, details.issuedBy, leftSigX, layout.signatureLineTop + 7, 9.5, fonts);
+  }
+  if (layout.hasDedicatedNotices && brand.footerNote?.trim()) {
+    drawCenteredText(page, brand.footerNote.trim(), centerX, layout.signatureLineTop + 14, 8.5, fonts);
+  }
+
+  if (voided) {
+    const watermark = 'रद्द';
+    const fontasyWatermark = fontasyFromUnicode(watermark);
+    const watermarkSize = 100;
+    page.drawText(fontasyWatermark, {
+      x: centerX - fonts.nepali.widthOfTextAtSize(fontasyWatermark, watermarkSize) / 2,
+      y: pageHeight - layout.tableTop - 108,
+      size: watermarkSize,
+      font: fonts.nepali,
+      color: rgb(0.68, 0.68, 0.68),
+      opacity: 0.55,
+      rotate: degrees(0),
+    });
+  }
+}
+
 function drawReceipt(
   page: PDFPage,
   bill: SavedBill,
@@ -868,23 +1472,11 @@ function drawReceipt(
     drawLogo(page, logo, MARGIN + 40, 43, 62);
   }
 
-  const templateContacts = (brand.contactBranches ?? []).filter(
-    (entry) => entry.name.trim().length > 0 && entry.phoneNumbers.length > 0,
-  );
-  const tenantBranchContacts = branches.filter(
-    (entry) => entry.name.trim().length > 0 && entry.phoneNumbers.length > 0,
-  );
-  const contactBranches = brand.showBranchContacts === false
-    ? []
-    : templateContacts.length > 0
-      ? templateContacts
-      : tenantBranchContacts.length > 0
-        ? tenantBranchContacts
-        : isDefaultNarayani
-          ? getReceiptConstantContacts()
-          : [];
-  const contactX = PAGE_WIDTH - MARGIN - (layoutPreset === 'modern_bordered' ? 144 : 138);
-  const contactWidth = 136;
+  const contactBranches = resolveReceiptContacts(brand, branches, isDefaultNarayani);
+  const contactX = PAGE_WIDTH - MARGIN - RECEIPT_CONTACTS_RIGHT_BORDER_MARGIN_PT;
+  const contactWidth = layoutPreset === 'modern_bordered'
+    ? RECEIPT_CONTACTS_RIGHT_BORDER_MARGIN_PT - 8
+    : RECEIPT_CONTACTS_RIGHT_BORDER_MARGIN_PT;
   if (contactBranches.length > 0) {
     drawLineText(page, 'सम्पर्क नम्बरहरू:', contactX, 28, 9, fonts, true);
     let contactTop = 42;
@@ -1029,23 +1621,44 @@ export async function createReceiptPdfBytes(
   const logo = options.branding?.showLogo === false
     ? null
     : await loadLogo(pdf, options.loadAsset, options.branding?.logoUrl, allowNarayaniFallback);
-  const layout = receiptLayout(bill, fonts);
+  const resolvedBranches = options.branches ?? (allowNarayaniFallback ? organizationConfig.branches : []);
+  const resolvedBrand: CompanyBrandingOptions = { ...DEFAULT_COMPANY_BRANDING, ...(options.branding ?? {}) };
+  const isLumbiniLayout = resolvedBrand.layout === 'lumbini_official';
+  const pageHeight = isLumbiniLayout
+    ? lumbiniReceiptLayout(bill, fonts, resolvedBrand, resolvedBranches).pageHeight
+    : receiptLayout(bill, fonts).pageHeight;
   const viewedAt = new Date().toISOString();
   for (let copy = 0; copy < copyCount; copy += 1) {
-    const page = pdf.addPage([PAGE_WIDTH, layout.pageHeight]);
-    drawReceipt(
-      page,
-      bill,
-      fonts,
-      logo,
-      (options.copyNumberStart ?? 1) + copy,
-      copyCount,
-      options.voided === true,
-      options.branding ?? {},
-      options.branches ?? (allowNarayaniFallback ? organizationConfig.branches : []),
-      options.showCopyLabel !== false,
-      viewedAt,
-    );
+    const page = pdf.addPage([PAGE_WIDTH, pageHeight]);
+    if (isLumbiniLayout) {
+      drawLumbiniReceipt(
+        page,
+        bill,
+        fonts,
+        logo,
+        (options.copyNumberStart ?? 1) + copy,
+        copyCount,
+        options.voided === true,
+        options.branding ?? {},
+        resolvedBranches,
+        options.showCopyLabel !== false,
+        viewedAt,
+      );
+    } else {
+      drawReceipt(
+        page,
+        bill,
+        fonts,
+        logo,
+        (options.copyNumberStart ?? 1) + copy,
+        copyCount,
+        options.voided === true,
+        options.branding ?? {},
+        resolvedBranches,
+        options.showCopyLabel !== false,
+        viewedAt,
+      );
+    }
   }
 
   const bytes = await pdf.save();

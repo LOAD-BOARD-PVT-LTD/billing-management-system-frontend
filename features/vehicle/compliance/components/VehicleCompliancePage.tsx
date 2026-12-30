@@ -21,7 +21,6 @@ import Link from 'next/link';
 import { useOrganization } from '@/contexts/organization-context';
 import { exportReportExcel, exportReportPdf, type ReportExportTemplate } from '@/shared/report-export';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
-import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -761,7 +760,10 @@ export function VehicleCompliancePage() {
   const showDocumentDetailColumn = Boolean(
     isDocumentView && documentDetailMeta && documentKey !== 'bluebook' && documentKey !== 'checkPass',
   );
-  const showViewActionButton = !['bluebook', 'checkPass', 'routePermit'].includes(viewType);
+  const showViewActionButton =
+    !['bluebook', 'checkPass', 'routePermit'].includes(viewType) && viewType !== 'neverBilled';
+  const showReceiptActionButton = !isDocumentView && viewType !== 'neverBilled';
+  const showTableSkeleton = isLoadingList || (isStaleProjectedView && projectedQuery.isFetching);
   const tableColSpan = isDocumentView ? (showDocumentDetailColumn ? 7 : 6) : 7;
 
   return (
@@ -952,9 +954,7 @@ export function VehicleCompliancePage() {
           <p role="alert" className="m-4 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
             सूची विवरण लोड गर्न सकिएन: {combinedError}
           </p>
-        ) : isLoadingList ? (
-          <LoadingSpinner label="बक्यौता तथा म्याद विवरण लोड हुँदैछ" size="sm" className="justify-center py-8" />
-        ) : listRuleDisabled ? (
+        ) : !showTableSkeleton && listRuleDisabled ? (
           <div className="m-4 rounded-md border border-dashed border-border bg-muted/30 px-4 py-8 text-center">
             <p className="text-sm font-medium">{viewLabel} सूचीका लागि नियम सक्रिय छैन।</p>
             <p className="mt-1 text-xs text-muted-foreground">एडमिन सेटिङ्सबाट नियम सक्रिय गरी बिलिङ नियम छान्नुहोस्।</p>
@@ -971,6 +971,7 @@ export function VehicleCompliancePage() {
                     {canManageSms ? (
                       <Checkbox
                         checked={allPageSelected}
+                        disabled={showTableSkeleton}
                         onCheckedChange={(checked) => {
                           setBulkSmsConfirmOpen(false);
                           toggleAllOnPage(checked === true);
@@ -1050,8 +1051,69 @@ export function VehicleCompliancePage() {
                 </TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
-              {displayPageRows.map((row, index) => {
+            <TableBody aria-busy={showTableSkeleton || undefined}>
+              {showTableSkeleton ? (
+                <>
+                  <TableRow className="sr-only">
+                    <TableCell colSpan={tableColSpan} role="status">
+                      बक्यौता तथा म्याद विवरण लोड हुँदैछ...
+                    </TableCell>
+                  </TableRow>
+                  {Array.from({ length: 5 }, (_, skeletonIndex) => (
+                    <TableRow
+                      key={`arrears-skeleton-${skeletonIndex}`}
+                      className={skeletonIndex % 2 === 1 ? 'bg-muted/20 hover:bg-muted/20' : 'hover:bg-transparent'}
+                    >
+                      <TableCell className="py-4 pl-4">
+                        <div className="flex items-center gap-2.5">
+                          {canManageSms ? (
+                            <span className="h-4 w-4 shrink-0 animate-pulse rounded-full bg-muted/80" aria-hidden="true" />
+                          ) : null}
+                          <span className="h-3.5 w-6 animate-pulse rounded-full bg-muted/80" aria-hidden="true" />
+                        </div>
+                      </TableCell>
+                      <TableCell className="py-4">
+                        <span className="block h-3.5 w-36 animate-pulse rounded-full bg-muted/80" aria-hidden="true" />
+                      </TableCell>
+                      <TableCell className="py-4">
+                        <span className="block h-3.5 w-32 animate-pulse rounded-full bg-muted/80" aria-hidden="true" />
+                      </TableCell>
+                      {isDocumentView && documentDetailMeta ? (
+                        <>
+                          <TableCell className="py-4">
+                            <span className="block h-3.5 w-24 animate-pulse rounded-full bg-muted/80" aria-hidden="true" />
+                          </TableCell>
+                          {showDocumentDetailColumn ? (
+                            <TableCell className="py-4">
+                              <span className="block h-3.5 w-32 animate-pulse rounded-full bg-muted/80" aria-hidden="true" />
+                            </TableCell>
+                          ) : null}
+                          <TableCell className="py-4">
+                            <span className="block h-5 w-16 animate-pulse rounded-full bg-muted/80" aria-hidden="true" />
+                          </TableCell>
+                        </>
+                      ) : (
+                        <>
+                          <TableCell className="py-4">
+                            <span className="block h-3.5 w-16 animate-pulse rounded-full bg-muted/80" aria-hidden="true" />
+                          </TableCell>
+                          <TableCell className="py-4">
+                            <span className="block h-3.5 w-24 animate-pulse rounded-full bg-muted/80" aria-hidden="true" />
+                          </TableCell>
+                          <TableCell className="py-4">
+                            <span className="block h-3.5 w-24 animate-pulse rounded-full bg-muted/80" aria-hidden="true" />
+                          </TableCell>
+                        </>
+                      )}
+                      <TableCell className="py-4 pr-4 text-right">
+                        <span className="ml-auto block h-8 w-14 animate-pulse rounded-lg bg-muted/70" aria-hidden="true" />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </>
+              ) : (
+                <>
+                  {displayPageRows.map((row, index) => {
                 const isSelected = selectedKeys.has(row.key);
                 const ownerLines = getArrearsOwnerDisplayLines(row.ownerName, row.operatorName);
                 const serialNumber = toNepaliDigits((currentPage - 1) * pageSize + index + 1);
@@ -1196,7 +1258,7 @@ export function VehicleCompliancePage() {
                             <Eye className="h-4 w-4 text-foreground/80" aria-hidden="true" />
                           </Button>
                         ) : null}
-                        {!isDocumentView ? (
+                        {showReceiptActionButton ? (
                           <Button
                             type="button"
                             variant="ghost"
@@ -1225,22 +1287,24 @@ export function VehicleCompliancePage() {
                   </TableRow>
                 );
               })}
-              {displayPageRows.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={tableColSpan} className="h-24 text-center text-sm text-muted-foreground">
-                    {listRuleDisabled
-                      ? 'एडमिन सेटिङ्सबाट यस सूचीको नियम सक्रिय गर्नुहोस्।'
-                      : isDocumentView && tqmsCompliance.isHydratingAny
-                        ? 'TQMS कागजात विवरण जाँच हुँदैछ...'
-                        : 'फिल्टरसँग मिल्ने सवारी भेटिएन।'}
-                  </TableCell>
-                </TableRow>
-              ) : null}
+                  {displayPageRows.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={tableColSpan} className="h-24 text-center text-sm text-muted-foreground">
+                        {listRuleDisabled
+                          ? 'एडमिन सेटिङ्सबाट यस सूचीको नियम सक्रिय गर्नुहोस्।'
+                          : isDocumentView && tqmsCompliance.isHydratingAny
+                            ? 'TQMS कागजात विवरण जाँच हुँदैछ...'
+                            : 'फिल्टरसँग मिल्ने सवारी भेटिएन।'}
+                      </TableCell>
+                    </TableRow>
+                  ) : null}
+                </>
+              )}
             </TableBody>
           </Table>
         )}
 
-        {!isLoadingList && !combinedError && !listRuleDisabled ? (
+        {!showTableSkeleton && !combinedError && !listRuleDisabled ? (
           <div className="border-t border-border p-3">
             <DataTablePagination
               page={currentPage}

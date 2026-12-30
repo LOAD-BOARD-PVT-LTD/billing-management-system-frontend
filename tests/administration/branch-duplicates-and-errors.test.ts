@@ -9,6 +9,7 @@ import {
   updateBranch,
 } from '@/features/administration/branches/api/branches.api';
 import { BranchForm } from '@/features/administration/branches/components/BranchForm';
+import { BranchesTable } from '@/features/administration/branches/components/BranchesTable';
 import {
   DUPLICATE_BRANCH_CODE_ERROR,
   DUPLICATE_BRANCH_ERROR,
@@ -559,8 +560,22 @@ describe('Branch (Sakha) duplicate code/name prevention and backend error code h
     const providersSource = readWorkspaceFile('provider', 'app-providers.tsx');
 
     assert.ok(branchesPageSource.includes('useBranches({ includeAll: true })'));
+    assert.ok(branchesPageSource.includes('>शाखाहरू</h1>'));
+    assert.equal(branchesPageSource.includes('>Branches</h1>'), false);
     assert.ok(branchesHookSource.includes('administrationKeys.branchesAll()'));
     assert.ok(branchesRouteSource.includes('prefetchServerBranches'));
     assert.ok(providersSource.includes('seedBootstrapCaches(client, initialBootstrap, initialUser)'));
+
+    const tableHtml = renderComponentHtml(
+      createElement(BranchesTable, {
+        rows: [{ id: '1', ...makeBranchFields() }],
+        isSaving: false,
+        onView: () => {},
+        onEdit: () => {},
+        onToggleStatus: () => {},
+      }),
+    );
+    assertContainsText(tableHtml, 'म्यानुअल रकम परिवर्तन');
+    assertExcludesText(tableHtml, 'Manual Amount Override');
   });
 });

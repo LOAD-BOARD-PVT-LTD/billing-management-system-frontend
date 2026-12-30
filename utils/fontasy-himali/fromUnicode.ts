@@ -17,6 +17,11 @@ const MANUAL_REVERSE_ENTRIES: Record<string, string> = {
   '\u092B': 'km',
   '\u0930\u094D\u0915': 's{',
   '\u092A\u094D\u0930': 'k|',
+  '\u091F\u094D\u0930': '^\u00AB',
+  '\u0920\u094D\u0930': '&\u00AB',
+  '\u0921\u094D\u0930': '*\u00AB',
+  '\u0922\u094D\u0930': '(\u00AB',
+  '\u091B\u094D\u0930': '%\u00AB',
   '\u0908': 'O{',
 };
 

@@ -17,7 +17,7 @@ export function BranchDetailsDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const linkedEntities = record?.billingEntityIds
-    .map((id) => entities.find((entity) => entity.id === id)?.entity ?? `Entity #${id}`)
+    .map((id) => entities.find((entity) => entity.id === id)?.entity ?? `इकाइ #${id}`)
     ?? [];
 
   return (

@@ -20,6 +20,7 @@ import {
 import {
   BOX_BORDER_THICKNESS,
   HEADER_RULE_THICKNESS,
+  RECEIPT_CONTACTS_RIGHT_BORDER_MARGIN_PT,
   SIGNATURE_LINE_THICKNESS,
   SUBHEADER_RULE_THICKNESS,
   consolidateReceiptItems,
@@ -36,6 +37,14 @@ import { GET as getReceiptPdfRoute } from '@/app/receipts/[receiptId]/pdf/route'
 import { extractStreamRows, parseStreamedPayload } from '@/lib/api/stream-resource';
 import { resolveOrganizationBranch } from '@/features/receipts/utils/resolve-organization-branch';
 import { createReceiptPdfBlob } from '@/features/receipts/services/receipt-document.service';
+import {
+  DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
+  LUMBINI_DEFAULT_NOTICE_LINES,
+} from '@/features/settings/api/grouped-settings.api';
+import {
+  extractBrandingEntities,
+  resolveBillBranding,
+} from '@/shared/document-generation/utils/resolve-bill-branding';
 import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 import { fontasyFromUnicode } from '@/utils/fontasy-himali/fromUnicode';
 import type { BillResourceContent, SavedBill } from '@/features/billing/model/bill.types';
@@ -51,6 +60,24 @@ describe('5. PDF and Document Output', () => {
 
   test('converts the fiscal-year label fully to Fontasy glyphs', () => {
     assert.equal(fontasyFromUnicode('आर्थिक वर्ष:'), 'cfly{s jí{:');
+  });
+
+  test('converts rounded-consonant rakar sequences using Fontasy bottom caret glyph', async () => {
+    assert.equal(fontasyFromUnicode('ट्रक'), '^\u00ABs');
+    assert.equal(fontasyFromUnicode('ठ्र'), '&\u00AB');
+    assert.equal(fontasyFromUnicode('ड्र'), '*\u00AB');
+    assert.equal(fontasyFromUnicode('ढ्र'), '(\u00AB');
+    assert.equal(fontasyFromUnicode('छ्र'), '%\u00AB');
+    assert.equal(fontasyFromUnicode('प्र'), 'k|');
+
+    const fontkit = (await import('@pdf-lib/fontkit')).default;
+    const fontBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/fonts/Fontasy_Himali_TT.ttf'));
+    const pdf = await PDFDocument.create();
+    pdf.registerFontkit(fontkit);
+    const font = await pdf.embedFont(new Uint8Array(fontBuffer), { subset: true });
+    const converted = fontasyFromUnicode('लुम्बिनी ट्रक यातायात व्यवसायी संघ');
+    assert.ok(converted.includes('^\u00ABs'));
+    assert.ok(font.widthOfTextAtSize(converted, 18) > 0);
   });
 
   test('resolves only the selected branch contact from organization context', () => {
@@ -503,6 +530,8 @@ describe('5. PDF and Document Output', () => {
       );
 
       const generatorSource = readWorkspaceFile('features', 'receipts', 'services', 'receipt-pdf-generator.ts');
+      assert.equal(RECEIPT_CONTACTS_RIGHT_BORDER_MARGIN_PT, 108);
+      assert.ok(generatorSource.includes('const contactX = PAGE_WIDTH - MARGIN - RECEIPT_CONTACTS_RIGHT_BORDER_MARGIN_PT;'));
       assert.ok(generatorSource.includes('const leftLabelOffset = Math.max('));
       assert.ok(generatorSource.includes('measureLabeledDetailHeight(leftEntry, leftWidth - 20, 10, fonts, leftLabelOffset)'));
       assert.ok(generatorSource.includes('drawLabeledDetail(page, leftEntry, MARGIN + 10, detailTop, leftWidth - 20, 10, fonts, layout.leftLabelOffset)'));
@@ -646,18 +675,18 @@ describe('5. PDF and Document Output', () => {
       assert.equal(splitFyRows[1].remarks, '२०८३/८४');
     });
 
-    test('formats bottom remarks as "भुक्तानी प्रकार (<paymentMethod>) | <note>" matching sample and avoids duplicates', () => {
+    test('formats bottom remarks as "<paymentMethod> | <note>" without भुक्तानी प्रकार prefix and avoids duplicates', () => {
       assert.equal(
         formatReceiptCombinedRemarks('नगद', 'बा.प्र०१।००६ख १९०२ बाट नं परिवर्तन भएको ।'),
-        'भुक्तानी प्रकार (नगद) | बा.प्र०१।००६ख १९०२ बाट नं परिवर्तन भएको ।',
+        'नगद | बा.प्र०१।००६ख १९०२ बाट नं परिवर्तन भएको ।',
       );
       assert.equal(
         formatReceiptCombinedRemarks('Cash', 'Plate updated'),
-        'भुक्तानी प्रकार (नगद) | Plate updated',
+        'नगद | Plate updated',
       );
-      assert.equal(formatReceiptCombinedRemarks('Cash', ''), 'भुक्तानी प्रकार (नगद)');
-      assert.equal(formatReceiptCombinedRemarks('Cash', 'Cash'), 'भुक्तानी प्रकार (नगद)');
-      assert.equal(formatReceiptCombinedRemarks('बैंक', '   '), 'भुक्तानी प्रकार (बैंक)');
+      assert.equal(formatReceiptCombinedRemarks('Cash', ''), 'नगद');
+      assert.equal(formatReceiptCombinedRemarks('Cash', 'Cash'), 'नगद');
+      assert.equal(formatReceiptCombinedRemarks('बैंक', '   '), 'बैंक');
     });
 
     test('omits VAT row and renders consolidated table into valid PDF bytes even when vatAmount > 0', async () => {
@@ -879,6 +908,147 @@ describe('5. PDF and Document Output', () => {
       assert.ok(printableSource.includes('actionAccess.canVoid'));
       assert.ok(printableSource.includes('cancelReceipt('));
       assert.ok(printableSource.includes('>रद्द'));
+    });
+
+    test('renders lumbini_official PDF layout for membership, general, voided, and logo-less bills and resolves entity email', async () => {
+      const fontBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/fonts/Fontasy_Himali_TT.ttf'));
+      const logoBuffer = fs.readFileSync(path.resolve(process.cwd(), 'public/narayani-logo.jpeg'));
+      const requestedAssets: string[] = [];
+      const loadAsset = async (assetPath: string) => {
+        requestedAssets.push(assetPath);
+        return assetPath.includes('Fontasy') ? new Uint8Array(fontBuffer) : new Uint8Array(logoBuffer);
+      };
+
+      const extracted = extractBrandingEntities([
+        {
+          id: 'ent-lum',
+          inner_content: {
+            Entity: 'लुम्बिनी ट्रक यातायात व्यवसायी संघ',
+            Address: 'प्रधान कार्यालय सिद्धार्थनगर-८, भैरहवा, रूपन्देही',
+            Email: 'lumbiniyatayat@gmail.com',
+            'Registration Number': '1592/067/068',
+            'PAN number': '609876543',
+            Default: true,
+            Status: 'ACTIVE',
+          },
+        },
+      ]);
+      assert.equal(extracted[0]?.email, 'lumbiniyatayat@gmail.com');
+
+      const resolvedBranding = resolveBillBranding(
+        {
+          ...validBill,
+          content: {
+            ...validContent,
+            items: [{ ...validContent.items[0], billingEntityId: 'ent-lum' }],
+          },
+        },
+        extracted,
+        undefined,
+        {
+          ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
+          layout: 'lumbini_official',
+          organizationNameEnglish: 'Lumbini Truck Transport Entrepreneurs Association',
+          showWatermark: true,
+          noticeTitle: 'नोट:',
+          noticeLines: [...LUMBINI_DEFAULT_NOTICE_LINES],
+          contactBranches: [{ name: 'भैरहवा', phones: '071-570088, 071-570386, 071-570391, 071-571208' }],
+        },
+      );
+      assert.equal(resolvedBranding.layout, 'lumbini_official');
+      assert.equal(resolvedBranding.email, 'lumbiniyatayat@gmail.com');
+      assert.equal(
+        resolvedBranding.organizationNameEnglish,
+        'Lumbini Truck Transport Entrepreneurs Association',
+      );
+      assert.equal(resolvedBranding.noticeLines?.length, 4);
+
+      const membershipBytes = await createReceiptPdfBytes(
+        {
+          ...validBill,
+          receiptNumber: '1.4237',
+          content: {
+            ...validContent,
+            fiscalYear: '2083/84',
+            fiscalYearName: '2083/84',
+            billingDate: '2083-01-14',
+            periodStart: '2083-10-01',
+            periodEnd: '2083-10-29',
+            paymentMethod: 'अनलाइन',
+            note: 'सिटिजन बैंक',
+            items: [{ ...validContent.items[0], title: 'मासिक दुर्घटना शुल्क', amount: 2500, billingMonths: 1, period: 'MONTH' }],
+            subtotal: 2500,
+            discount: 0,
+            total: 2500,
+          },
+        },
+        1,
+        {
+          loadAsset,
+          branding: {
+            ...resolvedBranding,
+            logoUrl: '/custom-lumbini-logo.png',
+          },
+          showCopyLabel: false,
+        },
+      );
+      assert.equal(new TextDecoder().decode(membershipBytes.slice(0, 5)), '%PDF-');
+      assert.equal((await PDFDocument.load(membershipBytes)).getPageCount(), 1);
+
+      const generalBytes = await createReceiptPdfBytes(
+        {
+          ...validBill,
+          content: {
+            ...validContent,
+            billingType: 'GENERAL',
+            customer: { name: 'Santoshi Pandey', phone: '9842787778', address: 'Rupandehi', panNumber: '123456789' },
+            items: [{ ...validContent.items[0], title: 'विविध शुल्क', amount: 1000 }],
+            subtotal: 1000,
+            discount: 100,
+            total: 900,
+          },
+        },
+        1,
+        {
+          loadAsset,
+          branding: {
+            layout: 'lumbini_official',
+            name: 'लुम्बिनी ट्रक यातायात व्यवसायी संघ',
+            organizationNameEnglish: 'Lumbini Truck Transport Entrepreneurs Association',
+            officeAddress: 'प्रधान कार्यालय सिद्धार्थनगर-८, भैरहवा, रूपन्देही',
+            email: 'lumbiniyatayat@gmail.com',
+            registrationNumber: '1592/067/068',
+            noticeTitle: 'नोट:',
+            noticeLines: [...LUMBINI_DEFAULT_NOTICE_LINES],
+          },
+          voided: true,
+        },
+      );
+      assert.equal(new TextDecoder().decode(generalBytes.slice(0, 5)), '%PDF-');
+
+      requestedAssets.length = 0;
+      const noLogoNoNoticesBytes = await createReceiptPdfBytes(
+        validBill,
+        2,
+        {
+          loadAsset,
+          branding: {
+            layout: 'lumbini_official',
+            name: 'लुम्बिनी ट्रक यातायात व्यवसायी संघ',
+            officeAddress: 'भैरहवा',
+            showLogo: false,
+            showWatermark: false,
+            noticeLines: [],
+          },
+        },
+      );
+      assert.equal(new TextDecoder().decode(noLogoNoNoticesBytes.slice(0, 5)), '%PDF-');
+      assert.equal((await PDFDocument.load(noLogoNoNoticesBytes)).getPageCount(), 2);
+      assert.equal(
+        requestedAssets.some((asset) => asset.includes('narayani-logo')),
+        false,
+        'Non-Narayani lumbini_official receipt must not load Narayani fallback logo',
+      );
     });
   });
 });

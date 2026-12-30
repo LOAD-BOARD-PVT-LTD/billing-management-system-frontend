@@ -13,9 +13,11 @@ export type DocumentOptions = {
 
 export type CompanyBrandingOptions = {
   name: string;
+  organizationNameEnglish?: string;
   officeAddress: string;
   regionalOfficeText: string;
   organizationPurpose: string;
+  email?: string;
   logoUrl?: string;
   panNumber?: string;
   registrationNumber?: string;
@@ -25,6 +27,9 @@ export type CompanyBrandingOptions = {
   showPanNumber?: boolean;
   showRegistrationNumber?: boolean;
   showBranchContacts?: boolean;
+  showWatermark?: boolean;
   contactBranches?: readonly OrganizationBranch[];
+  noticeTitle?: string;
+  noticeLines?: readonly string[];
   footerNote?: string;
 };

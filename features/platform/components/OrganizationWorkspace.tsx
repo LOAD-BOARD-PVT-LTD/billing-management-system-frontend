@@ -619,6 +619,7 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
               <ReceiptTemplateControl
                 organizationName={organization.name}
                 officeAddress={organization.address}
+                email={organization.email}
                 logoUrl={organization.logoUrl}
                 panNumber={organization.panNumber}
                 registrationNumber={organization.registrationNumber}

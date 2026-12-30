@@ -469,10 +469,13 @@ describe('Reconciliation Regression & Comprehensive UI Suites', () => {
       );
 
       assertContainsText(html, 'रसिद खोज तथा फिल्टर');
+      assertContainsText(html, 'lg:flex-nowrap');
+      assertContainsText(html, 'id="receipt-search"');
       assertContainsText(html, 'id="receipt-branch"');
       assertContainsText(html, 'id="receipt-user"');
       assertContainsText(html, 'id="receipt-status"');
       assertContainsText(html, 'फिल्टर हटाउनुहोस्');
+      assertExcludesText(html, 'border-t border-border pt-3');
 
       const options = buildReceiptFilterOptions(records, branches, users);
       assert.equal(options.branches.length, 6);

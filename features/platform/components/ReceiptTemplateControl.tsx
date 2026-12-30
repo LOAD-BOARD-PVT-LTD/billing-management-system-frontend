@@ -36,6 +36,7 @@ import { cn } from '@/utils/cn';
 export interface ReceiptTemplateControlProps {
   organizationName?: string;
   officeAddress?: string;
+  email?: string;
   logoUrl?: string;
   panNumber?: string;
   registrationNumber?: string;
@@ -50,6 +51,7 @@ function areTemplatesEqual(a: ReceiptTemplateSettings, b: ReceiptTemplateSetting
 export function ReceiptTemplateControl({
   organizationName,
   officeAddress,
+  email,
   logoUrl,
   panNumber,
   registrationNumber,
@@ -92,6 +94,7 @@ export function ReceiptTemplateControl({
         value: updater({
           ...base,
           contactBranches: base.contactBranches.map((entry) => ({ ...entry })),
+          noticeLines: [...base.noticeLines],
         }),
       };
     });
@@ -136,6 +139,7 @@ export function ReceiptTemplateControl({
       value: {
         ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
         contactBranches: [],
+        noticeLines: [],
       },
     });
   };
@@ -230,6 +234,7 @@ export function ReceiptTemplateControl({
           disabled={!isSuperAdmin}
           organizationName={organizationName}
           officeAddress={officeAddress}
+          email={email}
           logoUrl={logoUrl}
           panNumber={panNumber}
           registrationNumber={registrationNumber}

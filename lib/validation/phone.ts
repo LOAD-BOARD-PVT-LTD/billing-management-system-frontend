@@ -3,6 +3,9 @@ import { toEnglishDigits } from '@/utils/numbers';
 export const INVALID_PHONE_NUMBER_ERROR =
   'मान्य १० अंकको मोबाइल नम्बर (९ बाट सुरु हुने, उदा. 9841234567) लेख्नुहोस्।';
 
+export const INVALID_HOTLINE_NUMBER_ERROR =
+  'मान्य १० अंकको मोबाइल नम्बर (९ बाट सुरु हुने) वा नेपालको ल्यान्डलाइन नम्बर (उदा. 9841234567 वा 057-522338) लेख्नुहोस्।';
+
 export const INVALID_PHONE_NUMBER_ERROR_EN =
   'Enter a valid 10-digit mobile number starting with 9 (e.g. 9841234567).';
 

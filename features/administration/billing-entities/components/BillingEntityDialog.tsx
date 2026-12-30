@@ -39,7 +39,7 @@ export function BillingEntityDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[min(85vh,calc(100dvh-2rem))] max-w-2xl flex-col overflow-hidden p-0">
         <DialogHeader className="shrink-0 border-b border-border px-6 py-4 text-left">
-          <DialogTitle>{record ? 'Edit billing entity' : 'Create billing entity'}</DialogTitle>
+          <DialogTitle>{record ? 'बिलिङ इकाइ सम्पादन' : 'नयाँ बिलिङ इकाइ थप्नुहोस्'}</DialogTitle>
         </DialogHeader>
         <BillingEntityForm
           key={`${record?.id ?? 'new'}-${open ? 'open' : 'closed'}`}

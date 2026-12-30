@@ -31,7 +31,7 @@ export function BranchesTable({
             <TableHead>ठेगाना</TableHead>
             <TableHead>सम्पर्क</TableHead>
             <TableHead>सम्पर्क व्यक्ति</TableHead>
-            <TableHead className="min-w-36">Manual Amount Override</TableHead>
+            <TableHead className="min-w-36">म्यानुअल रकम परिवर्तन</TableHead>
             <TableHead>अवस्था</TableHead>
             <TableHead className="w-14 text-right">कार्य</TableHead>
           </TableRow>

@@ -12,6 +12,7 @@ export function selectReceiptTemplateSettings(
   return document.settings.receiptTemplate ?? {
     ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
     contactBranches: [],
+    noticeLines: [],
   };
 }
 
@@ -30,6 +31,21 @@ export function validateReceiptTemplateSettings(
   }
   if (title.length > 80) {
     return 'Receipt title must be 80 characters or fewer.';
+  }
+  if (input.organizationNameEnglish.trim().length > 160) {
+    return 'English organization name must be 160 characters or fewer.';
+  }
+  if (input.emailOverride.trim().length > 120) {
+    return 'Email override must be 120 characters or fewer.';
+  }
+  if (input.noticeTitle.trim().length > 40) {
+    return 'Notice heading must be 40 characters or fewer.';
+  }
+  if (input.noticeLines.length > 10) {
+    return 'Notice box supports at most 10 lines.';
+  }
+  if (input.noticeLines.some((line) => line.trim().length > 260)) {
+    return 'Each notice line must be 260 characters or fewer.';
   }
   if (input.footerNote.trim().length > 240) {
     return 'Footer note must be 240 characters or fewer.';

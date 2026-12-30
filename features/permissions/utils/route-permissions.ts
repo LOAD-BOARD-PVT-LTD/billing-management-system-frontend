@@ -101,7 +101,7 @@ export const ROUTE_PERMISSION_RULES: readonly RoutePermissionRule[] = [
     path: '/dashboard/billing-entities',
     match: 'prefix',
     anyOf: [{ resource: 'BillingEntityResource', action: 'READ' }],
-    label: 'Billing Entities',
+    label: 'बिलिङ इकाइहरू',
   },
   {
     path: '/dashboard/billing-rules',

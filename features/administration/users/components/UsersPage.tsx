@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { AlertCircle, ArrowLeft, History, Plus, RefreshCw, Users } from 'lucide-react';
+import { useMemo, useState, type CSSProperties } from 'react';
+import { AlertCircle, ArrowLeft, History, Plus, RefreshCw, ShieldCheck, UserCheck, UserCog, UserX, Users } from 'lucide-react';
 import type { SortDirection } from '@/components/data-tables/DataTableColumnHeader';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Button } from '@/components/ui/button';
@@ -54,11 +54,35 @@ import { toNepaliDigits } from '@/utils/numbers';
 import { t, useTranslations } from '@/utils/translations';
 
 
-function StatCard({ label, value }: { label: string; value: number }) {
+function StatCard({
+  label,
+  value,
+  icon: Icon,
+  tone,
+  index = 0,
+}: {
+  label: string;
+  value: number;
+  icon: typeof Users;
+  tone: string;
+  index?: number;
+}) {
   return (
-    <Card className="p-4">
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      <p className="mt-2 text-2xl font-bold tracking-tight text-foreground">{value}</p>
+    <Card
+      className="group animate-dash-card dash-card-interactive rounded-xl border-border/80 bg-card p-4 shadow-sm hover:border-primary/30 hover:shadow-md"
+      style={{ '--dash-delay': `${index * 45}ms` } as CSSProperties}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-xs font-medium text-muted-foreground">{label}</p>
+          <p className="mt-2 text-2xl font-bold tracking-tight tabular-nums text-foreground">
+            {toNepaliDigits(value)}
+          </p>
+        </div>
+        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ring-1 transition-transform duration-200 group-hover:scale-110 ${tone}`}>
+          <Icon className="h-4 w-4" aria-hidden="true" />
+        </span>
+      </div>
     </Card>
   );
 }
@@ -490,10 +514,15 @@ export function UsersPage() {
         </div>
       ) : (
         <>
-          <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight">{t('users.title')}</h1>
-              <p className="text-sm text-muted-foreground">{t('users.description')}</p>
+          <header className="animate-dash-enter flex flex-col gap-3 rounded-2xl border border-border/80 bg-gradient-to-r from-card via-card to-primary/[0.03] p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-5">
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/15">
+                <Users className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div>
+                <h1 className="text-2xl font-bold tracking-tight">{t('users.title')}</h1>
+                <p className="text-sm text-muted-foreground">{t('users.description')}</p>
+              </div>
             </div>
             <div className="flex gap-2">
               <Button type="button" variant="outline" onClick={() => void handleRefresh()} disabled={isRefreshing}>
@@ -510,11 +539,11 @@ export function UsersPage() {
           </header>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            <StatCard label={t('users.statsTotal')} value={stats.total} />
-            <StatCard label={t('users.statsActive')} value={stats.active} />
-            <StatCard label={t('users.statsInactive')} value={stats.inactive} />
-            <StatCard label={t('users.statsAdmins')} value={stats.admins} />
-            <StatCard label={t('users.statsManagers')} value={stats.standardUsers} />
+            <StatCard label={t('users.statsTotal')} value={stats.total} icon={Users} tone="bg-blue-50 text-blue-700 ring-blue-100" index={0} />
+            <StatCard label={t('users.statsActive')} value={stats.active} icon={UserCheck} tone="bg-emerald-50 text-emerald-700 ring-emerald-100" index={1} />
+            <StatCard label={t('users.statsInactive')} value={stats.inactive} icon={UserX} tone="bg-slate-100 text-slate-600 ring-slate-200" index={2} />
+            <StatCard label={t('users.statsAdmins')} value={stats.admins} icon={ShieldCheck} tone="bg-amber-50 text-amber-700 ring-amber-100" index={3} />
+            <StatCard label={t('users.statsManagers')} value={stats.standardUsers} icon={UserCog} tone="bg-sky-50 text-sky-700 ring-sky-100" index={4} />
           </div>
 
           {error && (

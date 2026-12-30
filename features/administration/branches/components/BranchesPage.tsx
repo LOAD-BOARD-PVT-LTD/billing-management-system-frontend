@@ -2,12 +2,14 @@
 
 import { useMemo, useState } from 'react';
 import { AlertCircle, Building2, CheckCircle2, MapPin, Plus, RefreshCw, Search, Users } from 'lucide-react';
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/components/ui/use-toast';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
+import { toNepaliDigits } from '@/utils/numbers';
 import type { BranchFields, BranchRecord, BranchStatus, BranchType } from '../types/branch.types';
 import { useBranches } from '../hooks/useBranches';
 import { parseBranchMutationError } from '../schemas/branch.schema';
@@ -46,7 +48,7 @@ function KpiCard({ title, value, detail, icon: Icon, tone, progress }: {
   }[tone];
 
   return (
-    <Card className="relative overflow-hidden rounded-2xl border border-border/80 bg-card p-4 shadow-sm transition-shadow hover:shadow-md">
+    <Card className="group animate-dash-card dash-card-interactive relative overflow-hidden rounded-2xl border border-border/80 bg-card p-4 shadow-sm hover:border-primary/30 hover:shadow-md">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-sm font-medium text-muted-foreground">{title}</p>
@@ -169,13 +171,13 @@ export function BranchesPage() {
 
   return (
     <section className="space-y-6 pb-8">
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <header className="animate-dash-enter flex flex-col gap-4 rounded-2xl border border-border/80 bg-gradient-to-r from-card via-card to-primary/[0.03] p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-5">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/15">
             <Building2 className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Branches</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">शाखाहरू</h1>
             <p className="text-sm text-muted-foreground">शाखा, बिलिङ पहुँच र सञ्चालन अवस्था व्यवस्थापन गर्नुहोस्।</p>
           </div>
         </div>
@@ -185,24 +187,24 @@ export function BranchesPage() {
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           title="जम्मा शाखा"
-          value={records.length}
-          detail={`${records.length} शाखा प्रणालीमा दर्ता छन्`}
+          value={toNepaliDigits(records.length)}
+          detail={`${toNepaliDigits(records.length)} शाखा प्रणालीमा दर्ता छन्`}
           icon={Building2}
           tone="primary"
           progress={records.length ? 100 : 0}
         />
         <KpiCard
           title="सञ्चालित शाखा"
-          value={activeCount}
-          detail={records.length ? `${Math.round((activeCount / records.length) * 100)}% शाखा सञ्चालनमा` : 'अहिलेसम्म कुनै शाखा छैन'}
+          value={toNepaliDigits(activeCount)}
+          detail={records.length ? `${toNepaliDigits(Math.round((activeCount / records.length) * 100))}% शाखा सञ्चालनमा` : 'अहिलेसम्म कुनै शाखा छैन'}
           icon={CheckCircle2}
           tone="success"
           progress={records.length ? (activeCount / records.length) * 100 : 0}
         />
         <KpiCard
           title="निष्क्रिय शाखा"
-          value={inactiveCount}
-          detail={records.length ? `${Math.round((inactiveCount / records.length) * 100)}% शाखा हाल निष्क्रिय` : 'अहिलेसम्म कुनै शाखा छैन'}
+          value={toNepaliDigits(inactiveCount)}
+          detail={records.length ? `${toNepaliDigits(Math.round((inactiveCount / records.length) * 100))}% शाखा हाल निष्क्रिय` : 'अहिलेसम्म कुनै शाखा छैन'}
           icon={MapPin}
           tone="muted"
           progress={records.length ? (inactiveCount / records.length) * 100 : 0}
@@ -254,12 +256,16 @@ export function BranchesPage() {
 
         <div className="mt-4">
           {isLoading ? (
-            <div className="flex min-h-[240px] items-center justify-center text-sm text-muted-foreground">शाखाहरू लोड हुँदैछन्...</div>
+            <LoadingSpinner
+              size="md"
+              label="शाखाहरू लोड हुँदैछन्..."
+              className="min-h-[240px] justify-center"
+            />
           ) : loadError && records.length === 0 ? (
             <div className="flex min-h-[240px] flex-col items-center justify-center text-center">
               <AlertCircle className="mb-3 h-9 w-9 text-muted-foreground" />
               <p className="font-medium">शाखाहरू लोड गर्न सकिएन</p>
-              <p className="mt-1 text-sm text-muted-foreground">API जाँच गरी पुनः प्रयास गर्नुहोस्।</p>
+              <p className="mt-1 text-sm text-muted-foreground">सेवा जाँच गरी पुनः प्रयास गर्नुहोस्।</p>
               <Button variant="outline" className="mt-4" onClick={() => void handleRefresh()} disabled={isRefreshing}>पुनः प्रयास</Button>
             </div>
           ) : filteredBranches.length ? (

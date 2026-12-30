@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { AlertCircle, Building2, Plus, RefreshCw, Search } from 'lucide-react';
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -40,17 +41,17 @@ export function BillingEntitiesPage() {
       const [result] = await Promise.all([reload(), vatSettings.reload()]);
       if (result.error) {
         toast({
-          title: 'Refresh failed',
-          description: result.error instanceof Error ? result.error.message : 'Could not refresh billing entities.',
+          title: 'पुनः लोड गर्न सकिएन',
+          description: result.error instanceof Error ? result.error.message : 'बिलिङ इकाइहरू पुनः लोड गर्न सकिएन।',
           variant: 'destructive',
         });
       } else {
-        toast({ title: 'Billing entities refreshed' });
+        toast({ title: 'बिलिङ इकाइ सूची अद्यावधिक भयो' });
       }
     } catch (refreshError) {
       toast({
-        title: 'Refresh failed',
-        description: refreshError instanceof Error ? refreshError.message : 'Could not refresh billing entities.',
+        title: 'पुनः लोड गर्न सकिएन',
+        description: refreshError instanceof Error ? refreshError.message : 'बिलिङ इकाइहरू पुनः लोड गर्न सकिएन।',
         variant: 'destructive',
       });
     } finally {
@@ -102,7 +103,7 @@ export function BillingEntitiesPage() {
       record.email,
       record.phoneNumber,
       record.address,
-      isBillingEntityVatApplied(record.id, vatSettings.settings) ? 'vat लागू' : 'non-vat vat लागू छैन',
+      isBillingEntityVatApplied(record.id, vatSettings.settings) ? 'vat लागू भ्याट लागू' : 'non-vat vat लागू छैन गैर-भ्याट',
     ].join(' ').toLowerCase().includes(query));
   }, [displayRecords, search, vatSettings.settings]);
 
@@ -143,8 +144,8 @@ export function BillingEntitiesPage() {
     }
 
     toast({
-      title: editingRecord ? 'Billing entity updated' : 'Billing entity created',
-      description: `${fields.entity} was saved successfully.`,
+      title: editingRecord ? 'बिलिङ इकाइ अद्यावधिक भयो' : 'बिलिङ इकाइ सिर्जना भयो',
+      description: `${fields.entity} सफलतापूर्वक सुरक्षित भयो।`,
     });
     setDialogOpen(false);
     setEditingRecord(null);
@@ -173,13 +174,13 @@ export function BillingEntitiesPage() {
         isDefault: status === 'ACTIVE' && record.isDefault,
       });
       toast({
-        title: 'Billing entity status updated',
-        description: `${record.entity} is now ${status === 'ACTIVE' ? 'active' : 'inactive'}.`,
+        title: 'बिलिङ इकाइको अवस्था अद्यावधिक भयो',
+        description: `${record.entity} अब ${status === 'ACTIVE' ? 'सक्रिय' : 'निष्क्रिय'} भएको छ।`,
       });
     } catch (statusError) {
       toast({
-        title: 'Could not update billing entity status',
-        description: statusError instanceof Error ? statusError.message : 'Please try again.',
+        title: 'बिलिङ इकाइको अवस्था परिवर्तन गर्न सकिएन',
+        description: statusError instanceof Error ? statusError.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
         variant: 'destructive',
       });
     }
@@ -187,18 +188,18 @@ export function BillingEntitiesPage() {
 
   return (
     <section className="space-y-5 pb-8">
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+      <div className="animate-dash-enter flex flex-col gap-3 rounded-2xl border border-border/80 bg-gradient-to-r from-card via-card to-primary/[0.03] p-4 shadow-sm sm:p-5 md:flex-row md:items-center md:justify-between">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/15">
             <Building2 className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground">Billing Entities</h1>
-            <p className="text-sm text-muted-foreground">Manage billing organization details and status.</p>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">बिलिङ इकाइहरू</h1>
+            <p className="text-sm text-muted-foreground">बिलिङ संस्थाको विवरण र सञ्चालन अवस्था व्यवस्थापन गर्नुहोस्।</p>
           </div>
         </div>
         <Button onClick={openCreateDialog} className="gap-2" leftIcon={<Plus className="h-4 w-4" />}>
-          Add billing entity
+          बिलिङ इकाइ थप्नुहोस्
         </Button>
       </div>
 
@@ -209,13 +210,13 @@ export function BillingEntitiesPage() {
             <Input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search billing entities"
+              placeholder="बिलिङ इकाइ खोज्नुहोस्"
               className="pl-9"
             />
           </div>
           <Button type="button" variant="outline" className="gap-2" onClick={() => void handleRefresh()} disabled={isRefreshing}>
             <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
-            Refresh
+            पुनः लोड
           </Button>
         </div>
 
@@ -228,9 +229,11 @@ export function BillingEntitiesPage() {
 
         <div className="mt-4">
           {isLoading ? (
-            <div className="flex min-h-[220px] items-center justify-center text-sm text-muted-foreground">
-              Loading billing entities...
-            </div>
+            <LoadingSpinner
+              size="md"
+              label="बिलिङ इकाइहरू लोड हुँदैछन्..."
+              className="min-h-[220px] justify-center"
+            />
           ) : filteredRecords.length ? (
             <BillingEntitiesTable
               rows={filteredRecords}
@@ -243,13 +246,13 @@ export function BillingEntitiesPage() {
           ) : (
             <div className="flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-dashed border-border bg-muted/20 px-4 text-center">
               <Building2 className="mb-3 h-11 w-11 text-muted-foreground/60" />
-              <h2 className="text-lg font-semibold text-foreground">No billing entities found</h2>
+              <h2 className="text-lg font-semibold text-foreground">कुनै बिलिङ इकाइ भेटिएन</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                {search ? 'Try a different search, or create a billing entity.' : 'Create a billing entity to get started.'}
+                {search ? 'खोजी परिवर्तन गरेर पुनः प्रयास गर्नुहोस् वा नयाँ बिलिङ इकाइ थप्नुहोस्।' : 'सुरु गर्न नयाँ बिलिङ इकाइ थप्नुहोस्।'}
               </p>
               {!search && (
                 <Button onClick={openCreateDialog} className="mt-4 gap-2" leftIcon={<Plus className="h-4 w-4" />}>
-                  Add billing entity
+                  बिलिङ इकाइ थप्नुहोस्
                 </Button>
               )}
             </div>

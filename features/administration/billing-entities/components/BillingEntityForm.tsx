@@ -6,8 +6,8 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import {
-  INVALID_HOTLINE_NUMBER_ERROR_EN,
-  INVALID_PHONE_NUMBER_ERROR_EN,
+  INVALID_HOTLINE_NUMBER_ERROR,
+  INVALID_PHONE_NUMBER_ERROR,
   PHONE_NUMBER_MAX_LENGTH,
   sanitizePhoneNumberInput,
   validatePhoneNumber,
@@ -22,14 +22,14 @@ import {
 import type { BillingEntityFields, BillingEntityRecord } from '../types/billing-entity.types';
 
 const fields: { key: keyof Omit<BillingEntityFields, 'status' | 'isDefault' | 'logoUrl'>; label: string; required?: boolean }[] = [
-  { key: 'entity', label: 'Entity name', required: true },
-  { key: 'registrationNumber', label: 'Registration Number', required: true },
-  { key: 'panNumber', label: 'PAN number', required: true },
-  { key: 'contactPerson', label: 'Contact Person', required: true },
-  { key: 'email', label: 'Email', required: true },
-  { key: 'phoneNumber', label: 'Phone Number', required: true },
-  { key: 'hotlineNumber', label: 'Hotline Number' },
-  { key: 'website', label: 'Website' },
+  { key: 'entity', label: 'इकाइको नाम', required: true },
+  { key: 'registrationNumber', label: 'दर्ता नम्बर', required: true },
+  { key: 'panNumber', label: 'प्यान नम्बर', required: true },
+  { key: 'contactPerson', label: 'सम्पर्क व्यक्ति', required: true },
+  { key: 'email', label: 'इमेल', required: true },
+  { key: 'phoneNumber', label: 'फोन नम्बर', required: true },
+  { key: 'hotlineNumber', label: 'हटलाइन नम्बर' },
+  { key: 'website', label: 'वेबसाइट' },
 ];
 
 export function BillingEntityForm({
@@ -60,12 +60,12 @@ export function BillingEntityForm({
       : null;
   const phoneInlineError = validatePhoneNumber(form.phoneNumber, {
     required: false,
-    invalidMessage: INVALID_PHONE_NUMBER_ERROR_EN,
+    invalidMessage: INVALID_PHONE_NUMBER_ERROR,
   });
   const hotlineInlineError = validatePhoneNumber(form.hotlineNumber, {
     required: false,
     allowHotline: true,
-    invalidMessage: INVALID_HOTLINE_NUMBER_ERROR_EN,
+    invalidMessage: INVALID_HOTLINE_NUMBER_ERROR,
   });
 
   const update = <K extends keyof BillingEntityFields>(key: K, value: BillingEntityFields[K]) => {
@@ -100,7 +100,7 @@ export function BillingEntityForm({
         address: form.address.trim(),
       });
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Could not save billing entity.');
+      setFormError(error instanceof Error ? error.message : 'बिलिङ इकाइ सुरक्षित गर्न सकिएन।');
     } finally {
       isSubmittingRef.current = false;
     }
@@ -149,15 +149,15 @@ export function BillingEntityForm({
             );
           })}
           <label className="space-y-1.5 text-sm font-medium text-foreground">
-            <span>Status</span>
+            <span>अवस्था</span>
             <Select
               value={form.status}
               onValueChange={(value) => update('status', value === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE')}
             >
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="ACTIVE">Active</SelectItem>
-                <SelectItem value="INACTIVE">Inactive</SelectItem>
+                <SelectItem value="ACTIVE">सक्रिय</SelectItem>
+                <SelectItem value="INACTIVE">निष्क्रिय</SelectItem>
               </SelectContent>
             </Select>
           </label>
@@ -170,19 +170,19 @@ export function BillingEntityForm({
               className="size-4 accent-primary"
             />
             <span>
-              Default billing entity
+              मुख्य बिलिङ इकाइ
               {!allowDefaultToggle ? (
-                <span className="ml-1 text-xs font-normal text-muted-foreground">(SuperAdmin only)</span>
+                <span className="ml-1 text-xs font-normal text-muted-foreground">(SuperAdmin मात्र)</span>
               ) : null}
             </span>
           </label>
           <label className="space-y-1.5 text-sm font-medium text-foreground sm:col-span-2">
-            <span>Address *</span>
+            <span>ठेगाना *</span>
             <Textarea
               value={form.address}
               required
               onChange={(event) => update('address', event.target.value)}
-              placeholder="Address"
+              placeholder="ठेगाना"
               rows={3}
             />
           </label>
@@ -194,13 +194,13 @@ export function BillingEntityForm({
         )}
       </div>
       <div className="flex shrink-0 justify-end gap-2 border-t border-border px-6 py-4">
-        <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
+        <Button type="button" variant="outline" onClick={onCancel}>रद्द गर्नुहोस्</Button>
         <Button
           type="submit"
           loading={isSubmitting}
           disabled={isSubmitting || Boolean(duplicateEntity) || Boolean(emailInlineError) || Boolean(phoneInlineError) || Boolean(hotlineInlineError)}
         >
-          {editingId ? 'Save changes' : 'Create entity'}
+          {editingId ? 'परिवर्तन सुरक्षित गर्नुहोस्' : 'इकाइ सिर्जना गर्नुहोस्'}
         </Button>
       </div>
     </form>

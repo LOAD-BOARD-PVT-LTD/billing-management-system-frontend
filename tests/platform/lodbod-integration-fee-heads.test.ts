@@ -746,7 +746,7 @@ describe('Lodbod Integration Fee Heads SuperAdmin Configuration', () => {
         isSaving: false,
       }),
     );
-    assertContainsText(html, 'मुख्य Entity SuperAdmin / organization configuration बाट व्यवस्थापन हुन्छ।');
+    assertContainsText(html, 'मुख्य इकाइ SuperAdmin / संस्था सेटिङ्सबाट व्यवस्थापन हुन्छ।');
     assertContainsText(html, 'bg-muted/35 opacity-75');
     assertContainsText(html, 'disabled=""');
     assertContainsText(html, 'sub@narayani.org');
@@ -808,12 +808,12 @@ describe('Lodbod Integration Fee Heads SuperAdmin Configuration', () => {
     );
 
     assert.equal((tenantAdminHtml.match(/bg-muted\/35 opacity-75/gu) ?? []).length, 1);
-    assertButtonDisabledState(tenantAdminHtml, `Edit ${primary.entity}`, true);
-    assertButtonDisabledState(tenantAdminHtml, `Change ${primary.entity} status`, true);
-    assertButtonDisabledState(tenantAdminHtml, `Edit ${secondary.entity}`, false);
-    assertButtonDisabledState(tenantAdminHtml, `Change ${secondary.entity} status`, false);
-    assertContainsText(tenantAdminHtml, 'मुख्य Entity SuperAdmin / organization configuration बाट व्यवस्थापन हुन्छ।');
-    assertContainsText(tenantAdminHtml, 'मुख्य Entity SuperAdmin प्लेटफर्मबाट मात्र सम्पादन गर्न मिल्छ।');
+    assertButtonDisabledState(tenantAdminHtml, `${primary.entity} सम्पादन गर्नुहोस्`, true);
+    assertButtonDisabledState(tenantAdminHtml, `${primary.entity} को अवस्था परिवर्तन गर्नुहोस्`, true);
+    assertButtonDisabledState(tenantAdminHtml, `${secondary.entity} सम्पादन गर्नुहोस्`, false);
+    assertButtonDisabledState(tenantAdminHtml, `${secondary.entity} को अवस्था परिवर्तन गर्नुहोस्`, false);
+    assertContainsText(tenantAdminHtml, 'मुख्य इकाइ SuperAdmin / संस्था सेटिङ्सबाट व्यवस्थापन हुन्छ।');
+    assertContainsText(tenantAdminHtml, 'मुख्य इकाइ SuperAdmin प्लेटफर्मबाट मात्र सम्पादन गर्न मिल्छ।');
     assertContainsText(tenantAdminHtml, 'sub@narayani.org');
 
     const fallbackHtml = renderComponentHtml(
@@ -826,11 +826,11 @@ describe('Lodbod Integration Fee Heads SuperAdmin Configuration', () => {
       }),
     );
     assert.equal((fallbackHtml.match(/bg-muted\/35 opacity-75/gu) ?? []).length, 1);
-    assertButtonDisabledState(fallbackHtml, `Edit ${fallbackPrimary.entity}`, true);
-    assertButtonDisabledState(fallbackHtml, `Change ${fallbackPrimary.entity} status`, true);
-    assertButtonDisabledState(fallbackHtml, `Edit ${secondary.entity}`, false);
-    assertButtonDisabledState(fallbackHtml, `Change ${secondary.entity} status`, false);
-    assertContainsText(fallbackHtml, 'मुख्य Entity SuperAdmin प्लेटफर्मबाट मात्र सम्पादन गर्न मिल्छ।');
+    assertButtonDisabledState(fallbackHtml, `${fallbackPrimary.entity} सम्पादन गर्नुहोस्`, true);
+    assertButtonDisabledState(fallbackHtml, `${fallbackPrimary.entity} को अवस्था परिवर्तन गर्नुहोस्`, true);
+    assertButtonDisabledState(fallbackHtml, `${secondary.entity} सम्पादन गर्नुहोस्`, false);
+    assertButtonDisabledState(fallbackHtml, `${secondary.entity} को अवस्था परिवर्तन गर्नुहोस्`, false);
+    assertContainsText(fallbackHtml, 'मुख्य इकाइ SuperAdmin प्लेटफर्मबाट मात्र सम्पादन गर्न मिल्छ।');
 
     const pageSource = readWorkspaceFile(
       'features',
@@ -843,7 +843,7 @@ describe('Lodbod Integration Fee Heads SuperAdmin Configuration', () => {
     assert.ok(pageSource.includes('canManagePrimaryEntity={isSuperAdmin}'));
     assert.equal(pageSource.includes('canManageEntities={isSuperAdmin}'), false);
     assert.ok(pageSource.includes('allowDefaultToggle={isSuperAdmin}'));
-    assert.ok(pageSource.includes('Add billing entity'));
+    assert.ok(pageSource.includes('बिलिङ इकाइ थप्नुहोस्'));
     assert.equal(pageSource.includes('data-testid="billing-entities-selected-sangh"'), false);
 
     const noDefaultDerived = deriveOrganizationConfigFromTenantData(

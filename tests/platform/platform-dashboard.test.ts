@@ -13,6 +13,8 @@ import { normalizePlatformOverviewPayload } from '@/features/platform/api/platfo
 import { LodbodBrandLogo } from '@/features/platform/components/LodbodBrandLogo';
 import { PlatformTruckArtScene } from '@/features/platform/components/PlatformTruckArtScene';
 import { AnimatedNumber } from '@/components/common/AnimatedNumber';
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
+import { Button } from '@/components/ui/button';
 import { IncomeTrendChart } from '@/features/dashboard/components/IncomeTrendChart';
 import {
   deriveActivityTimeline,
@@ -540,5 +542,59 @@ describe('Multi-tenant Platform Dashboard (Real API Aggregation & Clean Source)'
     const overviewHook = readWorkspaceFile('features', 'platform', 'hooks', 'usePlatformOverview.ts');
     assert.ok(overviewHook.includes('enabled: isProjectedApiEnabled && isSuperAdmin'));
     assert.ok(overviewHook.includes("const canReadAudit = isSuperAdmin && can('AuditTrailResource', 'READ');"));
+  });
+
+  test('LoadingSpinner and Button render custom kinetic orbital prism SVG and PlatformAdminLoginPage uses generated hero backdrop', () => {
+    const inlineSpinnerHtml = renderComponentHtml(
+      createElement(LoadingSpinner, { label: 'Loading data', size: 'md' }),
+    );
+    assertContainsText(inlineSpinnerHtml, 'animate-kinetic-orbit-cw');
+    assertContainsText(inlineSpinnerHtml, 'animate-kinetic-orbit-ccw');
+    assertContainsText(inlineSpinnerHtml, 'animate-kinetic-core-morph');
+    assertContainsText(inlineSpinnerHtml, 'animate-kinetic-dot-wave');
+    assertContainsText(inlineSpinnerHtml, 'role="status"');
+    assertContainsText(inlineSpinnerHtml, 'aria-busy="true"');
+    assert.equal(inlineSpinnerHtml.includes('LoaderCircle'), false);
+
+    const fullScreenSpinnerHtml = renderComponentHtml(
+      createElement(LoadingSpinner, { label: 'Booting platform', size: 'lg', fullScreen: true }),
+    );
+    assertContainsText(fullScreenSpinnerHtml, 'animate-kinetic-progress-sweep');
+
+    const loadingButtonHtml = renderComponentHtml(
+      createElement(Button, { loading: true }, 'Saving'),
+    );
+    assertContainsText(loadingButtonHtml, 'animate-kinetic-orbit-cw');
+    assertContainsText(loadingButtonHtml, 'aria-busy="true"');
+
+    const heroPath = path.join(process.cwd(), 'public', 'images', 'platform-login-hero.png');
+    assert.equal(fs.existsSync(heroPath), true, 'public/images/platform-login-hero.png must exist');
+    assert.ok(fs.statSync(heroPath).size > 10_000, 'Hero image must be non-empty');
+
+    const loginPageSource = readWorkspaceFile('features', 'platform', 'components', 'PlatformAdminLoginPage.tsx');
+    assert.ok(loginPageSource.includes('/images/platform-login-hero.png'));
+    assert.ok(loginPageSource.includes('PlatformTruckArtScene'));
+    assert.ok(loginPageSource.includes('Platform3DFreightScene'));
+    assert.ok(loginPageSource.includes('ssr: false'));
+    assert.ok(loginPageSource.includes('/platform/dashboard'));
+    assert.ok(loginPageSource.includes('#EA5A29'));
+    assertNoForbiddenPatterns(loginPageSource, ['violet-', 'indigo-'], 'PlatformAdminLoginPage.tsx');
+
+    for (const modelFile of ['freight-truck.gltf', 'flatbed-truck.gltf', 'cargo-truck.gltf']) {
+      const modelPath = path.join(process.cwd(), 'public', 'models', modelFile);
+      assert.equal(fs.existsSync(modelPath), true, `public/models/${modelFile} must exist`);
+      const parsedModel = JSON.parse(fs.readFileSync(modelPath, 'utf8')) as { asset?: { version?: string } };
+      assert.equal(parsedModel.asset?.version, '2.0', `${modelFile} must be a valid glTF 2.0 model`);
+    }
+
+    const sceneSource = readWorkspaceFile('features', 'platform', 'components', 'Platform3DFreightScene.tsx');
+    assert.ok(sceneSource.includes('GLTFLoader'));
+    assert.ok(sceneSource.includes('OrbitControls'));
+    assert.ok(sceneSource.includes('/models/freight-truck.gltf'));
+    assert.ok(sceneSource.includes('/models/flatbed-truck.gltf'));
+    assert.ok(sceneSource.includes('/models/cargo-truck.gltf'));
+    assert.ok(sceneSource.includes('#EA5A29'));
+    assert.ok(sceneSource.includes('dispose()'));
+    assertNoForbiddenPatterns(sceneSource, ['violet-', 'indigo-'], 'Platform3DFreightScene.tsx');
   });
 });

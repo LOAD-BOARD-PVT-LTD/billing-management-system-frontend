@@ -264,7 +264,14 @@ describe('Billing Entity duplicate name prevention', () => {
       }),
     );
 
-    assertContainsText(html, 'VAT / Non-VAT');
+    assertContainsText(html, 'बिलिङ इकाइ');
+    assertContainsText(html, 'दर्ता नं. / प्यान नं.');
+    assertContainsText(html, 'सम्पर्क');
+    assertContainsText(html, 'ठेगाना');
+    assertContainsText(html, 'मुख्य');
+    assertContainsText(html, 'भ्याट / गैर-भ्याट');
+    assertContainsText(html, 'अवस्था');
+    assertContainsText(html, 'कार्य');
     assertContainsText(html, 'VAT लागू');
     assertContainsText(html, 'VAT लागू छैन');
     assertContainsText(html, '१३%');
@@ -299,7 +306,7 @@ describe('Billing Entity duplicate name prevention', () => {
     const vehicleTypeSource = readWorkspaceFile('features', 'vehicle', 'type', 'components', 'VehicleTypeList.tsx');
     assert.ok(hookSource.includes('fetchBillingEntities'));
     assert.ok(hookSource.includes('staleTime: 0'));
-    assert.ok(pageSource.includes('Billing entities refreshed'));
+    assert.ok(pageSource.includes('बिलिङ इकाइ सूची अद्यावधिक भयो'));
     assert.equal(vehicleTypeSource.includes('vehicleTypeKeys.lists()'), false);
     assert.ok(vehicleTypeSource.includes('await reload()'));
     assert.ok(vehicleTypeSource.includes('सवारी प्रकार सूची अद्यावधिक भयो'));

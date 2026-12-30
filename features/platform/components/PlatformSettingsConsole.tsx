@@ -252,6 +252,7 @@ export function PlatformSettingsConsole() {
         allowTenantSwitch
         organizationName={primaryOrganization?.entity}
         officeAddress={primaryOrganization?.address}
+        email={primaryOrganization?.email}
         logoUrl={primaryOrganization?.logoUrl}
         panNumber={primaryOrganization?.panNumber}
         registrationNumber={primaryOrganization?.registrationNumber}

@@ -42,7 +42,9 @@ export function Breadcrumbs() {
     const routeMap: Record<string, string> = {
       dashboard: "navigation.dashboard",
       members: "navigation.members",
+      "billing-entities": "navigation.billingEntities",
       "billing-rules": "navigation.billingRules",
+      branches: "navigation.branches",
       "income-report": "navigation.incomeReport",
     };
 

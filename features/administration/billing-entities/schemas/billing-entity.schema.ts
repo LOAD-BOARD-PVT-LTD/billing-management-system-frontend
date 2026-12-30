@@ -2,15 +2,15 @@ import { z } from 'zod';
 
 import { toEnglishDigits } from '@/utils/numbers';
 import {
-  INVALID_HOTLINE_NUMBER_ERROR_EN,
-  INVALID_PHONE_NUMBER_ERROR_EN,
+  INVALID_HOTLINE_NUMBER_ERROR,
+  INVALID_PHONE_NUMBER_ERROR,
   isValidPhoneNumber,
   normalizePhoneInput,
 } from '@/lib/validation/phone';
 import type { BillingEntityFields, BillingEntityRecord } from '../types/billing-entity.types';
 
-export const INVALID_BILLING_ENTITY_EMAIL_ERROR = 'Enter a valid email address and domain (e.g. name@gmail.com).';
-export const INVALID_BILLING_ENTITY_LOGO_URL_ERROR = 'Enter a valid logo URL starting with / or https:// (or http://).';
+export const INVALID_BILLING_ENTITY_EMAIL_ERROR = 'मान्य इमेल ठेगाना र डोमेन लेख्नुहोस् (उदा. name@gmail.com)।';
+export const INVALID_BILLING_ENTITY_LOGO_URL_ERROR = '/ वा https:// बाट सुरु हुने मान्य लोगो URL लेख्नुहोस्।';
 
 const SAFE_LOGO_URL_PATTERN = /^(?:\/(?!\/)|https?:\/\/)/iu;
 
@@ -62,10 +62,10 @@ export function isValidBillingEntityEmail(value: string): boolean {
 }
 
 const billingEntityFieldsSchema = z.object({
-  Entity: z.string().trim().min(1, 'Entity name is required.'),
-  'Registration Number': z.string().trim().min(1, 'Registration number is required.'),
-  'PAN number': z.string().trim().min(1, 'PAN number is required.'),
-  'Contact Person': z.string().trim().min(1, 'Contact person is required.'),
+  Entity: z.string().trim().min(1, 'इकाइको नाम आवश्यक छ।'),
+  'Registration Number': z.string().trim().min(1, 'दर्ता नम्बर आवश्यक छ।'),
+  'PAN number': z.string().trim().min(1, 'प्यान नम्बर आवश्यक छ।'),
+  'Contact Person': z.string().trim().min(1, 'सम्पर्क व्यक्तिको नाम आवश्यक छ।'),
   Email: z
     .string()
     .trim()
@@ -73,12 +73,12 @@ const billingEntityFieldsSchema = z.object({
   'Phone Number': z
     .string()
     .trim()
-    .min(1, 'Phone number is required.')
-    .refine((value) => isValidPhoneNumber(value), INVALID_PHONE_NUMBER_ERROR_EN),
+    .min(1, 'फोन नम्बर आवश्यक छ।')
+    .refine((value) => isValidPhoneNumber(value), INVALID_PHONE_NUMBER_ERROR),
   'Hotline Number': z
     .string()
     .trim()
-    .refine((value) => !value || isValidPhoneNumber(value, { allowHotline: true }), INVALID_HOTLINE_NUMBER_ERROR_EN),
+    .refine((value) => !value || isValidPhoneNumber(value, { allowHotline: true }), INVALID_HOTLINE_NUMBER_ERROR),
   Website: z.string().trim(),
   logoUrl: z
     .string()
@@ -87,7 +87,7 @@ const billingEntityFieldsSchema = z.object({
     .default('')
     .refine((value) => isValidBillingEntityLogoUrl(value), INVALID_BILLING_ENTITY_LOGO_URL_ERROR),
   sanghBranch: z.string().trim().optional(),
-  Address: z.string().trim().min(1, 'Address is required.'),
+  Address: z.string().trim().min(1, 'ठेगाना आवश्यक छ।'),
   Status: z.enum(['ACTIVE', 'INACTIVE']),
   Default: z.preprocess((value) => {
     if (value === true || value === 1 || value === 'true') return true;
@@ -287,7 +287,7 @@ export function parseBillingEntityList(value: unknown): BillingEntityRecord[] {
 }
 
 export const DUPLICATE_BILLING_ENTITY_NAME_ERROR =
-  'An entity with this name already exists. Please use a different entity name.';
+  'यो नामको बिलिङ इकाइ पहिले नै दर्ता छ। कृपया फरक नाम प्रयोग गर्नुहोस्।';
 
 export function normalizeBillingEntityName(name: string): string {
   return toEnglishDigits(name).trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
@@ -333,7 +333,7 @@ export function validateBillingEntity(
   });
 
   if (!result.success) {
-    return result.error.issues[0]?.message ?? 'Check the billing entity details.';
+    return result.error.issues[0]?.message ?? 'कृपया बिलिङ इकाइको विवरण जाँच गर्नुहोस्।';
   }
 
   if (options?.existingEntities && findDuplicateBillingEntityByName(fields.entity, options.existingEntities, options.excludeId)) {
