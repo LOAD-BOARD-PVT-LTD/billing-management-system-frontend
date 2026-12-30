@@ -3,6 +3,7 @@ import type {
   UserPermissionOverrideInput,
 } from '@/features/permissions/schemas/permission.schema';
 import type { UserRole } from '@/types/auth';
+import type { UserLoginLogEntry } from '../api/user-login-logs.api';
 
 export type UserRecord = {
   id: string;
@@ -14,6 +15,7 @@ export type UserRecord = {
   branchId: string | null;
   branchName?: string | null;
   lastLoginAt?: string | null;
+  loginHistory?: UserLoginLogEntry[];
 };
 
 export type UserFields = {

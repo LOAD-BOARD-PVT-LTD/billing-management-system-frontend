@@ -18,6 +18,7 @@ import {
   useAuditSummary,
   useAuditTrail,
 } from '@/features/audit/hooks/useAuditLogs';
+import { BillLogsRollbackPanel } from '@/features/audit/components/BillLogsRollbackPanel';
 import { isValidAuditResourceName } from '@/features/audit/schemas/audit.schema';
 import type { ActionLogEntry, AuditTrailEntry, AuditTrailFilters } from '@/features/audit/types/audit.types';
 import { Role } from '@/types/auth';
@@ -973,6 +974,8 @@ export function AuditLogsConsole({ branch }: AuditLogsConsoleProps = {}) {
           </CardContent>
         </Card>
       ) : null}
+
+      <BillLogsRollbackPanel isSuperAdmin={isSuperAdmin} />
     </section>
   );
 }

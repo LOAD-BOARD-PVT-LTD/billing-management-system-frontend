@@ -1042,7 +1042,7 @@ export async function createReceiptPdfBytes(
       copyCount,
       options.voided === true,
       options.branding ?? {},
-      options.branches ?? organizationConfig.branches,
+      options.branches ?? (allowNarayaniFallback ? organizationConfig.branches : []),
       options.showCopyLabel !== false,
       viewedAt,
     );

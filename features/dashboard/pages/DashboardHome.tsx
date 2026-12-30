@@ -292,9 +292,6 @@ export function DashboardHome() {
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex rounded-full border border-primary/20 bg-primary/5 px-2.5 py-0.5 text-[11px] font-medium text-primary">
-                सदस्यता शुल्क व्यवस्थापन प्रणाली
-              </span>
               <Badge variant="secondary" className="rounded-full px-2.5 py-0.5 text-[11px]">
                 {roleLabel}
               </Badge>

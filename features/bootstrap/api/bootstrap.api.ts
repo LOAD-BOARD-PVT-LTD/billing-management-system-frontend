@@ -11,6 +11,7 @@ import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
 import { isApiError } from '@/lib/api/errors';
 import { asRecord, parseJsonIfString, type JsonRecord } from '@/lib/api/resource-utils';
+import { resolvePublicFileUrl } from '@/shared/files';
 import type { User } from '@/types/auth';
 
 export interface BootstrapFiscalYears {
@@ -241,6 +242,23 @@ export function normalizeBootstrapPayload(
     settingsResolved,
     capabilities,
   };
+}
+
+export function extractResolvedLogoUrl(
+  settingsResolved: JsonRecord | null | undefined,
+): string | undefined {
+  const root = asRecord(parseJsonIfString(settingsResolved));
+  if (!root) return undefined;
+  const branding = asRecord(parseJsonIfString(root.branding));
+  const candidate = (
+    readText(root, ['logoUrl', 'logo_url', 'LogoUrl'])
+    || readText(branding, ['logoUrl', 'logo_url', 'LogoUrl'])
+  );
+  if (!candidate || !isValidBillingEntityLogoUrl(candidate)) {
+    return undefined;
+  }
+  const resolved = resolvePublicFileUrl(candidate);
+  return resolved || undefined;
 }
 
 export async function fetchSessionBootstrap(

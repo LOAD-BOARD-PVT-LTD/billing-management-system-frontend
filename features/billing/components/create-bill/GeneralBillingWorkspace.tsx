@@ -24,7 +24,7 @@ import {
 import { isZeroAmountText } from '@/features/billing/utils/amount-input';
 import type { BillCustomer, BillDetails, SavedBill } from '@/features/billing/model/bill.types';
 import { PrintableBillReceipt } from '@/features/receipts/components/PrintableBillReceipt';
-import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
+import { extractResolvedLogoUrl, resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
 import { BillingTotalsSummary } from '@/features/billing/components/create-bill/BillingTotalsSummary';
 import { formatFiscalYearForDisplay } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
@@ -112,10 +112,17 @@ export function GeneralBillingWorkspace() {
   });
 
   if (savedBill) {
+    const settingsLogoUrl = extractResolvedLogoUrl(bootstrap?.settingsResolved);
     return (
       <PrintableBillReceipt
         bill={savedBill}
-        branding={resolveBillBranding(savedBill, billingEntities, organization)}
+        branding={resolveBillBranding(
+          savedBill,
+          billingEntities,
+          organization,
+          organization.receiptTemplate,
+          settingsLogoUrl,
+        )}
         branches={organization.branches}
         backLabel="अर्को सामान्य बिल"
         onBack={() => {

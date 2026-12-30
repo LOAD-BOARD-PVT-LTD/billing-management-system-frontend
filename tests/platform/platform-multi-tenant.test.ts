@@ -192,6 +192,9 @@ describe('Platform SuperAdmin multi-tenant management', () => {
       if (reqPath === 'create/SettingResource') {
         return { id: 501 } as T;
       }
+      if (reqPath === 'create-batch/VehicleCategoryResource') {
+        return { ids: [601] } as T;
+      }
       if (reqPath === 'create/VehicleCategoryResource') {
         return { id: 601 } as T;
       }
@@ -300,7 +303,7 @@ describe('Platform SuperAdmin multi-tenant management', () => {
         'POST create/BillingRuleResource',
         'PUT update/SettingResource/31',
         'POST create/SettingResource',
-        'POST create/VehicleCategoryResource',
+        'POST create-batch/VehicleCategoryResource',
         'FETCH /backend-api/auth/login',
         'FETCH /backend-api/bootstrap',
       ],

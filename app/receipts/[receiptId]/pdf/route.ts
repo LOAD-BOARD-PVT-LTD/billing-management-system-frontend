@@ -9,6 +9,7 @@ import { buildReceiptPdfFilename, createReceiptPdfBytes } from '@/features/recei
 import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
 import {
   extractBrandingEntities,
+  extractResolvedLogoUrl,
   resolveBillBranding,
 } from '@/shared/document-generation/utils/resolve-bill-branding';
 
@@ -314,6 +315,7 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
       }
 
       let receiptTemplate;
+      let settingsLogoUrl: string | undefined;
       try {
         const resolvedSettingsResponse = await fetchBackendJson(
           endpoints.settings.resolved,
@@ -321,15 +323,34 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
           forwardedHeaders,
         );
         if (resolvedSettingsResponse.status >= 200 && resolvedSettingsResponse.status < 300 && resolvedSettingsResponse.data && typeof resolvedSettingsResponse.data === 'object') {
-          receiptTemplate = buildGroupedSettingsDocumentFromResolved(
-            resolvedSettingsResponse.data as Record<string, unknown>,
-          )?.settings.receiptTemplate;
+          const rawResolved = resolvedSettingsResponse.data as Record<string, unknown>;
+          const nestedResolved = (
+            rawResolved.data && typeof rawResolved.data === 'object' && !Array.isArray(rawResolved.data)
+              ? rawResolved.data as Record<string, unknown>
+              : rawResolved.Data && typeof rawResolved.Data === 'object' && !Array.isArray(rawResolved.Data)
+                ? rawResolved.Data as Record<string, unknown>
+                : rawResolved
+          );
+          receiptTemplate = (
+            buildGroupedSettingsDocumentFromResolved(nestedResolved)?.settings.receiptTemplate
+            ?? buildGroupedSettingsDocumentFromResolved(rawResolved)?.settings.receiptTemplate
+          );
+          settingsLogoUrl = (
+            extractResolvedLogoUrl(nestedResolved)
+            ?? extractResolvedLogoUrl(rawResolved)
+          );
         }
       } catch {
         // Fall back to default receipt template if settings/resolved is unavailable.
       }
 
-      branding = resolveBillBranding(receipt.bill, mergedEntities, undefined, receiptTemplate);
+      branding = resolveBillBranding(
+        receipt.bill,
+        mergedEntities,
+        settingsLogoUrl ? { logoUrl: settingsLogoUrl } : undefined,
+        receiptTemplate,
+        settingsLogoUrl,
+      );
     } catch {
       // Fall back to default organization branding if BillingEntityResource is unavailable.
     }

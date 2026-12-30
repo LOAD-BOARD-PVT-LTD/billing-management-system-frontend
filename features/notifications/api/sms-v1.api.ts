@@ -47,6 +47,29 @@ export interface SmsSendResult {
   raw: JsonRecord;
 }
 
+export interface BulkSmsVehicleInput {
+  vehicleNumber: string;
+  vehicleId: string;
+  amount: string;
+}
+
+export interface BulkSmsV1Payload {
+  templateId: string;
+  fiscalYear: string;
+  vehicles: BulkSmsVehicleInput[];
+}
+
+export interface BulkSmsV1Result {
+  success: boolean;
+  sentCount: number;
+  failedCount: number;
+  skippedCount: number;
+  totalRequested: number;
+  message: string;
+  results: JsonRecord[];
+  raw: JsonRecord;
+}
+
 function readString(record: JsonRecord | null, keys: readonly string[], fallback = ''): string {
   if (!record) return fallback;
   for (const key of keys) {
@@ -124,8 +147,94 @@ export function parseSmsSendResponse(response: unknown, fallbackReceiver = ''): 
   };
 }
 
+function readOptionalCount(record: JsonRecord | null, keys: readonly string[]): number | null {
+  if (!record) return null;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return Math.max(0, Math.trunc(value));
+    }
+    if (typeof value === 'string' && value.trim()) {
+      const parsed = Number(value.trim());
+      if (Number.isFinite(parsed)) {
+        return Math.max(0, Math.trunc(parsed));
+      }
+    }
+  }
+  return null;
+}
+
+export function parseBulkSmsResponse(
+  response: unknown,
+  fallbackTotal = 0,
+): BulkSmsV1Result {
+  const parsed = asRecord(parseJsonIfString(response)) ?? {};
+  const data = asRecord(parseJsonIfString(parsed.data ?? parsed.Data)) ?? parsed;
+  const rawResults = Array.isArray(data.results)
+    ? data.results
+    : Array.isArray(parsed.results)
+      ? parsed.results
+      : [];
+  const results = rawResults
+    .map((entry) => asRecord(parseJsonIfString(entry)))
+    .filter((entry): entry is JsonRecord => entry !== null);
+
+  let sentCount = readOptionalCount(data, ['sentCount', 'sent_count', 'sent', 'successCount', 'success_count'])
+    ?? readOptionalCount(parsed, ['sentCount', 'sent_count', 'sent', 'successCount', 'success_count']);
+  let failedCount = readOptionalCount(data, ['failedCount', 'failed_count', 'failed', 'failureCount', 'failure_count'])
+    ?? readOptionalCount(parsed, ['failedCount', 'failed_count', 'failed', 'failureCount', 'failure_count']);
+  let skippedCount = readOptionalCount(data, ['skippedCount', 'skipped_count', 'skipped'])
+    ?? readOptionalCount(parsed, ['skippedCount', 'skipped_count', 'skipped']);
+
+  if (sentCount === null && results.length > 0) {
+    sentCount = results.filter((item) => {
+      const status = readString(item, ['status', 'outcome']).toUpperCase();
+      return item.success === true || status === 'SENT' || status === 'SUCCESS' || status === 'OK';
+    }).length;
+  }
+  if (failedCount === null && results.length > 0) {
+    failedCount = results.filter((item) => {
+      const status = readString(item, ['status', 'outcome']).toUpperCase();
+      return item.success === false || status === 'FAILED' || status === 'FAIL' || status === 'ERROR';
+    }).length;
+  }
+  if (skippedCount === null && results.length > 0) {
+    skippedCount = results.filter((item) => {
+      const status = readString(item, ['status', 'outcome']).toUpperCase();
+      return status === 'SKIPPED' || status === 'SKIP';
+    }).length;
+  }
+
+  const explicitError = readString(data, ['error']) || readString(parsed, ['error']);
+  const explicitMessage = readString(data, ['message']) || readString(parsed, ['message']);
+  const isExplicitFailure = data.success === false || parsed.success === false;
+  const resolvedSent = sentCount ?? (isExplicitFailure ? 0 : fallbackTotal);
+  const resolvedFailed = failedCount ?? (isExplicitFailure && resolvedSent === 0 ? fallbackTotal : 0);
+  const resolvedSkipped = skippedCount ?? 0;
+
+  if (isExplicitFailure && resolvedSent === 0) {
+    throw new Error(explicitError || explicitMessage || 'Bulk SMS पठाउन असफल भयो।');
+  }
+
+  return {
+    success: !isExplicitFailure || resolvedSent > 0,
+    sentCount: resolvedSent,
+    failedCount: resolvedFailed,
+    skippedCount: resolvedSkipped,
+    totalRequested: Math.max(fallbackTotal, resolvedSent + resolvedFailed + resolvedSkipped),
+    message: explicitMessage,
+    results,
+    raw: data,
+  };
+}
+
 export function sendSmsV1<T = unknown>(payload: SmsTemplatePayload): Promise<T> {
   return apiClient.post<T>(endpoints.sms.send, payload);
+}
+
+export async function sendBulkSmsV1(payload: BulkSmsV1Payload): Promise<BulkSmsV1Result> {
+  const response = await apiClient.post<unknown>(endpoints.sms.sendBulk, payload);
+  return parseBulkSmsResponse(response, payload.vehicles.length);
 }
 
 export function sendRawSmsV1<T = unknown>(payload: SmsRawPayload): Promise<T> {

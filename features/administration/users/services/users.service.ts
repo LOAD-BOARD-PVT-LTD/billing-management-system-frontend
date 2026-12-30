@@ -2,6 +2,7 @@ import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
 import { isApiError } from '@/lib/api/errors';
 import { fetchAllResourceRows } from '@/lib/api/stream-resource';
+import { fetchUsersListV1 } from '../api/users.api';
 import {
   parseUser,
   parseUserList,
@@ -10,6 +11,20 @@ import {
   toUserUpdateRequest,
 } from '../schemas/user.schema';
 import type { UserFields, UserRecord, UserUpdateFields } from '../types/user.types';
+
+export interface FetchUsersOptions {
+  useProjectedList?: boolean;
+}
+
+function isProjectedUsersUnsupportedError(error: unknown): boolean {
+  if (isApiError(error)) {
+    return error.status === 404 || error.status === 405 || error.status === 501;
+  }
+  if (error instanceof Error) {
+    return /Request failed \((?:404|405|501)\)/iu.test(error.message);
+  }
+  return false;
+}
 
 export const DUPLICATE_USER_EMAIL_ERROR =
   'यो इमेल ठेगाना पहिले नै दर्ता भइसकेको छ। कृपया फरक इमेल राख्नुहोस्।';
@@ -28,7 +43,16 @@ function mapUserMutationError(error: unknown): Error {
   return error instanceof Error ? error : new Error('प्रयोगकर्ता सुरक्षित गर्न सकिएन।');
 }
 
-export async function fetchUsers(): Promise<UserRecord[]> {
+export async function fetchUsers(options?: FetchUsersOptions): Promise<UserRecord[]> {
+  if (options?.useProjectedList) {
+    try {
+      return await fetchUsersListV1({ page: 1, pageSize: 200 });
+    } catch (error) {
+      if (!isProjectedUsersUnsupportedError(error)) {
+        throw error;
+      }
+    }
+  }
   const rows = await fetchAllResourceRows(endpoints.resources.user);
   return parseUserList(rows);
 }

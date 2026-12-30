@@ -1074,9 +1074,13 @@ describe('Lodbod Integration Fee Heads SuperAdmin Configuration', () => {
     assert.equal(lumbiniNoTemplate.regionalOfficeText, '');
 
     const shellSource = readWorkspaceFile('app', '(dashboard)', 'dashboard', 'DashboardShell.tsx');
-    assert.ok(shellSource.includes('data-testid="header-tenant-branding"'));
+    assert.equal(shellSource.includes('data-testid="header-tenant-branding"'), false);
     assert.equal(shellSource.includes('data-testid="header-selected-sangh"'), false);
     assert.equal(/<Suspense fallback=\{null\}>\s*<SidebarNav\s*\/>\s*<\/Suspense>/u.test(shellSource), false);
+
+    const sidebarSource = readWorkspaceFile('components', 'common', 'layout', 'SidebarNav.tsx');
+    assert.ok(sidebarSource.includes('TenantLogoAvatar'));
+    assert.ok(sidebarSource.includes('सदस्यता शुल्क व्यवस्थापन प्रणाली'));
 
     const templateControlSource = readWorkspaceFile('features', 'platform', 'components', 'ReceiptTemplateControl.tsx');
     assertNoForbiddenPatterns(

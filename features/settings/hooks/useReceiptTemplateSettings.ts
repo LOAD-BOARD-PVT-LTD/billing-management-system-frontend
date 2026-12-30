@@ -4,11 +4,14 @@ import { useMutation } from '@tanstack/react-query';
 
 import {
   DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
+  normalizeReceiptTemplateRecord,
+  updateGroupedSettingsSection,
   type ReceiptTemplateSettings,
 } from '@/features/settings/api/grouped-settings.api';
 import {
   saveReceiptTemplateSettings,
   selectReceiptTemplateSettings,
+  validateReceiptTemplateSettings,
 } from '@/features/settings/api/receipt-template.api';
 import {
   useGroupedSettingsQuery,
@@ -20,19 +23,53 @@ export interface UseReceiptTemplateSettingsOptions {
   sanghBranch?: string;
 }
 
+export interface SaveReceiptTemplateOptions {
+  clearLogoUrl?: boolean;
+}
+
+interface SaveReceiptTemplateMutationInput {
+  template: ReceiptTemplateSettings;
+  clearLogoUrl?: boolean;
+}
+
 export function useReceiptTemplateSettings(
   options?: UseReceiptTemplateSettingsOptions,
 ) {
   const invalidateSettingsCache = useInvalidateSettingsCache();
+  const explicitSanghBranch = (
+    options?.sanghBranch?.trim() && options.sanghBranch.trim().toLowerCase() !== 'all'
+      ? options.sanghBranch.trim()
+      : undefined
+  );
   const query = useGroupedSettingsQuery(selectReceiptTemplateSettings, {
     enabled: options?.enabled,
+    sanghBranch: explicitSanghBranch,
     requireReceiptTemplate: true,
   });
 
   const saveMutation = useMutation({
-    mutationFn: (nextTemplate: ReceiptTemplateSettings) => (
-      saveReceiptTemplateSettings(nextTemplate, options?.sanghBranch)
-    ),
+    mutationFn: async (input: SaveReceiptTemplateMutationInput) => {
+      if (input.clearLogoUrl) {
+        const normalized = normalizeReceiptTemplateRecord(input.template);
+        const validationError = validateReceiptTemplateSettings(normalized);
+        if (validationError) {
+          throw new Error(validationError);
+        }
+        const result = await updateGroupedSettingsSection(
+          (current) => ({
+            ...current,
+            receiptTemplate: normalized,
+            logoUrl: '',
+          }),
+          explicitSanghBranch ? { sanghBranch: explicitSanghBranch } : undefined,
+        );
+        return {
+          resourceId: result.resourceId,
+          settings: result.settings.receiptTemplate,
+        };
+      }
+      return saveReceiptTemplateSettings(input.template, explicitSanghBranch);
+    },
     onSuccess: async () => {
       await invalidateSettingsCache();
     },
@@ -51,7 +88,12 @@ export function useReceiptTemplateSettings(
       : saveMutation.error instanceof Error
         ? saveMutation.error.message
         : null,
-    save: saveMutation.mutateAsync,
+    save: (nextTemplate: ReceiptTemplateSettings, saveOptions?: SaveReceiptTemplateOptions) => (
+      saveMutation.mutateAsync({
+        template: nextTemplate,
+        clearLogoUrl: saveOptions?.clearLogoUrl,
+      })
+    ),
     reload: query.refetch,
   };
 }

@@ -2,10 +2,13 @@ import { organizationConfig, type OrganizationBranch, type OrganizationConfig } 
 import { isValidBillingEntityLogoUrl } from '@/features/administration/billing-entities/schemas/billing-entity.schema';
 import type { SavedBill } from '@/features/billing/model/bill.types';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
+import { extractResolvedLogoUrl } from '@/features/bootstrap/api/bootstrap.api';
 import type { ReceiptTemplateSettings } from '@/features/settings/api/grouped-settings.api';
 import { extractStreamRows } from '@/lib/api/stream-resource';
 import { resolvePublicFileUrl } from '@/shared/files';
 import type { CompanyBrandingOptions } from '../types/document.types';
+
+export { extractResolvedLogoUrl };
 
 const frontendOrganization: OrganizationConfig = organizationConfig;
 
@@ -100,6 +103,7 @@ export function resolveBillBranding(
   entities: readonly ResolvableBrandingEntity[],
   organization?: Partial<OrganizationConfig>,
   receiptTemplate?: ReceiptTemplateSettings,
+  settingsLogoUrl?: string | null,
 ): Partial<CompanyBrandingOptions> {
   const activeTemplate = receiptTemplate ?? organization?.receiptTemplate;
   const entityId = bill.content.items.find((item) => item.billingEntityId)?.billingEntityId;
@@ -150,10 +154,15 @@ export function resolveBillBranding(
     || organization?.panNumber?.trim()
     || (isDefaultNarayani ? DEFAULT_COMPANY_BRANDING.panNumber : undefined)
   );
+  const trimmedSettingsLogo = settingsLogoUrl?.trim() ?? '';
+  const validSettingsLogoUrl = trimmedSettingsLogo && isValidBillingEntityLogoUrl(trimmedSettingsLogo)
+    ? trimmedSettingsLogo
+    : '';
   const rawLogoUrl = (
     itemEntity?.logoUrl?.trim()
     || defaultEntity?.logoUrl?.trim()
     || organization?.logoUrl?.trim()
+    || validSettingsLogoUrl
     || (isDefaultNarayani ? DEFAULT_COMPANY_BRANDING.logoUrl : undefined)
   );
   const logoUrl = rawLogoUrl ? resolvePublicFileUrl(rawLogoUrl) : undefined;

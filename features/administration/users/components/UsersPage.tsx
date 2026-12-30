@@ -88,7 +88,7 @@ export function UsersPage() {
     create,
     update,
     reload,
-  } = useUsers();
+  } = useUsers({ useProjectedList: true });
   const canEditUsers = useCan('UserResource', 'UPDATE');
   const canToggleUserStatus = useCan('UserResource', 'UPDATE');
   const canUpdatePermissions = useCan('PermissionResource', 'UPDATE');
@@ -122,6 +122,10 @@ export function UsersPage() {
     reload: reloadBranches,
   } = useBranches({ requireCompleteDetails: false });
   const { toast } = useToast();
+  const hasProjectedLoginHistory = useMemo(
+    () => records.some((user) => Array.isArray(user.loginHistory)),
+    [records],
+  );
   const {
     logs: rawLoginLogs,
     isLoading: isLoadingLoginLogs,
@@ -131,7 +135,7 @@ export function UsersPage() {
     reload: reloadLoginLogs,
   } = useUserLoginLogs({
     tenantScope,
-    enabled: canReadAudit && Boolean(tenantScope),
+    enabled: canReadAudit && Boolean(tenantScope) && !isLoading && !hasProjectedLoginHistory,
   });
   const [activeTab, setActiveTab] = useState<'users' | 'login-logs'>('users');
   const [search, setSearch] = useState('');
@@ -174,13 +178,28 @@ export function UsersPage() {
     return [fetchedRolePolicy, ...filtered];
   }, [activeRolePolicyQuery.data, permissionPolicies]);
 
+  const projectedLoginLogs = useMemo(() => {
+    if (!hasProjectedLoginHistory) return [];
+    const entries = records.flatMap((user) => user.loginHistory ?? []);
+    return entries.sort((left, right) => {
+      const leftMs = left.timestamp ? Date.parse(left.timestamp) : Number.NaN;
+      const rightMs = right.timestamp ? Date.parse(right.timestamp) : Number.NaN;
+      const safeLeft = Number.isFinite(leftMs) ? leftMs : -1;
+      const safeRight = Number.isFinite(rightMs) ? rightMs : -1;
+      return safeRight - safeLeft;
+    });
+  }, [hasProjectedLoginHistory, records]);
+
   const tenantLoginLogs = useMemo(
-    () => filterUserLoginLogsForTenant(rawLoginLogs, {
-      tenantId,
-      sanghBranch,
-      users: records,
-    }),
-    [rawLoginLogs, records, sanghBranch, tenantId],
+    () => filterUserLoginLogsForTenant(
+      hasProjectedLoginHistory ? projectedLoginLogs : rawLoginLogs,
+      {
+        tenantId,
+        sanghBranch,
+        users: records,
+      },
+    ),
+    [hasProjectedLoginHistory, projectedLoginLogs, rawLoginLogs, records, sanghBranch, tenantId],
   );
 
   const usersWithBranch = useMemo(() => {
@@ -188,7 +207,7 @@ export function UsersPage() {
       const assignedBranch = user.branchId
         ? branches.find((item) => String(item.id) === String(user.branchId))
         : undefined;
-      return { ...user, branchName: assignedBranch?.name ?? null };
+      return { ...user, branchName: assignedBranch?.name ?? user.branchName ?? null };
     });
     return enrichUsersWithLoginLogs(withBranch, tenantLoginLogs);
   }, [branches, records, tenantLoginLogs]);
@@ -255,7 +274,7 @@ export function UsersPage() {
     setIsManualRefreshing(true);
     try {
       const refreshTasks: Array<Promise<{ error?: unknown }>> = [reload(), reloadBranches()];
-      if (canReadAudit && tenantScope) {
+      if (canReadAudit && tenantScope && !hasProjectedLoginHistory) {
         refreshTasks.push(reloadLoginLogs());
       }
       const results = await Promise.all(refreshTasks);

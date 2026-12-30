@@ -1,8 +1,10 @@
 'use client';
 
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { ArrowLeft, Building2, ImagePlus, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { AlertCircle, ArrowLeft, Building2, FileText, ImagePlus, Info, Trash2 } from 'lucide-react';
 
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -19,13 +21,24 @@ import type {
   BillingEntityStatus,
 } from '@/features/administration/billing-entities/types/billing-entity.types';
 import {
+  TENANT_LOGO_ALLOWED_EXTENSIONS,
+  TENANT_LOGO_ALLOWED_MIME_TYPES,
+  TENANT_LOGO_MAX_SIZE_BYTES,
+  uploadTenantSanghLogo,
+} from '@/features/platform/api/platform-logo.api';
+import { ReceiptTemplateEditor } from '@/features/platform/components/ReceiptTemplateEditor';
+import type { ReceiptTemplateSettings } from '@/features/settings/api/grouped-settings.api';
+import { validateReceiptTemplateSettings } from '@/features/settings/api/receipt-template.api';
+import { useReceiptTemplateSettings } from '@/features/settings/hooks/useReceiptTemplateSettings';
+import { bootstrapKeys, settingsKeys } from '@/lib/query/query-keys';
+import {
   INVALID_HOTLINE_NUMBER_ERROR_EN,
   INVALID_PHONE_NUMBER_ERROR_EN,
   PHONE_NUMBER_MAX_LENGTH,
   sanitizePhoneNumberInput,
   validatePhoneNumber,
 } from '@/lib/validation/phone';
-import { resolvePublicFileUrl, uploadFile } from '@/shared/files';
+import { resolvePublicFileUrl, uploadFile, validateFile } from '@/shared/files';
 
 const EMPTY_FIELDS: BillingEntityFields = {
   entity: '',
@@ -43,42 +56,39 @@ const EMPTY_FIELDS: BillingEntityFields = {
   isDefault: false,
 };
 
-const LOGO_ALLOWED_MIME_TYPES = [
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-] as const;
-
-const LOGO_ALLOWED_EXTENSIONS = [
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.webp',
-] as const;
-
-const LOGO_MAX_BYTES = 5 * 1024 * 1024;
-
 export interface OrganizationFormPanelProps {
   initialValues?: BillingEntityFields | null;
   mode: 'create' | 'edit';
   isSaving: boolean;
+  sanghBranch?: string;
   onSubmit: (fields: BillingEntityFields) => Promise<void>;
+  onSaved?: () => void;
   onCancel: () => void;
+}
+
+function revokeObjectUrlSafely(url: string | null) {
+  if (url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(url);
+  }
 }
 
 export function OrganizationFormPanel({
   initialValues,
   mode,
   isSaving,
+  sanghBranch,
   onSubmit,
+  onSaved,
   onCancel,
 }: OrganizationFormPanelProps) {
+  const queryClient = useQueryClient();
   const tenant = useOptionalTenantContext();
   const availableTenantOptions = (tenant?.availableTenants ?? []).filter(
     (item) => item.trim() && item.trim().toLowerCase() !== 'all',
   );
+  const initialBranch = initialValues?.sanghBranch?.trim() || sanghBranch?.trim() || '';
   const defaultSanghBranch = (
-    initialValues?.sanghBranch?.trim()
+    (initialBranch && initialBranch.toLowerCase() !== 'all' ? initialBranch : '')
     || (
       mode === 'create'
       && tenant?.sanghBranch?.trim()
@@ -94,10 +104,73 @@ export function OrganizationFormPanel({
     sanghBranch: defaultSanghBranch,
   });
   const [formError, setFormError] = useState<string | null>(null);
-  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pendingLogoFile, setPendingLogoFile] = useState<File | null>(null);
+  const [pendingLogoPreviewUrl, setPendingLogoPreviewUrl] = useState<string | null>(null);
+  const [logoRemoved, setLogoRemoved] = useState(false);
   const [logoUploadError, setLogoUploadError] = useState<string | null>(null);
   const [brokenLogoUrl, setBrokenLogoUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    previewUrlRef.current = pendingLogoPreviewUrl;
+  }, [pendingLogoPreviewUrl]);
+
+  useEffect(() => () => {
+    revokeObjectUrlSafely(previewUrlRef.current);
+  }, []);
+
+  const rawEffectiveBranch = fields.sanghBranch?.trim() || sanghBranch?.trim() || '';
+  const effectiveSanghBranch = (
+    rawEffectiveBranch && rawEffectiveBranch.toLowerCase() !== 'all'
+      ? rawEffectiveBranch
+      : ''
+  );
+  const canEditReceiptTemplate = mode === 'edit' && Boolean(effectiveSanghBranch);
+  const templateTenantKey = effectiveSanghBranch || 'default';
+
+  const templateQuery = useReceiptTemplateSettings({
+    enabled: canEditReceiptTemplate,
+    sanghBranch: effectiveSanghBranch || undefined,
+  });
+  const [templateDraftState, setTemplateDraftState] = useState<{
+    tenantKey: string;
+    value: ReceiptTemplateSettings;
+  } | null>(null);
+
+  const savedTemplate = templateQuery.template;
+  const activeTemplate = (
+    templateDraftState && templateDraftState.tenantKey === templateTenantKey
+      ? templateDraftState.value
+      : savedTemplate
+  );
+  const hasUnsavedTemplateChanges = Boolean(
+    canEditReceiptTemplate
+    && templateDraftState
+    && templateDraftState.tenantKey === templateTenantKey
+    && JSON.stringify(templateDraftState.value) !== JSON.stringify(savedTemplate),
+  );
+
+  const updateTemplateDraft = (
+    updater: (current: ReceiptTemplateSettings) => ReceiptTemplateSettings,
+  ) => {
+    if (formError) setFormError(null);
+    setTemplateDraftState((previous) => {
+      const base = (
+        previous && previous.tenantKey === templateTenantKey
+          ? previous.value
+          : savedTemplate
+      );
+      return {
+        tenantKey: templateTenantKey,
+        value: updater({
+          ...base,
+          contactBranches: base.contactBranches.map((entry) => ({ ...entry })),
+        }),
+      };
+    });
+  };
 
   const phoneInlineError = validatePhoneNumber(fields.phoneNumber, {
     required: false,
@@ -110,46 +183,67 @@ export function OrganizationFormPanel({
   });
   const initialLogoUrl = (initialValues?.logoUrl ?? '').trim();
   const logoUrlTrimmed = (fields.logoUrl ?? '').trim();
-  const hasUnsavedLogoChange = logoUrlTrimmed !== initialLogoUrl;
-  const logoUrlInlineError = logoUrlTrimmed && !isValidBillingEntityLogoUrl(logoUrlTrimmed)
+  const hasUnsavedLogoChange = Boolean(pendingLogoFile) || logoUrlTrimmed !== initialLogoUrl;
+  const logoUrlInlineError = !pendingLogoFile && logoUrlTrimmed && !isValidBillingEntityLogoUrl(logoUrlTrimmed)
     ? INVALID_BILLING_ENTITY_LOGO_URL_ERROR
     : null;
-  const resolvedLogoPreviewUrl = !logoUrlInlineError && logoUrlTrimmed
-    ? resolvePublicFileUrl(logoUrlTrimmed)
-    : '';
+  const resolvedLogoPreviewUrl = pendingLogoPreviewUrl
+    || (!logoUrlInlineError && logoUrlTrimmed ? resolvePublicFileUrl(logoUrlTrimmed) : '');
   const showLogoPreview = Boolean(resolvedLogoPreviewUrl) && brokenLogoUrl !== resolvedLogoPreviewUrl;
+  const isBusy = isSaving || isSubmitting;
 
   const updateField = <K extends keyof BillingEntityFields>(key: K, value: BillingEntityFields[K]) => {
     setFields((current) => ({ ...current, [key]: value }));
     if (formError) setFormError(null);
   };
 
-  const handleLogoFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+  const clearPendingLogo = () => {
+    revokeObjectUrlSafely(pendingLogoPreviewUrl);
+    setPendingLogoPreviewUrl(null);
+    setPendingLogoFile(null);
+  };
+
+  const handleLogoFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
 
     setLogoUploadError(null);
-    setIsUploadingLogo(true);
-    try {
-      const uploaded = await uploadFile(file, {
-        validation: {
-          allowedMimeTypes: [...LOGO_ALLOWED_MIME_TYPES],
-          allowedExtensions: [...LOGO_ALLOWED_EXTENSIONS],
-          maxSizeBytes: LOGO_MAX_BYTES,
-        },
-      });
-      setBrokenLogoUrl(null);
-      updateField('logoUrl', uploaded.url);
-    } catch (error) {
-      setLogoUploadError(error instanceof Error ? error.message : 'Unable to upload tenant logo.');
-    } finally {
-      setIsUploadingLogo(false);
+    const validationError = validateFile(file, {
+      allowedMimeTypes: [...TENANT_LOGO_ALLOWED_MIME_TYPES],
+      allowedExtensions: [...TENANT_LOGO_ALLOWED_EXTENSIONS],
+      maxSizeBytes: TENANT_LOGO_MAX_SIZE_BYTES,
+    });
+    if (validationError) {
+      setLogoUploadError(validationError.message);
+      return;
     }
+
+    revokeObjectUrlSafely(pendingLogoPreviewUrl);
+    const objectUrl = (
+      typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+        ? URL.createObjectURL(file)
+        : null
+    );
+    setPendingLogoFile(file);
+    setPendingLogoPreviewUrl(objectUrl);
+    setLogoRemoved(false);
+    setBrokenLogoUrl(null);
+    if (formError) setFormError(null);
+  };
+
+  const handleCancelClick = () => {
+    clearPendingLogo();
+    setTemplateDraftState(null);
+    setLogoUploadError(null);
+    setFormError(null);
+    onCancel();
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isBusy) return;
+
     const trimmedName = fields.entity.trim();
     if (!trimmedName) {
       setFormError('Organization / entity name is required.');
@@ -161,29 +255,88 @@ export function OrganizationFormPanel({
       return;
     }
 
-    const trimmedSanghBranch = (fields.sanghBranch ?? '').trim();
-    const payload: BillingEntityFields = {
-      entity: trimmedName,
-      registrationNumber: fields.registrationNumber.trim(),
-      panNumber: fields.panNumber.trim(),
-      contactPerson: fields.contactPerson.trim(),
-      email: fields.email.trim(),
-      phoneNumber: fields.phoneNumber.trim(),
-      hotlineNumber: fields.hotlineNumber.trim(),
-      website: fields.website.trim(),
-      logoUrl: logoUrlTrimmed,
-      ...(trimmedSanghBranch && trimmedSanghBranch.toLowerCase() !== 'all'
-        ? { sanghBranch: trimmedSanghBranch }
-        : {}),
-      address: fields.address.trim(),
-      status: fields.status,
-      isDefault: fields.isDefault,
-    };
+    if (canEditReceiptTemplate) {
+      const templateValidationError = validateReceiptTemplateSettings(activeTemplate);
+      if (templateValidationError) {
+        setFormError(templateValidationError);
+        return;
+      }
+    }
+
+    setFormError(null);
+    setLogoUploadError(null);
+    setIsSubmitting(true);
 
     try {
-      await onSubmit(payload);
-    } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Unable to save organization.');
+      let resolvedLogoUrl = logoUrlTrimmed;
+      if (pendingLogoFile) {
+        try {
+          const uploaded = effectiveSanghBranch
+            ? await uploadTenantSanghLogo({
+                sanghBranch: effectiveSanghBranch,
+                file: pendingLogoFile,
+              })
+            : await uploadFile(pendingLogoFile, {
+                validation: {
+                  allowedMimeTypes: [...TENANT_LOGO_ALLOWED_MIME_TYPES],
+                  allowedExtensions: [...TENANT_LOGO_ALLOWED_EXTENSIONS],
+                  maxSizeBytes: TENANT_LOGO_MAX_SIZE_BYTES,
+                },
+              });
+          resolvedLogoUrl = uploaded.url.trim();
+          clearPendingLogo();
+          setBrokenLogoUrl(null);
+          setFields((current) => ({ ...current, logoUrl: resolvedLogoUrl }));
+        } catch (uploadError) {
+          const message = uploadError instanceof Error ? uploadError.message : 'Unable to upload tenant logo.';
+          setLogoUploadError(message);
+          setFormError(message);
+          return;
+        }
+      }
+
+      const payload: BillingEntityFields = {
+        entity: trimmedName,
+        registrationNumber: fields.registrationNumber.trim(),
+        panNumber: fields.panNumber.trim(),
+        contactPerson: fields.contactPerson.trim(),
+        email: fields.email.trim(),
+        phoneNumber: fields.phoneNumber.trim(),
+        hotlineNumber: fields.hotlineNumber.trim(),
+        website: fields.website.trim(),
+        logoUrl: resolvedLogoUrl,
+        ...(effectiveSanghBranch ? { sanghBranch: effectiveSanghBranch } : {}),
+        address: fields.address.trim(),
+        status: fields.status,
+        isDefault: fields.isDefault,
+      };
+
+      try {
+        await onSubmit(payload);
+      } catch (entityError) {
+        setFormError(entityError instanceof Error ? entityError.message : 'Unable to save organization.');
+        return;
+      }
+
+      if (canEditReceiptTemplate) {
+        const shouldClearSettingsLogo = !resolvedLogoUrl && (logoRemoved || Boolean(initialLogoUrl));
+        try {
+          await templateQuery.save(activeTemplate, { clearLogoUrl: shouldClearSettingsLogo });
+          setTemplateDraftState(null);
+        } catch (templateError) {
+          const message = templateError instanceof Error ? templateError.message : 'Unable to save receipt template.';
+          setFormError(`Organization details saved, but receipt template save failed: ${message}`);
+          return;
+        }
+      }
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: settingsKeys.all }),
+        queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
+      ]);
+      onSaved?.();
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -202,7 +355,7 @@ export function OrganizationFormPanel({
                 </h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   {mode === 'edit'
-                    ? 'Update organization identity, tenant logo, contact metadata, and operational status.'
+                    ? 'Update organization identity, tenant logo, receipt template, contact metadata, and operational status.'
                     : 'Register a new tenant / billing organization backed by BillingEntityResource.'}
                 </p>
               </div>
@@ -212,8 +365,8 @@ export function OrganizationFormPanel({
               variant="outline"
               size="sm"
               className="gap-1.5 self-start sm:self-auto"
-              onClick={onCancel}
-              disabled={isSaving || isUploadingLogo}
+              onClick={handleCancelClick}
+              disabled={isBusy}
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               Back
@@ -247,11 +400,13 @@ export function OrganizationFormPanel({
                   <div>
                     <p className="text-xs font-semibold text-[#111215]">Tenant Logo</p>
                     <p className="text-[11px] text-muted-foreground">
-                      PNG, JPG, or WebP (max 5 MB). Used across platform views, sidebar, and receipts.
+                      PNG, JPG, GIF, or WebP (max 5 MB). Selected files upload when you save changes.
                     </p>
                     {hasUnsavedLogoChange ? (
                       <p className="mt-0.5 text-[11px] font-medium text-[#EA5A29]">
-                        Unsaved logo change — click {mode === 'edit' ? 'Save Changes' : 'Create Organization'} to persist.
+                        {pendingLogoFile
+                          ? `Ready to upload (${pendingLogoFile.name}) — click ${mode === 'edit' ? 'Save Changes' : 'Create Organization'} to persist.`
+                          : `Unsaved logo change — click ${mode === 'edit' ? 'Save Changes' : 'Create Organization'} to persist.`}
                       </p>
                     ) : null}
                   </div>
@@ -259,33 +414,34 @@ export function OrganizationFormPanel({
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept={LOGO_ALLOWED_MIME_TYPES.join(',')}
+                      accept={TENANT_LOGO_ALLOWED_MIME_TYPES.join(',')}
                       className="sr-only"
                       aria-label="Upload tenant logo file"
-                      onChange={(event) => void handleLogoFileChange(event)}
+                      onChange={handleLogoFileChange}
                     />
                     <Button
                       type="button"
                       size="xs"
                       variant="outline"
                       className="gap-1.5 border-[#EA5A29]/40 bg-white text-[#111215] hover:bg-[#FFF6F0]"
-                      loading={isUploadingLogo}
-                      disabled={isSaving || isUploadingLogo}
+                      disabled={isBusy}
                       onClick={() => fileInputRef.current?.click()}
                     >
                       <ImagePlus className="h-3.5 w-3.5 text-[#EA5A29]" aria-hidden="true" />
-                      {logoUrlTrimmed ? 'Change Logo' : 'Upload Logo'}
+                      {logoUrlTrimmed || pendingLogoFile ? 'Change Logo' : 'Upload Logo'}
                     </Button>
-                    {logoUrlTrimmed ? (
+                    {logoUrlTrimmed || pendingLogoFile ? (
                       <Button
                         type="button"
                         size="xs"
                         variant="outline"
                         className="gap-1 text-destructive hover:bg-destructive/5 hover:text-destructive"
-                        disabled={isSaving || isUploadingLogo}
+                        disabled={isBusy}
                         onClick={() => {
+                          clearPendingLogo();
                           setBrokenLogoUrl(null);
                           setLogoUploadError(null);
+                          setLogoRemoved(true);
                           updateField('logoUrl', '');
                         }}
                       >
@@ -305,9 +461,12 @@ export function OrganizationFormPanel({
                     value={fields.logoUrl ?? ''}
                     aria-invalid={Boolean(logoUrlInlineError)}
                     onChange={(event) => {
+                      clearPendingLogo();
                       setBrokenLogoUrl(null);
                       setLogoUploadError(null);
-                      updateField('logoUrl', event.target.value);
+                      const nextValue = event.target.value;
+                      setLogoRemoved(nextValue.trim() === '' && Boolean(initialLogoUrl));
+                      updateField('logoUrl', nextValue);
                     }}
                     placeholder="/files/tenant-logo.png or https://..."
                     className="h-8 bg-white text-xs"
@@ -500,8 +659,76 @@ export function OrganizationFormPanel({
             </div>
           </div>
 
+          {mode === 'edit' ? (
+            <section
+              aria-label="Billing receipt template"
+              className="space-y-4 rounded-xl border border-border/80 bg-white p-4 sm:p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#FFF6F0] text-[#EA5A29]">
+                    <FileText className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-semibold text-[#111215]">Billing Receipt Template</h3>
+                      {effectiveSanghBranch ? (
+                        <Badge variant="outline" size="sm" className="text-[10px]">
+                          {effectiveSanghBranch}
+                        </Badge>
+                      ) : null}
+                      {hasUnsavedTemplateChanges ? (
+                        <Badge variant="outline" size="sm" className="border-[#EA5A29]/40 bg-[#FFF6F0] text-[10px] text-[#EA5A29]">
+                          Unsaved template edits
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Configure the receipt header, layout preset, and contacts saved together with this organization.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {!canEditReceiptTemplate ? (
+                <div
+                  role="note"
+                  className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-900"
+                >
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    Assign a Sangh tenant (<code className="font-mono text-[11px]">sanghBranch</code>) above first to edit and save this organization&apos;s billing receipt template.
+                  </span>
+                </div>
+              ) : (
+                <>
+                  {templateQuery.error ? (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                    >
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{templateQuery.error}</span>
+                    </div>
+                  ) : null}
+                  <ReceiptTemplateEditor
+                    idPrefix="org-form-receipt-template"
+                    template={activeTemplate}
+                    onChange={updateTemplateDraft}
+                    disabled={isBusy}
+                    organizationName={fields.entity}
+                    officeAddress={fields.address}
+                    logoUrl={resolvedLogoPreviewUrl}
+                    panNumber={fields.panNumber}
+                    registrationNumber={fields.registrationNumber}
+                  />
+                </>
+              )}
+            </section>
+          ) : null}
+
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/70 pt-4">
-            <Button type="button" variant="outline" onClick={onCancel} disabled={isSaving || isUploadingLogo}>
+            <Button type="button" variant="outline" onClick={handleCancelClick} disabled={isBusy}>
               Cancel
             </Button>
             <Button
@@ -512,10 +739,9 @@ export function OrganizationFormPanel({
                 || Boolean(phoneInlineError)
                 || Boolean(hotlineInlineError)
                 || Boolean(logoUrlInlineError)
-                || isUploadingLogo
-                || isSaving
+                || isBusy
               }
-              loading={isSaving}
+              loading={isBusy}
             >
               {mode === 'edit' ? 'Save Changes' : 'Create Organization'}
             </Button>

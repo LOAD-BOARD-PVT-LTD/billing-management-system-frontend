@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -54,7 +54,7 @@ import {
   sanitizePhoneNumberInput,
   validatePhoneNumber,
 } from '@/lib/validation/phone';
-import { resolvePublicFileUrl, uploadFile } from '@/shared/files';
+import { resolvePublicFileUrl, uploadFile, validateFile } from '@/shared/files';
 import {
   getFiscalYearInputDateRange,
   getNepaliFiscalYear,
@@ -106,7 +106,7 @@ const POSTMAN_STAGE_PREVIEW = [
   'Step 3 — Atomic tenant, admin, PDF manifest, entity & permissions gate',
   'Steps 4b(1)–4b(2) — Create Main & Esewa BranchResources',
   'Steps 4c(1)–4c(2) — Create Monthly & Annual Renewal BillingRules',
-  'Steps 4d–4f — Wire Settings, fiscal-year-management & VehicleCategories',
+  'Steps 4d–4g — Wire Settings, fiscal-year-management, batch VehicleCategories & Sangh logo',
   'Steps 5a–5b — Verify new Tenant Admin login & /api/v1/bootstrap',
 ] as const;
 
@@ -162,6 +162,8 @@ export function TenantOnboardingPage() {
   const [hotlineNumber, setHotlineNumber] = useState('');
   const [website, setWebsite] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [logoPreviewObjectUrl, setLogoPreviewObjectUrl] = useState<string | null>(null);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [logoUploadError, setLogoUploadError] = useState<string | null>(null);
   const [brokenLogoUrl, setBrokenLogoUrl] = useState<string | null>(null);
@@ -217,6 +219,12 @@ export function TenantOnboardingPage() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<OnboardSanghTenantResult | null>(null);
 
+  useEffect(() => () => {
+    if (logoPreviewObjectUrl) {
+      URL.revokeObjectURL(logoPreviewObjectUrl);
+    }
+  }, [logoPreviewObjectUrl]);
+
   const phoneInlineError = validatePhoneNumber(phoneNumber, {
     required: false,
     invalidMessage: INVALID_PHONE_NUMBER_ERROR_EN,
@@ -229,9 +237,8 @@ export function TenantOnboardingPage() {
   const logoUrlInlineError = trimmedLogoUrl && !isValidBillingEntityLogoUrl(trimmedLogoUrl)
     ? INVALID_BILLING_ENTITY_LOGO_URL_ERROR
     : null;
-  const resolvedLogoPreviewUrl = !logoUrlInlineError && trimmedLogoUrl
-    ? resolvePublicFileUrl(trimmedLogoUrl)
-    : '';
+  const resolvedLogoPreviewUrl = logoPreviewObjectUrl
+    || (!logoUrlInlineError && trimmedLogoUrl ? resolvePublicFileUrl(trimmedLogoUrl) : '');
   const showLogoPreview = Boolean(resolvedLogoPreviewUrl) && brokenLogoUrl !== resolvedLogoPreviewUrl;
 
   const handleLogoFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -239,16 +246,37 @@ export function TenantOnboardingPage() {
     event.target.value = '';
     if (!file) return;
     setLogoUploadError(null);
+    const validationError = validateFile(file, {
+      allowedMimeTypes: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+      allowedExtensions: ['.png', '.jpg', '.jpeg', '.gif', '.webp'],
+      maxSizeBytes: 5 * 1024 * 1024,
+    });
+    if (validationError) {
+      setLogoUploadError(validationError.message || 'Unable to select tenant logo.');
+      return;
+    }
+
+    setBrokenLogoUrl(null);
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const nextPreviewUrl = URL.createObjectURL(file);
+      setLogoPreviewObjectUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return nextPreviewUrl;
+      });
+      setLogoFile(file);
+      return;
+    }
+
     setIsUploadingLogo(true);
     try {
       const uploaded = await uploadFile(file, {
         validation: {
-          allowedMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
-          allowedExtensions: ['.png', '.jpg', '.jpeg', '.webp'],
+          allowedMimeTypes: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+          allowedExtensions: ['.png', '.jpg', '.jpeg', '.gif', '.webp'],
           maxSizeBytes: 5 * 1024 * 1024,
         },
       });
-      setBrokenLogoUrl(null);
+      setLogoFile(null);
       setLogoUrl(uploaded.url);
     } catch (uploadErr) {
       setLogoUploadError(uploadErr instanceof Error ? uploadErr.message : 'Unable to upload tenant logo.');
@@ -285,6 +313,8 @@ export function TenantOnboardingPage() {
     setHotlineNumber('');
     setWebsite('');
     setLogoUrl('');
+    setLogoFile(null);
+    setLogoPreviewObjectUrl(null);
     setLogoUploadError(null);
     setBrokenLogoUrl(null);
     setAddress('');
@@ -458,6 +488,7 @@ export function TenantOnboardingPage() {
           hotlineNumber,
           website,
           logoUrl: trimmedLogoUrl || undefined,
+          logoFile,
           address,
           regionalOfficeText,
           organizationPurpose,
@@ -519,7 +550,7 @@ export function TenantOnboardingPage() {
 
   const progressPercentage = result ? 100 : currentStep * 20;
   const completedDeploySteps = liveSteps.filter((s) => s.status !== 'running').length;
-  const totalDeployStages = 10;
+  const totalDeployStages = 11;
   const activeStepMeta = JOURNEY_STEPS.find((step) => step.id === currentStep) ?? JOURNEY_STEPS[0];
 
   const stepSummary = (stepId: OnboardingJourneyStepId): string => {
@@ -1032,7 +1063,7 @@ export function TenantOnboardingPage() {
                                 <input
                                   ref={logoFileInputRef}
                                   type="file"
-                                  accept="image/png,image/jpeg,image/webp"
+                                  accept="image/png,image/jpeg,image/gif,image/webp"
                                   className="sr-only"
                                   aria-label="Upload tenant logo file"
                                   onChange={(event) => void handleLogoFileChange(event)}
@@ -1047,9 +1078,9 @@ export function TenantOnboardingPage() {
                                   onClick={() => logoFileInputRef.current?.click()}
                                 >
                                   <ImagePlus className="h-3.5 w-3.5 text-[#EA5A29]" aria-hidden="true" />
-                                  {trimmedLogoUrl ? 'Change Logo' : 'Upload Logo'}
+                                  {trimmedLogoUrl || logoFile ? 'Change Logo' : 'Upload Logo'}
                                 </Button>
-                                {trimmedLogoUrl ? (
+                                {trimmedLogoUrl || logoFile ? (
                                   <Button
                                     type="button"
                                     size="xs"
@@ -1059,6 +1090,8 @@ export function TenantOnboardingPage() {
                                     onClick={() => {
                                       setBrokenLogoUrl(null);
                                       setLogoUploadError(null);
+                                      setLogoFile(null);
+                                      setLogoPreviewObjectUrl(null);
                                       setLogoUrl('');
                                     }}
                                   >
@@ -1068,6 +1101,11 @@ export function TenantOnboardingPage() {
                                 ) : null}
                               </div>
                             </div>
+                            {logoFile ? (
+                              <p className="text-[11px] font-medium text-[#EA5A29]">
+                                Selected file: {logoFile.name} (uploads in Step 4g via /api/v1/platform/tenants/logo)
+                              </p>
+                            ) : null}
                             <Input
                               id="onboard-logo-url"
                               value={logoUrl}
@@ -1075,6 +1113,10 @@ export function TenantOnboardingPage() {
                               onChange={(event) => {
                                 setBrokenLogoUrl(null);
                                 setLogoUploadError(null);
+                                if (event.target.value.trim()) {
+                                  setLogoFile(null);
+                                  setLogoPreviewObjectUrl(null);
+                                }
                                 setLogoUrl(event.target.value);
                               }}
                               placeholder="/files/tenant-logo.png or https://..."

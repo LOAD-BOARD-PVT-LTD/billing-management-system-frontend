@@ -514,7 +514,6 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
       title: 'Organization updated',
       description: `${fields.entity} changes saved.`,
     });
-    setIsEditing(false);
   };
 
   return (
@@ -599,7 +598,9 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
           initialValues={organization.rawEntity}
           mode="edit"
           isSaving={isSavingOrganization}
+          sanghBranch={organizationBranch}
           onSubmit={handleSaveEdit}
+          onSaved={() => setIsEditing(false)}
           onCancel={() => setIsEditing(false)}
         />
       ) : (

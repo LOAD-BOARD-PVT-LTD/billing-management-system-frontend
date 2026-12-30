@@ -19,6 +19,7 @@ import { bootstrapKeys, settingsKeys } from '@/lib/query/query-keys';
 
 export interface UseGroupedSettingsQueryOptions {
   enabled?: boolean;
+  sanghBranch?: string;
   requireFullDocument?: boolean;
   requireGeneralBilling?: boolean;
   requireLodbodIntegration?: boolean;
@@ -38,9 +39,18 @@ export function useGroupedSettingsQuery<TSelected = GroupedSettingsDocument>(
     refetch: refetchBootstrap,
   } = useBootstrapContext();
   const tenantContext = useOptionalTenantContext();
-  const sanghBranch = tenantContext?.sanghBranch?.trim() || undefined;
-  const tenantKey = sanghBranch || tenantContext?.tenantId?.trim() || null;
-  const requireFullDocument = options?.requireFullDocument === true
+  const rawExplicitBranch = options?.sanghBranch?.trim() ?? '';
+  const explicitSanghBranch = (
+    rawExplicitBranch && rawExplicitBranch.toLowerCase() !== 'all'
+      ? rawExplicitBranch
+      : undefined
+  );
+  const contextSanghBranch = tenantContext?.sanghBranch?.trim() || undefined;
+  const sanghBranch = explicitSanghBranch ?? contextSanghBranch;
+  const tenantKey = explicitSanghBranch || contextSanghBranch || tenantContext?.tenantId?.trim() || null;
+  const bypassBootstrapCache = Boolean(explicitSanghBranch);
+  const requireFullDocument = bypassBootstrapCache
+    || options?.requireFullDocument === true
     || (
       options?.requireGeneralBilling === true
       && !hasResolvedGeneralBillingSetting(bootstrap?.settingsResolved)
@@ -59,12 +69,20 @@ export function useGroupedSettingsQuery<TSelected = GroupedSettingsDocument>(
   );
   const useResolvedBootstrap = !requireFullDocument && Boolean(resolvedDocument);
   const isEnabled = options?.enabled ?? true;
-  const shouldFetchFallback = isEnabled && !isUnauthenticated && !bootstrapLoading && !useResolvedBootstrap;
+  const shouldFetchFallback = (
+    isEnabled
+    && !isUnauthenticated
+    && (bypassBootstrapCache || !bootstrapLoading)
+    && !useResolvedBootstrap
+  );
 
   const queryKey = useMemo(() => {
     const baseQueryKey = useResolvedBootstrap ? settingsKeys.resolvedGrouped() : settingsKeys.grouped();
+    if (explicitSanghBranch) {
+      return [...baseQueryKey, 'branch', explicitSanghBranch] as const;
+    }
     return tenantKey ? ([...baseQueryKey, tenantKey] as const) : baseQueryKey;
-  }, [tenantKey, useResolvedBootstrap]);
+  }, [explicitSanghBranch, tenantKey, useResolvedBootstrap]);
 
   const query = useQuery<GroupedSettingsDocument, Error, TSelected>({
     queryKey,
@@ -103,7 +121,7 @@ export function useGroupedSettingsQuery<TSelected = GroupedSettingsDocument>(
       } as unknown as UseQueryResult<TSelected, Error>;
     }
 
-    if (isEnabled && !isUnauthenticated && bootstrapLoading) {
+    if (!bypassBootstrapCache && isEnabled && !isUnauthenticated && bootstrapLoading) {
       return {
         ...query,
         isLoading: true,
@@ -118,6 +136,7 @@ export function useGroupedSettingsQuery<TSelected = GroupedSettingsDocument>(
     bootstrapError,
     bootstrapFetching,
     bootstrapLoading,
+    bypassBootstrapCache,
     isEnabled,
     isUnauthenticated,
     query,

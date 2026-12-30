@@ -15,6 +15,7 @@ export interface ResourceEndpoints {
   ) => string;
   read: (id: ResourceId) => string;
   create: () => string;
+  createBatch: () => string;
   update: (id: ResourceId) => string;
   delete: (id: ResourceId) => string;
   search: (field: string, value: string, limit?: number | 'all') => string;
@@ -62,6 +63,7 @@ export function resourceEndpoints(resourceName: string): ResourceEndpoints {
     ].join('/')}${buildFieldsQuery(fields)}`,
     read: (id) => `read/${pathName}/${encodeURIComponent(String(id))}`,
     create: () => `create/${pathName}`,
+    createBatch: () => `create-batch/${pathName}`,
     update: (id) => `update/${pathName}/${encodeURIComponent(String(id))}`,
     delete: (id) => `delete/${pathName}/${encodeURIComponent(String(id))}`,
     search: (field, value, limit = 50) => [
@@ -147,6 +149,7 @@ export const endpoints = {
       `integrations/lodbod/v1/payments/${encodeURIComponent(paymentRef)}/vehicle-receipts`
     ),
     allPaymentReceiptStatuses: 'integrations/lodbod/v1/payments/all/vehicle-receipts',
+    sanghBranches: 'integrations/lodbod/v1/sangh-branches',
   },
   permissions: {
     catalog: 'permissions/catalog',
@@ -186,6 +189,7 @@ export const endpoints = {
     templateById: (templateId: string) => `sms/templates/${encodeURIComponent(templateId)}`,
     preview: 'sms/preview',
     send: 'sms/send',
+    sendBulk: 'sms/send-bulk',
     sendRaw: 'sms/send-raw',
   },
   logs: {
@@ -274,6 +278,10 @@ export const endpoints = {
   platform: {
     overview: 'platform/overview',
     createTenantAdmin: 'platform/tenants/admin',
+    uploadLogo: 'platform/tenants/logo',
+  },
+  users: {
+    list: (params?: QueryParamsRecord) => `users/list${buildQueryString(params)}`,
   },
   dashboard: {
     overview: (params?: { fiscalYear?: string; branch?: string; fullBreakdown?: boolean }) => (

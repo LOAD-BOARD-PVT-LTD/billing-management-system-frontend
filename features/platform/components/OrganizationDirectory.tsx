@@ -110,7 +110,6 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
       });
       setPage(1);
     }
-    setEditorState(null);
   };
 
   const handleToggleStatus = async (organization: PlatformOrganizationSummary) => {
@@ -177,7 +176,9 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
           initialValues={editorState.organization?.rawEntity ?? null}
           mode={editorState.mode}
           isSaving={isSavingOrganization}
+          sanghBranch={editorState.mode === 'edit' ? editorState.organization.sanghBranch || undefined : undefined}
           onSubmit={handleSave}
+          onSaved={() => setEditorState(null)}
           onCancel={() => setEditorState(null)}
         />
       ) : (

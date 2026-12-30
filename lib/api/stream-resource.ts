@@ -254,6 +254,7 @@ export async function readStreamResponse(
 
 export interface FetchAllResourceOptions {
   signal?: AbortSignal;
+  headers?: HeadersInit;
   isEmptyError?: (error: unknown) => boolean;
 }
 
@@ -263,6 +264,26 @@ export interface SearchResourceOptions {
   limit?: number | 'all';
   signal?: AbortSignal;
   isEmptyError?: (error: unknown) => boolean;
+}
+
+function normalizeHeadersInit(headers?: HeadersInit): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+    const record: Record<string, string> = {};
+    headers.forEach((value, key) => {
+      record[key] = value;
+    });
+    return Object.keys(record).length > 0 ? record : undefined;
+  }
+  if (Array.isArray(headers)) {
+    const record: Record<string, string> = {};
+    for (const [key, value] of headers) {
+      if (key) record[key] = value;
+    }
+    return Object.keys(record).length > 0 ? record : undefined;
+  }
+  const entries = Object.entries(headers).filter(([, value]) => typeof value === 'string' && value.length > 0);
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
 function deduplicateRowsById(rows: readonly unknown[]): unknown[] {
@@ -285,9 +306,13 @@ export async function fetchAllResourceRows(
   options: FetchAllResourceOptions = {},
 ): Promise<unknown[]> {
   const isEmptyError = options.isEmptyError ?? isNotFoundError;
+  const headers = normalizeHeadersInit(options.headers);
   let payload: unknown;
   try {
-    payload = await apiClient.get<unknown>(resource.list(), { signal: options.signal });
+    payload = await apiClient.get<unknown>(resource.list(), {
+      signal: options.signal,
+      ...(headers ? { headers } : {}),
+    });
   } catch (error) {
     if (isEmptyError(error)) {
       return [];

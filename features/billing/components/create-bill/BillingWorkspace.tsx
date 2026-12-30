@@ -66,7 +66,7 @@ import {
   type SimilarPhysicalVehicleCandidate,
 } from '@/features/vehicle/identity';
 import { PrintableBillReceipt } from '@/features/receipts/components/PrintableBillReceipt';
-import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
+import { extractResolvedLogoUrl, resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 import { useVatSettings } from '@/features/settings/hooks/useVatSettings';
 import { useCan } from '@/features/permissions';
 import { calculateConfiguredVat } from '@/lib/receipts/vat-apply-rule';
@@ -1066,10 +1066,17 @@ export function BillingWorkspace() {
   }
 
   if (savedBill) {
+    const settingsLogoUrl = extractResolvedLogoUrl(bootstrap?.settingsResolved);
     return (
       <PrintableBillReceipt
         bill={savedBill}
-        branding={resolveBillBranding(savedBill, billingEntities, organization)}
+        branding={resolveBillBranding(
+          savedBill,
+          billingEntities,
+          organization,
+          organization.receiptTemplate,
+          settingsLogoUrl,
+        )}
         branches={organization.branches}
         onBack={() => {
           setSavedBill(null);

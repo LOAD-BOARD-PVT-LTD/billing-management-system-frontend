@@ -27,6 +27,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAuth } from '@/contexts/auth-context';
 import { useOrganization } from '@/contexts/organization-context';
+import { TenantLogoAvatar } from '@/features/platform/components/TenantLogoAvatar';
 import { buildPermissionNav, buildPrimaryNav, buildQuickActions, isSidebarNavItemActive } from '@/components/common/layout/navigation/sidebar-config';
 import { getPermissionUserMenuLinks, type UserMenuLinkKey } from '@/components/common/layout/navigation/user-menu-links';
 import { usePermissions } from '@/features/permissions';
@@ -44,7 +45,6 @@ import {
   User,
 } from 'lucide-react';
 import type { Route } from 'next';
-import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
@@ -91,14 +91,13 @@ function buildNavLabels(t: (key: string) => string) {
 }
 
 function buildBranding(
-  t: (key: string) => string,
   organizationName: string,
   logoUrl?: string,
 ) {
   return {
     organizationName,
     logoUrl,
-    tagline: t('app.tagline'),
+    tagline: 'सदस्यता शुल्क व्यवस्थापन प्रणाली',
   };
 }
 
@@ -146,7 +145,7 @@ function buildUserMenu(
   };
 }
 
-function SidebarBranding({
+export function SidebarBranding({
   organizationName,
   logoUrl,
   tagline,
@@ -162,10 +161,19 @@ function SidebarBranding({
                                                               
   if (isCollapsed) {
     return (
-<div className="flex h-16 items-center justify-center border-b border-border">
+      <div
+        data-testid="sidebar-tenant-branding"
+        className="flex flex-col items-center justify-center gap-1 py-1.5"
+      >
+        <TenantLogoAvatar
+          logoUrl={logoUrl}
+          name={organizationName}
+          size="xs"
+          tone="light"
+        />
         <Tooltip>
           <TooltipTrigger asChild>
-            <SidebarTrigger className="h-8 w-8" />
+            <SidebarTrigger className="h-7 w-7" />
           </TooltipTrigger>
           <TooltipContent side="right" align="center">
             {t('navigation.toggleSidebar')}
@@ -176,18 +184,15 @@ function SidebarBranding({
   }
 
   return (
-    <div className="px-3 py-4">
+    <div data-testid="sidebar-tenant-branding" className="px-3 py-4">
       <div className="flex min-w-0 items-center gap-3">
-        {logoUrl && (
-          <Image
-            src={logoUrl}
-            alt=""
-            width={36}
-            height={36}
-            unoptimized
-            className="h-9 w-9 shrink-0 rounded-md object-contain"
-          />
-        )}
+        <TenantLogoAvatar
+          logoUrl={logoUrl}
+          name={organizationName}
+          size="sm"
+          tone="light"
+          className="h-9 w-9 rounded-md"
+        />
         <div className="flex min-w-0 flex-col gap-1">
           <span className="truncate text-sm font-bold text-sidebar-foreground">{organizationName}</span>
           <span className="truncate text-xs font-medium text-sidebar-foreground/70">{tagline}</span>
@@ -461,7 +466,7 @@ function useBaseSidebarNavData(searchQuery: string) {
       : (user?.role || t('roles.operator'));
 
   const labels = buildNavLabels(t);
-  const branding = buildBranding(t, organizationName, organization.logoUrl);
+  const branding = buildBranding(organizationName, organization.logoUrl);
   const userMenu = buildUserMenu(t, userName, logout, roleLabel, canAny, hideAdminSection);
 
   return {

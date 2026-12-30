@@ -9,6 +9,7 @@ import {
   resolveBillPdfBlob,
 } from '@/features/receipts/services/receipt-document.service';
 import { buildReceiptPdfFilename, createReceiptPdfBytes } from '@/features/receipts/services/receipt-pdf-generator';
+import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 import { createTestReceipt } from '@/tests/helpers/fixtures';
 import {
   assertNoForbiddenPatterns,
@@ -200,5 +201,110 @@ describe('Client-Side Receipt Pratilipi Printing & Single Source of Truth', () =
 
     const parsedDoc = await PDFDocument.load(bytes);
     assert.equal(parsedDoc.getPageCount(), 2, '2 pratilipi copies must produce 2 PDF pages');
+  });
+
+  it('resolveBillPdfBlob in download mode regenerates with current branding when options.branding is provided instead of returning stale archived PDFs', async () => {
+    const archivedPdfRef = { id: 9, storedName: 'stale-narayani-receipt.pdf', url: '/files/stale-narayani-receipt.pdf' };
+    const receipt = createTestReceipt('77');
+    receipt.bill.content.receiptPdf = archivedPdfRef;
+
+    let archiveFetched = false;
+    let capturedBrandingName = '';
+    const regeneratedBlob = await resolveBillPdfBlob(receipt.bill, {
+      mode: 'download',
+      branding: {
+        name: 'लुम्बिनी ट्रक यातायात व्यवसायी संघ',
+        officeAddress: 'बुटवल - ६, रूपन्देही',
+        logoUrl: '/files/lumbini-logo.png',
+      },
+      fetcher: (async () => {
+        archiveFetched = true;
+        return new Response(new Blob(['%PDF-stale'], { type: 'application/pdf' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/pdf' },
+        });
+      }) as typeof fetch,
+      createPdfBlob: async (_bill, copies, opts = {}) => {
+        capturedBrandingName = opts.branding?.name ?? '';
+        assert.equal(copies, 1);
+        assert.equal(opts.showCopyLabel, false);
+        assert.equal(opts.branding?.logoUrl, '/files/lumbini-logo.png');
+        return new Blob(['%PDF-fresh-lumbini'], { type: 'application/pdf' });
+      },
+    });
+
+    assert.equal(archiveFetched, false, 'Download with explicit branding must NOT serve stale archived PDF');
+    assert.equal(capturedBrandingName, 'लुम्बिनी ट्रक यातायात व्यवसायी संघ');
+    assert.equal(await regeneratedBlob.text(), '%PDF-fresh-lumbini');
+  });
+
+  it('resolveBillBranding uses settingsLogoUrl fallback without leaking Narayani branding onto other tenants', () => {
+    const receipt = createTestReceipt('88');
+    receipt.bill.content.items[0].billingEntityId = 'ent-lumbini';
+
+    const branding = resolveBillBranding(
+      receipt.bill,
+      [
+        {
+          id: 'ent-lumbini',
+          entity: 'लुम्बिनी ट्रक यातायात व्यवसायी संघ',
+          address: 'बुटवल - ६, रूपन्देही',
+          registrationNumber: 'REG-LUM-01',
+          panNumber: '609876543',
+          isDefault: true,
+          status: 'ACTIVE',
+        },
+      ],
+      undefined,
+      undefined,
+      '/files/lumbini-settings-logo.png',
+    );
+
+    assert.equal(branding.name, 'लुम्बिनी ट्रक यातायात व्यवसायी संघ');
+    assert.equal(branding.officeAddress, 'बुटवल - ६, रूपन्देही');
+    assert.equal(branding.logoUrl, '/files/lumbini-settings-logo.png');
+    assert.equal(branding.regionalOfficeText, '');
+    assert.ok(!JSON.stringify(branding).includes('नारायणी'));
+    assert.ok(!JSON.stringify(branding).includes('narayani-logo'));
+  });
+
+  it('createReceiptPdfBytes for a non-Narayani tenant without options.branches or contactBranches omits Narayani contacts and Narayani logo', async () => {
+    const receipt = createTestReceipt('99', {
+      organizationName: 'लुम्बिनी ट्रक यातायात व्यवसायी संघ',
+    });
+    const loadedAssets: string[] = [];
+
+    const bytes = await createReceiptPdfBytes(receipt.bill, 1, {
+      branding: {
+        name: 'लुम्बिनी ट्रक यातायात व्यवसायी संघ',
+        officeAddress: 'बुटवल - ६, रूपन्देही',
+        contactBranches: [],
+      },
+      loadAsset: async (assetPath) => {
+        loadedAssets.push(assetPath);
+        return loadLocalPublicAsset(assetPath);
+      },
+    });
+
+    assert.ok(bytes.length > 1000, 'Expected valid non-empty PDF');
+    assert.equal(new TextDecoder().decode(bytes.slice(0, 5)), '%PDF-');
+    assert.equal(
+      loadedAssets.some((assetPath) => assetPath.includes('narayani-logo')),
+      false,
+      'Non-Narayani tenant PDF must never load Narayani logo fallback',
+    );
+
+    const pdfGeneratorSource = readWorkspaceFile('features', 'receipts', 'services', 'receipt-pdf-generator.ts');
+    assert.ok(
+      pdfGeneratorSource.includes('options.branches ?? (allowNarayaniFallback ? organizationConfig.branches : [])'),
+      'createReceiptPdfBytes must gate organizationConfig.branches fallback on allowNarayaniFallback',
+    );
+
+    // Check raw PDF content streams (decompressed via pdf-lib) do not contain Narayani branch contact strings
+    const parsedDoc = await PDFDocument.load(bytes);
+    assert.equal(parsedDoc.getPageCount(), 1);
+    const decodedPdf = Buffer.from(bytes).toString('latin1');
+    assert.equal(decodedPdf.includes('057-520670'), false);
+    assert.equal(decodedPdf.includes('narayani-logo'), false);
   });
 });

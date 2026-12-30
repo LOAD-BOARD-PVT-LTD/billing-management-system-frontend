@@ -1,5 +1,6 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { resolveTenantHeaderValue } from '@/lib/api/request-context';
 import { fetchAllResourceRows } from '@/lib/api/stream-resource';
 import type { VatSettings } from '@/features/settings/api/vat-settings.api';
 import type { LinkedFeeRule, LinkedFeeRulesSettings } from '@/features/settings/api/linked-fee-rules.api';
@@ -85,6 +86,7 @@ export const DEFAULT_RECEIPT_TEMPLATE_SETTINGS: ReceiptTemplateSettings = {
 export interface GroupedSettingsContent {
   SanghBranch: string;
   schemaVersion: 1;
+  logoUrl?: string;
   fiscalYear: GroupedFiscalYearPreferences;
   arrears: ArrearsRuleSettings;
   linkedFeeRules: LinkedFeeRulesSettings;
@@ -446,10 +448,17 @@ function mergeGroupedContent(content: JsonRecord): GroupedSettingsContent {
     : typeof monthlyPaidRaw?.fiscalYearId === 'string'
       ? monthlyPaidRaw.fiscalYearId
       : '';
+  const hasLogoUrl = typeof content.logoUrl === 'string' || typeof content.logo_url === 'string';
+  const rawLogoUrl = typeof content.logoUrl === 'string'
+    ? content.logoUrl.trim()
+    : typeof content.logo_url === 'string'
+      ? content.logo_url.trim()
+      : '';
 
   return {
     SanghBranch: normalizeBranch(tqmsRaw?.SanghBranch ?? content.SanghBranch),
     schemaVersion: 1,
+    ...(hasLogoUrl ? { logoUrl: rawLogoUrl } : {}),
     fiscalYear: {
       selector: {
         yearsBack: typeof selectorRaw?.yearsBack === 'number' ? selectorRaw.yearsBack : DEFAULT_GROUPED_SETTINGS.fiscalYear.selector.yearsBack,
@@ -648,9 +657,64 @@ function buildMigratedSettingsFromLegacyRows(
   return { resourceId: branchResourceId, settings: merged };
 }
 
-export async function fetchSettingRows(errorMessage?: string): Promise<JsonRecord[]> {
-  const rows = await fetchAllResourceRows(endpoints.resources.setting);
-  return extractSettingRows(rows, errorMessage);
+export interface GroupedSettingsRequestOptions {
+  sanghBranch?: string;
+  headers?: HeadersInit;
+  errorMessage?: string;
+}
+
+function normalizeHeaders(headers?: HeadersInit): Record<string, string> {
+  if (!headers) return {};
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) {
+    const result: Record<string, string> = {};
+    headers.forEach((value, key) => {
+      result[key] = value;
+    });
+    return result;
+  }
+  if (Array.isArray(headers)) {
+    const result: Record<string, string> = {};
+    for (const [key, value] of headers) {
+      if (key) result[key] = value;
+    }
+    return result;
+  }
+  return Object.fromEntries(
+    Object.entries(headers).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+  );
+}
+
+function buildSanghHeaders(
+  sanghBranch?: string,
+  extraHeaders?: HeadersInit,
+): Record<string, string> | undefined {
+  const merged = normalizeHeaders(extraHeaders);
+  const trimmed = sanghBranch?.trim() ?? '';
+  if (trimmed && trimmed.toLowerCase() !== 'all') {
+    const tenantHeader = resolveTenantHeaderValue({ sanghBranch: trimmed });
+    if (!merged['X-Sangh-Branch'] && !merged['x-sangh-branch']) {
+      merged['X-Sangh-Branch'] = trimmed;
+    }
+    if (tenantHeader && !merged['X-Tenant-Id'] && !merged['x-tenant-id']) {
+      merged['X-Tenant-Id'] = tenantHeader;
+    }
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
+export async function fetchSettingRows(
+  errorMessageOrOptions?: string | GroupedSettingsRequestOptions,
+  options?: Omit<GroupedSettingsRequestOptions, 'errorMessage'>,
+): Promise<JsonRecord[]> {
+  const resolvedOptions: GroupedSettingsRequestOptions = typeof errorMessageOrOptions === 'string'
+    ? { errorMessage: errorMessageOrOptions, ...options }
+    : (errorMessageOrOptions ?? options ?? {});
+  const headers = buildSanghHeaders(resolvedOptions.sanghBranch, resolvedOptions.headers);
+  const rows = await fetchAllResourceRows(
+    endpoints.resources.setting,
+    headers ? { headers } : undefined,
+  );
+  return extractSettingRows(rows, resolvedOptions.errorMessage);
 }
 
 export function findGroupedSettingRecord(
@@ -746,8 +810,11 @@ export function buildGroupedSettingsDocumentFromResolved(
   };
 }
 
-export async function fetchGroupedSettingsDocument(sanghBranch?: string): Promise<GroupedSettingsDocument> {
-  const rawRecords = await fetchSettingRows();
+export async function fetchGroupedSettingsDocument(
+  sanghBranch?: string,
+  options?: { headers?: HeadersInit },
+): Promise<GroupedSettingsDocument> {
+  const rawRecords = await fetchSettingRows({ sanghBranch, headers: options?.headers });
   const match = findGroupedSettingRecord(rawRecords, sanghBranch);
   if (match) {
     return {
@@ -787,6 +854,7 @@ export async function fetchGroupedSettingsDocument(sanghBranch?: string): Promis
 function serializeGroupedInnerContent(settings: GroupedSettingsContent): JsonRecord {
   return {
     schemaVersion: 1,
+    ...(settings.logoUrl !== undefined ? { logoUrl: settings.logoUrl.trim() } : {}),
     integrations: {
       tqms: {
         SanghBranch: settings.SanghBranch,
@@ -863,11 +931,13 @@ function serializeGroupedInnerContent(settings: GroupedSettingsContent): JsonRec
 export async function saveGroupedSettingsDocument(
   nextSettings: GroupedSettingsContent,
   currentResourceId: string | null,
+  options?: { sanghBranch?: string; headers?: HeadersInit },
 ): Promise<{ resourceId: string; settings: GroupedSettingsContent }> {
   const normalizedSettings: GroupedSettingsContent = {
     ...nextSettings,
     SanghBranch: nextSettings.SanghBranch.trim(),
     schemaVersion: 1,
+    ...(nextSettings.logoUrl !== undefined ? { logoUrl: nextSettings.logoUrl.trim() } : {}),
     receiptTemplate: normalizeReceiptTemplateRecord(nextSettings.receiptTemplate),
     fiscalYear: {
       ...nextSettings.fiscalYear,
@@ -884,13 +954,27 @@ export async function saveGroupedSettingsDocument(
     external_content: null,
   };
 
+  const headers = buildSanghHeaders(
+    options?.sanghBranch ?? normalizedSettings.SanghBranch,
+    options?.headers,
+  );
+  const requestInit = headers ? { headers } : undefined;
+
   if (currentResourceId) {
     const id = /^\d+$/u.test(currentResourceId) ? Number(currentResourceId) : currentResourceId;
-    await apiClient.put<void>(endpoints.resources.setting.update(currentResourceId), { ...request, id });
+    await apiClient.put<void>(
+      endpoints.resources.setting.update(currentResourceId),
+      { ...request, id },
+      requestInit,
+    );
     return { resourceId: currentResourceId, settings: normalizedSettings };
   }
 
-  const created = await apiClient.post<unknown>(endpoints.resources.setting.create(), request);
+  const created = await apiClient.post<unknown>(
+    endpoints.resources.setting.create(),
+    request,
+    requestInit,
+  );
   const resourceId = extractResponseResourceId(created);
   if (!resourceId) throw new Error('सेटिङ सुरक्षित गर्दा resource ID प्राप्त भएन।');
   return { resourceId, settings: normalizedSettings };
@@ -898,9 +982,9 @@ export async function saveGroupedSettingsDocument(
 
 export async function updateGroupedSettingsSection(
   update: (current: GroupedSettingsContent) => GroupedSettingsContent,
-  options?: { sanghBranch?: string; resourceIdHint?: string | null },
+  options?: { sanghBranch?: string; resourceIdHint?: string | null; headers?: HeadersInit },
 ): Promise<{ resourceId: string; settings: GroupedSettingsContent }> {
-  const doc = await fetchGroupedSettingsDocument(options?.sanghBranch);
+  const doc = await fetchGroupedSettingsDocument(options?.sanghBranch, { headers: options?.headers });
   const existingGrouped = findGroupedSettingRecord(doc.rawRecords, options?.sanghBranch ?? doc.settings.SanghBranch);
   const targetResourceId = existingGrouped?.resourceId ?? doc.resourceId ?? options?.resourceIdHint ?? null;
   const updated = update(doc.settings);
@@ -908,5 +992,8 @@ export async function updateGroupedSettingsSection(
     options?.sanghBranch && !updated.SanghBranch.trim()
       ? { ...updated, SanghBranch: normalizeBranch(options.sanghBranch) }
       : updated;
-  return saveGroupedSettingsDocument(nextSettings, targetResourceId);
+  return saveGroupedSettingsDocument(nextSettings, targetResourceId, {
+    sanghBranch: options?.sanghBranch ?? nextSettings.SanghBranch,
+    headers: options?.headers,
+  });
 }

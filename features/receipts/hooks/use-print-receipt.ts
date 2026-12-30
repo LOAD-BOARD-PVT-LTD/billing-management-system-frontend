@@ -12,7 +12,7 @@ import { recordReceiptPrint } from '@/features/receipts/api/bill-resource.api';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { createBillPrintPdf } from '@/features/receipts/services/receipt-document.service';
 import { administrationKeys, receiptsKeys } from '@/lib/query/query-keys';
-import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
+import { extractResolvedLogoUrl, resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 
 export function usePrintReceipt() {
 	const [printingReceiptId, setPrintingReceiptId] = useState<string | null>(null);
@@ -49,10 +49,17 @@ export function usePrintReceipt() {
 						})
 						.catch(() => billingEntities)
 			);
+			const settingsLogoUrl = extractResolvedLogoUrl(bootstrap?.settingsResolved);
 			const output = await createBillPrintPdf(receipt.bill, {
 				copies,
 				voided: receipt.status === 'CANCELLED',
-				branding: resolveBillBranding(receipt.bill, resolvedBillingEntities, organization),
+				branding: resolveBillBranding(
+					receipt.bill,
+					resolvedBillingEntities,
+					organization,
+					organization.receiptTemplate,
+					settingsLogoUrl,
+				),
 				branches: organization.branches,
 				copyNumberStart: receipt.printedCopyCount + 1,
 			});

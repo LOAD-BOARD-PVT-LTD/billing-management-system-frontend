@@ -117,11 +117,16 @@ export async function resolveBillPdfBlob(
   }
 
   if (options.mode === 'download') {
-    const archivedBlob = await fetchArchivedReceiptPdfBlob(bill, {
-      voided: options.voided,
-      fetcher: options.fetcher,
-    });
-    if (archivedBlob) return archivedBlob;
+    const hasExplicitBranding = Boolean(
+      options.branding && Object.keys(options.branding).length > 0,
+    );
+    if (!hasExplicitBranding && !options.voided) {
+      const archivedBlob = await fetchArchivedReceiptPdfBlob(bill, {
+        voided: options.voided,
+        fetcher: options.fetcher,
+      });
+      if (archivedBlob) return archivedBlob;
+    }
 
     const blob = await createPdf(bill, 1, {
       voided: options.voided ?? false,

@@ -10,7 +10,7 @@ import { useBillingEntities } from '@/features/administration/billing-entities/h
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { downloadBillPdf } from '@/features/receipts/services/receipt-document.service';
 import { administrationKeys } from '@/lib/query/query-keys';
-import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
+import { extractResolvedLogoUrl, resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 
 export function useDownloadReceipt() {
 	const [downloadingReceiptId, setDownloadingReceiptId] = useState<string | null>(null);
@@ -34,9 +34,16 @@ export function useDownloadReceipt() {
 						})
 						.catch(() => billingEntities)
 			);
+			const settingsLogoUrl = extractResolvedLogoUrl(bootstrap?.settingsResolved);
 			await downloadBillPdf(receipt.bill, {
 				voided: receipt.status === 'CANCELLED',
-				branding: resolveBillBranding(receipt.bill, resolvedBillingEntities, organization),
+				branding: resolveBillBranding(
+					receipt.bill,
+					resolvedBillingEntities,
+					organization,
+					organization.receiptTemplate,
+					settingsLogoUrl,
+				),
 				branches: organization.branches,
 			});
 		} catch (cause) {

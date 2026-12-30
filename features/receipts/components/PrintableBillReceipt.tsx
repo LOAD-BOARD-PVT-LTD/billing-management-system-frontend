@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/use-toast';
 import type { OrganizationBranch } from '@/constants/organization';
 import { useAuth } from '@/contexts/auth-context';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useOrganization } from '@/contexts/organization-context';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
@@ -19,7 +20,7 @@ import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { resolveReceiptActionPermissions } from '@/features/receipts/utils/receipt-permissions';
 import { useReceiptCancelWindow } from '@/features/settings/hooks/useReceiptCancelWindow';
 import type { CompanyBrandingOptions } from '@/shared/document-generation/types/document.types';
-import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
+import { extractResolvedLogoUrl, resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 import {
   createBillPreviewPdf,
   downloadBillPdf,
@@ -73,6 +74,7 @@ export function PrintableBillReceipt({
   const printFrame = useRef<HTMLIFrameElement>(null);
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  const { bootstrap } = useBootstrapContext();
   const { permissions } = usePermissions();
   const { records: tenantBranches } = useBranches({ requireCompleteDetails: false });
   const { policy: cancelWindow, error: cancelWindowError } = useReceiptCancelWindow();
@@ -80,9 +82,16 @@ export function PrintableBillReceipt({
   const { records: billingEntities } = useBillingEntities();
   const { toast } = useToast();
   const copyCount = Math.max(1, Math.min(5, Math.floor(copies)));
+  const settingsLogoUrl = extractResolvedLogoUrl(bootstrap?.settingsResolved);
   const resolvedBranding = useMemo(
-    () => branding ?? resolveBillBranding(bill, billingEntities, organization),
-    [bill, billingEntities, branding, organization],
+    () => branding ?? resolveBillBranding(
+      bill,
+      billingEntities,
+      organization,
+      organization.receiptTemplate,
+      settingsLogoUrl,
+    ),
+    [bill, billingEntities, branding, organization, settingsLogoUrl],
   );
   const resolvedBranches = branches ?? organization.branches;
 

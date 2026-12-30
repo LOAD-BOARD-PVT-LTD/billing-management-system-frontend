@@ -1,9 +1,11 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { isApiError } from '@/lib/api/errors';
 import { buildApiUrl } from '@/lib/api/request';
 import { asRecord, parseJsonIfString, unwrapResourceRows } from '@/lib/api/resource-utils';
 import { fetchPermissionCatalog } from '@/features/permissions/api/permission-resource.api';
 import { fetchTqmsVehicleTypes } from '@/features/vehicle/mappings/tqms-vehicle-type/api/tqms-vehicle-type.api';
+import { uploadTenantSanghLogo } from '@/features/platform/api/platform-logo.api';
 import { normalizePlatformOverviewPayload } from '@/features/platform/api/platform-overview.api';
 import { slugifyTenantId } from '@/features/platform/utils/platform-access';
 import {
@@ -43,6 +45,7 @@ export interface OnboardSanghTenantInput {
   hotlineNumber?: string;
   website?: string;
   logoUrl?: string;
+  logoFile?: File | null;
   address?: string;
   regionalOfficeText?: string;
   organizationPurpose?: string;
@@ -88,6 +91,7 @@ export type OnboardSanghTenantStepKey =
   | 'wire-settings'
   | 'fiscal-year-management'
   | 'vehicle-categories'
+  | 'upload-sangh-logo'
   | 'verify-admin-login'
   | 'verify-bootstrap';
 
@@ -126,6 +130,7 @@ export interface OnboardSanghTenantResult {
   adminEmail: string;
   vehicleCategoryIds: Array<number | string>;
   permissionPolicyIds: Array<number | string>;
+  uploadedLogoUrl?: string | null;
   deploymentVerified: boolean;
   bootstrapSummary: TenantBootstrapVerificationSummary | null;
   steps: OnboardSanghTenantStep[];
@@ -199,6 +204,56 @@ function extractCreatedResourceId(payload: unknown): number | string | null {
     }
   }
   return null;
+}
+
+function isBatchUnsupportedError(error: unknown): boolean {
+  if (isApiError(error)) {
+    return error.status === 404 || error.status === 405 || error.status === 501;
+  }
+  if (error instanceof Error) {
+    return /Request failed \((?:404|405|501)\)/iu.test(error.message);
+  }
+  return false;
+}
+
+function extractBatchCreatedResourceIds(payload: unknown): Array<number | string> {
+  const parsed = parseJsonIfString(payload);
+  const directArray = Array.isArray(parsed) ? parsed : null;
+  const root = asRecord(parsed);
+  const data = asRecord(parseJsonIfString(root?.data ?? root?.Data));
+  const candidateArrays = [
+    directArray,
+    root?.ids,
+    root?.created,
+    root?.items,
+    root?.resources,
+    data?.ids,
+    data?.created,
+    data?.items,
+    data?.resources,
+    Array.isArray(root?.data) ? root.data : null,
+    Array.isArray(root?.Data) ? root.Data : null,
+  ];
+
+  const ids: Array<number | string> = [];
+  for (const list of candidateArrays) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      const directId = toNumericOrStringId(entry);
+      if (directId !== null) {
+        ids.push(directId);
+        continue;
+      }
+      const extracted = extractCreatedResourceId(entry);
+      if (extracted !== null) {
+        ids.push(extracted);
+      }
+    }
+    if (ids.length > 0) return ids;
+  }
+
+  const singleId = extractCreatedResourceId(parsed);
+  return singleId !== null ? [singleId] : [];
 }
 
 function toHeaderSafeTenantId(sanghBranch: string): string {
@@ -1058,7 +1113,7 @@ export async function onboardSanghTenant(
     });
   }
 
-  // Step 4f: Create VehicleCategoryResource mappings
+  // Step 4f: Create VehicleCategoryResource mappings via batch endpoint (with sequential fallback)
   const vehicleCategoryIds: Array<number | string> = [];
   const categories = (input.vehicleCategories ?? [
     { categoryName: 'Heavy', vehicleTypes: [...DEFAULT_ONBOARDING_VEHICLE_TYPES] },
@@ -1071,29 +1126,59 @@ export async function onboardSanghTenant(
 
   if (categories.length > 0) {
     let categoryError: string | null = null;
-    for (const category of categories) {
-      try {
-        const categoryPayload = await apiClient.post<unknown>(
-          endpoints.resources.vehicleCategory.create(),
-          {
-            sanghBranch,
-            category: category.categoryName,
-            category_name: category.categoryName,
-            vehicle_types: category.vehicleTypes,
-          },
-          { headers: tenantHeaders },
-        );
-        const createdCategoryId = extractCreatedResourceId(categoryPayload);
-        if (createdCategoryId !== null) {
-          vehicleCategoryIds.push(createdCategoryId);
+    let usedFallback = false;
+    const batchPayload = categories.map((category) => ({
+      resource_name: 'VehicleCategoryResource' as const,
+      sangh_branch: sanghBranch,
+      inner_content: {
+        category: category.categoryName,
+        sanghBranch,
+        vehicle_types: category.vehicleTypes,
+      },
+    }));
+
+    try {
+      const batchResponse = await apiClient.post<unknown>(
+        endpoints.resources.vehicleCategory.createBatch(),
+        batchPayload,
+        { headers: tenantHeaders },
+      );
+      vehicleCategoryIds.push(...extractBatchCreatedResourceIds(batchResponse));
+    } catch (batchError) {
+      if (!isBatchUnsupportedError(batchError)) {
+        categoryError = formatErrorMessage(batchError, 'Failed creating VehicleCategoryResource batch.');
+      } else {
+        usedFallback = true;
+        for (const category of categories) {
+          try {
+            const categoryPayload = await apiClient.post<unknown>(
+              endpoints.resources.vehicleCategory.create(),
+              {
+                sanghBranch,
+                category: category.categoryName,
+                category_name: category.categoryName,
+                vehicle_types: category.vehicleTypes,
+              },
+              { headers: tenantHeaders },
+            );
+            const createdCategoryId = extractCreatedResourceId(categoryPayload);
+            if (createdCategoryId !== null) {
+              vehicleCategoryIds.push(createdCategoryId);
+            }
+          } catch (error) {
+            categoryError = formatErrorMessage(error, `Failed creating category "${category.categoryName}"`);
+          }
         }
-      } catch (error) {
-        categoryError = formatErrorMessage(error, `Failed creating category "${category.categoryName}"`);
       }
     }
+
     pushStep({
       key: 'vehicle-categories',
-      label: categoryError ? 'VehicleCategoryResource partial warning' : 'VehicleCategoryResource mappings created',
+      label: categoryError
+        ? 'VehicleCategoryResource partial warning'
+        : usedFallback
+          ? 'VehicleCategoryResource mappings created (sequential fallback)'
+          : 'VehicleCategoryResource mappings batch-created',
       ok: !categoryError,
       status: categoryError ? 'warning' : 'completed',
       detail: categoryError ?? `${categories.length} categories (${categories.reduce((sum, c) => sum + c.vehicleTypes.length, 0)} TQMS types)`,
@@ -1105,6 +1190,41 @@ export async function onboardSanghTenant(
       ok: true,
       status: 'skipped',
       detail: 'No vehicle categories selected',
+    });
+  }
+
+  // Step 4g: Upload Tenant Sangh Logo via POST /api/v1/platform/tenants/logo when logoFile is provided
+  let uploadedLogoUrl: string | null = input.logoUrl?.trim() || null;
+  if (input.logoFile) {
+    try {
+      const uploadedLogo = await uploadTenantSanghLogo({
+        sanghBranch,
+        file: input.logoFile,
+      });
+      uploadedLogoUrl = uploadedLogo.url || uploadedLogoUrl;
+      pushStep({
+        key: 'upload-sangh-logo',
+        label: 'Tenant Sangh logo uploaded (/api/v1/platform/tenants/logo)',
+        ok: true,
+        status: 'completed',
+        detail: uploadedLogo.url || input.logoFile.name,
+      });
+    } catch (error) {
+      pushStep({
+        key: 'upload-sangh-logo',
+        label: 'Tenant Sangh logo upload warning',
+        ok: false,
+        status: 'warning',
+        detail: formatErrorMessage(error, 'Could not upload tenant Sangh logo.'),
+      });
+    }
+  } else {
+    pushStep({
+      key: 'upload-sangh-logo',
+      label: 'Tenant Sangh logo upload skipped',
+      ok: true,
+      status: 'skipped',
+      detail: uploadedLogoUrl ? 'Using provided logoUrl' : 'No logo file selected',
     });
   }
 
@@ -1227,6 +1347,7 @@ export async function onboardSanghTenant(
     adminEmail,
     vehicleCategoryIds,
     permissionPolicyIds,
+    uploadedLogoUrl,
     deploymentVerified,
     bootstrapSummary,
     steps,

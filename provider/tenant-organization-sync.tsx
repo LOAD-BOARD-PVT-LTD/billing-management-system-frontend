@@ -5,11 +5,17 @@ import { useQuery } from '@tanstack/react-query';
 
 import { useAuth } from '@/contexts/auth-context';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
-import { deriveOrganizationConfigFromTenantData, useOrganization } from '@/contexts/organization-context';
+import {
+  deriveOrganizationConfigFromTenantData,
+  extractResolvedLogoUrl,
+  useOrganization,
+} from '@/contexts/organization-context';
 import { useOptionalTenantContext } from '@/contexts/tenant-context';
 import { fetchBillingEntities } from '@/features/administration/billing-entities/api/billing-entities.api';
 import { fetchBranches } from '@/features/administration/branches/api/branches.api';
 import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
+import { selectReceiptTemplateSettings } from '@/features/settings/api/receipt-template.api';
+import { useGroupedSettingsQuery } from '@/features/settings/hooks/useGroupedSettings';
 import { administrationKeys } from '@/lib/query/query-keys';
 
 export function TenantOrganizationSync() {
@@ -34,14 +40,23 @@ export function TenantOrganizationSync() {
     enabled: isAuthenticated && !bootstrapLoading && !hasBootstrapBranches,
   });
 
+  const receiptTemplateQuery = useGroupedSettingsQuery(selectReceiptTemplateSettings, {
+    enabled: isAuthenticated && !bootstrapLoading,
+    requireReceiptTemplate: true,
+  });
+
   const activeSanghBranch = tenant?.sanghBranch?.trim() || user?.sanghBranch?.trim() || null;
   const tenantId = tenant?.tenantId?.trim() || user?.tenantId?.trim() || activeSanghBranch || null;
   const resolvedSettingsDoc = useMemo(
     () => buildGroupedSettingsDocumentFromResolved(bootstrap?.settingsResolved),
     [bootstrap?.settingsResolved],
   );
+  const settingsLogoUrl = useMemo(
+    () => extractResolvedLogoUrl(bootstrap?.settingsResolved),
+    [bootstrap?.settingsResolved],
+  );
   const generalBillingEnabled = resolvedSettingsDoc?.settings.generalBilling.enabled === true;
-  const receiptTemplate = resolvedSettingsDoc?.settings.receiptTemplate;
+  const receiptTemplate = receiptTemplateQuery.data ?? resolvedSettingsDoc?.settings.receiptTemplate;
 
   const derivedConfig = useMemo(() => {
     const billingEntities = hasBootstrapBillingEntities
@@ -56,6 +71,8 @@ export function TenantOrganizationSync() {
         tenantId,
         billingEntities,
         branches,
+        undefined,
+        settingsLogoUrl,
       ),
       featureFlags: {
         generalBilling: generalBillingEnabled,
@@ -71,6 +88,7 @@ export function TenantOrganizationSync() {
     hasBootstrapBillingEntities,
     hasBootstrapBranches,
     receiptTemplate,
+    settingsLogoUrl,
     tenantId,
   ]);
 

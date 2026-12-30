@@ -20,7 +20,10 @@ import { PermissionsProvider } from '@/contexts/permissions-context';
 import { TenantProvider, useTenantContext } from '@/contexts/tenant-context';
 import type { OrganizationConfig } from '@/constants/organization';
 import { syncSessionCookie } from '@/features/auth/api/token-storage';
-import type { BootstrapPayload } from '@/features/bootstrap/api/bootstrap.api';
+import {
+  extractResolvedLogoUrl,
+  type BootstrapPayload,
+} from '@/features/bootstrap/api/bootstrap.api';
 import { seedBootstrapCaches } from '@/features/bootstrap/utils/seed-bootstrap-caches';
 import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
 import { asRecord } from '@/lib/api/resource-utils';
@@ -154,6 +157,7 @@ export function Providers({
       ?? null
     );
     const resolvedSettingsDoc = buildGroupedSettingsDocumentFromResolved(initialBootstrap?.settingsResolved);
+    const settingsLogoUrl = extractResolvedLogoUrl(initialBootstrap?.settingsResolved);
     const generalBillingEnabled = resolvedSettingsDoc?.settings.generalBilling.enabled === true;
     const receiptTemplate = resolvedSettingsDoc?.settings.receiptTemplate;
     return {
@@ -163,6 +167,8 @@ export function Providers({
           nextOrganizationId,
           initialBootstrap?.billingEntities ?? [],
           initialBootstrap?.branches ?? [],
+          undefined,
+          settingsLogoUrl,
         ),
         featureFlags: {
           generalBilling: generalBillingEnabled,

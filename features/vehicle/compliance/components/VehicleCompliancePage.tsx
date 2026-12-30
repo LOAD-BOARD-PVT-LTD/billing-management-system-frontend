@@ -1,16 +1,21 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { usePathname } from 'next/navigation';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  CheckCircle2,
   Download,
   ExternalLink,
   Eye,
   FileText,
   MessageSquare,
   RefreshCw,
+  Send,
+  X,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useOrganization } from '@/contexts/organization-context';
@@ -36,11 +41,19 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { useToast } from '@/components/ui/use-toast';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useAuth } from '@/contexts/auth-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
 import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { useMemberVehicles } from '@/features/members/hooks/use-member-vehicles';
+import {
+  fetchSmsTemplatesV1,
+  sendBulkSmsV1,
+  type BulkSmsV1Payload,
+} from '@/features/notifications/api/sms-v1.api';
+import { useCan } from '@/features/permissions/hooks/useCan';
+import { isAdminOrSuperAdminRole } from '@/features/permissions/utils/normalize-permissions';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import { buildReportBranchOptions } from '@/features/reports/utils/report-filter-options';
 import { resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
@@ -86,6 +99,8 @@ import { useVehicleComplianceProjectedList } from '@/features/vehicle/hooks/useV
 import { useTqmsVehicleTypes } from '@/features/vehicle/mappings/tqms-vehicle-type/hooks/useTqmsVehicleTypes';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useUrlQueryState } from '@/hooks/use-url-query-state';
+import { smsKeys } from '@/lib/query/query-keys';
+import { getNepaliFiscalYear } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 import { toNepaliDigits } from '@/utils/numbers';
 
 const DOCUMENT_OPTIONS = [
@@ -289,11 +304,15 @@ function filterDocumentViewRows(options: {
 }
 
 export function VehicleCompliancePage() {
+  const pathname = usePathname();
+  const { toast } = useToast();
   const { user: authUser } = useAuth();
   const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
   const { organization } = useOrganization();
   const branchesQuery = useBranches({ requireCompleteDetails: false });
   const arrearsSettingsQuery = useArrearsRuleSettings();
+  const canManageSms = useCan('SettingResource', 'MANAGE_SMS') || isAdminOrSuperAdminRole(authUser?.role);
+  const isUnpaidListRoute = !pathname || pathname === '/dashboard/unpaid-list' || pathname.startsWith('/dashboard/unpaid-list/');
 
   const { state: queryState, setQueryValues } = useUrlQueryState({
     view: 'membership',
@@ -303,14 +322,24 @@ export function VehicleCompliancePage() {
   const viewType = parseArrearsView(queryState.view);
   const setViewType = (nextView: ArrearsView) => setQueryValues({ view: nextView, page: '1' });
   const page = Math.max(1, Number.parseInt(queryState.page, 10) || 1);
-  const setPage = (nextPage: number) => setQueryValues({ page: String(Math.max(1, nextPage)) });
+  const setPage = (nextPage: number) => {
+    setSelectedKeys(new Set());
+    setBulkSmsConfirmOpen(false);
+    setQueryValues({ page: String(Math.max(1, nextPage)) });
+  };
   const pageSize = Math.max(1, Number.parseInt(queryState.pageSize, 10) || DEFAULT_PAGE_SIZE);
-  const setPageSize = (nextSize: number) => setQueryValues({ pageSize: String(Math.max(1, nextSize)), page: '1' });
+  const setPageSize = (nextSize: number) => {
+    setSelectedKeys(new Set());
+    setBulkSmsConfirmOpen(false);
+    setQueryValues({ pageSize: String(Math.max(1, nextSize)), page: '1' });
+  };
 
   const [filters, setFilters] = useState(DEFAULT_ARREARS_FILTERS);
   const [sortColumn, setSortColumn] = useState<ArrearsSortColumn>('vehicleNumber');
   const [sortDirection, setSortDirection] = useState<ArrearsSortDirection>('asc');
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [selectedBulkTemplateId, setSelectedBulkTemplateId] = useState('');
+  const [bulkSmsConfirmOpen, setBulkSmsConfirmOpen] = useState(false);
   const [detailRow, setDetailRow] = useState<ArrearsListRow | null>(null);
   const [receiptRow, setReceiptRow] = useState<ArrearsListRow | null>(null);
   const [smsRows, setSmsRows] = useState<ArrearsListRow[] | null>(null);
@@ -605,6 +634,71 @@ export function VehicleCompliancePage() {
   };
 
   const selectedPageRows = displayPageRows.filter((row) => selectedKeys.has(row.key));
+  const showBulkSmsBar = canManageSms && isUnpaidListRoute && selectedPageRows.length > 0;
+
+  const bulkTemplatesQuery = useQuery({
+    queryKey: smsKeys.templates(),
+    queryFn: ({ signal }) => fetchSmsTemplatesV1(signal),
+    enabled: canManageSms && isUnpaidListRoute && selectedPageRows.length > 0,
+    retry: false,
+  });
+  const activeBulkTemplates = useMemo(
+    () => (bulkTemplatesQuery.data ?? []).filter((template) => template.active),
+    [bulkTemplatesQuery.data],
+  );
+  const effectiveBulkTemplateId = useMemo(() => {
+    if (selectedBulkTemplateId && activeBulkTemplates.some((item) => item.id === selectedBulkTemplateId)) {
+      return selectedBulkTemplateId;
+    }
+    return activeBulkTemplates[0]?.id ?? '';
+  }, [activeBulkTemplates, selectedBulkTemplateId]);
+  const selectedBulkTemplate = useMemo(
+    () => activeBulkTemplates.find((item) => item.id === effectiveBulkTemplateId) ?? null,
+    [activeBulkTemplates, effectiveBulkTemplateId],
+  );
+  const resolvedBulkFiscalYear = useMemo(() => (
+    selectedPageRows.find((r) => r.fiscalYear?.trim())?.fiscalYear?.trim()
+    || arrearsSettingsQuery.settings?.monthlyPaid.fiscalYear?.trim()
+    || bootstrap?.fiscalYears?.currentFiscalYear?.trim()
+    || getNepaliFiscalYear(new Date())
+  ), [arrearsSettingsQuery.settings?.monthlyPaid.fiscalYear, bootstrap?.fiscalYears?.currentFiscalYear, selectedPageRows]);
+
+  const bulkSmsMutation = useMutation({
+    mutationFn: (payload: BulkSmsV1Payload) => sendBulkSmsV1(payload),
+    onSuccess: (result) => {
+      const parts = [`${toNepaliDigits(result.sentCount)} पठाइयो`];
+      if (result.failedCount > 0) parts.push(`${toNepaliDigits(result.failedCount)} असफल`);
+      if (result.skippedCount > 0) parts.push(`${toNepaliDigits(result.skippedCount)} छोडियो`);
+      toast({
+        title: 'Bulk SMS सम्पन्न भयो',
+        description: parts.join(' · '),
+      });
+      setBulkSmsConfirmOpen(false);
+      setSelectedKeys(new Set());
+    },
+    onError: (error) => {
+      toast({
+        title: 'Bulk SMS पठाउन असफल',
+        description: error instanceof Error ? error.message : 'कृपया पुनः प्रयास गर्नुहोस्।',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  const handleConfirmBulkSmsSend = async () => {
+    if (!canManageSms || !effectiveBulkTemplateId || selectedPageRows.length === 0 || bulkSmsMutation.isPending) {
+      return;
+    }
+    await bulkSmsMutation.mutateAsync({
+      templateId: effectiveBulkTemplateId,
+      fiscalYear: resolvedBulkFiscalYear,
+      vehicles: selectedPageRows.map((row) => ({
+        vehicleNumber: row.vehicleNumber,
+        vehicleId: row.vehicleId || row.vehicle?.vehicleId || row.vehicleNumber,
+        amount: String(row.totalAmount ?? 0),
+      })),
+    });
+  };
 
   const handleViewChange = (nextView: ArrearsView) => {
     const nextIsDoc = ['insurance', 'bluebook', 'checkPass', 'routePermit'].includes(nextView);
@@ -625,6 +719,7 @@ export function VehicleCompliancePage() {
       setSortDirection('asc');
     }
     setSelectedKeys(new Set());
+    setBulkSmsConfirmOpen(false);
     setViewType(nextView);
   };
 
@@ -634,6 +729,8 @@ export function VehicleCompliancePage() {
       setSortColumn('vehicleNumber');
       setSortDirection('asc');
     }
+    setSelectedKeys(new Set());
+    setBulkSmsConfirmOpen(false);
     setViewType('membership');
     setPage(1);
   };
@@ -648,6 +745,8 @@ export function VehicleCompliancePage() {
     || filters.unpaidAge !== 'all';
   const updateFilter = <K extends keyof ArrearsFiltersState>(key: K, value: ArrearsFiltersState[K]) => {
     setFilters((current) => ({ ...current, [key]: value }));
+    setSelectedKeys(new Set());
+    setBulkSmsConfirmOpen(false);
     setPage(1);
   };
   const isRefreshing = isRefreshingList || (isDocumentView && tqmsCompliance.isHydratingAny);
@@ -739,30 +838,112 @@ export function VehicleCompliancePage() {
         onClear={clearFilters}
       />
 
-      {selectedPageRows.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
-          <span className="font-medium text-foreground">
-            {toNepaliDigits(selectedPageRows.length)} सवारी छानिएका छन्
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              size="xs"
-              className="gap-1.5"
-              onClick={() => setSmsRows(selectedPageRows)}
-            >
-              <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-              SMS पठाउनुहोस्
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() => setSelectedKeys(new Set())}
-            >
-              छनौट हटाउनुहोस्
-            </Button>
+      {showBulkSmsBar ? (
+        <div
+          role="region"
+          aria-label="Bulk SMS पठाउने पट्टी"
+          className="space-y-2.5 rounded-lg border border-primary/30 bg-primary/5 px-3.5 py-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="font-semibold text-foreground">
+                {toNepaliDigits(selectedPageRows.length)} सवारी छानिएका छन्
+              </span>
+              <Select
+                value={effectiveBulkTemplateId}
+                onValueChange={(value) => {
+                  setSelectedBulkTemplateId(value);
+                  setBulkSmsConfirmOpen(false);
+                }}
+                disabled={bulkTemplatesQuery.isLoading || bulkSmsMutation.isPending || activeBulkTemplates.length === 0}
+              >
+                <SelectTrigger className="h-8 min-w-52 bg-white text-xs" aria-label="Bulk SMS टेम्प्लेट छान्नुहोस्">
+                  <SelectValue
+                    placeholder={
+                      bulkTemplatesQuery.isLoading
+                        ? 'टेम्प्लेट लोड हुँदैछ...'
+                        : 'SMS टेम्प्लेट छान्नुहोस्'
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  {activeBulkTemplates.map((template) => (
+                    <SelectItem key={template.id} value={template.id}>
+                      {template.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <span className="text-[11px] text-muted-foreground">
+                आ.व.: {toNepaliDigits(resolvedBulkFiscalYear)}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="xs"
+                className="gap-1.5"
+                disabled={!effectiveBulkTemplateId || bulkSmsMutation.isPending || bulkTemplatesQuery.isLoading}
+                onClick={() => setBulkSmsConfirmOpen(true)}
+              >
+                <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                Bulk SMS पठाउनुहोस्
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={bulkSmsMutation.isPending}
+                onClick={() => {
+                  setBulkSmsConfirmOpen(false);
+                  setSelectedKeys(new Set());
+                }}
+              >
+                छनौट हटाउनुहोस्
+              </Button>
+            </div>
           </div>
+
+          {bulkTemplatesQuery.error instanceof Error ? (
+            <p role="alert" className="text-[11px] text-destructive">
+              SMS टेम्प्लेट लोड गर्न सकिएन: {bulkTemplatesQuery.error.message}
+            </p>
+          ) : null}
+
+          {bulkSmsConfirmOpen && selectedBulkTemplate ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/30 bg-white px-3 py-2">
+              <p className="text-xs text-foreground">
+                टेम्प्लेट <strong>{selectedBulkTemplate.name}</strong> प्रयोग गरी{' '}
+                <strong>{toNepaliDigits(selectedPageRows.length)}</strong> सवारीमा (आ.व.{' '}
+                {toNepaliDigits(resolvedBulkFiscalYear)}) Bulk SMS पठाउने हो?
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={bulkSmsMutation.isPending}
+                  onClick={() => setBulkSmsConfirmOpen(false)}
+                >
+                  <X className="mr-1 h-3 w-3" aria-hidden="true" />
+                  रद्द गर्नुहोस्
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  className="gap-1.5"
+                  disabled={bulkSmsMutation.isPending}
+                  loading={bulkSmsMutation.isPending}
+                  onClick={() => void handleConfirmBulkSmsSend()}
+                >
+                  <Send className="h-3 w-3" aria-hidden="true" />
+                  <CheckCircle2 className="sr-only" aria-hidden="true" />
+                  पठाउने पुष्टि गर्नुहोस्
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -787,12 +968,17 @@ export function VehicleCompliancePage() {
               <TableRow className="bg-muted/40 hover:bg-muted/40">
                 <TableHead className="h-11 w-24 pl-4">
                   <div className="flex items-center gap-2.5">
-                    <Checkbox
-                      checked={allPageSelected}
-                      onCheckedChange={(checked) => toggleAllOnPage(checked === true)}
-                      aria-label="यस पृष्ठका सबै सवारी छान्नुहोस्"
-                      className="rounded-full"
-                    />
+                    {canManageSms ? (
+                      <Checkbox
+                        checked={allPageSelected}
+                        onCheckedChange={(checked) => {
+                          setBulkSmsConfirmOpen(false);
+                          toggleAllOnPage(checked === true);
+                        }}
+                        aria-label="यस पृष्ठका सबै सवारी छान्नुहोस्"
+                        className="rounded-full"
+                      />
+                    ) : null}
                     <span className="font-medium text-foreground/90">क्र.सं.</span>
                   </div>
                 </TableHead>
@@ -889,12 +1075,17 @@ export function VehicleCompliancePage() {
                   <TableRow key={row.key} className="align-middle hover:bg-muted/20">
                     <TableCell className="py-3.5 pl-4">
                       <div className="flex items-center gap-2.5">
-                        <Checkbox
-                          checked={isSelected}
-                          onCheckedChange={(checked) => toggleRowSelection(row.key, checked === true)}
-                          aria-label={`${row.vehicleNumber || serialNumber} छान्नुहोस्`}
-                          className="rounded-full"
-                        />
+                        {canManageSms ? (
+                          <Checkbox
+                            checked={isSelected}
+                            onCheckedChange={(checked) => {
+                              setBulkSmsConfirmOpen(false);
+                              toggleRowSelection(row.key, checked === true);
+                            }}
+                            aria-label={`${row.vehicleNumber || serialNumber} छान्नुहोस्`}
+                            className="rounded-full"
+                          />
+                        ) : null}
                         <span className="text-sm text-muted-foreground tabular-nums">
                           {serialNumber}
                         </span>
@@ -1017,16 +1208,18 @@ export function VehicleCompliancePage() {
                             <FileText className="h-4 w-4 text-foreground/80" aria-hidden="true" />
                           </Button>
                         ) : null}
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`${row.vehicleNumber} SMS पठाउनुहोस्`}
-                          title="SMS पठाउनुहोस्"
-                          onClick={() => setSmsRows([row])}
-                        >
-                          <MessageSquare className="h-4 w-4 text-foreground/80" aria-hidden="true" />
-                        </Button>
+                        {canManageSms ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`${row.vehicleNumber} SMS पठाउनुहोस्`}
+                            title="SMS पठाउनुहोस्"
+                            onClick={() => setSmsRows([row])}
+                          >
+                            <MessageSquare className="h-4 w-4 text-foreground/80" aria-hidden="true" />
+                          </Button>
+                        ) : null}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -1080,13 +1273,15 @@ export function VehicleCompliancePage() {
           if (!open) setReceiptRow(null);
         }}
       />
-      <ArrearsSmsDialog
-        rows={smsRows ?? []}
-        open={Boolean(smsRows)}
-        onOpenChange={(open) => {
-          if (!open) setSmsRows(null);
-        }}
-      />
+      {canManageSms ? (
+        <ArrearsSmsDialog
+          rows={smsRows ?? []}
+          open={Boolean(smsRows)}
+          onOpenChange={(open) => {
+            if (!open) setSmsRows(null);
+          }}
+        />
+      ) : null}
     </section>
   );
 }

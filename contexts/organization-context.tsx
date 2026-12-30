@@ -7,9 +7,13 @@ import {
   type OrganizationBranch,
   type OrganizationConfig,
 } from '@/constants/organization';
+import { isValidBillingEntityLogoUrl } from '@/features/administration/billing-entities/schemas/billing-entity.schema';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
 import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
+import { extractResolvedLogoUrl } from '@/features/bootstrap/api/bootstrap.api';
 import { resolvePublicFileUrl } from '@/shared/files';
+
+export { extractResolvedLogoUrl };
 
 export interface OrganizationContextValue {
   organizationId: string | null;
@@ -22,7 +26,7 @@ export interface OrganizationContextValue {
 
 const OrganizationContext = createContext<OrganizationContextValue | null>(null);
 const hexColorPattern = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/iu;
-const safeLogoUrlPattern = /^(?:\/(?!\/)|https:\/\/)/iu;
+const safeLogoUrlPattern = /^(?:\/(?!\/)|https?:\/\/)/iu;
 
 type OrganizationThemeState = {
   organizationId: string | null;
@@ -85,6 +89,7 @@ export function deriveOrganizationConfigFromTenantData(
   entities: readonly BillingEntityRecord[],
   branches: readonly BranchRecord[],
   fallbackSanghName?: string | null,
+  settingsLogoUrl?: string | null,
 ): Partial<OrganizationConfig> {
   const primaryEntity = entities.find((entity) => entity.status === 'ACTIVE' && entity.isDefault)
     ?? entities.find((entity) => entity.isDefault)
@@ -114,8 +119,14 @@ export function deriveOrganizationConfigFromTenantData(
     : undefined;
 
   const resolvedOrgName = primaryEntity?.entity.trim() || fallbackSanghName?.trim() || '';
-  const resolvedLogoUrl = primaryEntity?.logoUrl?.trim()
-    ? resolvePublicFileUrl(primaryEntity.logoUrl.trim())
+  const entityLogoCandidate = primaryEntity?.logoUrl?.trim() ?? '';
+  const settingsLogoCandidate = settingsLogoUrl?.trim() ?? '';
+  const rawLogoCandidate = (
+    (entityLogoCandidate && isValidBillingEntityLogoUrl(entityLogoCandidate) ? entityLogoCandidate : '')
+    || (settingsLogoCandidate && isValidBillingEntityLogoUrl(settingsLogoCandidate) ? settingsLogoCandidate : '')
+  );
+  const resolvedLogoUrl = rawLogoCandidate
+    ? resolvePublicFileUrl(rawLogoCandidate)
     : '';
 
   return {

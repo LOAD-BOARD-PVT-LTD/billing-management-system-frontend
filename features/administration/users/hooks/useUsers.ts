@@ -7,15 +7,18 @@ import { createUser, fetchUsers, updateUser } from '../services/users.service';
 import type { UserFields, UserUpdateFields } from '../types/user.types';
 
 const USERS_QUERY_KEY = administrationKeys.users();
+const PROJECTED_USERS_QUERY_KEY = [...USERS_QUERY_KEY, 'projected'] as const;
 const EMPTY_USERS: Awaited<ReturnType<typeof fetchUsers>> = [];
 
-export function useUsers(options?: { enabled?: boolean }) {
+export function useUsers(options?: { enabled?: boolean; useProjectedList?: boolean }) {
   const queryClient = useQueryClient();
   const canReadUsers = useCan('UserResource', 'READ');
+  const useProjectedList = options?.useProjectedList === true;
   const enabled = (options?.enabled ?? true) && canReadUsers;
+  const queryKey = useProjectedList ? PROJECTED_USERS_QUERY_KEY : USERS_QUERY_KEY;
   const query = useQuery({
-    queryKey: USERS_QUERY_KEY,
-    queryFn: fetchUsers,
+    queryKey,
+    queryFn: () => fetchUsers({ useProjectedList }),
     enabled,
   });
   const createMutation = useMutation({

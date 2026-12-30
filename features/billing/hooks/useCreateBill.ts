@@ -19,7 +19,7 @@ import {
   reportsKeys,
   vehicleResourceKeys,
 } from '@/lib/query/query-keys';
-import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
+import { extractResolvedLogoUrl, resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 
 export function formatCreateBillError(error: unknown): string | null {
   if (!error) return null;
@@ -70,8 +70,15 @@ export function useCreateBill() {
       }
       const savedBill = await createBill(input);
       try {
+        const settingsLogoUrl = extractResolvedLogoUrl(bootstrap?.settingsResolved);
         return await archiveGeneratedBillPdf(savedBill, {
-          branding: resolveBillBranding(savedBill, billingEntities, organization),
+          branding: resolveBillBranding(
+            savedBill,
+            billingEntities,
+            organization,
+            organization.receiptTemplate,
+            settingsLogoUrl,
+          ),
           branches: organization.branches,
         });
       } catch (err) {

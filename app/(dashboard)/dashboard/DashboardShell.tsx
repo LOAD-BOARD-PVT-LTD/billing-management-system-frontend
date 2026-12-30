@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { Suspense, useEffect, useMemo, useState } from 'react';
-import { Building2, Languages } from 'lucide-react';
+import { Languages } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 
 import { Breadcrumbs } from '@/components/common/layout/Breadcrumbs';
@@ -15,18 +15,14 @@ import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from '@/com
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAuth } from '@/contexts/auth-context';
 import { useFontasyHimali } from '@/contexts/fontasy-himali-context';
-import { useOrganization } from '@/contexts/organization-context';
 import { RoutePermissionGuard } from '@/features/permissions';
-import { TenantLogoAvatar } from '@/features/platform/components/TenantLogoAvatar';
 import { useTranslations } from '@/utils/translations';
 
 function DashboardHeader() {
   const { state } = useSidebar();
   const { t } = useTranslations();
   const { enabled, setEnabled } = useFontasyHimali();
-  const { organization } = useOrganization();
   const isCollapsed = state === 'collapsed';
-  const tenantDisplayName = organization.nameNepali?.trim() || '';
 
   return (
     <header className="sticky top-0 z-40 flex h-auto min-h-16 shrink-0 items-center gap-3 border-b border-border bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60">
@@ -45,25 +41,6 @@ function DashboardHeader() {
           <Breadcrumbs />
         </div>
         <div className="flex flex-col items-end gap-2 sm:flex-row sm:items-center sm:gap-4">
-          {tenantDisplayName ? (
-            <div
-              data-testid="header-tenant-branding"
-              title={organization.officeAddress ? `${tenantDisplayName} · ${organization.officeAddress}` : tenantDisplayName}
-              className="hidden max-w-64 shrink-0 items-center gap-2 rounded-full border border-border/80 bg-muted/40 px-2.5 py-1 text-xs text-foreground md:inline-flex"
-            >
-              {organization.logoUrl ? (
-                <TenantLogoAvatar
-                  logoUrl={organization.logoUrl}
-                  name={tenantDisplayName}
-                  size="xs"
-                  tone="light"
-                />
-              ) : (
-                <Building2 className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-              )}
-              <span className="truncate font-semibold">{tenantDisplayName}</span>
-            </div>
-          ) : null}
           <div className="w-full md:max-w-md">
             <GlobalSearch />
           </div>
