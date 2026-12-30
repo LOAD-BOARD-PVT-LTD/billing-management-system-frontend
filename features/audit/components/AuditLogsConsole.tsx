@@ -8,13 +8,6 @@ import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -175,10 +168,12 @@ export function AuditLogsConsole({ branch }: AuditLogsConsoleProps = {}) {
   const [selectedAudit, setSelectedAudit] = useState<AuditTrailEntry | null>(null);
   const [selectedAction, setSelectedAction] = useState<ActionLogEntry | null>(null);
 
-  useEffect(() => {
+  const [prevBranch, setPrevBranch] = useState(branch);
+  if (prevBranch !== branch) {
+    setPrevBranch(branch);
     setBranchFilter(branch?.trim() ?? '');
     setPage(1);
-  }, [branch]);
+  }
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -784,191 +779,200 @@ export function AuditLogsConsole({ branch }: AuditLogsConsoleProps = {}) {
         </CardContent>
       </Card>
 
-      <Dialog
-        open={Boolean(selectedAudit || selectedAction)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setSelectedAudit(null);
-            setSelectedAction(null);
-          }
-        }}
-      >
-        <DialogContent className="max-h-[85vh] max-w-4xl overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base">
-              <History className="size-4 text-primary" aria-hidden="true" />
-              {selectedAudit
-                ? `${selectedAudit.action} · ${selectedAudit.resourceName} (${selectedAudit.resourceId})`
-                : selectedAction
-                  ? `${selectedAction.action} · ${selectedAction.resourceName}${selectedAction.resourceId ? ` (${selectedAction.resourceId})` : ''}`
-                  : 'Event Details'}
-            </DialogTitle>
-            <DialogDescription>
-              {formatTimestamp(selectedAudit?.timestamp ?? selectedAction?.timestamp ?? '')}
-            </DialogDescription>
-          </DialogHeader>
-
-          {selectedAudit ? (
-            <div className="space-y-4 text-xs">
-              <div className="grid gap-2 rounded-md border border-border/70 bg-muted/20 p-3 sm:grid-cols-2 lg:grid-cols-3">
-                <div><span className="text-muted-foreground">Actor:</span> {selectedAudit.actorName}</div>
-                <div><span className="text-muted-foreground">Email:</span> {selectedAudit.actorEmail || '—'}</div>
-                <div><span className="text-muted-foreground">Role:</span> {selectedAudit.actorRole || '—'}</div>
-                <div><span className="text-muted-foreground">Tenant:</span> {selectedAudit.tenantId || '—'}</div>
-                <div><span className="text-muted-foreground">Branch:</span> {selectedAudit.branchName || selectedAudit.branchId || '—'}</div>
-                <div><span className="text-muted-foreground">IP:</span> {selectedAudit.ipAddress || '—'}</div>
-                <div><span className="text-muted-foreground">Category:</span> {selectedAudit.category || '—'}</div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-muted-foreground">Outcome:</span>
-                  <Badge variant={actionBadgeVariant(selectedAudit.outcome || 'UNKNOWN')}>
-                    {selectedAudit.outcome || '—'}
-                  </Badge>
-                </div>
-                <div><span className="text-muted-foreground">Status Code:</span> {selectedAudit.statusCode ?? '—'}</div>
-                <div className="sm:col-span-2 lg:col-span-2">
-                  <span className="text-muted-foreground">Request:</span>{' '}
-                  <span className="font-mono">
-                    {[selectedAudit.request?.method, selectedAudit.request?.path].filter(Boolean).join(' ') || '—'}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground">Duration:</span>{' '}
-                  {selectedAudit.request?.durationMs !== undefined ? `${selectedAudit.request.durationMs}ms` : '—'}
-                </div>
-                {selectedAudit.request?.requestId ? (
-                  <div className="sm:col-span-2 lg:col-span-3">
-                    <span className="text-muted-foreground">Request ID:</span>{' '}
-                    <span className="font-mono">{selectedAudit.request.requestId}</span>
-                  </div>
-                ) : null}
-              </div>
-
-              {selectedAudit.changes.length > 0 ? (
-                <div>
-                  <p className="mb-1.5 font-medium text-muted-foreground">
-                    Changes ({selectedAudit.changes.length})
-                  </p>
-                  <div className="max-h-60 overflow-auto rounded-md border border-border">
-                    <table className="w-full text-left text-[11px]">
-                      <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
-                        <tr>
-                          <th className="px-3 py-1.5 font-medium">Field Path</th>
-                          <th className="px-2 py-1.5 font-medium">Type</th>
-                          <th className="px-2 py-1.5 font-medium">Old Value</th>
-                          <th className="px-3 py-1.5 font-medium">New Value</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border">
-                        {selectedAudit.changes.map((change, idx) => (
-                          <tr key={`${change.path}-${idx}`}>
-                            <td className="px-3 py-1.5 font-mono font-medium">{change.path}</td>
-                            <td className="px-2 py-1.5">
-                              <Badge variant={actionBadgeVariant(change.changeType)}>
-                                {change.changeType}
-                              </Badge>
-                            </td>
-                            <td className="max-w-48 truncate px-2 py-1.5 font-mono text-muted-foreground" title={formatInlineValue(change.oldValue)}>
-                              {formatInlineValue(change.oldValue)}
-                            </td>
-                            <td className="max-w-48 truncate px-3 py-1.5 font-mono" title={formatInlineValue(change.newValue)}>
-                              {formatInlineValue(change.newValue)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ) : null}
-
-              {selectedAudit.before !== undefined ? (
-                <div>
-                  <p className="mb-1 font-medium text-muted-foreground">Before State</p>
-                  <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/30 p-2.5 text-[11px]">
-                    {formatJsonBlock(selectedAudit.before)}
-                  </pre>
-                </div>
-              ) : null}
-
-              {selectedAudit.after !== undefined ? (
-                <div>
-                  <p className="mb-1 font-medium text-muted-foreground">After State</p>
-                  <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/30 p-2.5 text-[11px]">
-                    {formatJsonBlock(selectedAudit.after)}
-                  </pre>
-                </div>
-              ) : null}
-
-              <div>
-                <p className="mb-1 font-medium text-muted-foreground">Raw Payload</p>
-                <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/30 p-2.5 text-[11px]">
-                  {formatJsonBlock(selectedAudit.raw)}
-                </pre>
-              </div>
-            </div>
-          ) : selectedAction ? (
-            <div className="space-y-4 text-xs">
-              <div className="grid gap-2 rounded-md border border-border/70 bg-muted/20 p-3 sm:grid-cols-2 lg:grid-cols-3">
-                <div><span className="text-muted-foreground">Actor:</span> {selectedAction.actorName}</div>
-                <div><span className="text-muted-foreground">Role:</span> {selectedAction.role || '—'}</div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-muted-foreground">Status:</span>
-                  <Badge variant={actionBadgeVariant(selectedAction.status)}>{selectedAction.status}</Badge>
-                </div>
-                <div><span className="text-muted-foreground">Status Code:</span> {selectedAction.statusCode ?? '—'}</div>
-                <div>
-                  <span className="text-muted-foreground">Duration:</span>{' '}
-                  {selectedAction.durationMs !== null ? `${selectedAction.durationMs}ms` : '—'}
-                </div>
-                <div className="sm:col-span-2 lg:col-span-3">
-                  <span className="text-muted-foreground">Message:</span> {selectedAction.message}
-                </div>
-              </div>
-              <div>
-                <p className="mb-1 font-medium text-muted-foreground">Raw Payload</p>
-                <pre className="max-h-48 overflow-auto rounded-md border border-border bg-muted/30 p-2.5 text-[11px]">
-                  {formatJsonBlock(selectedAction.raw)}
-                </pre>
-              </div>
-            </div>
-          ) : null}
-
-          <div className="space-y-2 border-t border-border/70 pt-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Entity History ({inspectedResourceName || '—'} / {inspectedResourceId || '—'})
-            </h3>
-            {!canInspectEntityHistory ? (
-              <p className="text-xs text-muted-foreground">
-                Entity history is only available for tracked resource types with a valid ID.
+      {selectedAudit || selectedAction ? (
+        <Card className="border-border/80 shadow-sm">
+          <CardHeader className="flex flex-col gap-3 border-b bg-muted/30 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <History className="size-4 text-primary" aria-hidden="true" />
+                {selectedAudit
+                  ? `${selectedAudit.action} · ${selectedAudit.resourceName} (${selectedAudit.resourceId})`
+                  : selectedAction
+                    ? `${selectedAction.action} · ${selectedAction.resourceName}${selectedAction.resourceId ? ` (${selectedAction.resourceId})` : ''}`
+                    : 'Event Details'}
+              </CardTitle>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {formatTimestamp(selectedAudit?.timestamp ?? selectedAction?.timestamp ?? '')}
               </p>
-            ) : entityHistoryQuery.isLoading ? (
-              <p className="text-xs text-muted-foreground">Loading entity history...</p>
-            ) : entityHistoryQuery.error instanceof Error ? (
-              <p className="text-xs text-destructive">{entityHistoryQuery.error.message}</p>
-            ) : (entityHistoryQuery.data?.length ?? 0) === 0 ? (
-              <p className="text-xs text-muted-foreground">No additional entity history returned.</p>
-            ) : (
-              <div className="max-h-44 space-y-1.5 overflow-auto pr-1">
-                {entityHistoryQuery.data?.map((item) => (
-                  <div
-                    key={`hist-${item.id}`}
-                    className="flex items-center justify-between gap-2 rounded border border-border/70 px-2.5 py-1.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <span className="font-medium">{item.action}</span>
-                      <span className="mx-1.5 text-muted-foreground">by</span>
-                      <span>{item.actorName}</span>
-                    </div>
-                    <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                      {formatTimestamp(item.timestamp)}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5 self-start sm:self-auto"
+              onClick={() => {
+                setSelectedAudit(null);
+                setSelectedAction(null);
+              }}
+            >
+              <X className="size-3.5" aria-hidden="true" />
+              Close Details
+            </Button>
+          </CardHeader>
+
+          <CardContent className="space-y-4 p-5">
+            {selectedAudit ? (
+              <div className="space-y-4 text-xs">
+                <div className="grid gap-2 rounded-md border border-border/70 bg-muted/20 p-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <div><span className="text-muted-foreground">Actor:</span> {selectedAudit.actorName}</div>
+                  <div><span className="text-muted-foreground">Email:</span> {selectedAudit.actorEmail || '—'}</div>
+                  <div><span className="text-muted-foreground">Role:</span> {selectedAudit.actorRole || '—'}</div>
+                  <div><span className="text-muted-foreground">Tenant:</span> {selectedAudit.tenantId || '—'}</div>
+                  <div><span className="text-muted-foreground">Branch:</span> {selectedAudit.branchName || selectedAudit.branchId || '—'}</div>
+                  <div><span className="text-muted-foreground">IP:</span> {selectedAudit.ipAddress || '—'}</div>
+                  <div><span className="text-muted-foreground">Category:</span> {selectedAudit.category || '—'}</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-muted-foreground">Outcome:</span>
+                    <Badge variant={actionBadgeVariant(selectedAudit.outcome || 'UNKNOWN')}>
+                      {selectedAudit.outcome || '—'}
+                    </Badge>
+                  </div>
+                  <div><span className="text-muted-foreground">Status Code:</span> {selectedAudit.statusCode ?? '—'}</div>
+                  <div className="sm:col-span-2 lg:col-span-2">
+                    <span className="text-muted-foreground">Request:</span>{' '}
+                    <span className="font-mono">
+                      {[selectedAudit.request?.method, selectedAudit.request?.path].filter(Boolean).join(' ') || '—'}
                     </span>
                   </div>
-                ))}
+                  <div>
+                    <span className="text-muted-foreground">Duration:</span>{' '}
+                    {selectedAudit.request?.durationMs !== undefined ? `${selectedAudit.request.durationMs}ms` : '—'}
+                  </div>
+                  {selectedAudit.request?.requestId ? (
+                    <div className="sm:col-span-2 lg:col-span-3">
+                      <span className="text-muted-foreground">Request ID:</span>{' '}
+                      <span className="font-mono">{selectedAudit.request.requestId}</span>
+                    </div>
+                  ) : null}
+                </div>
+
+                {selectedAudit.changes.length > 0 ? (
+                  <div>
+                    <p className="mb-1.5 font-medium text-muted-foreground">
+                      Changes ({selectedAudit.changes.length})
+                    </p>
+                    <div className="overflow-x-auto rounded-md border border-border">
+                      <table className="w-full text-left text-[11px]">
+                        <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
+                          <tr>
+                            <th className="px-3 py-1.5 font-medium">Field Path</th>
+                            <th className="px-2 py-1.5 font-medium">Type</th>
+                            <th className="px-2 py-1.5 font-medium">Old Value</th>
+                            <th className="px-3 py-1.5 font-medium">New Value</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {selectedAudit.changes.map((change, idx) => (
+                            <tr key={`${change.path}-${idx}`}>
+                              <td className="px-3 py-1.5 font-mono font-medium">{change.path}</td>
+                              <td className="px-2 py-1.5">
+                                <Badge variant={actionBadgeVariant(change.changeType)}>
+                                  {change.changeType}
+                                </Badge>
+                              </td>
+                              <td className="max-w-48 truncate px-2 py-1.5 font-mono text-muted-foreground" title={formatInlineValue(change.oldValue)}>
+                                {formatInlineValue(change.oldValue)}
+                              </td>
+                              <td className="max-w-48 truncate px-3 py-1.5 font-mono" title={formatInlineValue(change.newValue)}>
+                                {formatInlineValue(change.newValue)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : null}
+
+                {selectedAudit.before !== undefined ? (
+                  <div>
+                    <p className="mb-1 font-medium text-muted-foreground">Before State</p>
+                    <pre className="overflow-x-auto rounded-md border border-border bg-muted/30 p-2.5 text-[11px]">
+                      {formatJsonBlock(selectedAudit.before)}
+                    </pre>
+                  </div>
+                ) : null}
+
+                {selectedAudit.after !== undefined ? (
+                  <div>
+                    <p className="mb-1 font-medium text-muted-foreground">After State</p>
+                    <pre className="overflow-x-auto rounded-md border border-border bg-muted/30 p-2.5 text-[11px]">
+                      {formatJsonBlock(selectedAudit.after)}
+                    </pre>
+                  </div>
+                ) : null}
+
+                <div>
+                  <p className="mb-1 font-medium text-muted-foreground">Raw Payload</p>
+                  <pre className="overflow-x-auto rounded-md border border-border bg-muted/30 p-2.5 text-[11px]">
+                    {formatJsonBlock(selectedAudit.raw)}
+                  </pre>
+                </div>
               </div>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
+            ) : selectedAction ? (
+              <div className="space-y-4 text-xs">
+                <div className="grid gap-2 rounded-md border border-border/70 bg-muted/20 p-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <div><span className="text-muted-foreground">Actor:</span> {selectedAction.actorName}</div>
+                  <div><span className="text-muted-foreground">Role:</span> {selectedAction.role || '—'}</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-muted-foreground">Status:</span>
+                    <Badge variant={actionBadgeVariant(selectedAction.status)}>{selectedAction.status}</Badge>
+                  </div>
+                  <div><span className="text-muted-foreground">Status Code:</span> {selectedAction.statusCode ?? '—'}</div>
+                  <div>
+                    <span className="text-muted-foreground">Duration:</span>{' '}
+                    {selectedAction.durationMs !== null ? `${selectedAction.durationMs}ms` : '—'}
+                  </div>
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <span className="text-muted-foreground">Message:</span> {selectedAction.message}
+                  </div>
+                </div>
+                <div>
+                  <p className="mb-1 font-medium text-muted-foreground">Raw Payload</p>
+                  <pre className="overflow-x-auto rounded-md border border-border bg-muted/30 p-2.5 text-[11px]">
+                    {formatJsonBlock(selectedAction.raw)}
+                  </pre>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="space-y-2 border-t border-border/70 pt-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Entity History ({inspectedResourceName || '—'} / {inspectedResourceId || '—'})
+              </h3>
+              {!canInspectEntityHistory ? (
+                <p className="text-xs text-muted-foreground">
+                  Entity history is only available for tracked resource types with a valid ID.
+                </p>
+              ) : entityHistoryQuery.isLoading ? (
+                <p className="text-xs text-muted-foreground">Loading entity history...</p>
+              ) : entityHistoryQuery.error instanceof Error ? (
+                <p className="text-xs text-destructive">{entityHistoryQuery.error.message}</p>
+              ) : (entityHistoryQuery.data?.length ?? 0) === 0 ? (
+                <p className="text-xs text-muted-foreground">No additional entity history returned.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {entityHistoryQuery.data?.map((item) => (
+                    <div
+                      key={`hist-${item.id}`}
+                      className="flex items-center justify-between gap-2 rounded border border-border/70 px-2.5 py-1.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-medium">{item.action}</span>
+                        <span className="mx-1.5 text-muted-foreground">by</span>
+                        <span>{item.actorName}</span>
+                      </div>
+                      <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                        {formatTimestamp(item.timestamp)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
     </section>
   );
 }

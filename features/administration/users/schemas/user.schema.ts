@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import { normalizePhoneInput, validatePhoneNumber } from '@/lib/validation/phone';
 import type { UserFields, UserRecord, UserUpdateFields } from '../types/user.types';
 
 export const userFormSchema = z.object({
   name: z.string().trim().min(2, 'नाम कम्तीमा २ अक्षरको हुनुपर्छ।').max(100, 'नाम १०० अक्षरभन्दा लामो हुन मिल्दैन।'),
   email: z.string().trim().email('मान्य इमेल ठेगाना लेख्नुहोस्।').max(254, 'इमेल ठेगाना धेरै लामो भयो।'),
+  phone: z.string().trim().optional().default(''),
   password: z.string().min(8, 'पासवर्ड कम्तीमा ८ वर्णको हुनुपर्छ।').max(128, 'पासवर्ड १२८ वर्णभन्दा लामो हुन मिल्दैन।'),
   confirmPassword: z.string().min(1, 'पासवर्ड पुष्टि गर्नुहोस्।'),
   role: z.string().trim().min(1, 'भूमिका छान्नुहोस्।'),
@@ -17,11 +19,20 @@ export const userFormSchema = z.object({
       message: 'पासवर्ड र पुष्टि मिल्नुपर्छ।',
     });
   }
+  const phoneError = validatePhoneNumber(fields.phone ?? '', { required: false });
+  if (phoneError) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['phone'],
+      message: phoneError,
+    });
+  }
 });
 
 export const userUpdateSchema = z.object({
   name: z.string().trim().min(2, 'नाम कम्तीमा २ अक्षरको हुनुपर्छ।').max(100, 'नाम १०० अक्षरभन्दा लामो हुन मिल्दैन।'),
   email: z.string().trim().email('मान्य इमेल ठेगाना लेख्नुहोस्।').max(254, 'इमेल ठेगाना धेरै लामो भयो।'),
+  phone: z.string().trim().optional().default(''),
   password: z.string().max(128, 'पासवर्ड १२८ वर्णभन्दा लामो हुन मिल्दैन।').optional(),
   confirmPassword: z.string().optional(),
   role: z.string().trim().min(1, 'भूमिका छान्नुहोस्।'),
@@ -49,6 +60,14 @@ export const userUpdateSchema = z.object({
       message: 'पासवर्ड र पुष्टि मिल्नुपर्छ।',
     });
   }
+  const phoneError = validatePhoneNumber(fields.phone ?? '', { required: false });
+  if (phoneError) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['phone'],
+      message: phoneError,
+    });
+  }
 });
 
 function parseJson(value: unknown): unknown {
@@ -64,6 +83,8 @@ function parseJson(value: unknown): unknown {
 const userContentSchema = z.object({
   name: z.string().trim().optional().default(''),
   email: z.string().trim().email(),
+  phone: z.string().trim().optional().nullable(),
+  mobile: z.string().trim().optional().nullable(),
   role: z.string().trim().min(1),
   status: z.string().trim().optional().nullable(),
   branchId: z.union([z.number(), z.string()]).nullable().optional(),
@@ -118,6 +139,7 @@ export function parseUser(value: unknown): UserRecord {
     id: String(result.data.id),
     name: result.data.inner_content.name,
     email: result.data.inner_content.email,
+    phone: result.data.inner_content.phone ?? result.data.inner_content.mobile ?? null,
     role: result.data.inner_content.role,
     status: result.data.inner_content.status ?? null,
     branchId: result.data.inner_content.branchId === undefined || result.data.inner_content.branchId === null
@@ -157,11 +179,13 @@ export function parseUserList(value: unknown): UserRecord[] {
 
 export function toUserRequest(fields: UserFields) {
   const parsed = userFormSchema.parse({ ...fields, confirmPassword: fields.password });
+  const normalizedPhone = normalizePhoneInput(parsed.phone ?? '');
   return {
     resource_name: 'UserResource' as const,
     inner_content: {
       name: parsed.name,
       email: parsed.email,
+      ...(normalizedPhone ? { phone: normalizedPhone } : {}),
       password: parsed.password,
       role: parsed.role,
       branchId: /^\d+$/u.test(parsed.branchId) ? Number(parsed.branchId) : parsed.branchId,
@@ -177,11 +201,13 @@ export function toUserUpdateRequest(fields: UserUpdateFields, id?: string) {
     password: fields.password || undefined,
     confirmPassword: fields.password ? fields.password : undefined,
   });
+  const normalizedPhone = normalizePhoneInput(parsed.phone ?? '');
   const request = {
     resource_name: 'UserResource' as const,
     inner_content: {
       name: parsed.name,
       email: parsed.email,
+      phone: normalizedPhone,
       ...(parsed.password ? { password: parsed.password } : {}),
       role: parsed.role,
       branchId: /^\d+$/u.test(parsed.branchId) ? Number(parsed.branchId) : parsed.branchId,

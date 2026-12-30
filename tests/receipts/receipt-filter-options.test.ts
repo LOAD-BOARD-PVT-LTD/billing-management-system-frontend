@@ -56,8 +56,8 @@ describe('Receipt filter options (branches & users)', () => {
     assert.deepEqual(result.users, ['Operator One']);
   });
 
-  it('deduplicates case-insensitively preferring system casing and keeps legacy receipt values', () => {
-    const result = buildReceiptFilterOptions(
+  it('keeps active systemBranches exclusively when configured and falls back to receipt values when systemBranches is empty', () => {
+    const withSystem = buildReceiptFilterOptions(
       [
         createTestReceipt('1', { branchName: 'hetauda', userName: 'admin' }),
         createTestReceipt('2', { branchName: 'Legacy Branch', userName: 'Legacy Operator' }),
@@ -66,8 +66,18 @@ describe('Receipt filter options (branches & users)', () => {
       [{ name: 'Admin', email: 'admin@example.com' }],
     );
 
-    assert.deepEqual(result.branches, ['Hetauda', 'Legacy Branch']);
-    assert.deepEqual(result.users, ['Admin', 'Legacy Operator']);
+    assert.deepEqual(withSystem.branches, ['Hetauda']);
+    assert.deepEqual(withSystem.users, ['Admin', 'Legacy Operator']);
+
+    const withoutSystem = buildReceiptFilterOptions(
+      [
+        createTestReceipt('1', { branchName: 'Hetauda', userName: 'admin' }),
+        createTestReceipt('2', { branchName: 'Legacy Branch', userName: 'Legacy Operator' }),
+      ],
+      [],
+      [{ name: 'Admin', email: 'admin@example.com' }],
+    );
+    assert.deepEqual(withoutSystem.branches, ['Hetauda', 'Legacy Branch']);
   });
 
   it('excludes empty strings and placeholder dashes from dropdown values', () => {
@@ -139,18 +149,18 @@ describe('Receipt filter options (branches & users)', () => {
     };
 
     const options = buildReceiptFilterOptions([], systemBranches, systemUsers, 'all', serverFilterOptions);
-    assert.ok(options.branches.includes('Loadboard sthaniya'));
+    assert.deepEqual(options.branches, ['Main Branch']);
     assert.ok(options.users.includes('nabina@gmail.com'));
     assert.ok(options.users.includes('LODBOD'));
     assert.ok(options.users.includes('admin@narayanisangh.com'));
-    assert.equal(options.users.includes('nabina'), false);
+    assert.equal(options.users.includes('nabina'), true);
 
     assert.equal(resolveReceiptApiUserFilter('nabina@gmail.com', systemUsers, serverFilterOptions.users), 'nabina@gmail.com');
     assert.equal(resolveReceiptApiUserFilter('nabina', systemUsers, serverFilterOptions.users), 'nabina@gmail.com');
     assert.equal(resolveReceiptApiUserFilter('all', systemUsers, serverFilterOptions.users), undefined);
   });
 
-  it('includes both ACTIVE and INACTIVE branches and labels inactive branches clearly while keeping filter value exact', () => {
+  it('excludes INACTIVE system branches from dropdown options while formatting inactive labels cleanly', () => {
     const branches = [
       { id: '1', name: 'Main Branch', status: 'ACTIVE' as const },
       { id: '2', name: 'Checking Test', status: 'INACTIVE' as const },
@@ -160,7 +170,7 @@ describe('Receipt filter options (branches & users)', () => {
       users: [],
     });
 
-    assert.deepEqual(options.branches, ['Checking Test', 'Main Branch']);
+    assert.deepEqual(options.branches, ['Main Branch']);
     assert.equal(formatReceiptBranchOptionLabel('Main Branch', branches), 'Main Branch');
     assert.equal(formatReceiptBranchOptionLabel('Checking Test', branches), 'Checking Test (निष्क्रिय)');
     assert.equal(formatReceiptBranchOptionLabel('checking test', branches), 'checking test (निष्क्रिय)');

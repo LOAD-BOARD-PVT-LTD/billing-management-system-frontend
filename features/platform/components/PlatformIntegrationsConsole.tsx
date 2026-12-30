@@ -8,12 +8,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { fetchSmsTemplatesV1 } from '@/features/notifications/api/sms-v1.api';
+import { LodbodFeeHeadsControl } from '@/features/platform/components/LodbodFeeHeadsControl';
 import { useGroupedSettingsQuery } from '@/features/settings/hooks/useGroupedSettings';
 import { smsKeys } from '@/lib/query/query-keys';
 import { cn } from '@/utils/cn';
 
 export function PlatformIntegrationsConsole() {
-  const settingsQuery = useGroupedSettingsQuery();
+  const settingsQuery = useGroupedSettingsQuery(undefined, { requireLodbodIntegration: true });
   const smsTemplatesQuery = useQuery({
     queryKey: smsKeys.templates(),
     queryFn: ({ signal }) => fetchSmsTemplatesV1(signal),
@@ -35,7 +36,7 @@ export function PlatformIntegrationsConsole() {
           </p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">Integrations</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Monitor live TQMS vehicle sync and v1 SMS gateway connections.
+            Monitor live TQMS vehicle sync, v1 SMS gateway connections, and Lodbod API fee-head access control.
           </p>
         </div>
         <Button
@@ -139,6 +140,8 @@ export function PlatformIntegrationsConsole() {
           </CardContent>
         </Card>
       </div>
+
+      <LodbodFeeHeadsControl allowTenantSwitch />
     </div>
   );
 }

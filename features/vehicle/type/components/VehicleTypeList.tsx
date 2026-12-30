@@ -1,10 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, CarFront, Layers, Link2, Plus, RefreshCw, Search, X } from 'lucide-react';
-
-import { tqmsVehicleTypeKeys, vehicleTypeKeys } from '@/lib/query/query-keys';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -27,7 +24,6 @@ function normalizeTypeId(value: string) {
 }
 
 export function VehicleTypeList() {
-  const queryClient = useQueryClient();
   const { records, isLoading, isFetching, isSaving, error, loadError, summary, create, update, reload } = useVehicleTypes();
   const [search, setSearch] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -41,10 +37,6 @@ export function VehicleTypeList() {
     if (isRefreshing) return;
     setIsManualRefreshing(true);
     try {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: vehicleTypeKeys.lists() }),
-        queryClient.invalidateQueries({ queryKey: tqmsVehicleTypeKeys.all }),
-      ]);
       const result = await reload();
       if (result.error) {
         toast({

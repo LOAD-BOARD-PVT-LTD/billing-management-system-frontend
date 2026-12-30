@@ -1,5 +1,6 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { resolveTenantHeaderValue } from '@/lib/api/request-context';
 import { fetchAllResourceRows } from '@/lib/api/stream-resource';
 import {
   DUPLICATE_BILLING_ENTITY_NAME_ERROR,
@@ -32,6 +33,20 @@ export async function fetchBillingEntities(): Promise<BillingEntityRecord[]> {
   return parseBillingEntityList(rows);
 }
 
+function buildSanghHeaders(sanghBranch?: string): { headers: Record<string, string> } | undefined {
+  const trimmed = sanghBranch?.trim() ?? '';
+  if (!trimmed || trimmed.toLowerCase() === 'all') {
+    return undefined;
+  }
+  const tenantHeader = resolveTenantHeaderValue({ sanghBranch: trimmed });
+  return {
+    headers: {
+      'X-Sangh-Branch': trimmed,
+      ...(tenantHeader ? { 'X-Tenant-Id': tenantHeader } : {}),
+    },
+  };
+}
+
 export async function createBillingEntity(
   fields: BillingEntityFields,
   existingEntities?: BillingEntityRecord[],
@@ -41,9 +56,14 @@ export async function createBillingEntity(
     throw new Error(DUPLICATE_BILLING_ENTITY_NAME_ERROR);
   }
 
+  const sanghBranch = fields.sanghBranch?.trim();
   const payload = await apiClient.post<unknown>(
     endpoints.resources.billingEntity.create(),
-    toBillingEntityRequest(fields),
+    toBillingEntityRequest({
+      ...fields,
+      ...(sanghBranch && sanghBranch.toLowerCase() !== 'all' ? { sanghBranch } : {}),
+    }),
+    buildSanghHeaders(sanghBranch),
   );
   return parseBillingEntity(payload);
 }
@@ -62,8 +82,21 @@ export async function updateBillingEntity(
     throw new Error(DUPLICATE_BILLING_ENTITY_NAME_ERROR);
   }
 
+  const effectiveSanghBranch = (
+    fields.sanghBranch?.trim()
+    || current?.sanghBranch?.trim()
+    || ''
+  );
+  const nextFields: BillingEntityFields = {
+    ...fields,
+    ...(effectiveSanghBranch && effectiveSanghBranch.toLowerCase() !== 'all'
+      ? { sanghBranch: effectiveSanghBranch }
+      : {}),
+  };
+
   await apiClient.put<void>(
     endpoints.resources.billingEntity.update(id),
-    toBillingEntityRequest(fields, id),
+    toBillingEntityRequest(nextFields, id),
+    buildSanghHeaders(effectiveSanghBranch),
   );
 }

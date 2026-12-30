@@ -10,6 +10,16 @@ import {
 import type { BillingEntityFields, BillingEntityRecord } from '../types/billing-entity.types';
 
 export const INVALID_BILLING_ENTITY_EMAIL_ERROR = 'Enter a valid email address and domain (e.g. name@gmail.com).';
+export const INVALID_BILLING_ENTITY_LOGO_URL_ERROR = 'Enter a valid logo URL starting with / or https:// (or http://).';
+
+const SAFE_LOGO_URL_PATTERN = /^(?:\/(?!\/)|https?:\/\/)/iu;
+
+export function isValidBillingEntityLogoUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (/[\u0000-\u001f"'<>]/u.test(trimmed)) return false;
+  return SAFE_LOGO_URL_PATTERN.test(trimmed);
+}
 
 const TYPO_EMAIL_DOMAINS = new Set([
   'gmaill.com',
@@ -70,6 +80,13 @@ const billingEntityFieldsSchema = z.object({
     .trim()
     .refine((value) => !value || isValidPhoneNumber(value, { allowHotline: true }), INVALID_HOTLINE_NUMBER_ERROR_EN),
   Website: z.string().trim(),
+  logoUrl: z
+    .string()
+    .trim()
+    .optional()
+    .default('')
+    .refine((value) => isValidBillingEntityLogoUrl(value), INVALID_BILLING_ENTITY_LOGO_URL_ERROR),
+  sanghBranch: z.string().trim().optional(),
   Address: z.string().trim().min(1, 'Address is required.'),
   Status: z.enum(['ACTIVE', 'INACTIVE']),
   Default: z.preprocess((value) => {
@@ -124,6 +141,8 @@ function normalizeBillingEntityReadContent(raw: unknown): unknown {
     'Phone Number': readOptionalString(record['Phone Number'] ?? record.phoneNumber ?? record.phone_number ?? record.phone),
     'Hotline Number': readOptionalString(record['Hotline Number'] ?? record.hotlineNumber ?? record.hotline_number),
     Website: readOptionalString(record.Website ?? record.website),
+    logoUrl: readOptionalString(record.logoUrl ?? record.logo_url ?? record.LogoUrl ?? record.logo),
+    sanghBranch: readOptionalString(record.sanghBranch ?? record.SanghBranch ?? record.sangh_branch),
     Address: readOptionalString(record.Address ?? record.address),
     Status: statusRaw === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
     Default: isDefault,
@@ -142,6 +161,8 @@ const billingEntityReadFieldsSchema = z.object({
   'Phone Number': z.string().trim(),
   'Hotline Number': z.string().trim(),
   Website: z.string().trim(),
+  logoUrl: z.string().trim().optional().default(''),
+  sanghBranch: z.string().trim().optional(),
   Address: z.string().trim(),
   Status: z.enum(['ACTIVE', 'INACTIVE']),
   Default: z.boolean().default(false),
@@ -153,6 +174,8 @@ const billingEntityReadFieldsSchema = z.object({
 const billingEntityResourceSchema = z.object({
   id: z.union([z.number(), z.string().trim().min(1)]),
   resource_name: z.literal('BillingEntityResource').optional(),
+  sanghBranch: z.string().trim().optional(),
+  SanghBranch: z.string().trim().optional(),
   inner_content: z.preprocess(normalizeBillingEntityReadContent, billingEntityReadFieldsSchema),
   external_content: z.unknown().nullable().optional(),
 });
@@ -160,6 +183,7 @@ const billingEntityResourceSchema = z.object({
 export const billingEntityFormSchema = billingEntityFieldsSchema;
 
 export function toBillingEntityRequest(fields: BillingEntityFields, id?: string) {
+  const sanghBranch = fields.sanghBranch?.trim();
   const parsed = billingEntityFormSchema.parse({
     Entity: fields.entity,
     'Registration Number': fields.registrationNumber,
@@ -169,6 +193,8 @@ export function toBillingEntityRequest(fields: BillingEntityFields, id?: string)
     'Phone Number': normalizePhoneInput(fields.phoneNumber),
     'Hotline Number': normalizePhoneInput(fields.hotlineNumber),
     Website: fields.website,
+    logoUrl: (fields.logoUrl ?? '').trim(),
+    ...(sanghBranch ? { sanghBranch } : {}),
     Address: fields.address,
     Status: fields.status,
     Default: fields.isDefault,
@@ -200,6 +226,12 @@ export function parseBillingEntity(value: unknown): BillingEntityRecord {
   }
 
   const { inner_content: content } = result.data;
+  const sanghBranch = (
+    content.sanghBranch?.trim()
+    || result.data.sanghBranch?.trim()
+    || result.data.SanghBranch?.trim()
+    || ''
+  );
   return {
     id: String(result.data.id),
     entity: content.Entity,
@@ -210,6 +242,8 @@ export function parseBillingEntity(value: unknown): BillingEntityRecord {
     phoneNumber: content['Phone Number'],
     hotlineNumber: content['Hotline Number'],
     website: content.Website,
+    ...(content.logoUrl && isValidBillingEntityLogoUrl(content.logoUrl) ? { logoUrl: content.logoUrl } : {}),
+    ...(sanghBranch ? { sanghBranch } : {}),
     address: content.Address,
     status: content.Status,
     isDefault: content.Default || content.isDefault === true || content.is_default === true || content.default === true,
@@ -292,6 +326,7 @@ export function validateBillingEntity(
     'Phone Number': normalizePhoneInput(fields.phoneNumber),
     'Hotline Number': normalizePhoneInput(fields.hotlineNumber),
     Website: fields.website,
+    logoUrl: (fields.logoUrl ?? '').trim(),
     Address: fields.address,
     Status: fields.status,
     Default: fields.isDefault,

@@ -101,12 +101,12 @@ describe('Phone and mobile number validation utility', () => {
     );
   });
 
-  test('sanitizePhoneNumberInput strips non-digits for mobile by default, preserves area-code hyphen when allowHotline is true, converts Nepali numerals, and caps at 10 chars', () => {
+  test('sanitizePhoneNumberInput strips non-digits for mobile by default, preserves area-code hyphen when allowHotline is true, converts Nepali numerals, and preserves >10 digits so invalid pasted numbers fail visibly (FE-30)', () => {
     assert.equal(PHONE_NUMBER_MAX_LENGTH, 10);
-    assert.equal(sanitizePhoneNumberInput('96088546203'), '9608854620');
-    assert.equal(sanitizePhoneNumberInput('+977-9841234567'), '9779841234');
-    assert.equal(sanitizePhoneNumberInput('98abc41-23 45679'), '9841234567');
-    assert.equal(sanitizePhoneNumberInput('९८४१२३४५६७८९'), '9841234567');
+    assert.equal(sanitizePhoneNumberInput('96088546203'), '96088546203');
+    assert.equal(sanitizePhoneNumberInput('+977-9841234567'), '9779841234567');
+    assert.equal(sanitizePhoneNumberInput('98abc41-23 45679'), '98412345679');
+    assert.equal(sanitizePhoneNumberInput('९८४१२३४५६७८९'), '984123456789');
     assert.equal(sanitizePhoneNumberInput('057-', { allowHotline: true }), '057-');
     assert.equal(sanitizePhoneNumberInput('057-52233899', { allowHotline: true }), '057-522338');
     assert.equal(sanitizePhoneNumberInput('०५७-५२२३३८', { allowHotline: true }), '057-522338');
@@ -117,14 +117,14 @@ describe('Phone and mobile number validation utility', () => {
     assert.equal(sanitizePhoneNumberInput(''), '');
   });
 
-  test('all phone input forms enforce live in-field sanitization, 10-char cap, and immediate inline validation', () => {
+  test('all phone input forms enforce live in-field sanitization and immediate inline validation (with BranchForm allowing >10 pasted chars to fail visibly)', () => {
     const phoneInputComponents = [
       ['features', 'billing', 'components', 'create-bill', 'VehiclePhoneUpdateDialog.tsx'],
       ['features', 'administration', 'branches', 'components', 'BranchForm.tsx'],
       ['features', 'administration', 'billing-entities', 'components', 'BillingEntityForm.tsx'],
       ['features', 'billing', 'components', 'create-bill', 'GeneralBillingWorkspace.tsx'],
       ['features', 'notifications', 'components', 'SmsProviderSettingsControl.tsx'],
-      ['features', 'platform', 'components', 'OrganizationFormDialog.tsx'],
+      ['features', 'platform', 'components', 'OrganizationFormPanel.tsx'],
       ['features', 'platform', 'components', 'TenantOnboardingPage.tsx'],
     ] as const;
 
@@ -132,7 +132,11 @@ describe('Phone and mobile number validation utility', () => {
       const source = readWorkspaceFile(...segments);
       const fileLabel = segments.join('/');
       assert.ok(source.includes('sanitizePhoneNumberInput('), `${fileLabel} must sanitize phone input while typing`);
-      assert.ok(source.includes('PHONE_NUMBER_MAX_LENGTH'), `${fileLabel} must enforce PHONE_NUMBER_MAX_LENGTH`);
+      if (fileLabel !== 'features/administration/branches/components/BranchForm.tsx') {
+        assert.ok(source.includes('PHONE_NUMBER_MAX_LENGTH'), `${fileLabel} must enforce PHONE_NUMBER_MAX_LENGTH`);
+      } else {
+        assert.equal(source.includes('maxLength={PHONE_NUMBER_MAX_LENGTH}'), false, `${fileLabel} must not silently truncate pasted >10-digit numbers`);
+      }
       assert.ok(source.includes('validatePhoneNumber('), `${fileLabel} must validate phone number live`);
       assert.ok(source.includes('aria-invalid='), `${fileLabel} must expose aria-invalid while typing`);
       assert.equal(source.includes('[0-9]{10}'), false, `${fileLabel} must not block landlines or Nepali numerals with [0-9]{10} pattern`);

@@ -40,7 +40,7 @@ import {
   fetchVehicleHistoryList,
   recordVehicleHistory,
 } from '@/features/vehicle/history/api/vehicle-history.api';
-import { billingRulesKeys, receiptsKeys, vehicleResourceKeys } from '@/lib/query/query-keys';
+import { vehicleResourceKeys } from '@/lib/query/query-keys';
 import {
   executeGlobalSearch,
   filterBillingRulesForSearch,

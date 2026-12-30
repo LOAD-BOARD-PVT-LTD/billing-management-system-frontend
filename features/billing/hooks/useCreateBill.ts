@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@/components/ui/use-toast';
 import { useAuth } from '@/contexts/auth-context';
+import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useOrganization } from '@/contexts/organization-context';
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import { createBill } from '@/features/billing/api/bill-resource.api';
@@ -53,12 +54,18 @@ export function useCreateBill() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
+  const { bootstrap } = useBootstrapContext();
+  const rawBootstrapBranchId = bootstrap?.user?.branchId ?? bootstrap?.user?.branch_id;
+  const bootstrapBranchId = typeof rawBootstrapBranchId === 'string' || typeof rawBootstrapBranchId === 'number'
+    ? String(rawBootstrapBranchId).trim()
+    : '';
+  const effectiveAssignedBranchId = user?.branchId?.trim() || bootstrapBranchId || undefined;
   const { organization } = useOrganization();
   const { records: billingEntities } = useBillingEntities();
 
   const mutation = useMutation({
     mutationFn: async (input: CreateBillInput) => {
-      if (!isBillingBranchAllowed(input.details.branchId, user?.branchId, user?.role)) {
+      if (!isBillingBranchAllowed(input.details.branchId, effectiveAssignedBranchId, user?.role)) {
         throw new Error('तपाईंलाई तोकिएको शाखाबाट मात्र बिल बनाउन मिल्छ।');
       }
       const savedBill = await createBill(input);

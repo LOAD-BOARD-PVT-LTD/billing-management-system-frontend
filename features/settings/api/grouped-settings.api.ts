@@ -40,6 +40,48 @@ export interface GroupedFiscalYearPreferences {
   billingAccess: BillingFiscalYearAccessSettings;
 }
 
+export interface LodbodIntegrationSettings {
+  restrictFeeHeads: boolean;
+  allowedFeeHeadIds: string[];
+}
+
+export type ReceiptTemplatePreset = 'classic_standard' | 'modern_bordered' | 'compact_thermal';
+
+export interface ReceiptTemplateContactBranch {
+  name: string;
+  phones: string;
+}
+
+export interface ReceiptTemplateSettings {
+  layout: ReceiptTemplatePreset;
+  organizationNameOverride: string;
+  officeAddressOverride: string;
+  regionalOfficeText: string;
+  organizationPurpose: string;
+  receiptTitle: string;
+  showLogo: boolean;
+  showPanNumber: boolean;
+  showRegistrationNumber: boolean;
+  showBranchContacts: boolean;
+  contactBranches: ReceiptTemplateContactBranch[];
+  footerNote: string;
+}
+
+export const DEFAULT_RECEIPT_TEMPLATE_SETTINGS: ReceiptTemplateSettings = {
+  layout: 'classic_standard',
+  organizationNameOverride: '',
+  officeAddressOverride: '',
+  regionalOfficeText: '',
+  organizationPurpose: 'सदस्यता / सदस्यता नवीकरण / हितकोष शुल्क',
+  receiptTitle: 'नगदी रसिद',
+  showLogo: true,
+  showPanNumber: true,
+  showRegistrationNumber: true,
+  showBranchContacts: true,
+  contactBranches: [],
+  footerNote: '',
+};
+
 export interface GroupedSettingsContent {
   SanghBranch: string;
   schemaVersion: 1;
@@ -50,12 +92,14 @@ export interface GroupedSettingsContent {
   smsSettings: SmsTemplatesSettings;
   insuranceEligibility: InsuranceEligibilitySettings;
   receiptCancelWindow: ReceiptCancelWindow;
+  receiptTemplate: ReceiptTemplateSettings;
   displacedTagging: {
     enabled: boolean;
   };
   generalBilling: {
     enabled: boolean;
   };
+  lodbodIntegration: LodbodIntegrationSettings;
   mahasangReport: MahasangReportSettings;
 }
 
@@ -105,11 +149,16 @@ export const DEFAULT_GROUPED_SETTINGS: GroupedSettingsContent = {
     enabled: false,
     hours: 24,
   },
+  receiptTemplate: DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
   displacedTagging: {
     enabled: true,
   },
   generalBilling: {
     enabled: false,
+  },
+  lodbodIntegration: {
+    restrictFeeHeads: false,
+    allowedFeeHeadIds: [],
   },
   mahasangReport: DEFAULT_MAHASANG_REPORT_SETTINGS,
 };
@@ -234,6 +283,93 @@ function normalizeLinkedFeeRulesList(raw: unknown): LinkedFeeRule[] {
   });
 }
 
+function normalizeLodbodIntegrationSettings(raw: unknown): LodbodIntegrationSettings {
+  const record = asSettingRecord(raw);
+  if (!record) {
+    return {
+      restrictFeeHeads: false,
+      allowedFeeHeadIds: [],
+    };
+  }
+  const restrictFeeHeads = typeof record.restrictFeeHeads === 'boolean'
+    ? record.restrictFeeHeads
+    : typeof record.enabled === 'boolean'
+      ? record.enabled
+      : false;
+  const rawIds = Array.isArray(record.allowedFeeHeadIds) ? record.allowedFeeHeadIds : [];
+  const allowedFeeHeadIds: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawIds) {
+    if (typeof item !== 'string' && typeof item !== 'number') continue;
+    const trimmed = String(item).trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    allowedFeeHeadIds.push(trimmed);
+  }
+  return {
+    restrictFeeHeads,
+    allowedFeeHeadIds,
+  };
+}
+
+function normalizeReceiptTemplatePreset(value: unknown): ReceiptTemplatePreset {
+  if (value === 'modern_bordered' || value === 'compact_thermal' || value === 'classic_standard') {
+    return value;
+  }
+  return 'classic_standard';
+}
+
+function normalizeReceiptTemplateContactBranches(value: unknown): ReceiptTemplateContactBranch[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((entry) => {
+      const rec = asSettingRecord(entry);
+      if (!rec) return null;
+      const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+      const phones = typeof rec.phones === 'string'
+        ? rec.phones.trim()
+        : Array.isArray(rec.phoneNumbers)
+          ? rec.phoneNumbers
+            .filter((phone): phone is string => typeof phone === 'string' && Boolean(phone.trim()))
+            .map((phone) => phone.trim())
+            .join(', ')
+          : '';
+      if (!name && !phones) return null;
+      return { name, phones };
+    })
+    .filter((entry): entry is ReceiptTemplateContactBranch => entry !== null);
+}
+
+export function normalizeReceiptTemplateRecord(raw: unknown): ReceiptTemplateSettings {
+  const rec = asSettingRecord(raw);
+  if (!rec) {
+    return {
+      ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
+      contactBranches: [],
+    };
+  }
+  const readStr = (key: string, fallback: string) => (
+    typeof rec[key] === 'string' ? (rec[key] as string).trim() : fallback
+  );
+  const readBool = (key: string, fallback: boolean) => (
+    typeof rec[key] === 'boolean' ? (rec[key] as boolean) : fallback
+  );
+  return {
+    layout: normalizeReceiptTemplatePreset(rec.layout),
+    organizationNameOverride: readStr('organizationNameOverride', ''),
+    officeAddressOverride: readStr('officeAddressOverride', ''),
+    regionalOfficeText: readStr('regionalOfficeText', ''),
+    organizationPurpose: readStr('organizationPurpose', DEFAULT_RECEIPT_TEMPLATE_SETTINGS.organizationPurpose),
+    receiptTitle: readStr('receiptTitle', DEFAULT_RECEIPT_TEMPLATE_SETTINGS.receiptTitle) || DEFAULT_RECEIPT_TEMPLATE_SETTINGS.receiptTitle,
+    showLogo: readBool('showLogo', true),
+    showPanNumber: readBool('showPanNumber', true),
+    showRegistrationNumber: readBool('showRegistrationNumber', true),
+    showBranchContacts: readBool('showBranchContacts', true),
+    contactBranches: normalizeReceiptTemplateContactBranches(rec.contactBranches),
+    footerNote: readStr('footerNote', ''),
+  };
+}
+
 function isGroupedSettingContent(content: JsonRecord | null): content is JsonRecord {
   if (!content) return false;
   if (typeof content.key === 'string') return false;
@@ -254,8 +390,10 @@ function isGroupedSettingContent(content: JsonRecord | null): content is JsonRec
     || content.smsSettings !== undefined
     || content.insuranceEligibility !== undefined
     || content.receiptCancelWindow !== undefined
+    || content.receiptTemplate !== undefined
     || content.displacedTagging !== undefined
     || content.generalBilling !== undefined
+    || content.lodbodIntegration !== undefined
     || content.mahasangReport !== undefined
   );
 }
@@ -263,6 +401,7 @@ function isGroupedSettingContent(content: JsonRecord | null): content is JsonRec
 function mergeGroupedContent(content: JsonRecord): GroupedSettingsContent {
   const integrationsRaw = asSettingRecord(content.integrations);
   const tqmsRaw = asSettingRecord(integrationsRaw?.tqms);
+  const lodbodRaw = asSettingRecord(integrationsRaw?.lodbod) ?? asSettingRecord(content.lodbodIntegration);
   const billingRaw = asSettingRecord(content.billing);
   const notificationsRaw = asSettingRecord(content.notifications);
   const insuranceOuterRaw = asSettingRecord(content.insurance);
@@ -281,6 +420,7 @@ function mergeGroupedContent(content: JsonRecord): GroupedSettingsContent {
   const smsRaw = asSettingRecord(notificationsRaw?.sms) ?? asSettingRecord(content.smsSettings);
   const insuranceRaw = asSettingRecord(insuranceOuterRaw?.eligibility) ?? asSettingRecord(content.insuranceEligibility);
   const cancelRaw = asSettingRecord(receiptsRaw?.cancellation) ?? asSettingRecord(content.receiptCancelWindow);
+  const receiptTemplateRaw = asSettingRecord(receiptsRaw?.template) ?? asSettingRecord(content.receiptTemplate);
   const mahasangRaw = asSettingRecord(reportsRaw?.mahasang) ?? asSettingRecord(content.mahasangReport);
   const displacedRaw = asSettingRecord(vehicleManagementRaw?.displacedTagging) ?? asSettingRecord(content.displacedTagging);
   const generalBillingRaw = asSettingRecord(billingRaw?.generalBilling) ?? asSettingRecord(content.generalBilling);
@@ -363,12 +503,14 @@ function mergeGroupedContent(content: JsonRecord): GroupedSettingsContent {
         ? cancelRaw.hours
         : 24,
     },
+    receiptTemplate: normalizeReceiptTemplateRecord(receiptTemplateRaw),
     displacedTagging: {
       enabled: typeof displacedRaw?.enabled === 'boolean' ? displacedRaw.enabled : true,
     },
     generalBilling: {
       enabled: generalBillingEnabled,
     },
+    lodbodIntegration: normalizeLodbodIntegrationSettings(lodbodRaw),
     mahasangReport: normalizeMahasangReportSettings(mahasangRaw),
   };
 }
@@ -561,6 +703,33 @@ export function hasResolvedGeneralBillingSetting(
   );
 }
 
+export function hasResolvedLodbodIntegrationSetting(
+  resolved: JsonRecord | null | undefined,
+): boolean {
+  const record = resolved ?? null;
+  if (!record) return false;
+  const integrationsRaw = asSettingRecord(record.integrations);
+  const lodbodRaw = asSettingRecord(integrationsRaw?.lodbod)
+    ?? asSettingRecord(record.lodbodIntegration);
+  if (!lodbodRaw) return false;
+  return (
+    typeof lodbodRaw.restrictFeeHeads === 'boolean'
+    || typeof lodbodRaw.enabled === 'boolean'
+    || Array.isArray(lodbodRaw.allowedFeeHeadIds)
+  );
+}
+
+export function hasResolvedReceiptTemplateSetting(
+  resolved: JsonRecord | null | undefined,
+): boolean {
+  const record = resolved ?? null;
+  if (!record) return false;
+  const receiptsRaw = asSettingRecord(record.receipts);
+  const templateRaw = asSettingRecord(receiptsRaw?.template)
+    ?? asSettingRecord(record.receiptTemplate);
+  return Boolean(templateRaw);
+}
+
 export function buildGroupedSettingsDocumentFromResolved(
   resolved: JsonRecord | null | undefined,
 ): GroupedSettingsDocument | null {
@@ -622,6 +791,14 @@ function serializeGroupedInnerContent(settings: GroupedSettingsContent): JsonRec
       tqms: {
         SanghBranch: settings.SanghBranch,
       },
+      lodbod: {
+        restrictFeeHeads: settings.lodbodIntegration.restrictFeeHeads,
+        allowedFeeHeadIds: [...new Set(
+          settings.lodbodIntegration.allowedFeeHeadIds
+            .map((id) => id.trim())
+            .filter(Boolean),
+        )],
+      },
     },
     fiscalYear: {
       selector: settings.fiscalYear.selector,
@@ -672,6 +849,7 @@ function serializeGroupedInnerContent(settings: GroupedSettingsContent): JsonRec
     },
     receipts: {
       cancellation: settings.receiptCancelWindow,
+      template: normalizeReceiptTemplateRecord(settings.receiptTemplate),
     },
     reports: {
       mahasang: settings.mahasangReport,
@@ -690,6 +868,7 @@ export async function saveGroupedSettingsDocument(
     ...nextSettings,
     SanghBranch: nextSettings.SanghBranch.trim(),
     schemaVersion: 1,
+    receiptTemplate: normalizeReceiptTemplateRecord(nextSettings.receiptTemplate),
     fiscalYear: {
       ...nextSettings.fiscalYear,
       billingAccess: {

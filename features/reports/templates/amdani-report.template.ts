@@ -78,8 +78,7 @@ export function resolveAmdaniRemarks(params: {
   const note = rawNote && rawNote !== '-' && rawNote !== '—' ? rawNote : '';
   const rawBranch = String(params.branchName ?? '').trim();
   const branch = rawBranch && rawBranch !== '-' && rawBranch !== '—' ? rawBranch : '';
-  const isSpecialTitle = isMasikDurghatanaFeeTitle(params.billingTitle)
-    || (params.itemTitles ?? []).some((title) => isMasikDurghatanaFeeTitle(title));
+  const isSpecialTitle = isMasikDurghatanaFeeTitle(params.billingTitle);
 
   if (isSpecialTitle) {
     if (branch && note) {
@@ -120,8 +119,9 @@ export function buildAmdaniExportRows(
 
   return orderedReceipts.map((receipt) => {
     const isGeneral = receipt.billingType === 'GENERAL';
-    const membershipAmount = isGeneral ? 0 : receipt.totalAmount;
-    const otherAmount = isGeneral ? receipt.totalAmount : 0;
+    const paidAmount = receipt.status === 'PAID' ? receipt.totalAmount : 0;
+    const membershipAmount = isGeneral ? 0 : paidAmount;
+    const otherAmount = isGeneral ? paidAmount : 0;
     const transactionDate = receipt.bill.content.paidAt?.slice(0, 10) || receipt.paymentDate || receipt.billingDate;
 
     return {
@@ -136,13 +136,12 @@ export function buildAmdaniExportRows(
         note: receipt.bill.content.note,
         branchName: receipt.branchName || receipt.bill.content.branch?.name,
         billingTitle: options?.billingTitle,
-        itemTitles: receipt.bill.content.items.map((item) => item.title),
         fallback: '-',
       }),
       receiptNumber: receipt.receiptNumber,
       membershipAmount,
       otherAmount,
-      totalAmount: receipt.totalAmount,
+      totalAmount: paidAmount,
       billingMonths: toWholeInteger(receipt.bill.content.billingMonths || 0),
       paymentMethod: receipt.paymentMethod || '-',
       transactionDate,
@@ -168,7 +167,6 @@ export function buildAmdaniExportRowsFromIncomeRows(
       note: row.note,
       branchName: row.branchName,
       billingTitle: options?.billingTitle,
-      itemTitles: row.feeTitle ? row.feeTitle.split(',').map((title) => title.trim()) : [],
       fallback: '-',
     }),
     receiptNumber: row.receiptNumber,

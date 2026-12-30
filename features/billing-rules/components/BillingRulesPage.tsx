@@ -112,7 +112,10 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [ruleEditorOpen, setRuleEditorOpen] = useState(false);
   const [createRuleScope, setCreateRuleScope] = useState<Scope>('VEHICLE_TYPE');
-  const [viewingRule, setViewingRule] = useState<BillingRule | null>(null);
+  const [viewingRuleSelection, setViewingRuleSelection] = useState<{
+    rule: BillingRule;
+    billingEntityIds?: string[];
+  } | null>(null);
   const [statusRule, setStatusRule] = useState<BillingRule | null>(null);
   const [deletingRule, setDeletingRule] = useState<BillingRule | null>(null);
   const [retainedEditingRule, setRetainedEditingRule] = useState<RetainedEditingRule | null>(null);
@@ -735,7 +738,7 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
           sortColumn={sortColumn}
           sortDirection={sortDirection}
           onSortChange={handleSortChange}
-          onView={setViewingRule}
+          onView={(rule, billingEntityIds) => setViewingRuleSelection({ rule, billingEntityIds })}
           onEdit={openEditDialog}
           onDeleteRule={setDeletingRule}
           onBillingEntityChange={(rule, billingEntityId) => void handleBillingEntityChange(rule, billingEntityId)}
@@ -771,8 +774,9 @@ export function BillingRulesPage({ editRuleId }: BillingRulesPageProps) {
       />
 
       <BillingRulesDialogs
-        viewingRule={viewingRule}
-        onCloseViewingRule={() => setViewingRule(null)}
+        viewingRule={viewingRuleSelection?.rule ?? null}
+        viewingBillingEntityIds={viewingRuleSelection?.billingEntityIds}
+        onCloseViewingRule={() => setViewingRuleSelection(null)}
         statusRule={statusRule}
         onCloseStatusRule={() => setStatusRule(null)}
         deletingRule={deletingRule}

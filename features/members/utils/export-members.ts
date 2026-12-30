@@ -2,6 +2,7 @@ import { formatVehicleTagLabel } from '@/features/billing/api/vehicle-resource.a
 import type { MemberListRecord } from '@/features/members/model/member';
 import { STATUS_LABELS } from '@/features/members/components/MemberStatusBadge';
 import { organizationConfig } from '@/constants/organization';
+import { resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 import { formatDocumentNepaliDate } from '@/shared/document-generation/utils/format-date';
 import { exportReportExcel, type ReportExportTemplate } from '@/shared/report-export';
 import { toNepaliDigits } from '@/utils/numbers';
@@ -25,6 +26,14 @@ export function createMembersExportTemplate(
       { id: 'sawariDhaniName', label: 'सवारी धनी', width: 95, pdfValue: (r) => r.sawariDhaniName || '-' },
       { id: 'vehicleId', label: 'सवारी ID', width: 50, pdfValue: (r) => r.vehicleId || '-' },
       { id: 'vehicleNumber', label: 'सवारी नं.', width: 75, pdfValue: (r) => r.vehicleNumber || '-' },
+      {
+        id: 'finalDigits',
+        label: 'अन्तिम अंक',
+        width: 44,
+        align: 'center',
+        pdfValue: (r) => resolveVehicleFinalDigits(r.vehicleNumber) || '-',
+        excelValue: (r) => resolveVehicleFinalDigits(r.vehicleNumber) || '-',
+      },
       { id: 'tqmsVehicleType', label: 'TQMS सवारी प्रकार', width: 65, pdfValue: (r) => r.tqmsVehicleType || '-' },
       { id: 'vehicleType', label: 'सवारी प्रकार', width: 65, pdfValue: (r) => r.vehicleType || '-' },
       { id: 'status', label: 'स्थिति', width: 45, align: 'center', pdfValue: (r) => STATUS_LABELS[r.status] },

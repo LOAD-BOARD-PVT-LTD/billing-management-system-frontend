@@ -298,9 +298,10 @@ describe('Billing Entity duplicate name prevention', () => {
     const pageSource = readWorkspaceFile('features', 'administration', 'billing-entities', 'components', 'BillingEntitiesPage.tsx');
     const vehicleTypeSource = readWorkspaceFile('features', 'vehicle', 'type', 'components', 'VehicleTypeList.tsx');
     assert.ok(hookSource.includes('fetchBillingEntities'));
-    assert.ok(hookSource.includes('invalidateQueries'));
+    assert.ok(hookSource.includes('staleTime: 0'));
     assert.ok(pageSource.includes('Billing entities refreshed'));
-    assert.ok(vehicleTypeSource.includes('vehicleTypeKeys.lists()'));
+    assert.equal(vehicleTypeSource.includes('vehicleTypeKeys.lists()'), false);
+    assert.ok(vehicleTypeSource.includes('await reload()'));
     assert.ok(vehicleTypeSource.includes('सवारी प्रकार सूची अद्यावधिक भयो'));
   });
 });

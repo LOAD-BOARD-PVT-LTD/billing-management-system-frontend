@@ -125,6 +125,59 @@ export function buildPublicResponseHeaders(upstreamHeaders: IncomingMessage['hea
   return headers;
 }
 
+function isCloudflareWorkersRuntime(): boolean {
+  return (
+    (typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers')
+    || Boolean((globalThis as Record<PropertyKey, unknown>)[Symbol.for('__cloudflare-context__')])
+  );
+}
+
+function buildPublicResponseHeadersFromFetch(upstreamHeaders: Headers): Headers {
+  const mapped: IncomingMessage['headers'] = {};
+  for (const key of [
+    'content-type',
+    'content-disposition',
+    'cache-control',
+    'content-length',
+    'etag',
+    'last-modified',
+  ] as const) {
+    const value = upstreamHeaders.get(key);
+    if (value) mapped[key] = value;
+  }
+  return buildPublicResponseHeaders(mapped);
+}
+
+async function proxyPublicFileViaFetch(
+  request: NextRequest,
+  url: URL,
+  method: 'GET' | 'HEAD',
+  upstreamHeaders: Record<string, string>,
+): Promise<Response> {
+  try {
+    const upstream = await fetch(url.toString(), {
+      method,
+      headers: upstreamHeaders,
+      signal: request.signal,
+      redirect: 'manual',
+    });
+    const headersOut = buildPublicResponseHeadersFromFetch(upstream.headers);
+    if (method === 'HEAD' || upstream.status === 204 || upstream.status === 304) {
+      return new Response(null, { status: upstream.status, headers: headersOut });
+    }
+    return new Response(upstream.body, { status: upstream.status, headers: headersOut });
+  } catch (error) {
+    const errObj = error as { code?: string };
+    return NextResponse.json(
+      {
+        message: 'Could not retrieve file from backend storage.',
+        code: errObj?.code ?? 'BACKEND_CONNECTION_FAILED',
+      },
+      { status: 502, headers: CORS_HEADERS },
+    );
+  }
+}
+
 export function handlePublicFileOptions(): Response {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
@@ -154,6 +207,10 @@ export async function proxyPublicFileRequest(
   const acceptHeader = request.headers.get('accept');
   const upstreamHeaders: Record<string, string> = acceptHeader ? { accept: acceptHeader } : {};
   const method = request.method === 'HEAD' ? 'HEAD' : 'GET';
+
+  if (isCloudflareWorkersRuntime()) {
+    return proxyPublicFileViaFetch(request, url, method, upstreamHeaders);
+  }
 
   return new Promise<Response>((resolve) => {
     let settled = false;

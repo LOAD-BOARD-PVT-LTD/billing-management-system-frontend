@@ -6,7 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
-import { PHONE_NUMBER_MAX_LENGTH, sanitizePhoneNumberInput, validatePhoneNumber } from '@/lib/validation/phone';
+import { sanitizePhoneNumberInput, validatePhoneNumber } from '@/lib/validation/phone';
 import {
   DUPLICATE_BRANCH_CODE_ERROR,
   DUPLICATE_BRANCH_NAME_ERROR,
@@ -34,10 +34,23 @@ export function BranchForm({
   onSubmit: (fields: BranchFields) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [form, setForm] = useState(initialValue);
+  const selectableEntities = entities.filter(
+    (entity) => entity.status === 'ACTIVE' || initialValue.billingEntityIds.includes(entity.id),
+  );
+  const hasActiveEntity = selectableEntities.some((entity) => entity.status === 'ACTIVE');
+  const [form, setForm] = useState<BranchFields>(() => {
+    if (!editingId && initialValue.billingEntityIds.length === 0) {
+      const defaultActiveEntity = selectableEntities.find((entity) => entity.status === 'ACTIVE');
+      if (defaultActiveEntity) {
+        return { ...initialValue, billingEntityIds: [defaultActiveEntity.id] };
+      }
+    }
+    return initialValue;
+  });
   const [formError, setFormError] = useState<string | null>(null);
-  const [serverFieldError, setServerFieldError] = useState<{ field?: 'name' | 'code' | 'phone'; message: string } | null>(null);
+  const [serverFieldError, setServerFieldError] = useState<{ field?: 'name' | 'code' | 'phone' | 'billingEntityIds'; message: string } | null>(null);
   const isSubmittingRef = useRef(false);
+  const phoneInputRef = useRef<HTMLInputElement | null>(null);
 
   const duplicateCode = findDuplicateBranchByCode(form.code, existingBranches, editingId);
   const duplicateName = findDuplicateBranchByName(form.name, existingBranches, editingId);
@@ -55,6 +68,9 @@ export function BranchForm({
   const phoneInlineError =
     validatePhoneNumber(form.phone, { required: false })
     ?? (serverFieldError?.field === 'phone' ? serverFieldError.message : null);
+  const billingEntityInlineError = serverFieldError?.field === 'billingEntityIds'
+    ? serverFieldError.message
+    : null;
 
   const update = <K extends keyof BranchFields>(key: K, value: BranchFields[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -68,10 +84,15 @@ export function BranchForm({
     const issue = validateBranch(form, {
       existingBranches,
       excludeId: editingId,
+      requireBillingEntity: hasActiveEntity,
     });
     if (issue) {
       setServerFieldError(issue.field ? { field: issue.field, message: issue.message } : null);
       setFormError(issue.message);
+      if (issue.field === 'phone') {
+        phoneInputRef.current?.focus();
+        phoneInputRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
       return;
     }
     isSubmittingRef.current = true;
@@ -127,9 +148,9 @@ export function BranchForm({
           </label>
           <label className="space-y-1.5 text-sm font-medium">फोन नम्बर
             <Input
+              ref={phoneInputRef}
               type="tel"
               inputMode="tel"
-              maxLength={PHONE_NUMBER_MAX_LENGTH}
               value={form.phone}
               aria-invalid={Boolean(phoneInlineError)}
               onChange={(event) => update('phone', sanitizePhoneNumberInput(event.target.value))}
@@ -148,10 +169,12 @@ export function BranchForm({
             <Input value={form.address} onChange={(event) => update('address', event.target.value)} placeholder="वडा नं. १, काठमाडौं" />
           </label>
           <fieldset className="space-y-2 sm:col-span-2">
-            <legend className="text-sm font-medium">सम्बन्धित बिलिङ इकाइ</legend>
-            {entities.length ? (
+            <legend className="text-sm font-medium">
+              सम्बन्धित बिलिङ इकाइ{hasActiveEntity ? ' *' : ''}
+            </legend>
+            {selectableEntities.length ? (
               <div className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-2">
-                {entities.map((entity) => (
+                {selectableEntities.map((entity) => (
                   <label key={entity.id} className="flex items-center gap-2 text-sm">
                     <Checkbox
                       checked={form.billingEntityIds.includes(entity.id)}
@@ -162,7 +185,10 @@ export function BranchForm({
                         update('billingEntityIds', Array.from(selected));
                       }}
                     />
-                    <span>{entity.entity}</span>
+                    <span>
+                      {entity.entity}
+                      {entity.status !== 'ACTIVE' ? ' (निष्क्रिय)' : ''}
+                    </span>
                   </label>
                 ))}
               </div>
@@ -171,6 +197,11 @@ export function BranchForm({
                 बिलिङ इकाइहरू लोड भएनन्। शाखा सिर्जना गरी पछि बिलिङ इकाइ जोड्न सक्नुहुन्छ।
               </p>
             )}
+            {billingEntityInlineError ? (
+              <p role="alert" className="text-xs font-normal text-destructive">
+                {billingEntityInlineError}
+              </p>
+            ) : null}
           </fieldset>
           <label className="space-y-1.5 text-sm font-medium">
             अवस्था
@@ -197,7 +228,7 @@ export function BranchForm({
         <Button
           type="submit"
           loading={isSaving}
-          disabled={isSaving || Boolean(duplicateCode) || Boolean(duplicateName) || Boolean(phoneInlineError)}
+          disabled={isSaving || Boolean(duplicateCode) || Boolean(duplicateName)}
         >
           {editingId ? 'परिवर्तन सुरक्षित गर्नुहोस्' : 'शाखा सिर्जना गर्नुहोस्'}
         </Button>

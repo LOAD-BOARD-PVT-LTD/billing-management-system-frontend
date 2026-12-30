@@ -6,6 +6,7 @@ import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-ty
 import { normalizeReportKey, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 import { getReceiptBillIdSortValue } from '@/lib/receipts/receipt-bill-sort';
 import { bikramSambatStringToGregorianIsoDate } from '@/utils/nepali-calender-dates/nepali-date';
+import { getNepaliDateParts } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 import { toEnglishDigits } from '@/utils/numbers';
 
 export function buildFeeHeadSummary(receipts: ReceiptRecord[]): FeeHeadSummaryRow[] {
@@ -171,6 +172,44 @@ export function sortMahasangReportRows(
   });
 }
 
+const DAY_MS = 86_400_000;
+
+export function computeMahasangSpanMonths(periodStart?: string, periodEnd?: string): number | null {
+  const startMs = parseChronologicalDateDayMs(periodStart);
+  const endMs = parseChronologicalDateDayMs(periodEnd);
+  if (startMs === null || endMs === null) return null;
+  if (endMs <= startMs || endMs - startMs <= DAY_MS) return 0;
+
+  try {
+    const startParts = getNepaliDateParts(new Date(startMs));
+    const endParts = getNepaliDateParts(new Date(endMs));
+    const months = (endParts.year - startParts.year) * 12 + (endParts.month - startParts.month) + 1;
+    return Math.max(1, months);
+  } catch {
+    const startDate = new Date(startMs);
+    const endDate = new Date(endMs);
+    const months = (endDate.getUTCFullYear() - startDate.getUTCFullYear()) * 12
+      + (endDate.getUTCMonth() - startDate.getUTCMonth())
+      + 1;
+    return Math.max(1, months);
+  }
+}
+
+export function mergeMahasangPeriodMonths(
+  existingMonths: number,
+  incomingMonths: number,
+  periodStart?: string,
+  periodEnd?: string,
+): number {
+  const spanMonths = computeMahasangSpanMonths(periodStart, periodEnd);
+  const summed = Math.max(0, existingMonths) + Math.max(0, incomingMonths);
+  if (spanMonths === 0) return 0;
+  if (spanMonths !== null) {
+    return summed > 0 ? Math.min(summed, spanMonths) : 0;
+  }
+  return summed;
+}
+
 const EXCLUDED_MAHASANG_STATUSES = new Set(['CANCELLED', 'CANCELED', 'AMENDED', 'VOID']);
 
 function isExcludedMahasangReceipt(receipt: ReceiptRecord): boolean {
@@ -238,6 +277,15 @@ export function buildMahasangRows(
       const total = receipt.status === 'PAID'
         ? (normalizedFeeHead ? getMahasangFeeHeadAmount(receipt, normalizedFeeHead) : receipt.totalAmount)
         : 0;
+      const isOneTimeItems = bill.items.length > 0 && bill.items.every(
+        (item) => String(item.frequency ?? '').trim().toUpperCase().replace(/[^A-Z]/gu, '') === 'ONETIME',
+      );
+      const singleSpanMonths = computeMahasangSpanMonths(bill.periodStart, bill.periodEnd);
+      const periodMonths = receipt.billingType === 'GENERAL'
+        || isOneTimeItems
+        || singleSpanMonths === 0
+        ? 0
+        : Math.max(0, bill.billingMonths || 0);
       return {
         id: receipt.id,
         vehicleNumber: currentVehicleNumber,
@@ -253,7 +301,7 @@ export function buildMahasangRows(
         membershipIncome: receipt.billingType === 'MEMBERSHIP' ? total : 0,
         otherIncome: receipt.billingType === 'GENERAL' ? total : 0,
         total,
-        periodMonths: bill.billingMonths,
+        periodMonths,
         paymentMethod: bill.paymentMethod || '—',
         billingDate: bill.billingDate,
         paymentDate: receipt.paymentDate || bill.billingDate,
@@ -284,13 +332,18 @@ export function buildMahasangRows(
     existing.membershipIncome += row.membershipIncome;
     existing.otherIncome += row.otherIncome;
     existing.total += row.total;
-    existing.periodMonths += row.periodMonths;
     if (nextStartMs !== null && (existingStartMs === null || nextStartMs < existingStartMs)) {
       existing.periodStart = row.periodStart;
     }
     if (nextEndMs !== null && (existingEndMs === null || nextEndMs > existingEndMs)) {
       existing.periodEnd = row.periodEnd;
     }
+    existing.periodMonths = mergeMahasangPeriodMonths(
+      existing.periodMonths,
+      row.periodMonths,
+      existing.periodStart,
+      existing.periodEnd,
+    );
     if ((!existing.note || existing.note === '—') && row.note && row.note !== '—') {
       existing.note = row.note;
     }

@@ -151,6 +151,7 @@ describe('TQMS member registry', () => {
       'utf8',
     );
     assert.ok(registrySource.includes('isProjectedEmpty'));
-    assert.ok(registrySource.includes('forceLegacyFallback'));
+    assert.ok(registrySource.includes('shouldRunLegacy'));
+    assert.equal(registrySource.includes('setForceLegacyFallback'), false);
   });
 });

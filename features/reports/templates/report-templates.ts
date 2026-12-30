@@ -31,6 +31,7 @@ function buildStandardHeader(header: ReportHeaderDetails) {
     title: header.reportTitle,
     leftMeta: officeLine,
     rightMeta: dateLine,
+    metaAlign: 'center' as const,
     continuationLine: `${header.organizationName} | ${header.reportTitle} | ${dateLine}`,
   };
 }
@@ -66,9 +67,15 @@ export function getFeeHeadWiseVatExcludedTotal(receipt: ReceiptRecord): number {
 }
 
 export function formatFeeHeadWiseRemark(receipt: ReceiptRecord): string {
-  const note = receipt.bill.content.note?.trim() || '';
-  const branchName = receipt.branchName?.trim() || receipt.bill.content.branch?.name?.trim() || '';
-  return note || branchName;
+  const rawNote = receipt.bill.content.note?.trim() || '';
+  const note = rawNote && rawNote !== '-' && rawNote !== '—' ? rawNote : '';
+  const rawBranch = receipt.branchName?.trim() || receipt.bill.content.branch?.name?.trim() || '';
+  const branchName = rawBranch && rawBranch !== '-' && rawBranch !== '—' ? rawBranch : '';
+  if (branchName && note) {
+    if (note === branchName || note.startsWith(`${branchName} - `)) return note;
+    return `${branchName} - ${note}`;
+  }
+  return branchName || note;
 }
 
 export interface FeeHeadWiseExportRow {
@@ -97,7 +104,8 @@ export function createFeeHeadWiseReportTemplate(options: {
   const visibleColumnSet = new Set(visibleColumns ?? DEFAULT_FEE_HEAD_REPORT_COLUMNS);
 
   const feeHeadColumns: ReportExportColumn<FeeHeadWiseExportRow>[] = visibleFeeHeads.map((feeHead, visibleIndex) => {
-    const num = visibleIndex + 1;
+    const legendIndex = allFeeHeads.findIndex((configuredHead) => configuredHead.id === feeHead.id);
+    const num = (legendIndex >= 0 ? legendIndex : visibleIndex) + 1;
     return {
       id: `fh-${feeHead.id}`,
       label: `${toNepaliDigits(num)}. ${feeHead.name}`,

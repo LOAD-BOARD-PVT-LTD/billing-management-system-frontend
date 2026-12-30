@@ -28,7 +28,6 @@ import {
 	filterReceiptRecords,
 	hasEffectiveReceiptSearchQuery,
 	normalizeReceiptApiSearchQuery,
-	shouldRunProjectedSearchFallback,
 	stripReceiptSearchLabels,
 } from '@/features/receipts/utils/receipt-search';
 import { sortReceiptRecords } from '@/features/receipts/utils/receipt-sort';
@@ -164,12 +163,14 @@ export function ReceiptList() {
 
 	const { filters, updateFilter, flushSearch: flushHookSearch, clearFilters, filteredRecords: baseFilteredRecords, isFiltered } = useReceiptFilters([], fiscalYear);
 	const [debouncedSearch, setDebouncedSearch] = useState(queryState.search);
-	const syncedUrlSearchRef = useRef(queryState.search);
+	const syncedUrlSearchRef = useRef('');
+	const pendingUrlSyncRef = useRef<string | null>(null);
 	const prevSearchActiveRef = useRef(Boolean(queryState.search.trim()));
 
 	useEffect(() => {
 		if (queryState.search !== syncedUrlSearchRef.current) {
 			syncedUrlSearchRef.current = queryState.search;
+			pendingUrlSyncRef.current = queryState.search;
 			updateFilter('search', queryState.search);
 			setDebouncedSearch(queryState.search);
 		}
@@ -184,6 +185,16 @@ export function ReceiptList() {
 	}, [debouncedSearch, filters.search]);
 
 	useEffect(() => {
+		if (pendingUrlSyncRef.current !== null) {
+			if (
+				filters.search !== pendingUrlSyncRef.current
+				|| debouncedSearch !== pendingUrlSyncRef.current
+			) {
+				return;
+			}
+			pendingUrlSyncRef.current = null;
+		}
+		if (queryState.search !== syncedUrlSearchRef.current) return;
 		if (filters.search !== debouncedSearch) return;
 		const trimmed = debouncedSearch.trim();
 		const isSearchActive = Boolean(trimmed);
@@ -201,10 +212,11 @@ export function ReceiptList() {
 		} else if (isSearchActive && !wasSearchActive && !queryState.fiscalYear) {
 			setQueryValues({ fiscalYear: 'all', page: '1' });
 		}
-	}, [debouncedSearch, filters.search, queryState.fiscalYear, setQueryValues]);
+	}, [debouncedSearch, filters.search, queryState.fiscalYear, queryState.search, setQueryValues]);
 
 	const commitSearch = () => {
 		flushHookSearch();
+		pendingUrlSyncRef.current = null;
 		setDebouncedSearch(filters.search);
 		const trimmed = filters.search.trim();
 		const isSearchActive = Boolean(trimmed);
@@ -410,8 +422,10 @@ export function ReceiptList() {
 	const deferredFilteredRecords = useDeferredValue(activeFilteredRecords);
 	const resolvedFilteredRecords = useProjectedList ? activeFilteredRecords : deferredFilteredRecords;
 	const sortedRecords = useMemo(
-		() => sortReceiptRecords(resolvedFilteredRecords, sortColumn, sortDirection),
-		[resolvedFilteredRecords, sortColumn, sortDirection],
+		() => (useProjectedList
+			? resolvedFilteredRecords
+			: sortReceiptRecords(resolvedFilteredRecords, sortColumn, sortDirection)),
+		[resolvedFilteredRecords, sortColumn, sortDirection, useProjectedList],
 	);
 	const isServerSinglePage = Boolean(useProjectedList && projectedBillsPage);
 	const totalRecordsCount = hasPunctuationOnlySearch
@@ -681,7 +695,7 @@ export function ReceiptList() {
 			if (activeHasPunctuationOnly) {
 				exportRows = [];
 			} else if (useProjectedList) {
-				let allRows = await fetchAllBillsList({
+				const allRows = await fetchAllBillsList({
 					fiscalYear: fiscalYear !== 'all' ? fiscalYear : undefined,
 					search: activeApiSearch || undefined,
 					branch: activeBranch,
@@ -692,34 +706,9 @@ export function ReceiptList() {
 					sortBy: hasActiveSort ? sortColumn : undefined,
 					sortDir: hasActiveSort ? (sortDirection ?? undefined) : undefined,
 				});
-				if (
-					activeApiSearch
-					&& shouldRunProjectedSearchFallback({
-						query: activeSearch,
-						apiSearch: activeApiSearch,
-						rows: allRows,
-					})
-				) {
-					const unfilteredRows = await fetchAllBillsList({
-						fiscalYear: fiscalYear !== 'all' ? fiscalYear : undefined,
-						branch: activeBranch,
-						user: resolvedApiUser,
-						status: filters.status !== 'all' ? filters.status : undefined,
-						dateFrom: filters.dateFrom || undefined,
-						dateTo: filters.dateTo || undefined,
-					});
-					allRows = filterReceiptRecords({
-						records: unfilteredRows,
-						filters: { ...filters, search: activeSearch },
-						fiscalYear,
-						systemUsers: users,
-					});
-				}
-				exportRows = sortReceiptRecords(
-					allRows.filter((receipt) => canViewReceiptByScope(receipt, permissions, branches)),
-					sortColumn,
-					sortDirection,
-				);
+				exportRows = filters.status === 'all'
+					? allRows
+					: allRows.filter((receipt) => receipt.status === filters.status);
 			} else {
 				exportRows = activeSearch !== debouncedSearch.trim()
 					? filterReceiptRecords({
@@ -807,6 +796,7 @@ export function ReceiptList() {
 					clearFilters();
 					setDebouncedSearch('');
 					syncedUrlSearchRef.current = '';
+					pendingUrlSyncRef.current = null;
 					prevSearchActiveRef.current = false;
 					setQueryValues({ search: '', fiscalYear: '', page: '1' });
 				}}

@@ -39,40 +39,63 @@ type OwnerGroup = {
   vehicles: OwnerGroupVehicle[];
 };
 
-function ownerKey(vehicle: MemberVehicleDetails) {
-  const name = vehicle.sawariDhaniName.trim().toLocaleLowerCase();
-  const identity = vehicle.identityNumber.trim().toLocaleLowerCase();
+function ownerKey(owner: {
+  name: string;
+  identityNumber: string;
+  phone: string;
+  address: string;
+}) {
+  const name = owner.name.trim().toLocaleLowerCase();
+  const identity = owner.identityNumber.trim().toLocaleLowerCase();
   if (identity) return `identity:${identity}`;
 
-  const phone = vehicle.phone.trim().toLocaleLowerCase();
+  const phone = owner.phone.trim().toLocaleLowerCase();
   if (phone) return `phone:${name}:${phone}`;
 
-  return `name:${name}:${vehicle.address.trim().toLocaleLowerCase()}`;
+  return `name:${name}:${owner.address.trim().toLocaleLowerCase()}`;
 }
 
 function groupVehicles(vehicles: MemberVehicleDetails[]): OwnerGroup[] {
   const groups = new Map<string, OwnerGroup>();
   for (const vehicle of vehicles) {
-    const key = ownerKey(vehicle);
-    const group = groups.get(key);
-    if (group) {
-      group.vehicles.push(vehicle);
-      if (!group.phone && vehicle.phone) group.phone = vehicle.phone;
-      if (!group.identityNumber && vehicle.identityNumber) group.identityNumber = vehicle.identityNumber;
-      if (!group.address && vehicle.address) group.address = vehicle.address;
-      if (!group.type && vehicle.ownerType) group.type = vehicle.ownerType;
-      continue;
-    }
+    const ownerEntries = vehicle.owners && vehicle.owners.length > 0
+      ? vehicle.owners
+      : [{
+          name: vehicle.sawariDhaniName,
+          type: vehicle.ownerType,
+          phone: vehicle.phone,
+          identityNumber: vehicle.identityNumber,
+          address: vehicle.address,
+        }];
 
-    groups.set(key, {
-      key,
-      name: vehicle.sawariDhaniName || '—',
-      type: vehicle.ownerType,
-      phone: vehicle.phone,
-      identityNumber: vehicle.identityNumber,
-      address: vehicle.address,
-      vehicles: [vehicle],
-    });
+    for (const owner of ownerEntries) {
+      const key = ownerKey(owner);
+      const group = groups.get(key);
+      if (group) {
+        const alreadyIncluded = group.vehicles.some(
+          (entry) => (vehicle.vehicleId && entry.vehicleId === vehicle.vehicleId)
+            || (!vehicle.vehicleId && entry.vehicleNumber === vehicle.vehicleNumber),
+        );
+        if (!alreadyIncluded) {
+          group.vehicles.push(vehicle);
+        }
+        if (!group.phone && owner.phone) group.phone = owner.phone;
+        if (!group.identityNumber && owner.identityNumber) group.identityNumber = owner.identityNumber;
+        if (!group.address && owner.address) group.address = owner.address;
+        if (!group.type && owner.type) group.type = owner.type;
+        continue;
+      }
+
+      groups.set(key, {
+        key,
+        name: owner.name || '—',
+        type: owner.type,
+        phone: owner.phone,
+        identityNumber: owner.identityNumber,
+        address: owner.address,
+        vehicles: [vehicle],
+      });
+    }
   }
 
   return [...groups.values()].sort((left, right) => left.name.localeCompare(right.name, 'ne'));

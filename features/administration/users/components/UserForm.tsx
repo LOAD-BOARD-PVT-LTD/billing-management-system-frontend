@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
+import { normalizePhoneInput, sanitizePhoneNumberInput } from '@/lib/validation/phone';
 import type {
   PermissionCatalogResource,
   RolePermissionPolicy,
@@ -16,6 +17,7 @@ import type {
 } from '@/features/permissions/types/permission.types';
 import { Role } from '@/types/auth';
 import { userFormSchema, userUpdateSchema } from '../schemas/user.schema';
+import { DUPLICATE_USER_EMAIL_ERROR } from '../services/users.service';
 import type {
   UserFields,
   UserPermissionPolicyUpdate,
@@ -40,6 +42,7 @@ type UserFormTab = 'profile' | 'access';
 const EMPTY_USER: UserFormValues = {
   name: '',
   email: '',
+  phone: '',
   password: '',
   confirmPassword: '',
   role: Role.User,
@@ -71,6 +74,7 @@ export function buildInitialUserFormValues(user?: UserRecord): UserFormValues {
     ...EMPTY_USER,
     name: user.name,
     email: user.email,
+    phone: user.phone?.trim() ?? '',
     role: knownRole ?? (user.role as UserFields['role']),
     branchId: user.branchId ? String(user.branchId) : '',
     status: user.status?.toLowerCase() === 'inactive' ? 'Inactive' : 'Active',
@@ -91,6 +95,7 @@ const EMPTY_POLICIES: readonly RolePermissionPolicy[] = [];
 
 export function UserForm({
   user,
+  existingUsers = [],
   isSaving,
   branches,
   isLoadingBranches,
@@ -110,6 +115,7 @@ export function UserForm({
   onCancel,
 }: {
   user?: UserRecord;
+  existingUsers?: readonly Pick<UserRecord, 'id' | 'email'>[];
   isSaving: boolean;
   branches: BranchRecord[];
   isLoadingBranches: boolean;
@@ -195,6 +201,15 @@ export function UserForm({
     (accessDraft.invoiceRepair.read ? 1 : 0)
     + (accessDraft.vehicleChange.confirmNumberChange ? 1 : 0);
 
+  const normalizedEmail = form.email.trim().toLowerCase();
+  const duplicateEmailUser = useMemo(() => {
+    if (!normalizedEmail) return null;
+    return existingUsers.find(
+      (candidate) => candidate.id !== user?.id && candidate.email.trim().toLowerCase() === normalizedEmail,
+    ) ?? null;
+  }, [existingUsers, normalizedEmail, user?.id]);
+  const duplicateEmailError = duplicateEmailUser ? DUPLICATE_USER_EMAIL_ERROR : null;
+
   const update = <K extends UserFormField>(key: K, value: UserFormValues[K]) => {
     const next = { ...form, [key]: value };
     setForm(next);
@@ -222,6 +237,7 @@ export function UserForm({
         accessDraft,
         {
           assignedBranchId: resolvedFallbackBranchId,
+          role: form.role,
         },
       ),
     };
@@ -235,8 +251,12 @@ export function UserForm({
       const permissionUpdate = buildPermissionUpdate();
       if (user) {
         const result = userUpdateSchema.safeParse(form);
-        if (!result.success) {
-          setErrors(errorsFromIssues(result.error.issues));
+        const nextErrors = errorsFromIssues(result.success ? [] : result.error.issues);
+        if (duplicateEmailError && !nextErrors.email) {
+          nextErrors.email = duplicateEmailError;
+        }
+        if (!result.success || duplicateEmailError) {
+          setErrors(nextErrors);
           setActiveTab('profile');
           return;
         }
@@ -244,6 +264,7 @@ export function UserForm({
         await onUpdate({
           name: result.data.name,
           email: result.data.email,
+          phone: normalizePhoneInput(result.data.phone ?? ''),
           ...(result.data.password ? { password: result.data.password } : {}),
           role: result.data.role,
           branchId: result.data.branchId,
@@ -251,14 +272,19 @@ export function UserForm({
         }, permissionUpdate);
       } else {
         const result = userFormSchema.safeParse(form);
-        if (!result.success) {
-          setErrors(errorsFromIssues(result.error.issues));
+        const nextErrors = errorsFromIssues(result.success ? [] : result.error.issues);
+        if (duplicateEmailError && !nextErrors.email) {
+          nextErrors.email = duplicateEmailError;
+        }
+        if (!result.success || duplicateEmailError) {
+          setErrors(nextErrors);
           setActiveTab('profile');
           return;
         }
         await onSubmit({
           name: result.data.name,
           email: result.data.email,
+          phone: normalizePhoneInput(result.data.phone ?? ''),
           password: result.data.password,
           role: result.data.role,
           branchId: result.data.branchId,
@@ -311,11 +337,15 @@ export function UserForm({
                   autoComplete="email"
                   maxLength={254}
                   value={form.email}
-                  aria-invalid={Boolean(errors.email)}
-                  aria-describedby={errors.email ? 'user-email-error' : undefined}
+                  aria-invalid={Boolean(errors.email || duplicateEmailError)}
+                  aria-describedby={errors.email || duplicateEmailError ? 'user-email-error' : undefined}
                   onChange={(event) => update('email', event.target.value)}
                 />
-                {fieldError('email')}
+                {errors.email
+                  ? fieldError('email')
+                  : duplicateEmailError
+                    ? <p id="user-email-error" role="alert" className="text-xs text-destructive">{duplicateEmailError}</p>
+                    : null}
               </div>
 
               <div className="space-y-1.5">
@@ -330,6 +360,22 @@ export function UserForm({
                   onChange={(event) => update('name', event.target.value)}
                 />
                 {fieldError('name')}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="user-phone">फोन नम्बर (ऐच्छिक)</Label>
+                <Input
+                  id="user-phone"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  value={form.phone ?? ''}
+                  placeholder="9841234567"
+                  aria-invalid={Boolean(errors.phone)}
+                  aria-describedby={errors.phone ? 'user-phone-error' : undefined}
+                  onChange={(event) => update('phone', sanitizePhoneNumberInput(event.target.value))}
+                />
+                {fieldError('phone')}
               </div>
 
               <div className="space-y-1.5">

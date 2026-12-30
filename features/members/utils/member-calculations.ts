@@ -128,9 +128,7 @@ export function calculateMembers(
       ).some((key) => displacedIdentityKeys.has(key)))
       .map(([id]) => id),
   );
-  const activeIds = new Set(
-    [...currentPaidIds].filter((id) => !blacklistedIds.has(id) && !displacedIds.has(id)),
-  );
+  const activeIds = new Set(currentPaidIds);
   const newIds = new Set([...currentYearIds].filter((id) => !previousYearIds.has(id)));
   const inactiveIds = new Set(
     [...billingVehicleIds].filter((id) => (

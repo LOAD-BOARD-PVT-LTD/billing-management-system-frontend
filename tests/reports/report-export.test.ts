@@ -439,13 +439,15 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     assert.ok(receiptsExcelXml.includes('0033'));
 
     const membersTemplate = createMembersExportTemplate();
-    assert.ok(membersTemplate.columns.length === 14);
+    assert.ok(membersTemplate.columns.length === 15);
+    assert.equal(membersTemplate.columns.some((c) => c.id === 'finalDigits'), true);
     assert.equal(membersTemplate.columns.some((c) => c.id === 'tags'), true);
     assert.equal(membersTemplate.columns.some((c) => c.id === 'email'), false);
     assert.equal(membersTemplate.columns.some((c) => c.id === 'branchName'), false);
 
     const blacklistTemplate = createVehicleBlacklistExportTemplate();
-    assert.ok(blacklistTemplate.columns.length === 8);
+    assert.ok(blacklistTemplate.columns.length === 9);
+    assert.equal(blacklistTemplate.columns.some((c) => c.id === 'finalDigits'), true);
   });
 
   it('aligns Amdani totals directly beneath membership (H), other (I), and grand total (J) columns and includes अन्तिम अंक', async () => {
@@ -864,7 +866,7 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     const receiptBranchOnly = makeReceipt('11', { branchName: 'Birgunj Branch' });
     receiptBranchOnly.bill.content.note = '';
 
-    assert.equal(formatFeeHeadWiseRemark(receiptWithNote), 'टिप्पणी विवरण');
+    assert.equal(formatFeeHeadWiseRemark(receiptWithNote), 'Main Branch - टिप्पणी विवरण');
     assert.equal(formatFeeHeadWiseRemark(receiptBranchOnly), 'Birgunj Branch');
 
     const allFeeHeads = [
@@ -887,7 +889,7 @@ describe('Centralized generic report PDF & Excel export engine', () => {
       legendTitle: '2083/84 का सबै शुल्क शीर्षक',
     });
 
-    assert.equal(template.columns.find((col) => col.id === 'fh-fh-b')?.label, '१. विलम्ब शुल्क');
+    assert.equal(template.columns.find((col) => col.id === 'fh-fh-b')?.label, '२. विलम्ब शुल्क');
     assert.deepEqual(template.footerLegend?.items, [
       '१. सदस्यता शुल्क',
       '२. विलम्ब शुल्क',
@@ -903,14 +905,14 @@ describe('Centralized generic report PDF & Excel export engine', () => {
     const noteCol = template.columns.find((col) => col.id === 'note');
     const ownerLines = ownerCol?.pdfValue(rows[0], 0);
     assert.equal(JSON.stringify(ownerLines).includes('9812345678'), false);
-    assert.equal(noteCol?.pdfValue(rows[0], 0), 'टिप्पणी विवरण');
+    assert.equal(noteCol?.pdfValue(rows[0], 0), 'Main Branch - टिप्पणी विवरण');
     assert.equal(noteCol?.pdfValue(rows[1], 1), 'Birgunj Branch');
 
     const excelText = new TextDecoder().decode(generateReportExcelBytes(template, rows));
     assert.ok(excelText.includes('2083/84 का सबै शुल्क शीर्षक'));
     assert.ok(excelText.includes('१. सदस्यता शुल्क'));
     assert.ok(excelText.includes('४. प्रवेश सहयोग'));
-    assert.ok(excelText.includes('टिप्पणी विवरण'));
+    assert.ok(excelText.includes('Main Branch - टिप्पणी विवरण'));
 
     const pdfBytes = await generateReportPdfBytes(template, rows, { loadAsset: loadLocalAsset });
     assert.equal(String.fromCharCode(...pdfBytes.slice(0, 5)), '%PDF-');

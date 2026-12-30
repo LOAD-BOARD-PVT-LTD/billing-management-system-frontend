@@ -33,12 +33,14 @@ export function getRelatedMembershipBills(
 		.filter((receipt) => {
 			if (receipt.billingType !== 'MEMBERSHIP' || receipt.status !== 'PAID') return false;
 			const billVehicleId = receipt.bill.content.vehicle.id.trim().toLocaleLowerCase();
+			if (billVehicleId && vehicleIds.size > 0) {
+				return vehicleIds.has(billVehicleId);
+			}
 			const billVehicleNumber = normalizeVehicleKey(
 				receipt.bill.content.vehicle.vehicleNumber || receipt.vehicleNumber,
 			);
 			const currentVehicleNumber = normalizeVehicleKey(text(receipt.currentVehicleNumber));
-			return (billVehicleId && vehicleIds.has(billVehicleId))
-				|| (billVehicleNumber && vehicleNumbers.has(billVehicleNumber))
+			return (billVehicleNumber && vehicleNumbers.has(billVehicleNumber))
 				|| (currentVehicleNumber && vehicleNumbers.has(currentVehicleNumber));
 		})
 		.sort((left, right) => {
@@ -58,12 +60,14 @@ export function hasVehicleBillingHistory(
 	return receipts.some((receipt) => {
 		if (receipt.billingType !== 'MEMBERSHIP' || receipt.status !== 'PAID') return false;
 		const billVehicleId = receipt.bill.content.vehicle.id.trim().toLocaleLowerCase();
+		if (billVehicleId && normalizedIds.size > 0) {
+			return normalizedIds.has(billVehicleId);
+		}
 		const billVehicleNumber = normalizeVehicleKey(
 			receipt.bill.content.vehicle.vehicleNumber || receipt.vehicleNumber,
 		);
 		const currentVehicleNumber = normalizeVehicleKey(text(receipt.currentVehicleNumber));
-		return (billVehicleId && normalizedIds.has(billVehicleId))
-			|| (billVehicleNumber && normalizedNumbers.has(billVehicleNumber))
+		return (billVehicleNumber && normalizedNumbers.has(billVehicleNumber))
 			|| (currentVehicleNumber && normalizedNumbers.has(currentVehicleNumber));
 	});
 }

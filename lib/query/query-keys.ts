@@ -143,15 +143,17 @@ export const globalSearchKeys = {
 
 export const reportsKeys = {
   all: ['reports'] as const,
-  filterOptions: (reportType?: string, fiscalYear?: string) => (
-    reportType
+  filterOptions: (reportType?: string, fiscalYear?: string, branch?: string) => {
+    const base = reportType
       ? (fiscalYear
         ? [...reportsKeys.all, 'filter-options', reportType, fiscalYear] as const
         : [...reportsKeys.all, 'filter-options', reportType] as const)
       : (fiscalYear
         ? [...reportsKeys.all, 'filter-options', 'default', fiscalYear] as const
-        : [...reportsKeys.all, 'filter-options'] as const)
-  ),
+        : [...reportsKeys.all, 'filter-options'] as const);
+    const normalizedBranch = branch?.trim();
+    return normalizedBranch ? ([...base, normalizedBranch] as const) : base;
+  },
   income: (params?: Record<string, unknown>) => [...reportsKeys.all, 'income', params ?? {}] as const,
   feeHeadWise: (params?: Record<string, unknown>) => [...reportsKeys.all, 'fee-head-wise', params ?? {}] as const,
   vehicleCategory: (params?: Record<string, unknown>) => [...reportsKeys.all, 'vehicle-category', params ?? {}] as const,

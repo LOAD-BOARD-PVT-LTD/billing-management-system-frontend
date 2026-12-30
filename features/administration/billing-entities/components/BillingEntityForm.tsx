@@ -21,7 +21,7 @@ import {
 } from '../schemas/billing-entity.schema';
 import type { BillingEntityFields, BillingEntityRecord } from '../types/billing-entity.types';
 
-const fields: { key: keyof Omit<BillingEntityFields, 'status' | 'isDefault'>; label: string; required?: boolean }[] = [
+const fields: { key: keyof Omit<BillingEntityFields, 'status' | 'isDefault' | 'logoUrl'>; label: string; required?: boolean }[] = [
   { key: 'entity', label: 'Entity name', required: true },
   { key: 'registrationNumber', label: 'Registration Number', required: true },
   { key: 'panNumber', label: 'PAN number', required: true },
@@ -36,6 +36,7 @@ export function BillingEntityForm({
   initialValue,
   existingEntities = [],
   editingId,
+  allowDefaultToggle = true,
   isSubmitting,
   onSubmit,
   onCancel,
@@ -43,6 +44,7 @@ export function BillingEntityForm({
   initialValue: BillingEntityFields;
   existingEntities?: readonly Pick<BillingEntityRecord, 'id' | 'entity'>[];
   editingId?: string;
+  allowDefaultToggle?: boolean;
   isSubmitting: boolean;
   onSubmit: (fields: BillingEntityFields) => Promise<void>;
   onCancel: () => void;
@@ -162,12 +164,17 @@ export function BillingEntityForm({
           <label className="flex items-center gap-2 text-sm font-medium text-foreground">
             <input
               type="checkbox"
-              checked={form.isDefault}
-              disabled={form.status !== 'ACTIVE'}
+              checked={allowDefaultToggle ? form.isDefault : false}
+              disabled={form.status !== 'ACTIVE' || !allowDefaultToggle}
               onChange={(event) => update('isDefault', event.target.checked)}
               className="size-4 accent-primary"
             />
-            <span>Default billing entity</span>
+            <span>
+              Default billing entity
+              {!allowDefaultToggle ? (
+                <span className="ml-1 text-xs font-normal text-muted-foreground">(SuperAdmin only)</span>
+              ) : null}
+            </span>
           </label>
           <label className="space-y-1.5 text-sm font-medium text-foreground sm:col-span-2">
             <span>Address *</span>

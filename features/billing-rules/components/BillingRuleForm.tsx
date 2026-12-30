@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { getFocusedAmountDraft } from '@/features/billing/utils/amount-input';
 import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
 import { FileUploader, toStoredFileReference, type StoredFileReference, type UploadedFileReference } from '@/shared/files';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
@@ -749,6 +750,17 @@ export function BillingRuleForm({
                     min="0"
                     step="0.01"
                     value={row.amount}
+                    onFocus={() => {
+                      const focused = getFocusedAmountDraft(row.amount);
+                      if (focused !== row.amount) {
+                        setCommonRows((rows) => rows.map((item) => item.id === row.id ? { ...item, amount: focused } : item));
+                      }
+                    }}
+                    onBlur={() => {
+                      if (!row.amount.trim()) {
+                        setCommonRows((rows) => rows.map((item) => item.id === row.id ? { ...item, amount: '0' } : item));
+                      }
+                    }}
                     onChange={(event) => {
                       setCommonRows((rows) => rows.map((item) => item.id === row.id ? { ...item, amount: event.target.value } : item));
                       clearFieldError(`${row.id}.amount`);
@@ -836,6 +848,17 @@ export function BillingRuleForm({
                     min="0"
                     step="0.01"
                     value={amount}
+                    onFocus={() => {
+                      const focused = getFocusedAmountDraft(amount);
+                      if (focused !== amount) {
+                        setAmount(focused);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (!amount.trim()) {
+                        setAmount('0');
+                      }
+                    }}
                     onChange={(event) => {
                       setAmount(event.target.value);
                       clearFieldError('amount');

@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
 import { Textarea } from '@/components/ui/textarea';
+import { getFocusedAmountDraft } from '@/features/billing/utils/amount-input';
 import type { ReceiptCorrection } from '@/features/receipts/api/bill-resource.api';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { formatReceiptDate } from '@/features/receipts/utils/receipt-date';
@@ -367,6 +368,31 @@ export function ReceiptRepairView({
 														required
 														aria-invalid={!draftValid ? 'true' : undefined}
 														value={draft}
+														onFocus={() => {
+															const focusedDraft = getFocusedAmountDraft(draft);
+															if (focusedDraft !== draft) {
+																setAmountDrafts((current) => {
+																	const next = correctionValues.items.map((it, idx) => current[idx] ?? String(it.amount));
+																	next[index] = focusedDraft;
+																	return next;
+																});
+															}
+														}}
+														onBlur={() => {
+															if (!draft.trim()) {
+																setAmountDrafts((current) => {
+																	const next = correctionValues.items.map((it, idx) => current[idx] ?? String(it.amount));
+																	next[index] = '0';
+																	return next;
+																});
+																setCorrection({
+																	...correctionValues,
+																	items: correctionValues.items.map((current, itemIndex) => (
+																		itemIndex === index ? { ...current, amount: 0 } : current
+																	)),
+																});
+															}
+														}}
 														onChange={(event) => {
 															const rawValue = event.target.value;
 															setAmountDrafts((current) => {

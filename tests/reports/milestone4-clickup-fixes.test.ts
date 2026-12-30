@@ -118,7 +118,8 @@ describe('Milestone 4 ClickUp report fixes', () => {
     const incomeSource = readWorkspaceFile('features', 'reports', 'components', 'IncomeReportPage.tsx');
     assert.ok(incomeSource.includes("direction: hasDateFilter ? 'asc' : 'desc'"));
     assert.ok(incomeSource.includes('resolveIncomeReportSortOnDateFilterChange'));
-    assert.ok(incomeSource.includes('sortBy: sortColumn'));
+    assert.ok(incomeSource.includes('const effectiveSortBy = sortState.manualOverride ? sortColumn : filters.dateBasis;'));
+    assert.ok(incomeSource.includes('sortBy: effectiveSortBy'));
     assert.ok(incomeSource.includes("sortDir: sortDirection ?? 'asc'"));
 
     // Dynamic date filter activation switches cleared-date desc/manual sort back to chronological FIFO asc
@@ -153,9 +154,10 @@ describe('Milestone 4 ClickUp report fixes', () => {
     );
 
     const feeHeadSource = readWorkspaceFile('features', 'reports', 'components', 'FeeHeadWiseReportPage.tsx');
-    assert.ok(feeHeadSource.includes("useState<'asc' | 'desc'>('desc')"));
+    assert.ok(feeHeadSource.includes("direction: hasDateFilter ? 'asc' : 'desc'"));
     assert.ok(feeHeadSource.includes('sortFeeHeadReportRows('));
-    assert.ok(feeHeadSource.includes('groupFeeHeadReportRowsByDate(pageRows, false)'));
+    assert.ok(feeHeadSource.includes('groupFeeHeadReportRowsByDate(pageRows, true)'));
+    assert.ok(feeHeadSource.includes('manualReceiptSort'));
   });
 
   it('#35: supports multi-select branches in BranchMultiSelect, ReportFiltersCard, filterMahasangReceipts, and POST body', () => {
@@ -253,9 +255,18 @@ describe('Milestone 4 ClickUp report fixes', () => {
       resolveAmdaniRemarks({
         note: '',
         branchName: 'चितवन शाखा',
-        itemTitles: ['मासिक दुर्घटना शुल्क'],
+        billingTitle: 'मासिक दुर्घटना शुल्क',
       }),
       'चितवन शाखा',
+    );
+    // FE-24: non-masik-durghatana billingTitle ignores itemTitles so branch does not leak into सामान्य/other rows
+    assert.equal(
+      resolveAmdaniRemarks({
+        note: '',
+        branchName: 'चितवन शाखा',
+        itemTitles: ['मासिक दुर्घटना शुल्क'],
+      }),
+      '-',
     );
     assert.equal(
       resolveAmdaniRemarks({
@@ -282,8 +293,13 @@ describe('Milestone 4 ClickUp report fixes', () => {
 
     const serverExportRows = buildAmdaniExportRowsFromIncomeRows(
       [makeIncomeRow({ branchName: 'Pathlaiya', note: 'बैंक जम्मा', feeTitle: 'मासिक दुर्घटना शुल्क' })],
+      { billingTitle: 'मासिक दुर्घटना शुल्क' },
     );
     assert.equal(serverExportRows[0].remarks, 'Pathlaiya - बैंक जम्मा');
+    const nonSpecialServerRows = buildAmdaniExportRowsFromIncomeRows(
+      [makeIncomeRow({ branchName: 'Pathlaiya', note: 'बैंक जम्मा', feeTitle: 'सदस्यता शुल्क' })],
+    );
+    assert.equal(nonSpecialServerRows[0].remarks, 'बैंक जम्मा');
 
     const template = createAmdaniReportTemplate({ header: sharedHeader, filename: 'amdani-kaifiyat' });
     const excelXml = new TextDecoder().decode(generateReportExcelBytes(template, exportRows));
@@ -335,7 +351,7 @@ describe('Milestone 4 ClickUp report fixes', () => {
       serverBranches: ['MAIN', 'चितवन शाखा'],
       authUser: { id: 'a1', email: 'admin@test.com', name: 'Admin', role: Role.Admin },
     });
-    assert.deepEqual(branches, ['चितवन शाखा', 'मुख्य शाखा', 'वीरगञ्ज शाखा']);
+    assert.deepEqual(branches, ['चितवन शाखा', 'बन्द शाखा', 'मुख्य शाखा', 'वीरगञ्ज शाखा']);
 
     const users = buildReportUserOptions({
       systemUsers: [
@@ -347,15 +363,15 @@ describe('Milestone 4 ClickUp report fixes', () => {
     assert.deepEqual(users, ['Admin User', 'Branch Cashier']);
 
     const feeHeadSource = readWorkspaceFile('features', 'reports', 'components', 'FeeHeadWiseReportPage.tsx');
-    assert.ok(feeHeadSource.includes('showBranchFilter={false}'));
-    assert.ok(feeHeadSource.includes('showUserFilter={false}'));
+    assert.ok(feeHeadSource.includes('showBranchFilter={canShowBranchFilter}'));
+    assert.ok(feeHeadSource.includes('showUserFilter={canShowUserFilter}'));
 
     const vehicleCatSource = readWorkspaceFile('features', 'reports', 'components', 'VehicleCategoryReportPage.tsx');
-    assert.ok(vehicleCatSource.includes('showBranchFilter={false}'));
+    assert.ok(vehicleCatSource.includes('showBranchFilter={branchBehavior.showBranchFilter}'));
 
     const incomeSource = readWorkspaceFile('features', 'reports', 'components', 'IncomeReportPage.tsx');
     assert.ok(incomeSource.includes('showBranchFilter={branchBehavior.showBranchFilter}'));
-    assert.ok(incomeSource.includes('showUserFilter={false}'));
+    assert.ok(incomeSource.includes('showUserFilter={canShowUserFilter}'));
 
     const mahasangSource = readWorkspaceFile('features', 'reports', 'components', 'MahasangReportPage.tsx');
     assert.ok(mahasangSource.includes('showBranchFilter={!branchScope.isAssignedBranchUser && showBranchFilter}'));

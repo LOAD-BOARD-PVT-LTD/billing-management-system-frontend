@@ -1,3 +1,4 @@
+import { isAdminOrSuperAdminRole } from '@/features/permissions/utils/normalize-permissions';
 import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
 import type { UserRecord } from '@/features/administration/users/types/user.types';
 import type { FeeHead, FiscalYear } from '@/features/billing-rules/model/types';
@@ -113,12 +114,12 @@ export function buildReportBranchOptions(params: {
     includeAllBranches = false,
   } = params;
 
-  const activeSystemBranches = systemBranches.filter((branch) => branch.status !== 'INACTIVE');
+  const knownSystemBranches = systemBranches;
   const canonicalizeBranchName = (rawName: string | null | undefined): string => {
     const trimmed = String(rawName ?? '').trim();
     if (!trimmed) return '';
     const key = normalizeKey(trimmed);
-    const matched = activeSystemBranches.find((branch) => (
+    const matched = knownSystemBranches.find((branch) => (
       [branch.id, branch.code, branch.name].some((token) => token && normalizeKey(token) === key)
     ));
     return matched ? matched.name.trim() : trimmed;
@@ -126,7 +127,7 @@ export function buildReportBranchOptions(params: {
 
   if (allowedBranchIds && allowedBranchIds.length > 0 && !allowedBranchIds.includes('*')) {
     const allowedSet = new Set(allowedBranchIds.map((item) => normalizeKey(item)));
-    const permittedBranches = activeSystemBranches
+    const permittedBranches = knownSystemBranches
       .filter((branch) => allowedSet.has(normalizeKey(branch.id)) || allowedSet.has(normalizeKey(branch.name)))
       .map((branch) => branch.name);
     if (permittedBranches.length > 0) {
@@ -135,7 +136,7 @@ export function buildReportBranchOptions(params: {
   }
 
   const isNonAdmin = !includeAllBranches
-    && Boolean(authUser?.role && normalizeKey(authUser.role) !== 'admin');
+    && Boolean(authUser?.role && !isAdminOrSuperAdminRole(authUser.role));
 
   if (isNonAdmin && authUser) {
     const matchedUser = systemUsers.find((user) => (
@@ -153,7 +154,7 @@ export function buildReportBranchOptions(params: {
   }
 
   return collectSortedUnique([
-    ...activeSystemBranches.map((branch) => branch.name),
+    ...knownSystemBranches.map((branch) => branch.name),
     ...serverBranches.map((branch) => canonicalizeBranchName(branch)),
     ...receipts.map((receipt) => canonicalizeBranchName(receipt.branchName)),
   ]);
@@ -216,14 +217,12 @@ export function buildReportUserOptions(params: {
     const key = normalizeKey(label);
     if (!byKey.has(key)) byKey.set(key, label);
   }
-  if (!isBranchScoped) {
-    for (const rawUser of serverUsers) {
-      if (!isDisplayableValue(rawUser)) continue;
-      const trimmed = rawUser.trim();
-      const key = normalizeKey(trimmed);
-      if (aliasedEmailKeys.has(key)) continue;
-      if (!byKey.has(key)) byKey.set(key, trimmed);
-    }
+  for (const rawUser of serverUsers) {
+    if (!isDisplayableValue(rawUser)) continue;
+    const trimmed = rawUser.trim();
+    const key = normalizeKey(trimmed);
+    if (aliasedEmailKeys.has(key)) continue;
+    if (!byKey.has(key)) byKey.set(key, trimmed);
   }
   for (const receipt of scopedReceipts) {
     if (!isDisplayableValue(receipt.userName)) continue;

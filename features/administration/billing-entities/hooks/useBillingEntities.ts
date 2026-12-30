@@ -34,34 +34,72 @@ export function useBillingEntities(options?: { enabled?: boolean }) {
     mutationFn: (fields: BillingEntityFields) => (
       createBillingEntity(fields, hasBootstrapBillingEntities ? bootstrapEntities : undefined)
     ),
-    onSuccess: () => Promise.all([
-      queryClient.invalidateQueries({ queryKey: BILLING_ENTITIES_QUERY_KEY }),
-      queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
-    ]),
+    onSuccess: async (created) => {
+      queryClient.setQueryData<Awaited<ReturnType<typeof fetchBillingEntities>>>(
+        BILLING_ENTITIES_QUERY_KEY,
+        (current) => {
+          const base = current ?? (hasBootstrapBillingEntities ? bootstrapEntities : undefined) ?? [];
+          const filtered = base.filter((item) => item.id !== created.id);
+          return [...filtered, created];
+        },
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: BILLING_ENTITIES_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
+      ]);
+      if (hasBootstrapBillingEntities) {
+        await refetchBootstrap();
+      }
+    },
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, fields }: { id: string; fields: BillingEntityFields }) => (
       updateBillingEntity(id, fields, hasBootstrapBillingEntities ? bootstrapEntities : undefined)
     ),
-    onSuccess: () => Promise.all([
-      queryClient.invalidateQueries({ queryKey: BILLING_ENTITIES_QUERY_KEY }),
-      queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
-    ]),
+    onSuccess: async (_data, { id, fields }) => {
+      const normalizedLogoUrl = fields.logoUrl?.trim() || undefined;
+      queryClient.setQueryData<Awaited<ReturnType<typeof fetchBillingEntities>>>(
+        BILLING_ENTITIES_QUERY_KEY,
+        (current) => {
+          const base = current ?? (hasBootstrapBillingEntities ? bootstrapEntities : undefined);
+          if (!base) return current;
+          return base.map((item) => (
+            item.id === id
+              ? {
+                  ...item,
+                  ...fields,
+                  id,
+                  logoUrl: normalizedLogoUrl,
+                }
+              : item
+          ));
+        },
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: BILLING_ENTITIES_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
+      ]);
+      if (hasBootstrapBillingEntities) {
+        await refetchBootstrap();
+      }
+    },
   });
 
   const reload = async () => {
-    await queryClient.invalidateQueries({ queryKey: BILLING_ENTITIES_QUERY_KEY });
-    await queryClient.invalidateQueries({ queryKey: bootstrapKeys.all });
     if (hasBootstrapBillingEntities) {
-      const [bootstrapResult] = await Promise.all([
+      const [bootstrapResult, entitiesResult] = await Promise.all([
         refetchBootstrap(),
         queryClient.fetchQuery({
           queryKey: BILLING_ENTITIES_QUERY_KEY,
           queryFn: fetchBillingEntities,
+          staleTime: 0,
         }).then(() => ({ error: null })).catch((err: unknown) => ({ error: err })),
       ]);
-      return bootstrapResult;
+      return {
+        ...bootstrapResult,
+        error: entitiesResult.error ?? bootstrapResult.error,
+      };
     }
     return query.refetch();
   };

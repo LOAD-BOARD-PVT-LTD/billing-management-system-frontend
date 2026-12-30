@@ -42,6 +42,7 @@ export interface OnboardSanghTenantInput {
   phoneNumber?: string;
   hotlineNumber?: string;
   website?: string;
+  logoUrl?: string;
   address?: string;
   regionalOfficeText?: string;
   organizationPurpose?: string;
@@ -681,6 +682,7 @@ export async function onboardSanghTenant(
           panNumber: input.panNumber?.trim() ?? '',
           defaultBranchCode: mainBranchCode,
           defaultBranchName: mainBranchName,
+          ...(input.logoUrl?.trim() ? { logoUrl: input.logoUrl.trim() } : {}),
           contactBranches,
         },
       },
@@ -698,6 +700,7 @@ export async function onboardSanghTenant(
         'PAN number': input.panNumber?.trim() ?? '',
         'Registration Number': input.registrationNumber?.trim() ?? '',
         Website: input.website?.trim() ?? '',
+        ...(input.logoUrl?.trim() ? { logoUrl: input.logoUrl.trim() } : {}),
         'Hotline Number': input.hotlineNumber?.trim() ?? '',
       },
     ],

@@ -5,10 +5,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TenantLogoAvatar } from '@/features/platform/components/TenantLogoAvatar';
 import type { VatSettings } from '@/features/settings/api/vat-settings.api';
 import { resolveVatRatePct } from '@/lib/receipts/vat-apply-rule';
 import { toNepaliDigits } from '@/utils/numbers';
 import type { BillingEntityRecord, BillingEntityStatus } from '../types/billing-entity.types';
+
+export const DEFAULT_TENANT_FALLBACK_ENTITY_ID = '__organization_default_entity__';
 
 export function isBillingEntityVatApplied(
   entityId: string,
@@ -25,12 +28,16 @@ export function isBillingEntityVatApplied(
 export function BillingEntitiesTable({
   rows,
   vatSettings,
+  canManageEntities = true,
+  canManagePrimaryEntity = true,
   onEdit,
   onStatusChange,
   isSaving,
 }: {
   rows: BillingEntityRecord[];
   vatSettings?: VatSettings;
+  canManageEntities?: boolean;
+  canManagePrimaryEntity?: boolean;
   onEdit: (record: BillingEntityRecord) => void;
   onStatusChange: (record: BillingEntityRecord, status: BillingEntityStatus) => void;
   isSaving: boolean;
@@ -53,11 +60,39 @@ export function BillingEntitiesTable({
         <TableBody>
           {rows.map((record) => {
             const isVatApplied = isBillingEntityVatApplied(record.id, vatSettings);
+            const isConfigFallbackPrimary = record.id === DEFAULT_TENANT_FALLBACK_ENTITY_ID;
+            const isPrimaryLocked = isConfigFallbackPrimary || (record.isDefault && (!canManageEntities || !canManagePrimaryEntity));
+            const isRowLocked = !canManageEntities || isPrimaryLocked;
+            const editLockedTitle = isPrimaryLocked
+              ? 'मुख्य Entity SuperAdmin प्लेटफर्मबाट मात्र सम्पादन गर्न मिल्छ।'
+              : isRowLocked
+                ? 'Billing Entity SuperAdmin प्लेटफर्मबाट मात्र सम्पादन गर्न मिल्छ।'
+                : undefined;
             return (
-            <TableRow key={record.id} zebra>
+            <TableRow
+              key={record.id}
+              zebra
+              className={isRowLocked ? 'bg-muted/35 opacity-75' : undefined}
+            >
               <TableCell>
-                <div className="font-medium text-foreground">{record.entity}</div>
-                <div className="text-xs text-muted-foreground">{record.email}</div>
+                <div className="flex items-center gap-2.5">
+                  {record.logoUrl ? (
+                    <TenantLogoAvatar
+                      logoUrl={record.logoUrl}
+                      name={record.entity}
+                      size="sm"
+                      tone="light"
+                    />
+                  ) : null}
+                  <div className="min-w-0">
+                    <div className="font-medium text-foreground">{record.entity}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {isPrimaryLocked
+                        ? 'मुख्य Entity SuperAdmin / organization configuration बाट व्यवस्थापन हुन्छ।'
+                        : record.email}
+                    </div>
+                  </div>
+                </div>
               </TableCell>
               <TableCell>
                 <div>{record.registrationNumber}</div>
@@ -90,7 +125,7 @@ export function BillingEntitiesTable({
               <TableCell>
                 <Select
                   value={record.status}
-                  disabled={isSaving}
+                  disabled={isSaving || isRowLocked}
                   onValueChange={(value) => onStatusChange(
                     record,
                     value === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
@@ -116,6 +151,8 @@ export function BillingEntitiesTable({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
+                    disabled={isRowLocked}
+                    title={editLockedTitle}
                     aria-label={`Edit ${record.entity}`}
                     onClick={() => onEdit(record)}
                   >

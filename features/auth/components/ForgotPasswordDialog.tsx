@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import { AlertCircle, CheckCircle2, Info, KeyRound, Mail } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -130,6 +130,18 @@ export function ForgotPasswordDialog({
   const [isLoading, setIsLoading] = useState(false);
   const [outcome, setOutcome] = useState<ForgotPasswordOutcome | null>(null);
   const [resetMessage, setResetMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setEmail(initialEmail);
+    setStep('request');
+    setToken('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setOutcome(null);
+    setResetMessage(null);
+  }, [initialEmail, open]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {

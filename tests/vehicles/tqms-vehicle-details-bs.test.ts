@@ -1,5 +1,7 @@
 import { afterEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createElement } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 
@@ -308,8 +310,6 @@ describe('TQMS vehicle details & documents BS conversion', () => {
     if (TQMS_BASE_URL) {
       assertContainsText(fallbackHtml, '/admin/vehicle/view/36113#bluebookdetails');
     }
-    const fs = require('node:fs') as typeof import('node:fs');
-    const path = require('node:path') as typeof import('node:path');
     const vehicleSummarySource = fs.readFileSync(
       path.join(process.cwd(), 'features', 'billing', 'components', 'vehicle-summary', 'VehicleSummary.tsx'),
       'utf8',

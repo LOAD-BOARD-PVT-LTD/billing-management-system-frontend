@@ -20,7 +20,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { TableActionIconButton } from '@/components/ui/table-action-icon-button';
 import { useToast } from '@/components/ui/use-toast';
 import type { BillingEntityFields } from '@/features/administration/billing-entities/types/billing-entity.types';
-import { OrganizationFormDialog } from '@/features/platform/components/OrganizationFormDialog';
+import { OrganizationFormPanel } from '@/features/platform/components/OrganizationFormPanel';
+import { TenantLogoAvatar } from '@/features/platform/components/TenantLogoAvatar';
 import { usePlatformOverview } from '@/features/platform/hooks/usePlatformOverview';
 import { useTenantContext } from '@/contexts/tenant-context';
 import type {
@@ -54,8 +55,11 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
   const [statusFilter, setStatusFilter] = useState<'ALL' | PlatformOrganizationStatus>('ALL');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editing, setEditing] = useState<PlatformOrganizationSummary | null>(null);
+  const [editorState, setEditorState] = useState<
+    | { mode: 'create'; organization: null }
+    | { mode: 'edit'; organization: PlatformOrganizationSummary }
+    | null
+  >(null);
   const router = useRouter();
   const { toast } = useToast();
   const {
@@ -84,18 +88,16 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
   const pageRows = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const openCreate = () => {
-    setEditing(null);
-    setDialogOpen(true);
+    setEditorState({ mode: 'create', organization: null });
   };
 
   const openEdit = (organization: PlatformOrganizationSummary) => {
-    setEditing(organization);
-    setDialogOpen(true);
+    setEditorState({ mode: 'edit', organization });
   };
 
   const handleSave = async (fields: BillingEntityFields) => {
-    if (editing) {
-      await updateOrganization(editing.id, fields);
+    if (editorState?.mode === 'edit') {
+      await updateOrganization(editorState.organization.id, fields);
       toast({
         title: 'Organization updated',
         description: `${fields.entity} changes have been saved.`,
@@ -108,8 +110,7 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
       });
       setPage(1);
     }
-    setDialogOpen(false);
-    setEditing(null);
+    setEditorState(null);
   };
 
   const handleToggleStatus = async (organization: PlatformOrganizationSummary) => {
@@ -170,7 +171,18 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
         </div>
       </div>
 
-      <Card className="rounded-xl border-border/80 bg-white p-4 shadow-none">
+      {editorState ? (
+        <OrganizationFormPanel
+          key={editorState.mode === 'edit' ? `edit:${editorState.organization.id}` : 'create'}
+          initialValues={editorState.organization?.rawEntity ?? null}
+          mode={editorState.mode}
+          isSaving={isSavingOrganization}
+          onSubmit={handleSave}
+          onCancel={() => setEditorState(null)}
+        />
+      ) : (
+        <>
+          <Card className="rounded-xl border-border/80 bg-white p-4 shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-[#111215]">
@@ -292,21 +304,51 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
                 pageRows.map((organization) => (
                   <tr key={organization.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          className="block max-w-[18rem] truncate text-left font-medium hover:text-[#EA5A29]"
-                          onClick={() => router.push(`/platform/organizations/${encodeURIComponent(organization.id)}`)}
-                        >
-                          {organization.name}
-                        </button>
-                        {organization.isDefault ? (
-                          <Badge variant="outline" size="sm" className="text-[9px]">
-                            Primary
-                          </Badge>
+                      <div className="flex items-center gap-2.5">
+                        {organization.logoUrl ? (
+                          <TenantLogoAvatar
+                            logoUrl={organization.logoUrl}
+                            name={organization.name}
+                            size="sm"
+                            tone="light"
+                          />
                         ) : null}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              className="block max-w-[18rem] truncate text-left font-medium hover:text-[#EA5A29]"
+                              onClick={() => router.push(`/platform/organizations/${encodeURIComponent(organization.id)}`)}
+                            >
+                              {organization.name}
+                            </button>
+                            {organization.isDefault ? (
+                              <Badge variant="outline" size="sm" className="text-[9px]">
+                                Primary
+                              </Badge>
+                            ) : null}
+                            {organization.sanghBranch ? (
+                              <Badge
+                                variant="outline"
+                                size="sm"
+                                className="max-w-36 truncate border-emerald-200 bg-emerald-50 text-[9px] text-emerald-700"
+                                title={organization.sanghBranch}
+                              >
+                                {organization.sanghBranch}
+                              </Badge>
+                            ) : organization.isDefault ? (
+                              <Badge
+                                variant="outline"
+                                size="sm"
+                                className="border-amber-200 bg-amber-50 text-[9px] text-amber-800"
+                              >
+                                Tenant unassigned
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <span className="text-[10px] text-muted-foreground">{organization.identifier}</span>
+                        </div>
                       </div>
-                      <span className="text-[10px] text-muted-foreground">{organization.identifier}</span>
                     </td>
                     <td className="px-3 py-3">
                       <span className={cn('rounded-full px-2 py-1 text-[10px] font-medium ring-1 ring-inset', statusClass(organization.status))}>
@@ -375,18 +417,8 @@ export function OrganizationDirectory({ initialSearch = '' }: { initialSearch?: 
           }}
         />
       </Card>
-
-      <OrganizationFormDialog
-        open={dialogOpen}
-        onOpenChange={(open) => {
-          setDialogOpen(open);
-          if (!open) setEditing(null);
-        }}
-        initialValues={editing?.rawEntity ?? null}
-        mode={editing ? 'edit' : 'create'}
-        isSaving={isSavingOrganization}
-        onSubmit={handleSave}
-      />
+        </>
+      )}
     </div>
   );
 }

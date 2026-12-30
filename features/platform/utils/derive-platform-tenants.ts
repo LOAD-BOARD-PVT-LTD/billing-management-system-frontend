@@ -169,6 +169,8 @@ export function derivePlatformOrganizations(input: {
         hotlineNumber: entity.hotlineNumber.trim(),
         website: entity.website.trim(),
         address: entity.address.trim(),
+        logoUrl: entity.logoUrl?.trim() ?? '',
+        sanghBranch: entity.sanghBranch?.trim() ?? '',
         branches: entityBranches,
         branchCount: entityBranches.length,
         activeBranchCount: entityBranches.filter((branch) => branch.status === 'ACTIVE').length,

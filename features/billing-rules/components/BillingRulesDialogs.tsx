@@ -8,6 +8,7 @@ import type { VehicleTypeRecord } from '@/features/vehicle/type/types/vehicle-ty
 
 export interface BillingRulesDialogsProps {
   viewingRule: BillingRule | null;
+  viewingBillingEntityIds?: string[];
   onCloseViewingRule: () => void;
   statusRule: BillingRule | null;
   onCloseStatusRule: () => void;
@@ -25,6 +26,7 @@ export interface BillingRulesDialogsProps {
 
 export function BillingRulesDialogs({
   viewingRule,
+  viewingBillingEntityIds,
   onCloseViewingRule,
   statusRule,
   onCloseStatusRule,
@@ -45,6 +47,7 @@ export function BillingRulesDialogs({
         open={Boolean(viewingRule)}
         onOpenChange={(open) => { if (!open) onCloseViewingRule(); }}
         rule={viewingRule}
+        billingEntityIds={viewingBillingEntityIds}
         feeHeads={feeHeads}
         fiscalYears={fiscalYears}
         billingEntities={billingEntities}

@@ -266,7 +266,7 @@ export function findDuplicateBranchByName<T extends Pick<BranchRecord, 'id' | 'n
 }
 
 export type BranchValidationIssue = {
-  field?: 'name' | 'code' | 'phone';
+  field?: 'name' | 'code' | 'phone' | 'billingEntityIds';
   code?: string;
   message: string;
 };
@@ -276,6 +276,7 @@ export function validateBranch(
   options?: {
     existingBranches?: readonly Pick<BranchRecord, 'id' | 'name' | 'code'>[];
     excludeId?: string;
+    requireBillingEntity?: boolean;
   },
 ): BranchValidationIssue | null {
   if (!fields.name.trim() || !fields.code.trim()) {
@@ -288,6 +289,14 @@ export function validateBranch(
       field: 'phone',
       code: 'INVALID_PHONE',
       message: phoneError,
+    };
+  }
+
+  if (options?.requireBillingEntity && fields.billingEntityIds.length === 0) {
+    return {
+      field: 'billingEntityIds',
+      code: 'BILLING_ENTITY_REQUIRED',
+      message: 'कम्तीमा एउटा सक्रिय बिलिङ इकाइ छान्नुहोस्।',
     };
   }
 

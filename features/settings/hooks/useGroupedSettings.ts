@@ -11,6 +11,8 @@ import {
   buildGroupedSettingsDocumentFromResolved,
   fetchGroupedSettingsDocument,
   hasResolvedGeneralBillingSetting,
+  hasResolvedLodbodIntegrationSetting,
+  hasResolvedReceiptTemplateSetting,
   type GroupedSettingsDocument,
 } from '@/features/settings/api/grouped-settings.api';
 import { bootstrapKeys, settingsKeys } from '@/lib/query/query-keys';
@@ -19,6 +21,8 @@ export interface UseGroupedSettingsQueryOptions {
   enabled?: boolean;
   requireFullDocument?: boolean;
   requireGeneralBilling?: boolean;
+  requireLodbodIntegration?: boolean;
+  requireReceiptTemplate?: boolean;
 }
 
 export function useGroupedSettingsQuery<TSelected = GroupedSettingsDocument>(
@@ -40,6 +44,14 @@ export function useGroupedSettingsQuery<TSelected = GroupedSettingsDocument>(
     || (
       options?.requireGeneralBilling === true
       && !hasResolvedGeneralBillingSetting(bootstrap?.settingsResolved)
+    )
+    || (
+      options?.requireLodbodIntegration === true
+      && !hasResolvedLodbodIntegrationSetting(bootstrap?.settingsResolved)
+    )
+    || (
+      options?.requireReceiptTemplate === true
+      && !hasResolvedReceiptTemplateSetting(bootstrap?.settingsResolved)
     );
   const resolvedDocument = useMemo(
     () => (requireFullDocument ? null : buildGroupedSettingsDocumentFromResolved(bootstrap?.settingsResolved)),

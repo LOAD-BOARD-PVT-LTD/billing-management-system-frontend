@@ -354,36 +354,53 @@ describe('Receipt search and general filtering', () => {
     );
   });
 
-  it('returns all 4 linked receipts when searching either old or new renamed vehicle number', () => {
-    const bill384 = createTestReceipt('384', {
+  it('returns all 4 linked receipts for the same vehicleId across renamed plates while isolating differing vehicleIds on reused plates (C6)', () => {
+    const withSameVehicleId = (receipt: ReceiptRecord, vehicleId = '36099'): ReceiptRecord => ({
+      ...receipt,
+      bill: {
+        ...receipt.bill,
+        content: {
+          ...receipt.bill.content,
+          vehicle: { ...receipt.bill.content.vehicle, id: vehicleId },
+        },
+      },
+    });
+    const bill384 = withSameVehicleId(createTestReceipt('384', {
       receiptNumber: '05.384',
       vehicleNumber: 'Ba Pra-23-78-GA-0877',
       currentVehicleNumber: 'Ba Pra-23-78-GA-0870',
       finalDigits: '0877',
       customerName: 'aman test',
-    });
-    const bill287 = createTestReceipt('287', {
+    }));
+    const bill287 = withSameVehicleId(createTestReceipt('287', {
       receiptNumber: 'MAIN.287',
       vehicleNumber: 'Ba Pra-23-78-GA-0870',
       currentVehicleNumber: 'Ba Pra-23-78-GA-0870',
       finalDigits: '0870',
       customerName: 'Anjana theeng Tamang',
-    });
-    const bill284 = createTestReceipt('284', {
+    }));
+    const bill284 = withSameVehicleId(createTestReceipt('284', {
       receiptNumber: 'MAIN.284',
       vehicleNumber: 'Ba Pra-23-78-GA-0870',
       currentVehicleNumber: 'Ba Pra-23-78-GA-0870',
       finalDigits: '0870',
       customerName: 'Anjana theeng Tamang',
-    });
-    const bill281 = createTestReceipt('281', {
+    }));
+    const bill281 = withSameVehicleId(createTestReceipt('281', {
       receiptNumber: 'MAIN.281',
       vehicleNumber: 'Ba Pra-23-78-GA-0870',
       currentVehicleNumber: 'Ba Pra-23-78-GA-0870',
       finalDigits: '0870',
       customerName: 'Anjana theeng Tamang',
-    });
-    const rows = [bill384, bill287, bill284, bill281];
+    }));
+    const reusedPlateDifferentVehicle = withSameVehicleId(createTestReceipt('999', {
+      receiptNumber: 'MAIN.999',
+      vehicleNumber: 'Ba Pra-23-78-GA-0877',
+      currentVehicleNumber: 'Ba Pra-23-78-GA-0877',
+      finalDigits: '0877',
+      customerName: 'New Reused Owner',
+    }), '99999');
+    const rows = [bill384, bill287, bill284, bill281, reusedPlateDifferentVehicle];
 
     assert.equal(
       shouldRunProjectedSearchFallback({
@@ -414,7 +431,7 @@ describe('Receipt search and general filtering', () => {
       filters: { search: 'Ba Pra-23-78-GA-0877', dateFrom: '', dateTo: '', branch: 'all', user: 'all', status: 'all' },
       fiscalYear: 'all',
     });
-    assert.deepEqual(matchByOld.map((r) => r.id), ['384', '287', '284', '281']);
+    assert.deepEqual(matchByOld.map((r) => r.id), ['384', '287', '284', '281', '999']);
 
     const matchSpecificReceipt = filterReceiptRecords({
       records: rows,

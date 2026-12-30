@@ -29,6 +29,21 @@ function resourceId(value: unknown): string | null {
 	return null;
 }
 
+function extractServerReceiptNumber(value: unknown): string {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return '';
+	const record = value as Record<string, unknown>;
+	const inner = record.inner_content && typeof record.inner_content === 'object' && !Array.isArray(record.inner_content)
+		? record.inner_content as Record<string, unknown>
+		: null;
+	const direct = inner?.receiptNumber ?? inner?.receipt_number ?? record.receiptNumber ?? record.receipt_number;
+	if (typeof direct === 'string' && direct.trim()) return direct.trim();
+	for (const key of ['data', 'result', 'resource']) {
+		const nested = extractServerReceiptNumber(record[key]);
+		if (nested) return nested;
+	}
+	return '';
+}
+
 function distinctOperatorName(ownerName: string, operatorName: string | undefined): string | null {
 	const owner = ownerName.trim();
 	const operator = operatorName?.trim() ?? '';
@@ -151,9 +166,10 @@ export async function createBill(input: CreateBillInput): Promise<SavedBill> {
 	const id = resourceId(response);
 	if (!id) throw new Error('The created BillResource did not return a resource ID.');
 
+	const serverReceiptNumber = extractServerReceiptNumber(response);
 	return {
 		id,
-		receiptNumber: formatBranchReceiptNumber(content.branch.BranchCode, id),
+		receiptNumber: serverReceiptNumber || formatBranchReceiptNumber(content.branch.BranchCode, id),
 		createdAt: new Date().toISOString(),
 		content,
 	};
@@ -185,8 +201,9 @@ export async function attachReceiptPdfToBill(
 		fiscalYear: rawFiscalYear,
 		...contentFields
 	} = restContent;
-	const innerContent: BillResourcePayload = {
+	const innerContent: BillResourcePayload & { receiptNumber?: string } = {
 		...contentFields,
+		...(bill.receiptNumber ? { receiptNumber: bill.receiptNumber } : {}),
 		fiscalYear: canonicalizeFiscalYearLabel(rawFiscalYear || bill.content.fiscalYearName)
 			?? (rawFiscalYear || bill.content.fiscalYearName),
 		...(isGeneralBill ? {} : { vehicle: rawVehicle }),

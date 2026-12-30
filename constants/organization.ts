@@ -1,3 +1,5 @@
+import type { ReceiptTemplateSettings } from '@/features/settings/api/grouped-settings.api';
+
 export interface OrganizationBranch {
   name: string;
   phoneNumbers: readonly string[];
@@ -26,6 +28,7 @@ export interface OrganizationConfig {
   featureFlags?: {
     generalBilling?: boolean;
   };
+  receiptTemplate?: ReceiptTemplateSettings;
   branches?: readonly OrganizationBranch[];
 }
 

@@ -348,7 +348,7 @@ describe('Projected Endpoints, Bootstrap & Request-Reduction Architecture', () =
         assert.equal((await fetchDashboardOverview({ fiscalYear: '2083/84' }))?.statistics.members, 5);
         assert.equal((await fetchBillsList({ page: 1, pageSize: 10 }))?.total, 0);
         const fullBill = await fetchBillResourceById('300');
-        assert.equal(fullBill.receiptNumber, 'PKR.300');
+        assert.equal(fullBill.receiptNumber, '300');
         assert.ok(fullBill.resourceContent);
         assert.equal((await fetchVehiclesList({ page: 1, pageSize: 25 }))?.total, 0);
         assert.equal((await fetchVehicleOwnersList({ page: 1, pageSize: 25 }))?.totalOwners, 0);
@@ -396,7 +396,10 @@ describe('Projected Endpoints, Bootstrap & Request-Reduction Architecture', () =
         { cache_id: '55', VehicleId: 'V11', VehicleNumber: 'BA-1-PA-2222', VehicleType: 'Truck', Owners: [] },
       ],
     }, '2222');
-    assert.deepEqual(cacheOnlyExactMatches, []);
+    assert.equal(cacheOnlyExactMatches.length, 1);
+    assert.equal(cacheOnlyExactMatches[0]?.cacheId, '55');
+    assert.equal(cacheOnlyExactMatches[0]?.tqmsVehicle.vehicleNumber, 'BA-1-PA-2222');
+    assert.equal(cacheOnlyExactMatches[0]?.isInTqms, false);
 
     const cacheOnlyFuzzyMatches = parseTqmsVehicleSearchMatches({
       Code: 200,
@@ -428,7 +431,9 @@ describe('Projected Endpoints, Bootstrap & Request-Reduction Architecture', () =
         tqms_results: [],
       },
     }, 'BA-5-KHA-6441');
-    assert.deepEqual(cacheOnlyFuzzyMatches, []);
+    assert.equal(cacheOnlyFuzzyMatches.length, 2);
+    assert.equal(cacheOnlyFuzzyMatches[0]?.cacheId, '13627');
+    assert.equal(cacheOnlyFuzzyMatches[1]?.cacheId, '12640');
 
     const mixedMatches = parseTqmsVehicleSearchMatches({
       Code: 200,

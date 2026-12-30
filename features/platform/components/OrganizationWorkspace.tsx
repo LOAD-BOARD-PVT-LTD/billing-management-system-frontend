@@ -23,14 +23,18 @@ import { useOrganization } from '@/contexts/organization-context';
 import type { BillingEntityFields } from '@/features/administration/billing-entities/types/billing-entity.types';
 import { AuditLogsConsole } from '@/features/audit/components/AuditLogsConsole';
 import { PermissionManagementConsole } from '@/features/permissions';
-import { OrganizationFormDialog } from '@/features/platform/components/OrganizationFormDialog';
+import { OrganizationFormPanel } from '@/features/platform/components/OrganizationFormPanel';
+import { LodbodFeeHeadsControl } from '@/features/platform/components/LodbodFeeHeadsControl';
 import { PlatformFeatureManagement } from '@/features/platform/components/PlatformFeatureManagement';
+import { ReceiptTemplateControl } from '@/features/platform/components/ReceiptTemplateControl';
+import { TenantLogoAvatar } from '@/features/platform/components/TenantLogoAvatar';
 import { usePlatformOverview } from '@/features/platform/hooks/usePlatformOverview';
 import type {
   PlatformFeatureFlag,
   PlatformOrganizationSummary,
 } from '@/features/platform/types/platform.types';
 import type { GroupedSettingsContent } from '@/features/settings/api/grouped-settings.api';
+import { resolvePublicFileUrl } from '@/shared/files';
 import { cn } from '@/utils/cn';
 
 const organizationSections = [
@@ -59,18 +63,40 @@ type OrganizationView =
 function OrganizationOverview({
   organization,
   features,
+  settings,
 }: {
   organization: PlatformOrganizationSummary;
   features: readonly PlatformFeatureFlag[];
+  settings?: GroupedSettingsContent;
 }) {
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(18rem,0.8fr)]">
       <Card className="rounded-xl border-border/80 bg-white p-5 shadow-none">
-        <h2 className="text-sm font-semibold">Organization Identity</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold">Organization Identity</h2>
+          {organization.logoUrl ? (
+            <TenantLogoAvatar
+              logoUrl={organization.logoUrl}
+              name={organization.name}
+              size="lg"
+              tone="light"
+            />
+          ) : null}
+        </div>
         <dl className="mt-4 grid gap-4 sm:grid-cols-2">
           <div>
             <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Organization Name</dt>
             <dd className="mt-1 text-sm font-medium">{organization.name}</dd>
+          </div>
+          <div>
+            <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Tenant Scope (sanghBranch)</dt>
+            <dd className="mt-1 text-sm font-medium">
+              {organization.sanghBranch ? (
+                organization.sanghBranch
+              ) : (
+                <span className="text-amber-700">Unassigned — edit organization to link tenant</span>
+              )}
+            </dd>
           </div>
           <div>
             <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">PAN Number</dt>
@@ -152,6 +178,40 @@ function OrganizationOverview({
               {feature.label}
             </span>
           ))}
+        </div>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EA5A29]/25 bg-[#FFF6F0]/60 px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-[#111215]">Lodbod Online Payment Fee Heads</span>
+            <Badge
+              variant={settings?.lodbodIntegration.restrictFeeHeads ? 'default' : 'outline'}
+              size="sm"
+              className={settings?.lodbodIntegration.restrictFeeHeads ? 'bg-[#EA5A29] text-white' : 'bg-white'}
+            >
+              {settings?.lodbodIntegration.restrictFeeHeads
+                ? `Restricted · ${settings.lodbodIntegration.allowedFeeHeadIds.length} selected`
+                : 'All active fee heads'}
+            </Badge>
+          </div>
+          <Link
+            href={`/platform/organizations/${encodeURIComponent(organization.id)}/integrations`}
+            className="font-medium text-[#EA5A29] hover:text-[#CE4522]"
+          >
+            Configure fee heads →
+          </Link>
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-slate-50/70 px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-[#111215]">Billing Receipt Template</span>
+            <Badge variant="outline" size="sm" className="bg-white">
+              {settings?.receiptTemplate.layout ?? 'classic_standard'}
+            </Badge>
+          </div>
+          <Link
+            href={`/platform/organizations/${encodeURIComponent(organization.id)}/configuration`}
+            className="font-medium text-[#EA5A29] hover:text-[#CE4522]"
+          >
+            Configure receipt template →
+          </Link>
         </div>
       </Card>
     </div>
@@ -316,6 +376,14 @@ function OrganizationConfigSection({ settings }: { settings?: GroupedSettingsCon
             {settings?.generalBilling?.enabled ? 'Enabled' : 'Disabled'}
           </dd>
         </div>
+        <div className="rounded-lg bg-slate-50 p-3">
+          <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Lodbod API Fee Heads</dt>
+          <dd className="mt-1 text-sm font-medium">
+            {settings?.lodbodIntegration.restrictFeeHeads
+              ? `Restricted (${settings.lodbodIntegration.allowedFeeHeadIds.length} selected)`
+              : 'All active fee heads'}
+          </dd>
+        </div>
       </dl>
     </Card>
   );
@@ -385,12 +453,13 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
     reloadAll,
     updateOrganization,
   } = usePlatformOverview();
-  const [editOpen, setEditOpen] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
 
   const organization = organizations.find((item) => item.id === organizationId);
   const organizationBranch = organization
     ? (
-      groupedSettings?.settings.SanghBranch?.trim()
+      organization.sanghBranch?.trim()
+      || groupedSettings?.settings.SanghBranch?.trim()
       || organization.branches.find((b) => b.status === 'ACTIVE')?.name?.trim()
       || organization.branches[0]?.name?.trim()
       || undefined
@@ -425,6 +494,7 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
     setActiveOrganization(organization.id, {
       organizationId: organization.id,
       nameNepali: organization.name,
+      logoUrl: organization.logoUrl ? resolvePublicFileUrl(organization.logoUrl) : undefined,
       officeAddress: organization.address || undefined,
       panNumber: organization.panNumber || undefined,
       registrationNumber: organization.registrationNumber || undefined,
@@ -444,7 +514,7 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
       title: 'Organization updated',
       description: `${fields.entity} changes saved.`,
     });
-    setEditOpen(false);
+    setIsEditing(false);
   };
 
   return (
@@ -459,9 +529,12 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
         </Link>
         <div className="mt-3 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div className="flex min-w-0 items-center gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#FFF6F0] text-[#EA5A29]">
-              <Building2 className="h-5 w-5" aria-hidden="true" />
-            </span>
+            <TenantLogoAvatar
+              logoUrl={organization.logoUrl}
+              name={organization.name}
+              size="md"
+              tone="light"
+            />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="truncate text-xl font-semibold">{organization.name}</h1>
@@ -490,7 +563,7 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
             <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={handleApplyContext}>
               Use Active Context
             </Button>
-            <Button type="button" size="sm" className="gap-1.5" onClick={() => setEditOpen(true)}>
+            <Button type="button" size="sm" className="gap-1.5" onClick={() => setIsEditing(true)}>
               <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
               Edit Organization
             </Button>
@@ -520,52 +593,89 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
         </div>
       </nav>
 
-      {view === 'overview' ? <OrganizationOverview organization={organization} features={features} /> : null}
-      {view === 'features' ? <PlatformFeatureManagement compact /> : null}
-      {view === 'configuration' ? <OrganizationConfigSection settings={groupedSettings?.settings} /> : null}
-      {view === 'users' ? <OrganizationUsersSection organization={organization} /> : null}
-      {view === 'roles' ? <PermissionManagementConsole /> : null}
-      {view === 'branches' ? <OrganizationBranchesSection organization={organization} /> : null}
-      {view === 'integrations' ? (
-        <Card className="rounded-xl border-border/80 bg-white p-5 shadow-none">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Link2 className="h-4 w-4 text-[#EA5A29]" aria-hidden="true" />
-              <h2 className="text-sm font-semibold">Tenant Integrations</h2>
+      {isEditing ? (
+        <OrganizationFormPanel
+          key={`edit:${organization.id}`}
+          initialValues={organization.rawEntity}
+          mode="edit"
+          isSaving={isSavingOrganization}
+          onSubmit={handleSaveEdit}
+          onCancel={() => setIsEditing(false)}
+        />
+      ) : (
+        <>
+          {view === 'overview' ? (
+            <OrganizationOverview
+              organization={organization}
+              features={features}
+              settings={groupedSettings?.settings}
+            />
+          ) : null}
+          {view === 'features' ? <PlatformFeatureManagement compact /> : null}
+          {view === 'configuration' ? (
+            <div className="space-y-4">
+              <OrganizationConfigSection settings={groupedSettings?.settings} />
+              <ReceiptTemplateControl
+                organizationName={organization.name}
+                officeAddress={organization.address}
+                logoUrl={organization.logoUrl}
+                panNumber={organization.panNumber}
+                registrationNumber={organization.registrationNumber}
+                sanghBranch={organizationBranch}
+              />
             </div>
-            <Button asChild size="xs" variant="outline">
-              <Link href="/platform/integrations">Open Integrations Console</Link>
-            </Button>
-          </div>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <div className="rounded-lg bg-slate-50 p-3">
-              <p className="text-[11px] text-muted-foreground">TQMS Sangh Branch</p>
-              <p className="mt-1 text-sm font-medium">{groupedSettings?.settings.SanghBranch || 'All branches'}</p>
-            </div>
-            <div className="rounded-lg bg-slate-50 p-3">
-              <p className="text-[11px] text-muted-foreground">SMS Notification Gateway</p>
-              <p className="mt-1 text-sm font-medium">
-                {groupedSettings?.settings.smsSettings.enabled
-                  ? `${groupedSettings.settings.smsSettings.provider.toUpperCase()} · Active`
-                  : 'Disabled'}
-              </p>
-            </div>
-          </div>
-        </Card>
-      ) : null}
-      {view === 'security' ? (
-        <OrganizationSecuritySection organization={organization} settings={groupedSettings?.settings} />
-      ) : null}
-      {view === 'audit-logs' ? <AuditLogsConsole branch={organizationBranch} /> : null}
+          ) : null}
+          {view === 'users' ? <OrganizationUsersSection organization={organization} /> : null}
+          {view === 'roles' ? <PermissionManagementConsole /> : null}
+          {view === 'branches' ? <OrganizationBranchesSection organization={organization} /> : null}
+          {view === 'integrations' ? (
+            <div className="space-y-4">
+              <Card className="rounded-xl border-border/80 bg-white p-5 shadow-none">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Link2 className="h-4 w-4 text-[#EA5A29]" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold">Tenant Integrations</h2>
+                  </div>
+                  <Button asChild size="xs" variant="outline">
+                    <Link href="/platform/integrations">Open Integrations Console</Link>
+                  </Button>
+                </div>
+                <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg bg-slate-50 p-3">
+                    <p className="text-[11px] text-muted-foreground">TQMS Sangh Branch</p>
+                    <p className="mt-1 text-sm font-medium">{groupedSettings?.settings.SanghBranch || 'All branches'}</p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-3">
+                    <p className="text-[11px] text-muted-foreground">SMS Notification Gateway</p>
+                    <p className="mt-1 text-sm font-medium">
+                      {groupedSettings?.settings.smsSettings.enabled
+                        ? `${groupedSettings.settings.smsSettings.provider.toUpperCase()} · Active`
+                        : 'Disabled'}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-3">
+                    <p className="text-[11px] text-muted-foreground">Lodbod API Fee Heads</p>
+                    <p className="mt-1 text-sm font-medium">
+                      {groupedSettings?.settings.lodbodIntegration.restrictFeeHeads
+                        ? `Restricted (${groupedSettings.settings.lodbodIntegration.allowedFeeHeadIds.length} selected)`
+                        : 'All active fee heads'}
+                    </p>
+                  </div>
+                </div>
+              </Card>
 
-      <OrganizationFormDialog
-        open={editOpen}
-        onOpenChange={setEditOpen}
-        initialValues={organization.rawEntity}
-        mode="edit"
-        isSaving={isSavingOrganization}
-        onSubmit={handleSaveEdit}
-      />
+              <LodbodFeeHeadsControl
+                organizationName={organization.name}
+                sanghBranch={organizationBranch}
+              />
+            </div>
+          ) : null}
+          {view === 'security' ? (
+            <OrganizationSecuritySection organization={organization} settings={groupedSettings?.settings} />
+          ) : null}
+          {view === 'audit-logs' ? <AuditLogsConsole branch={organizationBranch} /> : null}
+        </>
+      )}
     </div>
   );
 }

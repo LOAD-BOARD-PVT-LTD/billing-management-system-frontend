@@ -768,7 +768,9 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 				receipts: [],
 				loadFallbackReceipts: async (_tqms, billing) => {
 					fallbackRequestedFor = billing.vehicleNumber;
-					return [createMockReceipt('old-id', 'Ga Pra-12-12-GHA-1221')];
+					const fallbackReceipt = createMockReceipt('old-id', 'Ga Pra-12-12-GHA-1221');
+					fallbackReceipt.bill.content.vehicle.id = '101';
+					return [fallbackReceipt];
 				},
 			});
 
@@ -1939,7 +1941,7 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 				} as T;
 			};
 
-			const latestBill = createMockReceipt('36039', 'KA-09-PHA-9009');
+			const latestBill = createMockReceipt('36059', 'KA-09-PHA-9009');
 			latestBill.id = '168';
 			latestBill.currentVehicleNumber = 'KA-09-PHA-9010';
 			latestBill.customerName = 'NIKESH MAINALI Owner Name Edit Gariyeko';
@@ -1994,7 +1996,7 @@ describe('Vehicle Reconciliation Utility Suite', () => {
 				external_content: externalContent,
 			} as T);
 
-			const latestBill = createMockReceipt('36039', 'KA-09-PHA-9009');
+			const latestBill = createMockReceipt('36059', 'KA-09-PHA-9009');
 			latestBill.currentVehicleNumber = 'KA-09-PHA-9010';
 			latestBill.bill.createdAt = '2026-12-03T06:43:42Z';
 			latestBill.bill.content.vehicle.ownerName = 'NIKESH MAINALI Owner Name Edit Gariyeko';

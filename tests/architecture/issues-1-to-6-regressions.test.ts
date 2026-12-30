@@ -72,7 +72,7 @@ describe('Issues 1-6 & Frontend Optimization Regressions', () => {
     assert.equal(serverRows[0].branchName, 'Birgunj');
     assert.equal(serverRows[0].receipt.status, 'CANCELLED');
     assert.equal(isFeeHeadWiseBillExcluded(serverRows[0].receipt), true);
-    assert.equal(formatFeeHeadWiseRemark(serverRows[0].receipt), 'Manual note');
+    assert.equal(formatFeeHeadWiseRemark(serverRows[0].receipt), 'Birgunj - Manual note');
 
     assert.equal(serverRows[1].branchId, '11');
     assert.equal(serverRows[1].branchName, 'Hetauda');
@@ -108,7 +108,7 @@ describe('Issues 1-6 & Frontend Optimization Regressions', () => {
       ],
     });
     const feeCols = template.columns.filter((col) => col.id.startsWith('fh-'));
-    assert.deepEqual(feeCols.map((col) => col.label), ['१. Second Active', '२. Third Active']);
+    assert.deepEqual(feeCols.map((col) => col.label), ['२. Second Active', '३. Third Active']);
   });
 
   it('Issue 2: filterOptions preserves {value, label}, passes reportType=mahasang, parses branch, aggregates & filters fee head amount', async () => {

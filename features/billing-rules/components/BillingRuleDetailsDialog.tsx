@@ -11,6 +11,7 @@ export interface BillingRuleDetailsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   rule: BillingRule | null;
+  billingEntityIds?: string[];
   feeHeads: FeeHead[];
   fiscalYears: FiscalYear[];
   billingEntities: BillingEntityRecord[];
@@ -35,6 +36,7 @@ export function BillingRuleDetailsDialog({
   open,
   onOpenChange,
   rule,
+  billingEntityIds,
   feeHeads,
   fiscalYears,
   billingEntities,
@@ -42,16 +44,23 @@ export function BillingRuleDetailsDialog({
 }: BillingRuleDetailsDialogProps) {
   const feeHead = feeHeads.find((item) => item.id === rule?.feeHeadId);
   const fiscalYear = fiscalYears.find((item) => item.id === rule?.fiscalYear);
-  const billingEntity = billingEntities.find((item) => item.id === rule?.billingEntityId);
+  const resolvedEntityIds = billingEntityIds && billingEntityIds.length > 0
+    ? billingEntityIds
+    : (rule?.billingEntityId ? [rule.billingEntityId] : []);
+  const resolvedBillingEntityNames = Array.from(new Set(
+    resolvedEntityIds
+      .map((id) => billingEntities.find((item) => item.id === id)?.entity)
+      .filter((name): name is string => Boolean(name)),
+  ));
   const details = [
     ['नियम ID', rule?.id ?? '—'],
-    ['शुल्क शीर्षक', feeHead?.name ?? rule?.feeHeadId ?? '—'],
+    ['शुल्क शीर्षक', feeHead?.name ?? '—'],
     ['आर्थिक वर्ष', fiscalYear?.name ?? rule?.fiscalYear ?? '—'],
     ['दायरा', rule?.scope === 'VEHICLE_TYPE' ? 'सवारी प्रकार' : 'साझा नियम'],
-    ['सवारी श्रेणी', rule?.scope === 'COMMON' ? 'लागू हुँदैन' : vehicleCategoryName ?? rule?.vehicleCategoryId ?? '—'],
+    ['सवारी श्रेणी', rule?.scope === 'COMMON' ? 'लागू हुँदैन' : vehicleCategoryName ?? '—'],
     ['लागु मिति', formatEffectiveDate(rule?.effectiveDate)],
     ['कुन मिटिङबाट पास', rule?.meetingReference ?? '—'],
-    ['Billing Entity', billingEntity?.entity ?? '—'],
+    ['Billing Entity', resolvedBillingEntityNames.join(' · ') || '—'],
     ['शुल्क प्रकार', rule?.frequency === 'ONE_TIME' ? 'एकपटक' : 'आवधिक'],
     ['अवधि', rule ? getPeriodLabel(getPeriodForFrequency(rule.frequency, rule.validity)) : '—'],
     ['मान्य अवधि अन्त्य', rule ? getValidityLabel(rule.frequency, rule.validity) : '—'],

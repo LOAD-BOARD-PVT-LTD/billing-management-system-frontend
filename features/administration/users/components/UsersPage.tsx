@@ -258,9 +258,10 @@ export function UsersPage() {
       if (canReadAudit && tenantScope) {
         refreshTasks.push(reloadLoginLogs());
       }
-      const [usersResult, branchesResult] = await Promise.all(refreshTasks);
-      if (usersResult.error || branchesResult.error) {
-        const cause = usersResult.error ?? branchesResult.error;
+      const results = await Promise.all(refreshTasks);
+      const failedResult = results.find((result) => result.error);
+      if (failedResult?.error) {
+        const cause = failedResult.error;
         toast({
           title: t('users.refresh'),
           description: cause instanceof Error ? cause.message : t('users.retry'),
@@ -385,6 +386,7 @@ export function UsersPage() {
       await update(statusTarget.id, {
         name: initial.name,
         email: initial.email,
+        phone: initial.phone,
         role: initial.role,
         branchId: initial.branchId,
         status: nextStatus,
@@ -446,6 +448,7 @@ export function UsersPage() {
             <UserForm
               key={editingUser?.id ?? 'create-user'}
               user={editingUser ?? undefined}
+              existingUsers={records}
               isSaving={isSavingForm}
               branches={branches}
               isLoadingBranches={isLoadingBranches}

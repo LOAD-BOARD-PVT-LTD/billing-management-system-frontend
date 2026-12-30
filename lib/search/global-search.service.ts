@@ -654,17 +654,6 @@ async function searchBackendReceiptsTargeted(
       signal,
     }),
   ];
-  const trailingBillIdMatch = /^(?:[A-Za-z0-9_-]+\.)?(\d{1,12})$/u.exec(normalized);
-  if (trailingBillIdMatch?.[1]) {
-    rawResourcePromises.push(
-      searchResourceFast(endpoints.resources.bill, {
-        field: 'id',
-        value: trailingBillIdMatch[1],
-        limit: MAX_RESULTS_PER_GROUP,
-        signal,
-      }),
-    );
-  }
 
   const [projectedResult, ...rawSettled] = await Promise.allSettled([
     projectedBillsPromise,
@@ -745,6 +734,9 @@ export async function executeGlobalSearch(
   }
 
   const backendQuery = toEnglishDigits(trimmed);
+  const allowBillingRules = canAccessPage ? canAccessPage('/dashboard/billing-rules') : true;
+  const allowBranches = canAccessPage ? canAccessPage('/dashboard/branches') : true;
+  const allowVehicleTypes = canAccessPage ? canAccessPage('/dashboard/vehicle-types') : true;
 
   const [
     membersResult,
@@ -755,26 +747,32 @@ export async function executeGlobalSearch(
     vehicleTypesResult,
   ] = await Promise.allSettled([
     searchBackendMembers(backendQuery, signal),
-    billingRulesApi.list({ groupedSettings }).then((doc) => filterBillingRulesForSearch(doc.config, trimmed)),
+    allowBillingRules
+      ? billingRulesApi.list({ groupedSettings }).then((doc) => filterBillingRulesForSearch(doc.config, trimmed))
+      : Promise.resolve([]),
     canReadReceipts ? searchBackendReceiptsTargeted(backendQuery, signal) : Promise.resolve([]),
     fetchVehicleOwnersList({
       search: backendQuery,
       page: 1,
       pageSize: MAX_RESULTS_PER_GROUP,
     }, signal).then((page) => (page?.rows ?? []).slice(0, MAX_RESULTS_PER_GROUP).map(mapOwnerGroupToSearchResult)),
-    branches
-      ? Promise.resolve(filterBranchesForSearch(branches, trimmed))
-      : fetchBranches().then((loadedBranches) => filterBranchesForSearch(loadedBranches, trimmed)),
-    fetchVehicleTypes().then((types) => filterVehicleTypesForSearch(types, trimmed)),
+    allowBranches
+      ? (branches
+          ? Promise.resolve(filterBranchesForSearch(branches, trimmed))
+          : fetchBranches().then((loadedBranches) => filterBranchesForSearch(loadedBranches, trimmed)))
+      : Promise.resolve([]),
+    allowVehicleTypes
+      ? fetchVehicleTypes().then((types) => filterVehicleTypesForSearch(types, trimmed))
+      : Promise.resolve([]),
   ]);
 
   if (
     membersResult.status === 'rejected'
-    && rulesResult.status === 'rejected'
-    && receiptsResult.status === 'rejected'
+    && (!allowBillingRules || rulesResult.status === 'rejected')
+    && (!canReadReceipts || receiptsResult.status === 'rejected')
     && ownersResult.status === 'rejected'
-    && branchesResult.status === 'rejected'
-    && vehicleTypesResult.status === 'rejected'
+    && (!allowBranches || branchesResult.status === 'rejected')
+    && (!allowVehicleTypes || vehicleTypesResult.status === 'rejected')
   ) {
     throw membersResult.reason instanceof Error
       ? membersResult.reason
@@ -788,11 +786,11 @@ export async function executeGlobalSearch(
 
   return {
     members: membersResult.status === 'fulfilled' ? membersResult.value : [],
-    billingRules: rulesResult.status === 'fulfilled' ? rulesResult.value : [],
+    billingRules: allowBillingRules && rulesResult.status === 'fulfilled' ? rulesResult.value : [],
     receipts: canReadReceipts && receiptsResult.status === 'fulfilled' ? receiptsResult.value : [],
     owners: ownersResult.status === 'fulfilled' ? ownersResult.value : [],
-    branches: branchesResult.status === 'fulfilled' ? branchesResult.value : [],
-    vehicleTypes: vehicleTypesResult.status === 'fulfilled' ? vehicleTypesResult.value : [],
+    branches: allowBranches && branchesResult.status === 'fulfilled' ? branchesResult.value : [],
+    vehicleTypes: allowVehicleTypes && vehicleTypesResult.status === 'fulfilled' ? vehicleTypesResult.value : [],
     pages: filteredPages,
   };
 }

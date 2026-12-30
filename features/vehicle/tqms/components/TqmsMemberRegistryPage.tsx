@@ -22,6 +22,7 @@ import {
 } from '@/features/vehicle/tqms/api/tqms-member-registry.api';
 import { useTqmsMemberRegistry } from '@/features/vehicle/tqms/hooks/useTqmsMemberRegistry';
 import type { TqmsRegistryVehicle } from '@/features/vehicle/tqms/model/tqms-member-registry';
+import { resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useUrlQueryState } from '@/hooks/use-url-query-state';
 import { vehicleResourceKeys } from '@/lib/query/query-keys';
@@ -64,6 +65,7 @@ function downloadCsv(rows: TqmsRegistryVehicle[], organizationName: string) {
     columns: [
       { id: 'serial', label: 'सि.नं.', width: 32, align: 'center', pdfValue: (_r, i) => toNepaliDigits(i + 1), excelValue: (_r, i) => i + 1 },
       { id: 'vehicleNumber', label: 'सवारी नम्बर', width: 82, pdfValue: (r) => r.vehicleNumber || '-' },
+      { id: 'finalDigits', label: 'अन्तिम अंक', width: 45, align: 'center', pdfValue: (r) => resolveVehicleFinalDigits(r.vehicleNumber) || '-' },
       { id: 'vehicleType', label: 'सवारी प्रकार', width: 65, pdfValue: (r) => r.vehicleType || '-' },
       { id: 'operator', label: 'संचालक', width: 95, pdfValue: (r) => r.operatorName ?? r.vehicleOwnerName ?? '-' },
       { id: 'owner', label: 'सवारी धनी', width: 95, pdfValue: (r) => r.vehicleOwnerName || '-' },
@@ -110,17 +112,17 @@ export function TqmsMemberRegistryPage() {
     }
   }, [debouncedInputSearch, setQueryValues]);
 
-  const [forceLegacyFallback, setForceLegacyFallback] = useState(false);
   const debouncedSearch = debouncedInputSearch.trim().toLocaleLowerCase();
   const projectedParams = useMemo(() => ({
     page,
     pageSize,
-    ...(debouncedInputSearch.trim() ? { search: debouncedInputSearch.trim() } : {}),
+    status: 'ACTIVE',
+    search: debouncedInputSearch.trim() || undefined,
   }), [debouncedInputSearch, page, pageSize]);
   const projectedQuery = useQuery({
-    queryKey: [...vehicleResourceKeys.all, 'tqms-member-registry-projected', projectedParams],
+    queryKey: vehicleResourceKeys.projectedList(projectedParams),
     queryFn: ({ signal }) => fetchProjectedTqmsMemberRegistry(projectedParams, signal),
-    enabled: isProjectedApiEnabled && !forceLegacyFallback,
+    enabled: isProjectedApiEnabled,
     placeholderData: keepPreviousData,
     retry: false,
   });
@@ -130,21 +132,14 @@ export function TqmsMemberRegistryPage() {
     && projectedQuery.data.total === 0
     && projectedQuery.data.rows.length === 0,
   );
-  useEffect(() => {
-    if (isProjectedEmpty || projectedQuery.isError) {
-      setForceLegacyFallback(true);
-    }
-  }, [isProjectedEmpty, projectedQuery.isError]);
   const useProjected = Boolean(
     isProjectedApiEnabled
-    && !forceLegacyFallback
     && !isProjectedEmpty
     && !projectedQuery.isError
     && projectedQuery.data,
   );
   const shouldRunLegacy = !bootstrapLoading && (
     !isProjectedApiEnabled
-    || forceLegacyFallback
     || isProjectedEmpty
     || projectedQuery.isError
     || (!projectedQuery.isLoading && !projectedQuery.data)
@@ -217,10 +212,7 @@ export function TqmsMemberRegistryPage() {
     : legacyError;
   const reload = useProjected
     ? () => projectedQuery.refetch()
-    : () => {
-        setForceLegacyFallback(false);
-        return legacyReload();
-      };
+    : () => legacyReload();
   const columns = useMemo<DataTableColumn<TqmsRegistryVehicle>[]>(() => [
     {
       id: 'vehicleNumber',

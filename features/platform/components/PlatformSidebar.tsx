@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ArrowLeft, Building2, Check, ChevronsUpDown, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronsUpDown, X } from 'lucide-react';
 import { useMemo } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,7 @@ import { useOrganization } from '@/contexts/organization-context';
 import { useTenantContext } from '@/contexts/tenant-context';
 import { canAccessRoute, usePermissions } from '@/features/permissions';
 import { LodbodBrandLogo } from '@/features/platform/components/LodbodBrandLogo';
+import { TenantLogoAvatar } from '@/features/platform/components/TenantLogoAvatar';
 import { PLATFORM_NAVIGATION } from '@/features/platform/model/navigation';
 import { cn } from '@/utils/cn';
 
@@ -111,9 +112,13 @@ export function PlatformSidebar({
                 aria-label="Sangh tenant switcher"
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#EA5A29]/20 text-[#F78254]">
-                    <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </span>
+                  <TenantLogoAvatar
+                    logoUrl={organization.logoUrl}
+                    name={activeTenantLabel}
+                    size="sm"
+                    tone="dark"
+                    className="h-6 w-6 rounded-md"
+                  />
                   {!collapsed ? <span className="truncate font-medium">{activeTenantLabel}</span> : null}
                 </span>
                 {!collapsed ? <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-neutral-400" aria-hidden="true" /> : null}

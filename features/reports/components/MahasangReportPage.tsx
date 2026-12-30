@@ -40,7 +40,12 @@ import {
   filterMahasangReceipts,
 } from '@/features/reports/utils/mahasang-report-filters';
 import { formatReportAmount, formatReportDate, normalizeReportKey, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
-import { buildMahasangRows, sortMahasangReportRows } from '@/features/reports/utils/summary-reports';
+import {
+  buildMahasangRows,
+  computeMahasangSpanMonths,
+  mergeMahasangPeriodMonths,
+  sortMahasangReportRows,
+} from '@/features/reports/utils/summary-reports';
 import { resolveDefaultMahasangVehicleTypes } from '@/features/settings/api/mahasang-report-settings.api';
 import { useMahasangReportSettings } from '@/features/settings/hooks/useMahasangReportSettings';
 import { useMemberVehicleResourceList } from '@/features/vehicle/hooks/useVehicleResourceList';
@@ -77,14 +82,16 @@ function dedupeMahasangReportRowsById(rows: readonly MahasangReportRow[]): Mahas
   for (const row of rows) {
     if (seenIds.has(row.id)) continue;
     seenIds.add(row.id);
+    const singleSpanMonths = computeMahasangSpanMonths(row.periodStart, row.periodEnd);
+    const normalizedRowMonths = singleSpanMonths === 0 ? 0 : Math.max(0, row.periodMonths || 0);
     const vehicleKey = normalizeReportKey(row.vehicleNumber);
     if (!vehicleKey || vehicleKey === '—' || vehicleKey === '-') {
-      unique.push({ ...row });
+      unique.push({ ...row, periodMonths: normalizedRowMonths });
       continue;
     }
     const existing = byVehicleKey.get(vehicleKey);
     if (!existing) {
-      const copy = { ...row };
+      const copy = { ...row, periodMonths: normalizedRowMonths };
       byVehicleKey.set(vehicleKey, copy);
       unique.push(copy);
       continue;
@@ -92,13 +99,18 @@ function dedupeMahasangReportRowsById(rows: readonly MahasangReportRow[]): Mahas
     existing.membershipIncome += row.membershipIncome;
     existing.otherIncome += row.otherIncome;
     existing.total += row.total;
-    existing.periodMonths += row.periodMonths;
     if (row.periodStart && (!existing.periodStart || row.periodStart < existing.periodStart)) {
       existing.periodStart = row.periodStart;
     }
     if (row.periodEnd && (!existing.periodEnd || row.periodEnd > existing.periodEnd)) {
       existing.periodEnd = row.periodEnd;
     }
+    existing.periodMonths = mergeMahasangPeriodMonths(
+      existing.periodMonths,
+      normalizedRowMonths,
+      existing.periodStart,
+      existing.periodEnd,
+    );
     if ((!existing.note || existing.note === '—') && row.note && row.note !== '—') {
       existing.note = row.note;
     }
@@ -333,6 +345,9 @@ export function MahasangReportPage() {
     [branchScope, records],
   );
 
+  const bootstrapCurrentFiscalYear = bootstrap?.fiscalYears?.currentFiscalYear;
+  const bootstrapSelectableFiscalYears = bootstrap?.fiscalYears?.selectableYears;
+
   const filterOptions = useMemo(() => {
     const legacyOptions = buildMahasangFilterOptions({
       receipts: scopedRecords,
@@ -352,8 +367,8 @@ export function MahasangReportPage() {
     }
     const mergedFiscalYears = Array.from(new Set([
       ...filterOptionsQuery.data.fiscalYears,
-      ...(bootstrap?.fiscalYears?.currentFiscalYear ? [bootstrap.fiscalYears.currentFiscalYear] : []),
-      ...(bootstrap?.fiscalYears?.selectableYears ?? []),
+      ...(bootstrapCurrentFiscalYear ? [bootstrapCurrentFiscalYear] : []),
+      ...(bootstrapSelectableFiscalYears ?? []),
       ...legacyOptions.fiscalYears,
     ].filter(Boolean))).sort((left, right) => left.localeCompare(right, 'ne'));
     return {
@@ -370,8 +385,8 @@ export function MahasangReportPage() {
     authUser,
     billingRules.config.feeHeads,
     billingRules.config.fiscalYears,
-    bootstrap?.fiscalYears?.currentFiscalYear,
-    bootstrap?.fiscalYears?.selectableYears,
+    bootstrapCurrentFiscalYear,
+    bootstrapSelectableFiscalYears,
     branchesQuery.records,
     canUseServerRows,
     filterOptionsQuery.data,

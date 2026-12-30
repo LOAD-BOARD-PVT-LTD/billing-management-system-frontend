@@ -23,6 +23,7 @@ export function BillingEntityDialog({
   onOpenChange,
   record,
   existingEntities = [],
+  allowDefaultToggle = true,
   isSaving,
   onSubmit,
 }: {
@@ -30,6 +31,7 @@ export function BillingEntityDialog({
   onOpenChange: (open: boolean) => void;
   record: BillingEntityRecord | null;
   existingEntities?: BillingEntityRecord[];
+  allowDefaultToggle?: boolean;
   isSaving: boolean;
   onSubmit: (fields: BillingEntityFields) => Promise<void>;
 }) {
@@ -44,6 +46,7 @@ export function BillingEntityDialog({
           initialValue={record ?? EMPTY_ENTITY}
           existingEntities={existingEntities}
           editingId={record?.id}
+          allowDefaultToggle={allowDefaultToggle}
           isSubmitting={isSaving}
           onSubmit={onSubmit}
           onCancel={() => onOpenChange(false)}

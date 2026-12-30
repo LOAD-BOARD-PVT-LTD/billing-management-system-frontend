@@ -1,3 +1,4 @@
+import { isValidBillingEntityLogoUrl } from '@/features/administration/billing-entities/schemas/billing-entity.schema';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
 import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
 import {
@@ -109,6 +110,11 @@ function parseBootstrapBillingEntity(raw: unknown): BillingEntityRecord | null {
   const entity = readText(inner, ['Entity', 'entity', 'name', 'organizationName']);
   if (!id || !entity) return null;
   const statusRaw = readText(inner, ['Status', 'status']).toUpperCase();
+  const logoUrl = readText(inner, ['logoUrl', 'logo_url', 'LogoUrl', 'logo']);
+  const sanghBranch = (
+    readText(inner, ['sanghBranch', 'SanghBranch', 'sangh_branch'])
+    || readText(outer, ['sanghBranch', 'SanghBranch', 'sangh_branch'])
+  );
   return {
     id,
     entity,
@@ -119,6 +125,8 @@ function parseBootstrapBillingEntity(raw: unknown): BillingEntityRecord | null {
     phoneNumber: readText(inner, ['Phone Number', 'phoneNumber', 'phone_number', 'phone']),
     hotlineNumber: readText(inner, ['Hotline Number', 'hotlineNumber', 'hotline_number']),
     website: readText(inner, ['Website', 'website']),
+    ...(logoUrl && isValidBillingEntityLogoUrl(logoUrl) ? { logoUrl } : {}),
+    ...(sanghBranch ? { sanghBranch } : {}),
     address: readText(inner, ['Address', 'address']),
     status: statusRaw === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
     isDefault: readBooleanFlag(inner, ['Default', 'isDefault', 'is_default', 'default']),

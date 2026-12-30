@@ -71,7 +71,7 @@ export function resolveDocumentPeriodForRow(
         return parsed;
       }
     }
-    const rawDocs = raw.documents ?? raw.Documents;
+    const rawDocs = raw.documents ?? raw.Documents ?? raw.vehicleDocuments ?? raw.VehicleDocuments;
     if (Array.isArray(rawDocs)) {
       const docTypeMap = {
         insurance: 'INSURANCE_POLICY',
@@ -271,8 +271,13 @@ function combineDocumentPeriods(
 export function tqmsDetailsToVehicleCompliance(
   details: TqmsVehicleDetails,
 ): VehicleCompliance {
-  const compliance = (details.Compliance ?? (details as Record<string, unknown>).compliance ?? {}) as Record<string, unknown>;
-  const docs = Array.isArray(details.Documents) ? details.Documents : [];
+  const detailsRec = details as Record<string, unknown>;
+  const compliance = (details.Compliance ?? detailsRec.compliance ?? {}) as Record<string, unknown>;
+  const rawDocs = details.Documents
+    ?? detailsRec.documents
+    ?? detailsRec.vehicleDocuments
+    ?? detailsRec.VehicleDocuments;
+  const docs = Array.isArray(rawDocs) ? rawDocs : [];
   const insuranceDoc = pickLatestDocumentByType(docs, 'INSURANCE_POLICY');
   const checkPassDoc = pickLatestDocumentByType(docs, 'CHECK_PASS');
   const routePermitDoc = pickLatestDocumentByType(docs, 'ROUTE_PERMIT');

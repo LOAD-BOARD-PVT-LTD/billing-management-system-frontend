@@ -5,7 +5,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   ArrowUpRight,
   Bell,
-  Building2,
   Check,
   ChevronRight,
   ChevronsUpDown,
@@ -29,9 +28,11 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { useAuth } from '@/contexts/auth-context';
+import { useOrganization } from '@/contexts/organization-context';
 import { useTenantContext } from '@/contexts/tenant-context';
 import { useAuditTrail } from '@/features/audit/hooks/useAuditLogs';
 import { usePermissions } from '@/features/permissions';
+import { TenantLogoAvatar } from '@/features/platform/components/TenantLogoAvatar';
 import { PLATFORM_BREADCRUMB_LABELS } from '@/features/platform/model/navigation';
 import { deriveActivityTimeline } from '@/features/platform/utils/derive-platform-tenants';
 import { Role } from '@/types/auth';
@@ -56,6 +57,7 @@ export function PlatformHeader({ onOpenMobileNavigation }: PlatformHeaderProps) 
   const pathname = usePathname();
   const router = useRouter();
   const { user, hasRole, logout } = useAuth();
+  const { organization } = useOrganization();
   const {
     tenantId,
     sanghBranch,
@@ -133,7 +135,13 @@ export function PlatformHeader({ onOpenMobileNavigation }: PlatformHeaderProps) 
               className="hidden max-w-64 gap-1.5 border-[#EA5A29]/30 bg-[#FFF6F0] text-[#111215] hover:bg-[#FFF6F0]/90 md:inline-flex"
             >
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#EA5A29]" />
-              <Building2 className="h-3.5 w-3.5 shrink-0 text-[#EA5A29]" aria-hidden="true" />
+              <TenantLogoAvatar
+                logoUrl={organization.logoUrl}
+                name={sanghBranch || tenantId || availableTenants[0]}
+                size="xs"
+                tone="light"
+                className={organization.logoUrl ? '' : 'border-0 bg-transparent'}
+              />
               <span className="truncate text-[11px] font-semibold">
                 {sanghBranch || tenantId || availableTenants[0]}
               </span>

@@ -6,6 +6,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { getFocusedAmountDraft } from '@/features/billing/utils/amount-input';
 import { NepaliDatePicker } from '@/components/ui/nepali-date-picker';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -668,6 +669,27 @@ export function VehicleTypeRuleMatrix({
                             min="0"
                             step="0.01"
                             value={row.amounts[column.id] ?? ''}
+                            onFocus={() => {
+                              const currentAmount = row.amounts[column.id] ?? '';
+                              const focused = getFocusedAmountDraft(currentAmount);
+                              if (focused !== currentAmount) {
+                                setRows((current) => current.map((item) =>
+                                  item.id === row.id
+                                    ? { ...item, amounts: { ...item.amounts, [column.id]: focused } }
+                                    : item,
+                                ));
+                              }
+                            }}
+                            onBlur={() => {
+                              const currentAmount = row.amounts[column.id] ?? '';
+                              if (!currentAmount.trim()) {
+                                setRows((current) => current.map((item) =>
+                                  item.id === row.id
+                                    ? { ...item, amounts: { ...item.amounts, [column.id]: '0' } }
+                                    : item,
+                                ));
+                              }
+                            }}
                             onChange={(event) => setRows((current) => current.map((item) =>
                               item.id === row.id
                                 ? { ...item, amounts: { ...item.amounts, [column.id]: event.target.value } }

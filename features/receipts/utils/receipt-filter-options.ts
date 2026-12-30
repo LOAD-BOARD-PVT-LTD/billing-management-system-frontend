@@ -80,13 +80,15 @@ export function buildReceiptFilterOptions(
     );
     return matched ? matched.name.trim() : trimmed;
   };
-  const branches = collectUniqueOptions(
-    activeSystemBranches.map((branch) => branch.name),
-    [
-      ...(serverFilterOptions?.branches ?? []).map(canonicalizeBranchName),
-      ...records.map((record) => canonicalizeBranchName(record.branchName)),
-    ],
-  );
+  const branches = systemBranches.length > 0
+    ? collectUniqueOptions(activeSystemBranches.map((branch) => branch.name), [])
+    : collectUniqueOptions(
+        [],
+        [
+          ...(serverFilterOptions?.branches ?? []).map(canonicalizeBranchName),
+          ...records.map((record) => canonicalizeBranchName(record.branchName)),
+        ],
+      );
 
   const isBranchScoped = Boolean(selectedBranch && selectedBranch !== 'all');
   const branchKey = normalizeOptionKey(selectedBranch);
@@ -100,7 +102,6 @@ export function buildReceiptFilterOptions(
   );
 
   const serverUsers = (serverFilterOptions?.users ?? []).filter(isDisplayableOption);
-  const serverUserKeySet = new Set(serverUsers.map(normalizeOptionKey));
 
   const primaryUserLabels: string[] = [];
   const aliasedEmailKeys = new Set<string>();
@@ -113,14 +114,11 @@ export function buildReceiptFilterOptions(
 
     const emailKey = email ? normalizeOptionKey(email) : '';
     const displayKey = displayName ? normalizeOptionKey(displayName) : '';
-    const emailInServerUsers = Boolean(emailKey && serverUserKeySet.has(emailKey));
-    const displayInServerUsers = Boolean(displayKey && serverUserKeySet.has(displayKey));
 
     if (
       displayName
       && email
       && emailKey !== displayKey
-      && !emailInServerUsers
     ) {
       aliasedEmailKeys.add(emailKey);
     }
@@ -129,12 +127,6 @@ export function buildReceiptFilterOptions(
       const matchesBranchName = Boolean(user.branchName && normalizeOptionKey(user.branchName) === branchKey);
       const matchesBranchId = Boolean(user.branchId && matchingBranchIds.has(user.branchId.trim()));
       if (!matchesBranchName && !matchesBranchId) continue;
-    }
-
-    // When backend filterOptions lists the email (e.g. "nabina@gmail.com") and not the
-    // display name ("nabina"), avoid emitting the unmatched display name as a dead filter.
-    if (serverUsers.length > 0 && emailInServerUsers && !displayInServerUsers) {
-      continue;
     }
 
     primaryUserLabels.push(primary);

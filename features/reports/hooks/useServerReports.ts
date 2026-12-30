@@ -15,17 +15,25 @@ import {
 } from '@/features/reports/api/reports-v1.api';
 import { reportsKeys } from '@/lib/query/query-keys';
 
-export function useReportFilterOptions(enabled = true, reportType?: string, fiscalYear?: string) {
+export function useReportFilterOptions(
+  enabled = true,
+  reportType?: string,
+  fiscalYear?: string,
+  branch?: string,
+) {
   const normalizedReportType = reportType?.trim() || undefined;
   const normalizedFiscalYear = fiscalYear?.trim() || undefined;
+  const rawBranch = branch?.trim();
+  const normalizedBranch = rawBranch && rawBranch !== 'all' ? rawBranch : undefined;
   return useQuery({
-    queryKey: reportsKeys.filterOptions(normalizedReportType, normalizedFiscalYear),
+    queryKey: reportsKeys.filterOptions(normalizedReportType, normalizedFiscalYear, normalizedBranch),
     queryFn: ({ signal }) => fetchReportFilterOptions(
       signal,
-      normalizedReportType || normalizedFiscalYear
+      normalizedReportType || normalizedFiscalYear || normalizedBranch
         ? {
             ...(normalizedReportType ? { reportType: normalizedReportType } : {}),
             ...(normalizedFiscalYear ? { fiscalYear: normalizedFiscalYear } : {}),
+            ...(normalizedBranch ? { branch: normalizedBranch } : {}),
           }
         : undefined,
     ),

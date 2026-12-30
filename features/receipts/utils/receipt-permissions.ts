@@ -3,7 +3,7 @@ import type {
   NormalizedPermissions,
   PermissionAction,
 } from '@/features/permissions/types/permission.types';
-import { isStandardUserRole } from '@/features/permissions/utils/normalize-permissions';
+import { isAdminOrSuperAdminRole } from '@/features/permissions/utils/normalize-permissions';
 import {
   canAny,
   evaluatePermission,
@@ -114,6 +114,9 @@ export function hasReceiptScopeAccess(
   if (isOrgWideBranchScope(permissions)) {
     return true;
   }
+  if (!isAdminOrSuperAdminRole(permissions.role) && permissions.hasUserOverride !== true) {
+    return true;
+  }
   const effectiveBranchIds = permissions.branchIds.length > 0
     ? permissions.branchIds
     : (permissions.assignedBranchId ? [permissions.assignedBranchId] : []);
@@ -155,6 +158,9 @@ export function resolveLockedReceiptBranchName(
   if (isOrgWideBranchScope(permissions)) {
     return undefined;
   }
+  if (!isAdminOrSuperAdminRole(permissions.role) && permissions.hasUserOverride !== true) {
+    return undefined;
+  }
   const fallbackId = typeof fallbackBranchId === 'string' ? fallbackBranchId.trim() : '';
   const effectiveIds = permissions.branchIds.length > 0
     ? permissions.branchIds
@@ -190,7 +196,7 @@ export function canMutateReceiptInBranch(
     return false;
   }
   const role = user?.role ?? permissions?.role;
-  if (!isStandardUserRole(role)) {
+  if (isAdminOrSuperAdminRole(role)) {
     return true;
   }
 
@@ -273,8 +279,10 @@ export function resolveReceiptActionPermissions(params: {
   const { receipt, permissions, user, branches = [] } = params;
   const canRead = canViewReceiptByScope(receipt, permissions, branches);
   const inActionBranch = canMutateReceiptInBranch(receipt, permissions, user, branches);
+  const role = user?.role ?? permissions?.role;
+  const isNonAdmin = !isAdminOrSuperAdminRole(role);
 
-  if (!canRead || !inActionBranch) {
+  if (!canRead || !inActionBranch || (isNonAdmin && isOrgWideBranchScope(permissions))) {
     return {
       canRead,
       canUpdate: false,
@@ -290,8 +298,7 @@ export function resolveReceiptActionPermissions(params: {
     action: 'MANAGE_SMS',
   });
 
-  const role = user?.role ?? permissions?.role;
-  if (isStandardUserRole(role) && !isReceiptCreatedByUser(receipt, user)) {
+  if (isNonAdmin && !isReceiptCreatedByUser(receipt, user)) {
     return {
       canRead,
       canUpdate: false,

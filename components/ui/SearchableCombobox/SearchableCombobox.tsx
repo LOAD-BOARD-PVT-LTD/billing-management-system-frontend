@@ -100,7 +100,9 @@ export function SearchableCombobox<T>({
 					setActiveIndex(0);
 					onOpenChange(true);
 				}}
-				onFocus={() => onOpenChange(true)}
+				onFocus={() => {
+					if (!selectedKey) onOpenChange(true);
+				}}
 				onKeyDown={handleKeyDown}
 				placeholder={placeholder}
 				className={inputClassName}

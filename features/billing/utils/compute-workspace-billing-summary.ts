@@ -49,6 +49,7 @@ export interface WorkspaceBillingSummaryInput {
   isCheckingBlacklist: boolean;
   blacklistError: string | null;
   isBlacklisted: boolean;
+  activeSanghBranch?: string | null;
 }
 
 export interface WorkspaceBillingSummary {
@@ -102,6 +103,7 @@ export function computeWorkspaceBillingSummary(
     isCheckingBlacklist,
     blacklistError,
     isBlacklisted,
+    activeSanghBranch,
   } = input;
 
   const normalizedFiscalYear = normalizeFiscalYear(fiscalYear);
@@ -269,6 +271,7 @@ export function computeWorkspaceBillingSummary(
     isCheckingBlacklist,
     blacklistError,
     isBlacklisted,
+    activeSanghBranch,
   });
 
   return {

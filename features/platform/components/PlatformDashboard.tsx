@@ -26,11 +26,14 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/components/ui/use-toast';
 import type { BillingEntityFields } from '@/features/administration/billing-entities/types/billing-entity.types';
-import { LodbodBrandLogo } from '@/features/platform/components/LodbodBrandLogo';
-import { OrganizationFormDialog } from '@/features/platform/components/OrganizationFormDialog';
-import { PlatformTruckArtScene } from '@/features/platform/components/PlatformTruckArtScene';
-import { usePlatformOverview } from '@/features/platform/hooks/usePlatformOverview';
+import { useOrganization } from '@/contexts/organization-context';
 import { useTenantContext } from '@/contexts/tenant-context';
+import { LodbodBrandLogo } from '@/features/platform/components/LodbodBrandLogo';
+import { LodbodFeeHeadsControl } from '@/features/platform/components/LodbodFeeHeadsControl';
+import { OrganizationFormPanel } from '@/features/platform/components/OrganizationFormPanel';
+import { PlatformTruckArtScene } from '@/features/platform/components/PlatformTruckArtScene';
+import { TenantLogoAvatar } from '@/features/platform/components/TenantLogoAvatar';
+import { usePlatformOverview } from '@/features/platform/hooks/usePlatformOverview';
 import type {
   PlatformActivityItem,
   PlatformOrganizationStatus,
@@ -118,6 +121,7 @@ export function PlatformDashboard() {
     createOrganization,
   } = usePlatformOverview(10);
   const { toast } = useToast();
+  const { organization: activeOrganization } = useOrganization();
   const {
     sanghBranch,
     availableTenants,
@@ -129,7 +133,7 @@ export function PlatformDashboard() {
   const [status, setStatus] = useState<PlatformOrganizationStatus | 'ALL'>('ALL');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
-  const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [showCreateForm, setShowCreateForm] = useState(false);
 
   const filteredOrganizations = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -159,6 +163,12 @@ export function PlatformDashboard() {
   );
 
   const apiMetrics = getApiMetricsSummary();
+  const activeTenantLogoUrl = (
+    organizations.find((org) => org.isDefault && org.logoUrl)?.logoUrl
+    || organizations.find((org) => org.logoUrl)?.logoUrl
+    || activeOrganization.logoUrl
+    || ''
+  );
 
   const handleCreateOrganization = async (fields: BillingEntityFields) => {
     await createOrganization(fields);
@@ -166,7 +176,7 @@ export function PlatformDashboard() {
       title: 'Organization created',
       description: `${fields.entity} has been registered via BillingEntityResource.`,
     });
-    setCreateDialogOpen(false);
+    setShowCreateForm(false);
     setPage(1);
   };
 
@@ -213,7 +223,7 @@ export function PlatformDashboard() {
                 variant="outline"
                 size="sm"
                 className="gap-1.5 border-white/20 bg-white/10 text-white transition-transform duration-150 hover:bg-white/15 hover:text-white active:scale-[0.98]"
-                onClick={() => setCreateDialogOpen(true)}
+                onClick={() => setShowCreateForm(true)}
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 New Billing Entity
@@ -246,6 +256,15 @@ export function PlatformDashboard() {
             Retry
           </Button>
         </div>
+      ) : null}
+
+      {showCreateForm ? (
+        <OrganizationFormPanel
+          mode="create"
+          isSaving={isSavingOrganization}
+          onSubmit={handleCreateOrganization}
+          onCancel={() => setShowCreateForm(false)}
+        />
       ) : null}
 
       <section
@@ -296,14 +315,24 @@ export function PlatformDashboard() {
                       : 'border-border/80 bg-[#F7F8FB]/70 hover:bg-white hover:shadow-xs',
                   )}
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className={cn('h-2 w-2 shrink-0 rounded-full', isActive ? 'bg-[#EA5A29]' : 'bg-emerald-500')} />
-                      <p className="truncate text-xs font-semibold text-[#111215]">{tenant}</p>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {isActive ? (
+                      <TenantLogoAvatar
+                        logoUrl={activeTenantLogoUrl}
+                        name={tenant}
+                        size="sm"
+                        tone="light"
+                      />
+                    ) : null}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className={cn('h-2 w-2 shrink-0 rounded-full', isActive ? 'bg-[#EA5A29]' : 'bg-emerald-500')} />
+                        <p className="truncate text-xs font-semibold text-[#111215]">{tenant}</p>
+                      </div>
+                      <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
+                        {isActive ? 'Active platform & billing tenant' : 'Click Switch Context to manage'}
+                      </p>
                     </div>
-                    <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
-                      {isActive ? 'Active platform & billing tenant' : 'Click Switch Context to manage'}
-                    </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {isActive ? (
@@ -453,20 +482,50 @@ export function PlatformDashboard() {
                   pageOrganizations.map((organization) => (
                     <tr key={organization.id} className="transition-colors hover:bg-slate-50/80">
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <Link
-                            href={`/platform/organizations/${encodeURIComponent(organization.id)}`}
-                            className="block max-w-[16rem] truncate font-medium text-foreground hover:text-[#EA5A29]"
-                          >
-                            {organization.name}
-                          </Link>
-                          {organization.isDefault ? (
-                            <Badge variant="outline" size="sm" className="text-[9px]">
-                              Primary
-                            </Badge>
+                        <div className="flex items-center gap-2.5">
+                          {organization.logoUrl ? (
+                            <TenantLogoAvatar
+                              logoUrl={organization.logoUrl}
+                              name={organization.name}
+                              size="sm"
+                              tone="light"
+                            />
                           ) : null}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <Link
+                                href={`/platform/organizations/${encodeURIComponent(organization.id)}`}
+                                className="block max-w-[16rem] truncate font-medium text-foreground hover:text-[#EA5A29]"
+                              >
+                                {organization.name}
+                              </Link>
+                              {organization.isDefault ? (
+                                <Badge variant="outline" size="sm" className="text-[9px]">
+                                  Primary
+                                </Badge>
+                              ) : null}
+                              {organization.sanghBranch ? (
+                                <Badge
+                                  variant="outline"
+                                  size="sm"
+                                  className="max-w-36 truncate border-emerald-200 bg-emerald-50 text-[9px] text-emerald-700"
+                                  title={organization.sanghBranch}
+                                >
+                                  {organization.sanghBranch}
+                                </Badge>
+                              ) : organization.isDefault ? (
+                                <Badge
+                                  variant="outline"
+                                  size="sm"
+                                  className="border-amber-200 bg-amber-50 text-[9px] text-amber-800"
+                                >
+                                  Tenant unassigned
+                                </Badge>
+                              ) : null}
+                            </div>
+                            <span className="text-[10px] text-muted-foreground">{organization.identifier}</span>
+                          </div>
                         </div>
-                        <span className="text-[10px] text-muted-foreground">{organization.identifier}</span>
                       </td>
                       <td className="px-3 py-3">
                         <span className={cn('inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ring-inset', statusStyle(organization.status))}>
@@ -686,6 +745,10 @@ export function PlatformDashboard() {
         </Card>
       </div>
 
+      <section aria-label="Lodbod online payment fee heads configuration">
+        <LodbodFeeHeadsControl allowTenantSwitch />
+      </section>
+
       <section className="flex flex-wrap items-center gap-2 border-t border-border pt-4" aria-label="Quick actions">
         <span className="mr-1 text-xs font-semibold">Quick actions</span>
         <Button asChild type="button" variant="outline" size="xs"><Link href="/platform/organizations">Organizations</Link></Button>
@@ -696,14 +759,6 @@ export function PlatformDashboard() {
         <Button asChild type="button" variant="outline" size="xs"><Link href="/platform/audit-logs">Audit Logs</Link></Button>
         <Badge variant="outline" size="sm" className="ml-auto hidden sm:inline-flex">Multi-tenant v1 API</Badge>
       </section>
-
-      <OrganizationFormDialog
-        open={createDialogOpen}
-        onOpenChange={setCreateDialogOpen}
-        mode="create"
-        isSaving={isSavingOrganization}
-        onSubmit={handleCreateOrganization}
-      />
     </div>
   );
 }

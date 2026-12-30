@@ -66,7 +66,10 @@ export function useVehicleCategoryMapping(vehicle: BillingVehicle) {
 			}),
 		) ?? null;
 	}, [tqmsTypes, vehicle.vehicleType, vehicleTypeId]);
-	const resolvedVehicleTypeId = vehicleTypeId || tqmsType?.id || '';
+	const fallbackVehicleType = vehicle.vehicleType.trim();
+	const resolvedVehicleTypeId = vehicleTypeId
+		|| tqmsType?.id
+		|| (fallbackVehicleType && fallbackVehicleType !== 'सवारी प्रकार उपलब्ध छैन' ? fallbackVehicleType : '');
 
 	const mappedCategory = useMemo(
 		() => (
@@ -129,10 +132,10 @@ export function useVehicleCategoryMapping(vehicle: BillingVehicle) {
 		state,
 		error,
 		categories,
-		tqmsType: tqmsType ?? (vehicleTypeId ? {
-			id: vehicleTypeId,
+		tqmsType: tqmsType ?? (resolvedVehicleTypeId ? {
+			id: resolvedVehicleTypeId,
 			name: vehicle.vehicleType,
-			code: vehicleTypeId,
+			code: resolvedVehicleTypeId,
 		} : null),
 		mappedCategory,
 		isSaving,

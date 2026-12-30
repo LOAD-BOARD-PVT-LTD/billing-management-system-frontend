@@ -39,7 +39,7 @@ export function sanitizePhoneNumberInput(
       return `${areaCode}-${subscriber}`;
     }
   }
-  return english.replace(/\D/gu, '').slice(0, PHONE_NUMBER_MAX_LENGTH);
+  return english.replace(/\D/gu, '');
 }
 
 export function normalizePhoneInput(value: string): string {

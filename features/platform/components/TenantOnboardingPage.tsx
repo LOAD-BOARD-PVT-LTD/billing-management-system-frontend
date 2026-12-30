@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -13,6 +13,7 @@ import {
   CircleAlert,
   FileText,
   GitBranch,
+  ImagePlus,
   Layers3,
   LoaderCircle,
   Plus,
@@ -44,11 +45,16 @@ import {
 } from '@/features/platform/api/platform-tenants.api';
 import { slugifyTenantId } from '@/features/platform/utils/platform-access';
 import {
+  INVALID_BILLING_ENTITY_LOGO_URL_ERROR,
+  isValidBillingEntityLogoUrl,
+} from '@/features/administration/billing-entities/schemas/billing-entity.schema';
+import {
   INVALID_PHONE_NUMBER_ERROR_EN,
   PHONE_NUMBER_MAX_LENGTH,
   sanitizePhoneNumberInput,
   validatePhoneNumber,
 } from '@/lib/validation/phone';
+import { resolvePublicFileUrl, uploadFile } from '@/shared/files';
 import {
   getFiscalYearInputDateRange,
   getNepaliFiscalYear,
@@ -155,6 +161,11 @@ export function TenantOnboardingPage() {
   const [phoneNumber, setPhoneNumber] = useState('');
   const [hotlineNumber, setHotlineNumber] = useState('');
   const [website, setWebsite] = useState('');
+  const [logoUrl, setLogoUrl] = useState('');
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [logoUploadError, setLogoUploadError] = useState<string | null>(null);
+  const [brokenLogoUrl, setBrokenLogoUrl] = useState<string | null>(null);
+  const logoFileInputRef = useRef<HTMLInputElement | null>(null);
   const [address, setAddress] = useState('');
   const [adminName, setAdminName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
@@ -214,6 +225,37 @@ export function TenantOnboardingPage() {
     required: false,
     invalidMessage: INVALID_PHONE_NUMBER_ERROR_EN,
   });
+  const trimmedLogoUrl = logoUrl.trim();
+  const logoUrlInlineError = trimmedLogoUrl && !isValidBillingEntityLogoUrl(trimmedLogoUrl)
+    ? INVALID_BILLING_ENTITY_LOGO_URL_ERROR
+    : null;
+  const resolvedLogoPreviewUrl = !logoUrlInlineError && trimmedLogoUrl
+    ? resolvePublicFileUrl(trimmedLogoUrl)
+    : '';
+  const showLogoPreview = Boolean(resolvedLogoPreviewUrl) && brokenLogoUrl !== resolvedLogoPreviewUrl;
+
+  const handleLogoFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setLogoUploadError(null);
+    setIsUploadingLogo(true);
+    try {
+      const uploaded = await uploadFile(file, {
+        validation: {
+          allowedMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+          allowedExtensions: ['.png', '.jpg', '.jpeg', '.webp'],
+          maxSizeBytes: 5 * 1024 * 1024,
+        },
+      });
+      setBrokenLogoUrl(null);
+      setLogoUrl(uploaded.url);
+    } catch (uploadErr) {
+      setLogoUploadError(uploadErr instanceof Error ? uploadErr.message : 'Unable to upload tenant logo.');
+    } finally {
+      setIsUploadingLogo(false);
+    }
+  };
 
   const normalizedSanghCode = sanghCode.trim().toUpperCase();
   const isDuplicateSanghCode = Boolean(
@@ -242,6 +284,9 @@ export function TenantOnboardingPage() {
     setPhoneNumber('');
     setHotlineNumber('');
     setWebsite('');
+    setLogoUrl('');
+    setLogoUploadError(null);
+    setBrokenLogoUrl(null);
     setAddress('');
     setAdminName('');
     setAdminEmail('');
@@ -302,6 +347,9 @@ export function TenantOnboardingPage() {
     }
     if (phoneInlineError) {
       return phoneInlineError;
+    }
+    if (logoUrlInlineError) {
+      return logoUrlInlineError;
     }
     if (!adminEmail.trim()) {
       return 'Tenant Admin Email is required for atomic provisioning.';
@@ -409,6 +457,7 @@ export function TenantOnboardingPage() {
           phoneNumber,
           hotlineNumber,
           website,
+          logoUrl: trimmedLogoUrl || undefined,
           address,
           regionalOfficeText,
           organizationPurpose,
@@ -956,6 +1005,90 @@ export function TenantOnboardingPage() {
                           onChange={(event) => setAddress(event.target.value)}
                           placeholder="पृथ्वीचोक, पोखरा - ९, कास्की"
                         />
+                      </div>
+
+                      <div className="space-y-2 rounded-xl border border-border/80 bg-slate-50/70 p-3.5 sm:col-span-2">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                          <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border/80 bg-white">
+                            {showLogoPreview ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={resolvedLogoPreviewUrl}
+                                alt="Tenant logo preview"
+                                className="h-full w-full object-contain p-1"
+                                onError={() => setBrokenLogoUrl(resolvedLogoPreviewUrl)}
+                              />
+                            ) : (
+                              <Building2 className="h-6 w-6 text-slate-400" aria-hidden="true" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <p className="text-xs font-semibold text-[#111215]">Tenant Logo (Optional)</p>
+                                <p className="text-[11px] text-muted-foreground">PNG, JPG, or WebP (max 5 MB).</p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  ref={logoFileInputRef}
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/webp"
+                                  className="sr-only"
+                                  aria-label="Upload tenant logo file"
+                                  onChange={(event) => void handleLogoFileChange(event)}
+                                />
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="outline"
+                                  className="gap-1.5 bg-white"
+                                  loading={isUploadingLogo}
+                                  disabled={isSubmitting || isUploadingLogo}
+                                  onClick={() => logoFileInputRef.current?.click()}
+                                >
+                                  <ImagePlus className="h-3.5 w-3.5 text-[#EA5A29]" aria-hidden="true" />
+                                  {trimmedLogoUrl ? 'Change Logo' : 'Upload Logo'}
+                                </Button>
+                                {trimmedLogoUrl ? (
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="outline"
+                                    className="gap-1 text-destructive hover:bg-destructive/5 hover:text-destructive"
+                                    disabled={isSubmitting || isUploadingLogo}
+                                    onClick={() => {
+                                      setBrokenLogoUrl(null);
+                                      setLogoUploadError(null);
+                                      setLogoUrl('');
+                                    }}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Remove
+                                  </Button>
+                                ) : null}
+                              </div>
+                            </div>
+                            <Input
+                              id="onboard-logo-url"
+                              value={logoUrl}
+                              aria-invalid={Boolean(logoUrlInlineError)}
+                              onChange={(event) => {
+                                setBrokenLogoUrl(null);
+                                setLogoUploadError(null);
+                                setLogoUrl(event.target.value);
+                              }}
+                              placeholder="/files/tenant-logo.png or https://..."
+                              aria-label="Tenant logo URL"
+                              className="h-8 bg-white text-xs"
+                            />
+                            {logoUrlInlineError ? (
+                              <p role="alert" className="text-xs text-destructive">{logoUrlInlineError}</p>
+                            ) : null}
+                            {logoUploadError ? (
+                              <p role="alert" className="text-xs text-destructive">{logoUploadError}</p>
+                            ) : null}
+                          </div>
+                        </div>
                       </div>
                     </div>
 

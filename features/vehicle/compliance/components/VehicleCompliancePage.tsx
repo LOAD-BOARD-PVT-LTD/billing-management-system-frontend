@@ -43,6 +43,7 @@ import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { useMemberVehicles } from '@/features/members/hooks/use-member-vehicles';
 import { useReceipts } from '@/features/receipts/hooks/use-receipts';
 import { buildReportBranchOptions } from '@/features/reports/utils/report-filter-options';
+import { resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 import {
   ArrearsDetailDialog,
   ArrearsReceiptDialog,
@@ -167,6 +168,14 @@ function downloadArrearsReport(
   const baseColumns: ReportExportTemplate<ArrearsListRow>['columns'] = [
     { id: 'serial', label: 'क्र.सं.', width: 32, align: 'center', pdfValue: (_r, i) => toNepaliDigits(i + 1), excelValue: (_r, i) => i + 1 },
     { id: 'vehicleNumber', label: 'सवारी नम्बर', width: 85, pdfValue: (r) => r.vehicleNumber || '-' },
+    {
+      id: 'finalDigits',
+      label: 'अन्तिम अंक',
+      width: 44,
+      align: 'center',
+      pdfValue: (r) => resolveVehicleFinalDigits(r.vehicleNumber) || '-',
+      excelValue: (r) => resolveVehicleFinalDigits(r.vehicleNumber) || '-',
+    },
     { id: 'vehicleType', label: 'सवारी प्रकार', width: 65, pdfValue: (r) => r.vehicleType || '-' },
     { id: 'ownerName', label: 'धनीको नाम', width: 100, pdfValue: (r) => r.ownerName || '-' },
     { id: 'operatorName', label: 'संचालक', width: 95, pdfValue: (r) => r.operatorName || '-' },
@@ -240,6 +249,45 @@ function parseArrearsView(raw: string): ArrearsView {
   return VIEW_OPTIONS.some((option) => option.value === raw) ? (raw as ArrearsView) : 'membership';
 }
 
+function filterDocumentViewRows(options: {
+  rows: ArrearsListRow[];
+  documentKey: DocumentViewKey | null;
+  filters: Pick<ArrearsFiltersState, 'statusFilter' | 'dateFrom' | 'dateTo' | 'unpaidAge'>;
+  loadingVehicles: Set<string>;
+  useProjected: boolean;
+  skipLoadingRows: boolean;
+}): ArrearsListRow[] {
+  const { rows, documentKey, filters, loadingVehicles, useProjected, skipLoadingRows } = options;
+  return rows.filter((row) => {
+    if (!documentKey) return true;
+    if (useProjected && row.complianceHydrated) {
+      return true;
+    }
+    const isLoadingRow = skipLoadingRows && loadingVehicles.has(row.vehicleNumber.trim());
+    if (useProjected && isLoadingRow) {
+      return true;
+    }
+    if (!useProjected && isLoadingRow && filters.statusFilter !== 'all') {
+      return false;
+    }
+    const period = resolveDocumentPeriodForRow(row, documentKey);
+    if (filters.statusFilter !== 'all' && getDocumentComplianceStatus(period, row.documentStatus) !== filters.statusFilter) {
+      return false;
+    }
+    const rawExpiry = period?.expiryAd || period?.expiryBs || row.expiryDate;
+    if (filters.dateFrom || filters.dateTo) {
+      const normalizedExpiry = normalizeComplianceDate(rawExpiry);
+      if (!normalizedExpiry) return false;
+      if (filters.dateFrom && normalizedExpiry < filters.dateFrom) return false;
+      if (filters.dateTo && normalizedExpiry > filters.dateTo) return false;
+    }
+    if (filters.unpaidAge !== 'all' && !matchesUnpaidAge(rawExpiry, filters.unpaidAge)) {
+      return false;
+    }
+    return true;
+  });
+}
+
 export function VehicleCompliancePage() {
   const { user: authUser } = useAuth();
   const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
@@ -285,7 +333,7 @@ export function VehicleCompliancePage() {
   const projectedQuery = useVehicleComplianceProjectedList({
     view: viewType,
     branch: filters.branch !== 'all' ? filters.branch : undefined,
-    complianceStatus: !isDocumentView && filters.statusFilter !== 'all' ? filters.statusFilter : undefined,
+    complianceStatus: isDocumentView && filters.statusFilter !== 'all' ? filters.statusFilter : undefined,
     overdueAge: filters.unpaidAge !== 'all' ? filters.unpaidAge : undefined,
     phoneFilter: filters.phoneFilter !== 'all' ? filters.phoneFilter : undefined,
     vehicleType: filters.vehicleTypes.length === 1 ? filters.vehicleTypes[0] : undefined,
@@ -297,17 +345,15 @@ export function VehicleCompliancePage() {
     sortOrder: sortDirection,
     page,
     pageSize,
-  }, isProjectedApiEnabled && !isRuleDrivenView);
+  }, isProjectedApiEnabled && !(isRuleDrivenView && !arrearsSettingsQuery.isLoading && listRuleDisabled));
   const isStaleProjectedView = Boolean(
     projectedQuery.isPlaceholderData
     || (projectedQuery.data?.view && projectedQuery.data.view !== viewType),
   );
-  const useProjected = Boolean(isProjectedApiEnabled && !isRuleDrivenView && projectedQuery.data);
-  const shouldRunLegacy = !bootstrapLoading && (
-    isRuleDrivenView
-      ? (!arrearsSettingsQuery.isLoading && !listRuleDisabled)
-      : (!isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data))
-  );
+  const useProjected = Boolean(isProjectedApiEnabled && projectedQuery.data);
+  const shouldRunLegacy = !bootstrapLoading
+    && (!isProjectedApiEnabled || (!projectedQuery.isLoading && !projectedQuery.data))
+    && (!isRuleDrivenView || (!arrearsSettingsQuery.isLoading && !listRuleDisabled));
 
   const {
     vehicles,
@@ -333,9 +379,9 @@ export function VehicleCompliancePage() {
   const scopedVehicles = vehicles;
   const isLoadingList = useProjected
     ? ((projectedQuery.isLoading && !projectedQuery.data) || arrearsSettingsQuery.isLoading)
-    : isRuleDrivenView
-      ? (arrearsSettingsQuery.isLoading || (!listRuleDisabled && (legacyLoading || receiptsQuery.isLoading)))
-      : ((isProjectedApiEnabled && projectedQuery.isLoading) || legacyLoading || receiptsQuery.isLoading || arrearsSettingsQuery.isLoading);
+    : ((isProjectedApiEnabled && projectedQuery.isLoading)
+      || arrearsSettingsQuery.isLoading
+      || (shouldRunLegacy && (legacyLoading || receiptsQuery.isLoading)));
   const isRefreshingList = useProjected ? projectedQuery.isFetching : legacyRefreshing;
   const reloadList = useProjected ? () => projectedQuery.refetch() : legacyReload;
   const combinedError = useProjected
@@ -448,30 +494,6 @@ export function VehicleCompliancePage() {
     enabled: isDocumentView && !isLoadingList && !listRuleDisabled && !isStaleProjectedView,
   });
 
-  const applyDocumentViewFilters = (rows: ArrearsListRow[], skipLoadingRows: boolean) => (
-    rows.filter((row) => {
-      if (!documentKey) return true;
-      if (skipLoadingRows && filters.statusFilter !== 'all' && tqmsCompliance.loadingVehicles.has(row.vehicleNumber.trim())) {
-        return false;
-      }
-      const period = resolveDocumentPeriodForRow(row, documentKey);
-      if (filters.statusFilter !== 'all' && getDocumentComplianceStatus(period, row.documentStatus) !== filters.statusFilter) {
-        return false;
-      }
-      const rawExpiry = period?.expiryAd || period?.expiryBs || row.expiryDate;
-      if (filters.dateFrom || filters.dateTo) {
-        const normalizedExpiry = normalizeComplianceDate(rawExpiry);
-        if (!normalizedExpiry) return false;
-        if (filters.dateFrom && normalizedExpiry < filters.dateFrom) return false;
-        if (filters.dateTo && normalizedExpiry > filters.dateTo) return false;
-      }
-      if (filters.unpaidAge !== 'all' && !matchesUnpaidAge(rawExpiry, filters.unpaidAge)) {
-        return false;
-      }
-      return true;
-    })
-  );
-
   const displayPageRows = useMemo(() => {
     if (!isDocumentView || !documentKey) {
       return pageRows;
@@ -485,7 +507,14 @@ export function VehicleCompliancePage() {
       )
     ));
 
-    const filteredDocRows = applyDocumentViewFilters(hydrated, true);
+    const filteredDocRows = filterDocumentViewRows({
+      rows: hydrated,
+      documentKey,
+      filters,
+      loadingVehicles: tqmsCompliance.loadingVehicles,
+      useProjected,
+      skipLoadingRows: true,
+    });
 
     if (sortColumn === 'expiryDate') {
       return sortArrearsRows(filteredDocRows, 'expiryDate', sortDirection);
@@ -494,16 +523,14 @@ export function VehicleCompliancePage() {
     return filteredDocRows;
   }, [
     documentKey,
-    filters.dateFrom,
-    filters.dateTo,
-    filters.statusFilter,
-    filters.unpaidAge,
+    filters,
     isDocumentView,
     pageRows,
     sortColumn,
     sortDirection,
     tqmsCompliance.detailsByVehicle,
     tqmsCompliance.loadingVehicles,
+    useProjected,
   ]);
 
   const exportRows = useMemo(() => {
@@ -519,7 +546,14 @@ export function VehicleCompliancePage() {
       )
     ));
 
-    const filteredDocRows = applyDocumentViewFilters(hydrated, false);
+    const filteredDocRows = filterDocumentViewRows({
+      rows: hydrated,
+      documentKey,
+      filters,
+      loadingVehicles: tqmsCompliance.loadingVehicles,
+      useProjected,
+      skipLoadingRows: false,
+    });
 
     if (sortColumn === 'expiryDate') {
       return sortArrearsRows(filteredDocRows, 'expiryDate', sortDirection);
@@ -528,15 +562,14 @@ export function VehicleCompliancePage() {
     return filteredDocRows;
   }, [
     documentKey,
-    filters.dateFrom,
-    filters.dateTo,
-    filters.statusFilter,
-    filters.unpaidAge,
+    filters,
     filteredRows,
     isDocumentView,
     sortColumn,
     sortDirection,
     tqmsCompliance.detailsByVehicle,
+    tqmsCompliance.loadingVehicles,
+    useProjected,
   ]);
 
   const toggleSort = (column: ArrearsSortColumn) => {
@@ -575,6 +608,15 @@ export function VehicleCompliancePage() {
 
   const handleViewChange = (nextView: ArrearsView) => {
     const nextIsDoc = ['insurance', 'bluebook', 'checkPass', 'routePermit'].includes(nextView);
+    if (nextIsDoc !== isDocumentView) {
+      setFilters((current) => ({
+        ...current,
+        datePreset: 'all',
+        dateFrom: '',
+        dateTo: '',
+        statusFilter: 'all',
+      }));
+    }
     if (nextIsDoc && (sortColumn === 'receiptNumber' || sortColumn === 'billingDate')) {
       setSortColumn('vehicleNumber');
       setSortDirection('asc');
@@ -876,12 +918,6 @@ export function VehicleCompliancePage() {
                             <span className="font-medium text-foreground">{ownerLine.name}</span>
                           </p>
                         ))}
-                        {row.ownerName.trim() && row.ownerName.trim() !== '—' && !ownerLines.some((line) => line.label === 'धनीको नाम:') ? (
-                          <p className="text-sm leading-snug">
-                            <span className="text-muted-foreground">धनीको नाम: </span>
-                            <span className="font-medium text-foreground">{row.ownerName.trim()}</span>
-                          </p>
-                        ) : null}
                         <p className="text-xs text-muted-foreground tabular-nums">
                           {row.phone || '—'}
                         </p>

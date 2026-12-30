@@ -35,6 +35,14 @@ export type VehicleCompliance = {
   bluebook: VehicleDocumentPeriod;
 };
 
+export type MemberVehicleOwner = {
+  name: string;
+  type: string;
+  phone: string;
+  identityNumber: string;
+  address: string;
+};
+
 export type MemberVehicleDetails = {
   vehicleId: string;
   vehicleResourceId?: string;
@@ -48,6 +56,7 @@ export type MemberVehicleDetails = {
   sanchalakName: string;
   sawariDhaniName: string;
   ownerCount: number;
+  owners?: MemberVehicleOwner[];
   phone: string;
   email?: string;
   address: string;
@@ -183,14 +192,31 @@ export function parseMemberVehicleResource(value: unknown): MemberVehicleDetails
         : []
     )),
   ));
-  const owners = Array.isArray(content?.Owners)
-    ? content.Owners.map(asRecord).filter((owner): owner is JsonRecord => owner !== null)
+  const rawOwners = content?.Owners ?? content?.owners ?? resource?.Owners ?? resource?.owners;
+  const owners = Array.isArray(rawOwners)
+    ? rawOwners.map(asRecord).filter((owner): owner is JsonRecord => owner !== null)
     : [];
   const first = owners[0];
   const second = owners.length > 1 ? owners[1] : null;
-  const mainOwner = owners.find((owner) => text(owner?.Type).toLocaleLowerCase() === 'main owner')
+  const mainOwner = owners.find((owner) => text(owner?.Type ?? owner?.type).toLocaleLowerCase() === 'main owner')
     ?? second
     ?? first;
+  const normalizedOwners: MemberVehicleOwner[] = owners
+    .map((owner) => ({
+      name: text(owner.Name ?? owner.name),
+      type: text(owner.Type ?? owner.type),
+      phone: text(owner.Phone ?? owner.phone),
+      identityNumber: text(
+        owner.CitizenshipNumber
+        ?? owner.citizenshipNumber
+        ?? owner.IdentityNumber
+        ?? owner.identityNumber
+        ?? owner.IdentificationNumber
+        ?? owner.identificationNumber,
+      ),
+      address: text(owner.Address ?? owner.address),
+    }))
+    .filter((owner) => Boolean(owner.name || owner.phone || owner.identityNumber));
   const topLevelBranches = [
     content?.SanghBranch,
     content?.sanghBranch,
@@ -259,18 +285,22 @@ export function parseMemberVehicleResource(value: unknown): MemberVehicleDetails
       ?? vehicleTypeRecord?.vehicleTypeId
       ?? vehicleTypeRecord?.id,
     ),
-    ownerType: text(mainOwner?.Type),
+    ownerType: text(mainOwner?.Type ?? mainOwner?.type),
     branch: branchNames.join(', '),
-    sanchalakName: text(first?.Name),
-    sawariDhaniName: text(mainOwner?.Name) || text(first?.Name),
+    sanchalakName: text(first?.Name ?? first?.name),
+    sawariDhaniName: text(mainOwner?.Name ?? mainOwner?.name) || text(first?.Name ?? first?.name),
     ownerCount: owners.length,
-    phone: text(mainOwner?.Phone) || text(first?.Phone),
+    ...(normalizedOwners.length > 0 ? { owners: normalizedOwners } : {}),
+    phone: text(mainOwner?.Phone ?? mainOwner?.phone) || text(first?.Phone ?? first?.phone),
     email: text(mainOwner?.Email ?? mainOwner?.email) || text(first?.Email ?? first?.email),
-    address: text(mainOwner?.Address) || text(first?.Address),
+    address: text(mainOwner?.Address ?? mainOwner?.address) || text(first?.Address ?? first?.address),
     identityNumber: text(
       mainOwner?.CitizenshipNumber
+      ?? mainOwner?.citizenshipNumber
       ?? mainOwner?.IdentityNumber
-      ?? mainOwner?.IdentificationNumber,
+      ?? mainOwner?.identityNumber
+      ?? mainOwner?.IdentificationNumber
+      ?? mainOwner?.identificationNumber,
     ),
     isDisplaced: metadata.isDisplaced === true || tags.some((tag) => tag.toLocaleLowerCase() === 'displaced'),
     displacedReason: text(metadata.displacedReason),

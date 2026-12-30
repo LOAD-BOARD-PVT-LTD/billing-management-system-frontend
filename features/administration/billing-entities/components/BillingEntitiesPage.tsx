@@ -6,13 +6,24 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/use-toast';
+import { organizationConfig } from '@/constants/organization';
+import { useAuth } from '@/contexts/auth-context';
+import { useOrganization } from '@/contexts/organization-context';
 import { useVatSettings } from '@/features/settings/hooks/useVatSettings';
-import { BillingEntitiesTable, isBillingEntityVatApplied } from './BillingEntitiesTable';
+import { Role } from '@/types/auth';
+import {
+  BillingEntitiesTable,
+  DEFAULT_TENANT_FALLBACK_ENTITY_ID,
+  isBillingEntityVatApplied,
+} from './BillingEntitiesTable';
 import { BillingEntityDialog } from './BillingEntityDialog';
 import { useBillingEntities } from '../hooks/useBillingEntities';
 import type { BillingEntityFields, BillingEntityRecord, BillingEntityStatus } from '../types/billing-entity.types';
 
 export function BillingEntitiesPage() {
+  const { user, hasRole } = useAuth();
+  const { organization } = useOrganization();
+  const isSuperAdmin = hasRole(Role.SuperAdmin) || user?.role?.trim().toLowerCase() === 'superadmin';
   const { records, isLoading, isFetching, isSaving, error, create, update, reload } = useBillingEntities();
   const vatSettings = useVatSettings();
   const [search, setSearch] = useState('');
@@ -47,10 +58,43 @@ export function BillingEntitiesPage() {
     }
   };
 
+  const displayRecords = useMemo(() => {
+    const hasDefaultRecord = records.some((record) => record.isDefault);
+    const combined = hasDefaultRecord
+      ? records
+      : [
+          {
+            id: DEFAULT_TENANT_FALLBACK_ENTITY_ID,
+            entity: (
+              organization.nameNepali.trim()
+              && organization.nameNepali.trim() !== 'सदस्यता शुल्क व्यवस्थापन प्रणाली'
+            )
+              ? organization.nameNepali.trim()
+              : organizationConfig.nameNepali,
+            registrationNumber: organization.registrationNumber?.trim() || '—',
+            panNumber: organization.panNumber?.trim() || '—',
+            contactPerson: '',
+            email: organization.contactEmail?.trim() || '',
+            phoneNumber: organization.contactPhone?.trim() || '',
+            hotlineNumber: '',
+            website: organization.website?.trim() || '',
+            ...(organization.logoUrl ? { logoUrl: organization.logoUrl } : {}),
+            address: organization.officeAddress?.trim() || '—',
+            status: 'ACTIVE' as const,
+            isDefault: true,
+          },
+          ...records,
+        ];
+    return [...combined].sort((left, right) => {
+      if (left.isDefault === right.isDefault) return 0;
+      return left.isDefault ? -1 : 1;
+    });
+  }, [organization, records]);
+
   const filteredRecords = useMemo(() => {
     const query = search.trim().toLowerCase();
-    if (!query) return records;
-    return records.filter((record) => [
+    if (!query) return displayRecords;
+    return displayRecords.filter((record) => [
       record.entity,
       record.registrationNumber,
       record.panNumber,
@@ -60,7 +104,7 @@ export function BillingEntitiesPage() {
       record.address,
       isBillingEntityVatApplied(record.id, vatSettings.settings) ? 'vat लागू' : 'non-vat vat लागू छैन',
     ].join(' ').toLowerCase().includes(query));
-  }, [records, search, vatSettings.settings]);
+  }, [displayRecords, search, vatSettings.settings]);
 
   const openCreateDialog = () => {
     setEditingRecord(null);
@@ -68,6 +112,7 @@ export function BillingEntitiesPage() {
   };
 
   const openEditDialog = (record: BillingEntityRecord) => {
+    if (record.id === DEFAULT_TENANT_FALLBACK_ENTITY_ID || (record.isDefault && !isSuperAdmin)) return;
     setEditingRecord(record);
     setDialogOpen(true);
   };
@@ -75,7 +120,7 @@ export function BillingEntitiesPage() {
   const handleSubmit = async (fields: BillingEntityFields) => {
     const savedFields = {
       ...fields,
-      isDefault: fields.status === 'ACTIVE' && fields.isDefault,
+      isDefault: isSuperAdmin && fields.status === 'ACTIVE' && fields.isDefault,
     };
 
     try {
@@ -106,7 +151,11 @@ export function BillingEntitiesPage() {
   };
 
   const handleStatusChange = async (record: BillingEntityRecord, status: BillingEntityStatus) => {
-    if (record.status === status) return;
+    if (
+      record.status === status
+      || record.id === DEFAULT_TENANT_FALLBACK_ENTITY_ID
+      || (record.isDefault && !isSuperAdmin)
+    ) return;
 
     try {
       await update(record.id, {
@@ -118,6 +167,7 @@ export function BillingEntitiesPage() {
         phoneNumber: record.phoneNumber,
         hotlineNumber: record.hotlineNumber,
         website: record.website,
+        logoUrl: record.logoUrl,
         address: record.address,
         status,
         isDefault: status === 'ACTIVE' && record.isDefault,
@@ -185,6 +235,7 @@ export function BillingEntitiesPage() {
             <BillingEntitiesTable
               rows={filteredRecords}
               vatSettings={vatSettings.settings}
+              canManagePrimaryEntity={isSuperAdmin}
               onEdit={openEditDialog}
               onStatusChange={(record, status) => void handleStatusChange(record, status)}
               isSaving={isSaving}
@@ -211,6 +262,7 @@ export function BillingEntitiesPage() {
         onOpenChange={setDialogOpen}
         record={editingRecord}
         existingEntities={records}
+        allowDefaultToggle={isSuperAdmin}
         isSaving={isSaving}
         onSubmit={handleSubmit}
       />

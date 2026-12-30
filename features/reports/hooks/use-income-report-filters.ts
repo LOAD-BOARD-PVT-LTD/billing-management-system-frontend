@@ -37,8 +37,6 @@ export function useIncomeReportFilters(options: UseIncomeReportFiltersOptions = 
       && INCOME_REPORT_FILTER_KEYS.some((key) => next.has(key));
     if (resetReportFilters) {
       INCOME_REPORT_FILTER_KEYS.forEach((key) => next.delete(key));
-    } else {
-      next.delete('user');
     }
     if (next.toString() === searchParams.toString()) return;
     const query = next.toString();

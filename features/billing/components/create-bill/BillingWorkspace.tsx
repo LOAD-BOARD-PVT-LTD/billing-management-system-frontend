@@ -91,6 +91,7 @@ export function BillingWorkspace() {
   const tenant = useOptionalTenantContext();
   const activeSanghBranch = tenant?.sanghBranch?.trim() || null;
   const canConfirmNumberChange = useCan('VehicleResource', 'CONFIRM_NUMBER_CHANGE');
+  const canReconcileVehicle = useCan('VehicleResource', 'RECONCILE');
   const rawBootstrapBranchId = bootstrap?.user?.branchId ?? bootstrap?.user?.branch_id;
   const bootstrapBranchId = typeof rawBootstrapBranchId === 'string' || typeof rawBootstrapBranchId === 'number'
     ? String(rawBootstrapBranchId).trim()
@@ -332,6 +333,31 @@ export function BillingWorkspace() {
     return matchedIndex >= 0 ? matchedIndex : 1;
   }, []);
 
+  const compareReceiptsNewestFirst = useCallback((left: ReceiptRecord, right: ReceiptRecord): number => {
+    const parseDateValue = (receipt: ReceiptRecord) => {
+      const billingDate = Date.parse(`${receipt.billingDate}T00:00:00`);
+      return Number.isNaN(billingDate) ? (Date.parse(receipt.bill.createdAt) || 0) : billingDate;
+    };
+    const dateDiff = parseDateValue(right) - parseDateValue(left);
+    if (dateDiff !== 0) return dateDiff;
+
+    const parseTimestampValue = (receipt: ReceiptRecord) => {
+      const paidAt = receipt.bill.content.paidAt ? Date.parse(receipt.bill.content.paidAt) : Number.NaN;
+      if (!Number.isNaN(paidAt)) return paidAt;
+      const createdAt = Date.parse(receipt.bill.createdAt);
+      return Number.isNaN(createdAt) ? 0 : createdAt;
+    };
+    const timeDiff = parseTimestampValue(right) - parseTimestampValue(left);
+    if (timeDiff !== 0) return timeDiff;
+
+    const leftId = Number(left.id);
+    const rightId = Number(right.id);
+    if (Number.isFinite(leftId) && Number.isFinite(rightId) && leftId !== rightId) {
+      return rightId - leftId;
+    }
+    return String(right.id).localeCompare(String(left.id));
+  }, []);
+
   const resolveConfirmedOwnerIndex = useCallback((
     vehicle: BillingVehicle,
     receipts: readonly ReceiptRecord[] = existingBills,
@@ -349,15 +375,19 @@ export function BillingWorkspace() {
 
     const targetId = vehicle.tqmsVehicleId.trim().toLocaleLowerCase();
     const targetPlate = canonicalizeVehicleNumber(vehicle.vehicleNumber);
-    const matchingReceipt = receipts.find((receipt) => {
-      if (receipt.status === 'CANCELLED') return false;
-      const receiptVehicleId = receipt.bill.content.vehicle.id.trim().toLocaleLowerCase();
-      if (targetId && receiptVehicleId && receiptVehicleId === targetId) return true;
-      const receiptPlate = canonicalizeVehicleNumber(
-        receipt.currentVehicleNumber || receipt.bill.content.vehicle.vehicleNumber || receipt.vehicleNumber,
-      );
-      return Boolean(targetPlate && receiptPlate && receiptPlate === targetPlate);
-    });
+    const matchingReceipt = receipts
+      .filter((receipt) => {
+        if (receipt.status === 'CANCELLED') return false;
+        const receiptVehicleId = receipt.bill.content.vehicle.id.trim().toLocaleLowerCase();
+        if (targetId && receiptVehicleId) {
+          return receiptVehicleId === targetId;
+        }
+        const receiptPlate = canonicalizeVehicleNumber(
+          receipt.currentVehicleNumber || receipt.bill.content.vehicle.vehicleNumber || receipt.vehicleNumber,
+        );
+        return Boolean(targetPlate && receiptPlate && receiptPlate === targetPlate);
+      })
+      .sort(compareReceiptsNewestFirst)[0];
     if (!matchingReceipt) return null;
 
     const billedOwnerName = (
@@ -369,15 +399,22 @@ export function BillingWorkspace() {
       (owner) => owner.name.trim().toLocaleLowerCase() === billedOwnerName,
     );
     return matchedIndex >= 0 ? matchedIndex : null;
-  }, [buildVehicleIdentityKey, existingBills]);
+  }, [buildVehicleIdentityKey, compareReceiptsNewestFirst, existingBills]);
 
   const triggerOwnerSafeguardIfNeeded = useCallback((
     vehicle: BillingVehicle,
     receipts: readonly ReceiptRecord[] = existingBills,
   ) => {
     if (requiresDhaniOwnerSelection(vehicle.resourceContent?.Owners ?? vehicle.resourceContent?.owners)) {
+      if (receipts === existingBills && isLoadingExistingBills) {
+        setOwnerSelectDialog(null);
+        return;
+      }
       const confirmedIndex = resolveConfirmedOwnerIndex(vehicle, receipts);
       if (confirmedIndex !== null) {
+        const vehicleKey = buildVehicleIdentityKey(vehicle);
+        confirmedOwnerByVehicleRef.current.set(vehicleKey, confirmedIndex);
+        manuallyConfirmedOwnerRef.current.add(vehicleKey);
         setSelectedVehicle((current) => (
           current && current.id === vehicle.id ? applySelectedDhaniOwner(current, confirmedIndex) : current
         ));
@@ -391,20 +428,49 @@ export function BillingWorkspace() {
       return;
     }
     setOwnerSelectDialog(null);
-  }, [existingBills, getSelectedOwnerIndex, resolveConfirmedOwnerIndex]);
+  }, [
+    buildVehicleIdentityKey,
+    existingBills,
+    getSelectedOwnerIndex,
+    isLoadingExistingBills,
+    resolveConfirmedOwnerIndex,
+  ]);
 
   useEffect(() => {
-    if (!selectedVehicle || !ownerSelectDialog || ownerSelectDialog.mode !== 'initial') return;
-    if (manuallyConfirmedOwnerRef.current.has(buildVehicleIdentityKey(selectedVehicle))) return;
+    if (!selectedVehicle || similarVehicleState || reconciliationData || ownerSelectDialog) return;
+    if (isLoadingExistingBills) return;
+    if (!requiresDhaniOwnerSelection(selectedVehicle.resourceContent?.Owners ?? selectedVehicle.resourceContent?.owners)) {
+      return;
+    }
+    const vehicleKey = buildVehicleIdentityKey(selectedVehicle);
+    if (manuallyConfirmedOwnerRef.current.has(vehicleKey)) return;
+
     const confirmedIndex = resolveConfirmedOwnerIndex(selectedVehicle, existingBills);
     if (confirmedIndex !== null) {
-      confirmedOwnerByVehicleRef.current.set(buildVehicleIdentityKey(selectedVehicle), confirmedIndex);
-      setSelectedVehicle((current) => (
-        current && current.id === selectedVehicle.id ? applySelectedDhaniOwner(current, confirmedIndex) : current
-      ));
-      setOwnerSelectDialog(null);
+      confirmedOwnerByVehicleRef.current.set(vehicleKey, confirmedIndex);
+      manuallyConfirmedOwnerRef.current.add(vehicleKey);
+      if (getSelectedOwnerIndex(selectedVehicle) !== confirmedIndex) {
+        setSelectedVehicle((current) => (
+          current && current.id === selectedVehicle.id ? applySelectedDhaniOwner(current, confirmedIndex) : current
+        ));
+      }
+      return;
     }
-  }, [buildVehicleIdentityKey, existingBills, ownerSelectDialog, resolveConfirmedOwnerIndex, selectedVehicle]);
+    setOwnerSelectDialog({
+      mode: 'initial',
+      selectedIndex: getSelectedOwnerIndex(selectedVehicle),
+    });
+  }, [
+    buildVehicleIdentityKey,
+    existingBills,
+    getSelectedOwnerIndex,
+    isLoadingExistingBills,
+    ownerSelectDialog,
+    reconciliationData,
+    resolveConfirmedOwnerIndex,
+    selectedVehicle,
+    similarVehicleState,
+  ]);
 
   const handleSelectVehicle = useCallback((
     vehicle: BillingVehicle,
@@ -457,12 +523,11 @@ export function BillingWorkspace() {
     }
 
     setSimilarVehicleState(null);
-    triggerOwnerSafeguardIfNeeded(vehicle);
+    setOwnerSelectDialog(null);
   }, [
     blacklistedVehicles,
     buildVehicleIdentityKey,
     linkedBlacklistedKeys,
-    triggerOwnerSafeguardIfNeeded,
     verifiedDistinctKeys,
   ]);
 
@@ -596,6 +661,14 @@ export function BillingWorkspace() {
   const handleDownloadReceipt = useCallback((receipt: ReceiptRecord) => {
     void downloadReceipt(receipt);
   }, [downloadReceipt]);
+
+  const handleFiscalYearChange = useCallback((nextFiscalYear: string) => {
+    setSelectedFiscalYear(nextFiscalYear);
+    setSelectedItemIds(new Set());
+    setSuppressedLinkedItemIds(new Set());
+    setItemOverrides({});
+    setBillingMonths(1);
+  }, []);
 
   const handleBillingDetailsChange = useCallback((details: BillDetails) => {
     const previousDetails = billingDetailsRef.current;
@@ -967,7 +1040,12 @@ export function BillingWorkspace() {
   };
 
   if (reconciliationData) {
-    const canConfirmNumber = reconciliationData.v2?.canConfirmNumberChange ?? canConfirmNumberChange;
+    const canConfirmNumber = reconciliationData.v2?.permissions?.canConfirmNumberChange
+      ?? reconciliationData.v2?.canConfirmNumberChange
+      ?? canConfirmNumberChange;
+    const canReconcile = reconciliationData.v2?.permissions?.canReconcile
+      ?? reconciliationData.v2?.canReconcile
+      ?? canReconcileVehicle;
     return (
       <VehicleReconciliationView
         billingVehicle={reconciliationData.billingVehicle}
@@ -979,6 +1057,7 @@ export function BillingWorkspace() {
         receiptsError={null}
         isSubmitting={isSubmittingReconciliation}
         canConfirmNumberChange={canConfirmNumber}
+        canReconcile={canReconcile}
         conflictMessage={reconciliationData.conflictMessage}
         onCancel={() => setReconciliationData(null)}
         onConfirm={handleReconciliationConfirm}
@@ -1195,6 +1274,7 @@ export function BillingWorkspace() {
                 isCheckingBlacklist: isLoadingBlacklist,
                 blacklistError,
                 isBlacklisted: selectedVehicleIsBlacklisted,
+                activeSanghBranch,
               });
 
               const validityOverlapMessages = getValidityOverlapMessages({
@@ -1240,7 +1320,7 @@ export function BillingWorkspace() {
                   existingBills={existingBills}
                   existingBillsError={existingBillsError}
                   downloadingReceiptId={downloadingReceiptId}
-                  onFiscalYearChange={setSelectedFiscalYear}
+                  onFiscalYearChange={handleFiscalYearChange}
                   onBillingMonthsChange={setBillingMonths}
                   onReloadBillingRules={reloadBillingRules}
                   onBillingDetailsChange={handleBillingDetailsChange}

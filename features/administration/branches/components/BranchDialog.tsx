@@ -33,6 +33,11 @@ export function BranchDialog({
   isSaving: boolean;
   onSubmit: (fields: BranchFields) => Promise<void>;
 }) {
+  const defaultActiveEntity = entities.find((entity) => entity.status === 'ACTIVE');
+  const initialValue: BranchFields = record ?? {
+    ...EMPTY_BRANCH,
+    billingEntityIds: defaultActiveEntity ? [defaultActiveEntity.id] : [],
+  };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[min(88vh,calc(100dvh-2rem))] max-w-2xl flex-col overflow-hidden p-0">
@@ -42,7 +47,7 @@ export function BranchDialog({
         </DialogHeader>
         <BranchForm
           key={`${record?.id ?? 'new'}-${open ? 'open' : 'closed'}`}
-          initialValue={record ?? EMPTY_BRANCH}
+          initialValue={initialValue}
           existingBranches={existingBranches}
           editingId={record?.id}
           entities={entities}

@@ -139,7 +139,16 @@ function resourceId(record: JsonRecord): string {
 
 function status(value: unknown): ReceiptStatus {
   const normalized = text(value).toUpperCase();
-  if (normalized === 'CANCELLED' || normalized === 'CANCELED') return 'CANCELLED';
+  if (
+    normalized === 'CANCELLED'
+    || normalized === 'CANCELED'
+    || normalized === 'VOID'
+    || normalized === 'DELETED'
+    || normalized === 'AMENDED'
+    || normalized === 'ROLLED_BACK'
+  ) {
+    return 'CANCELLED';
+  }
   if (normalized === 'PENDING' || normalized === 'UNPAID') return 'PENDING';
   return 'PAID';
 }
@@ -426,9 +435,10 @@ export function parseBillResource(value: unknown): ReceiptRecord {
   if (!normalizedContent.branch.BranchCode && effectiveBranchCode) {
     normalizedContent.branch.BranchCode = effectiveBranchCode;
   }
-  const receiptNumber = normalizedContent.branch.BranchCode
-    ? formatBranchReceiptNumber(normalizedContent.branch.BranchCode, id)
-    : (explicitReceiptNumber || id);
+  const receiptNumber = explicitReceiptNumber
+    || (normalizedContent.branch.BranchCode
+      ? formatBranchReceiptNumber(normalizedContent.branch.BranchCode, id)
+      : id);
   const createdAt = text(resource.createdAt ?? resource.created_at)
     || text(content.paidAt)
     || `${normalizedContent.billingDate}T00:00:00`;

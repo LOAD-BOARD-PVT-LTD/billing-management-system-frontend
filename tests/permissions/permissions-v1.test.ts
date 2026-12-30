@@ -203,7 +203,7 @@ describe('Permissions v1.0 normalization, deny-by-default evaluation, and route 
 
     assert.equal(canAccessRoute('/dashboard', missingPolicyUser), true);
     assert.equal(canAccessRoute('/dashboard/billing-new', missingPolicyUser), true);
-    assert.equal(canAccessRoute('/dashboard/receipts', missingPolicyUser), false);
+    assert.equal(canAccessRoute('/dashboard/receipts', missingPolicyUser), true);
     assert.equal(canAccessRoute('/dashboard/income-report', missingPolicyUser), true);
     assert.equal(canAccessRoute('/dashboard/users', missingPolicyUser), false);
     assert.equal(canAccessRoute('/dashboard/settings', missingPolicyUser), false);

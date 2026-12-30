@@ -393,68 +393,112 @@ export function parseTqmsVehicleSearchMatches(
 		throw new Error('TQMS vehicle search returned results in an unsupported format.');
 	}
 
-	const allMatches: TqmsVehicleSearchMatch[] = parsedTqmsEntries.map(({ raw, vehicle: baseTqmsVehicle }) => {
-		const matchedCacheId = text(raw.matchedCacheId ?? raw.matched_cache_id);
-		const tqmsId = normalizedIdentity(baseTqmsVehicle.tqmsVehicleId);
-		const tqmsNumber = normalizedPlateKey(baseTqmsVehicle.vehicleNumber);
+	const allMatches: TqmsVehicleSearchMatch[] = parsedTqmsEntries.length > 0
+		? parsedTqmsEntries.map(({ raw, vehicle: baseTqmsVehicle }) => {
+			const matchedCacheId = text(raw.matchedCacheId ?? raw.matched_cache_id);
+			const tqmsId = normalizedIdentity(baseTqmsVehicle.tqmsVehicleId);
+			const tqmsNumber = normalizedPlateKey(baseTqmsVehicle.vehicleNumber);
 
-		const matchedByCacheId = matchedCacheId
-			? caches.filter(({ cacheId }) => cacheId && cacheId === matchedCacheId)
-			: [];
-		const idMatches = matchedByCacheId.length > 0
-			? matchedByCacheId
-			: tqmsId
-				? caches.filter(({ vehicle }) => normalizedIdentity(vehicle.tqmsVehicleId) === tqmsId)
+			const matchedByCacheId = matchedCacheId
+				? caches.filter(({ cacheId }) => cacheId && cacheId === matchedCacheId)
 				: [];
-		const numberMatches = idMatches.length > 0
-			? idMatches
-			: caches.filter(({ vehicle, tqmsSnapshot }) => (
-				normalizedPlateKey(vehicle.vehicleNumber) === tqmsNumber
-				|| (tqmsSnapshot && normalizedPlateKey(tqmsSnapshot.VehicleNumber ?? tqmsSnapshot.NormalizedVehicleNumber) === tqmsNumber)
-			));
-		const cache = selectLatestCacheEntry(numberMatches);
-		const effectiveRaw = cache?.tqmsSnapshot
-			? mergeTqmsRowWithSnapshot(raw, cache.tqmsSnapshot, cache.record)
-			: raw;
-		const tqmsVehicle = (cache?.tqmsSnapshot ? toBillingVehicle(effectiveRaw) : null) ?? baseTqmsVehicle;
+			const idMatches = matchedByCacheId.length > 0
+				? matchedByCacheId
+				: tqmsId
+					? caches.filter(({ vehicle }) => normalizedIdentity(vehicle.tqmsVehicleId) === tqmsId)
+					: [];
+			const numberMatches = idMatches.length > 0
+				? idMatches
+				: caches.filter(({ vehicle, tqmsSnapshot }) => (
+					normalizedPlateKey(vehicle.vehicleNumber) === tqmsNumber
+					|| (tqmsSnapshot && normalizedPlateKey(tqmsSnapshot.VehicleNumber ?? tqmsSnapshot.NormalizedVehicleNumber) === tqmsNumber)
+				));
+			const cache = selectLatestCacheEntry(numberMatches);
+			const effectiveRaw = cache?.tqmsSnapshot
+				? mergeTqmsRowWithSnapshot(raw, cache.tqmsSnapshot, cache.record)
+				: raw;
+			const tqmsVehicle = (cache?.tqmsSnapshot ? toBillingVehicle(effectiveRaw) : null) ?? baseTqmsVehicle;
 
-		const matchedVehicleUid = text(tqmsVehicle.resourceContent?.matchedVehicleUid)
-			|| (cache ? text(cache.record.vehicleUid) : '')
-			|| null;
-		const versionRaw = cache ? Number(cache.record.version) : Number.NaN;
-		const version = Number.isFinite(versionRaw) && versionRaw > 0 ? versionRaw : null;
-		const reconciliationHint = text(tqmsVehicle.resourceContent?.reconciliationHint)
-			|| (cache ? text(cache.record.reconciliationHint) : '')
-			|| null;
-		const confirmedVehicleNumber = text(raw.confirmedVehicleNumber ?? raw.confirmed_vehicle_number)
-			|| (cache ? text(cache.record.confirmedVehicleNumber ?? cache.record.confirmed_vehicle_number) : '')
-			|| (reconciliationHint === 'DIFF_DETECTED' ? tqmsVehicle.vehicleNumber : '')
-			|| null;
-		const previousVehicleNumber = text(raw.previousVehicleNumber ?? raw.previous_vehicle_number)
-			|| (cache && normalizedPlateKey(cache.vehicle.vehicleNumber) !== normalizedPlateKey(tqmsVehicle.vehicleNumber)
-				? cache.vehicle.vehicleNumber
-				: '')
-			|| null;
-		const tqmsSyncedAt = text(cache?.tqmsSnapshot?.syncedAt)
-			|| (cache ? text(cache.record.tqmsSyncedAt) : '')
-			|| null;
+			const matchedVehicleUid = text(tqmsVehicle.resourceContent?.matchedVehicleUid)
+				|| (cache ? text(cache.record.vehicleUid) : '')
+				|| null;
+			const versionRaw = cache ? Number(cache.record.version) : Number.NaN;
+			const version = Number.isFinite(versionRaw) && versionRaw > 0 ? versionRaw : null;
+			const reconciliationHint = text(tqmsVehicle.resourceContent?.reconciliationHint)
+				|| (cache ? text(cache.record.reconciliationHint) : '')
+				|| null;
+			const confirmedVehicleNumber = text(raw.confirmedVehicleNumber ?? raw.confirmed_vehicle_number)
+				|| (cache ? text(cache.record.confirmedVehicleNumber ?? cache.record.confirmed_vehicle_number) : '')
+				|| (reconciliationHint === 'DIFF_DETECTED' ? tqmsVehicle.vehicleNumber : '')
+				|| null;
+			const previousVehicleNumber = text(raw.previousVehicleNumber ?? raw.previous_vehicle_number)
+				|| (cache && normalizedPlateKey(cache.vehicle.vehicleNumber) !== normalizedPlateKey(tqmsVehicle.vehicleNumber)
+					? cache.vehicle.vehicleNumber
+					: '')
+				|| null;
+			const tqmsSyncedAt = text(cache?.tqmsSnapshot?.syncedAt)
+				|| (cache ? text(cache.record.tqmsSyncedAt) : '')
+				|| null;
 
-		return {
-			tqmsVehicle,
-			cacheVehicle: cache?.vehicle ?? null,
-			cacheRecord: cache?.record ?? null,
-			cacheId: cache?.cacheId ?? null,
-			vehicleUid: matchedVehicleUid,
-			version,
-			reconciliationHint,
-			confirmedVehicleNumber,
-			previousVehicleNumber,
-			tqmsSyncedAt,
-			isInTqms: true,
-		};
-	});
+			return {
+				tqmsVehicle,
+				cacheVehicle: cache?.vehicle ?? null,
+				cacheRecord: cache?.record ?? null,
+				cacheId: cache?.cacheId ?? null,
+				vehicleUid: matchedVehicleUid,
+				version,
+				reconciliationHint,
+				confirmedVehicleNumber,
+				previousVehicleNumber,
+				tqmsSyncedAt,
+				isInTqms: true,
+			};
+		})
+		: caches.map((cache) => {
+			const effectiveRaw = cache.tqmsSnapshot
+				? mergeTqmsRowWithSnapshot(cache.record, cache.tqmsSnapshot, cache.record)
+				: cache.record;
+			const tqmsVehicle = (cache.tqmsSnapshot ? toBillingVehicle(effectiveRaw) : null) ?? cache.vehicle;
 
-	const filteredMatches = allMatches.filter((match) => matchesVehicleQuery(match.tqmsVehicle.vehicleNumber, vehicleNumber));
+			const matchedVehicleUid = text(tqmsVehicle.resourceContent?.matchedVehicleUid)
+				|| text(cache.record.vehicleUid)
+				|| null;
+			const versionRaw = Number(cache.record.version);
+			const version = Number.isFinite(versionRaw) && versionRaw > 0 ? versionRaw : null;
+			const reconciliationHint = text(tqmsVehicle.resourceContent?.reconciliationHint)
+				|| text(cache.record.reconciliationHint)
+				|| null;
+			const confirmedVehicleNumber = text(cache.record.confirmedVehicleNumber ?? cache.record.confirmed_vehicle_number)
+				|| (reconciliationHint === 'DIFF_DETECTED' ? tqmsVehicle.vehicleNumber : '')
+				|| null;
+			const previousVehicleNumber = text(cache.record.previousVehicleNumber ?? cache.record.previous_vehicle_number)
+				|| (normalizedPlateKey(cache.vehicle.vehicleNumber) !== normalizedPlateKey(tqmsVehicle.vehicleNumber)
+					? cache.vehicle.vehicleNumber
+					: '')
+				|| null;
+			const tqmsSyncedAt = text(cache.tqmsSnapshot?.syncedAt)
+				|| text(cache.record.tqmsSyncedAt)
+				|| null;
+
+			return {
+				tqmsVehicle,
+				cacheVehicle: cache.vehicle,
+				cacheRecord: cache.record,
+				cacheId: cache.cacheId,
+				vehicleUid: matchedVehicleUid,
+				version,
+				reconciliationHint,
+				confirmedVehicleNumber,
+				previousVehicleNumber,
+				tqmsSyncedAt,
+				isInTqms: Boolean(cache.tqmsSnapshot),
+			};
+		});
+
+	const filteredMatches = allMatches.filter((match) => (
+		matchesVehicleQuery(match.tqmsVehicle.vehicleNumber, vehicleNumber)
+		|| (match.cacheVehicle !== null && matchesVehicleQuery(match.cacheVehicle.vehicleNumber, vehicleNumber))
+	));
 	return filteredMatches.length > 0 ? filteredMatches : allMatches;
 }
 

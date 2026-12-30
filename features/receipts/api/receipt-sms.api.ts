@@ -9,6 +9,7 @@ import { toCanonicalBsDate } from '@/features/vehicle/tqms/utils/tqms-vehicle-co
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
 import { getApiRequestContext } from '@/lib/api/request-context';
+import { INVALID_PHONE_NUMBER_ERROR, isValidPhoneNumber, normalizePhoneInput } from '@/lib/validation/phone';
 import { toEnglishDigits } from '@/utils/numbers';
 
 export type PaidReceiptSmsInput = {
@@ -127,9 +128,13 @@ export async function sendPaidReceiptSms(receipt: PaidReceiptSmsInput): Promise<
 	if (!vehicleNumber) throw new Error('सवारी नम्बर उपलब्ध छैन।');
 
 	const resource = await readVehicleResource(vehicleId, vehicleNumber);
-	const receiver = getActiveSmsPhone(resource) || text(receipt.fallbackPhone);
-	if (!receiver) {
+	const rawReceiver = getActiveSmsPhone(resource) || text(receipt.fallbackPhone);
+	if (!rawReceiver) {
 		throw new Error(`VehicleResource for ${vehicleId || vehicleNumber} has no active SMS phone number.`);
+	}
+	const receiver = normalizePhoneInput(rawReceiver);
+	if (!isValidPhoneNumber(receiver)) {
+		throw new Error(INVALID_PHONE_NUMBER_ERROR);
 	}
 
 	const smsType = text(receipt.smsType) || 'PAID';

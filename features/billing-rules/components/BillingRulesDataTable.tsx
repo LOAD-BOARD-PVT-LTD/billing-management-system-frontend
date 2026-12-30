@@ -27,7 +27,7 @@ export interface BillingRulesDataTableProps {
   sortColumn: BillingRuleSortColumn;
   sortDirection: SortDirection;
   onSortChange: (column: BillingRuleSortColumn, direction: SortDirection) => void;
-  onView: (rule: BillingRule) => void;
+  onView: (rule: BillingRule, billingEntityIds?: string[]) => void;
   onEdit: (rule: BillingRule) => void;
   onDeleteRule: (rule: BillingRule) => void;
   onBillingEntityChange: (rule: BillingRule, billingEntityId: string) => void;
@@ -97,12 +97,15 @@ export function BillingRulesDataTable({
       {
         id: 'vehicleType',
         header: 'सवारी प्रकार',
-        cell: (group) => vehicleCategoryMap.get(group.vehicleCategoryId ?? '') ?? group.vehicleCategoryId ?? '—',
+        cell: (group) => vehicleCategoryMap.get(group.vehicleCategoryId ?? '') ?? '—',
       },
       {
         id: 'billingEntity',
         header: 'Billing Entity',
-        cell: (group) => group.billingEntityIds.map((id) => billingEntityMap.get(id) ?? id).join(' · ') || '—',
+        cell: (group) => group.billingEntityIds
+          .map((id) => billingEntityMap.get(id))
+          .filter((name): name is string => Boolean(name))
+          .join(' · ') || '—',
       },
       ...visibleFeeHeads.map((feeHead) => ({
         id: `fee-head-${feeHead.id}`,
@@ -160,11 +163,11 @@ export function BillingRulesDataTable({
           const rule = group.rules[0];
           if (!rule) return null;
 
-          const feeHeadName = feeHeadMap.get(rule.feeHeadId)?.name ?? rule.feeHeadId;
+          const feeHeadName = feeHeadMap.get(rule.feeHeadId)?.name ?? 'नियम';
           const ruleLabel = `${feeHeadName} · ${rule.frequency === 'PERIODIC' ? 'आवधिक' : 'एकपटक'} · ${getPeriodLabel(getPeriodForFrequency(rule.frequency, rule.validity))}`;
           return (
             <div className="flex min-w-24 flex-row flex-nowrap items-center justify-end gap-2">
-              <TableActionIconButton aria-label={`${ruleLabel} — विवरण हेर्नुहोस्`} title={`${ruleLabel} — विवरण हेर्नुहोस्`} onClick={() => onView(rule)}>
+              <TableActionIconButton aria-label={`${ruleLabel} — विवरण हेर्नुहोस्`} title={`${ruleLabel} — विवरण हेर्नुहोस्`} onClick={() => onView(rule, group.billingEntityIds)}>
                 <Eye className="h-4 w-4" aria-hidden="true" />
               </TableActionIconButton>
               <TableActionIconButton aria-label={`${ruleLabel} — सम्पादन गर्नुहोस्`} title={`${ruleLabel} — सम्पादन गर्नुहोस्`} onClick={() => onEdit(rule)}>
@@ -215,7 +218,7 @@ export function BillingRulesDataTable({
       header: sortHeader('नियम नाम', 'feeHead', sortColumn, sortDirection, onSortChange),
       cell: (rule) => {
         const feeHead = feeHeadMap.get(rule.feeHeadId);
-        return <span className="font-medium text-foreground">{feeHead?.name ?? rule.feeHeadId}</span>;
+        return <span className="font-medium text-foreground">{feeHead?.name ?? '—'}</span>;
       },
       headerClassName: 'min-w-44',
     },
@@ -266,7 +269,7 @@ export function BillingRulesDataTable({
       cell: (rule) => (
         <div className="flex items-center justify-center gap-1">
           <TableActionIconButton
-            aria-label={`${feeHeadMap.get(rule.feeHeadId)?.name ?? rule.feeHeadId} सम्पादन गर्नुहोस्`}
+            aria-label={`${feeHeadMap.get(rule.feeHeadId)?.name ?? 'नियम'} सम्पादन गर्नुहोस्`}
             title="सम्पादन गर्नुहोस्"
             onClick={() => onEdit(rule)}
           >

@@ -603,11 +603,6 @@ export async function updateVehicleTags(
 	input: { managementTags: VehicleManagementTag[]; customTags: string[] },
 	vehicleResourceId?: string,
 ): Promise<VehicleEditableTags> {
-	const resource = await readVehicleResource(vehicleId, vehicleNumber, vehicleResourceId);
-	const metadata = getVehicleMetadata(resource);
-	const currentTags = getMetadataTags(metadata);
-	const preservedSystemTags = currentTags.filter((tag) => isSystemVehicleTag(tag));
-
 	const normalizedManagement = normalizeSingleManagementTag(input.managementTags);
 	const seenCustom = new Set<string>();
 	const managedSet = new Set<string>(VEHICLE_MANAGEMENT_TAGS);
@@ -622,6 +617,31 @@ export async function updateVehicleTags(
 			sanitizedCustom.push(trimmed);
 		}
 	}
+
+	const directResourceId = vehicleResourceId?.trim() ?? '';
+	if (directResourceId) {
+		try {
+			await apiClient.patch<unknown>(
+				endpoints.vehicles.patchTags(directResourceId),
+				{
+					managementTag: normalizedManagement[0] ?? '',
+					customTags: sanitizedCustom,
+				},
+			);
+			return {
+				managementTags: normalizedManagement,
+				customTags: sanitizedCustom,
+				allTags: [...normalizedManagement, ...sanitizedCustom],
+			};
+		} catch (error) {
+			if (!isPatchUnsupportedError(error)) throw error;
+		}
+	}
+
+	const resource = await readVehicleResource(vehicleId, vehicleNumber, vehicleResourceId);
+	const metadata = getVehicleMetadata(resource);
+	const currentTags = getMetadataTags(metadata);
+	const preservedSystemTags = currentTags.filter((tag) => isSystemVehicleTag(tag));
 
 	const nextTags = [...new Set([...preservedSystemTags, ...normalizedManagement, ...sanitizedCustom])];
 	await updateVehicleResource(
@@ -706,7 +726,7 @@ export async function updateVehicleManagementTags(
 			const response = await apiClient.patch<unknown>(
 				endpoints.vehicles.patchTags(directResourceId),
 				{
-					managementTag: normalizedManagement[0] ?? null,
+					managementTag: normalizedManagement[0] ?? '',
 					...(vehicle.vehicleResourceVersion ? { expectedVersion: vehicle.vehicleResourceVersion } : {}),
 				},
 			);

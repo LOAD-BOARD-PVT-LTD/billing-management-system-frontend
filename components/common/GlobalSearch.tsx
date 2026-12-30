@@ -28,6 +28,7 @@ import { useOrganization } from '@/contexts/organization-context';
 import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
 import { useTranslations } from '@/utils/translations';
 import { canAccessRoute, usePermissions } from '@/features/permissions';
+import { notifyUrlQueryChange } from '@/hooks/use-url-query-state';
 import { globalSearchKeys } from '@/lib/query/query-keys';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -41,7 +42,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const INITIAL_RESULTS: GlobalSearchResults = {
   members: [],
@@ -125,6 +126,9 @@ export function GlobalSearch() {
   const { currencySymbol } = organization;
   const { permissions, can } = usePermissions();
   const canReadReceipts = can('BillResource', 'READ');
+  const canViewBillingRules = canAccessRoute('/dashboard/billing-rules', permissions);
+  const canViewBranches = canAccessRoute('/dashboard/branches', permissions);
+  const canViewVehicleTypes = canAccessRoute('/dashboard/vehicle-types', permissions);
   const bootstrapBranches = bootstrap?.hasCompleteBranchDetails && bootstrap.branches.length > 0
     ? bootstrap.branches
     : undefined;
@@ -133,6 +137,10 @@ export function GlobalSearch() {
     [bootstrap?.settingsResolved],
   );
   const [open, setOpen] = useState(false);
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const { shortcutText, shortcutLabel } = useKeyboardShortcut();
@@ -141,7 +149,10 @@ export function GlobalSearch() {
 
   useEffect(() => {
     if (trimmedSearch.length < MIN_QUERY_LENGTH) {
-      return;
+      const clearTimer = window.setTimeout(() => {
+        setDebouncedSearch('');
+      }, 0);
+      return () => window.clearTimeout(clearTimer);
     }
     const timer = window.setTimeout(() => {
       setDebouncedSearch(trimmedSearch);
@@ -151,7 +162,13 @@ export function GlobalSearch() {
 
   const activeDebouncedSearch = trimmedSearch.length >= MIN_QUERY_LENGTH ? debouncedSearch : '';
   const searchQuery = useQuery({
-    queryKey: [...globalSearchKeys.search(activeDebouncedSearch), canReadReceipts ? 'bills-yes' : 'bills-no'],
+    queryKey: [
+      ...globalSearchKeys.search(activeDebouncedSearch),
+      canReadReceipts ? 'bills-yes' : 'bills-no',
+      canViewBillingRules ? 'rules-yes' : 'rules-no',
+      canViewBranches ? 'branches-yes' : 'branches-no',
+      canViewVehicleTypes ? 'vtypes-yes' : 'vtypes-no',
+    ],
     enabled: open && activeDebouncedSearch.length >= MIN_QUERY_LENGTH,
     queryFn: ({ signal }) => executeGlobalSearch(activeDebouncedSearch, {
       queryClient,
@@ -177,67 +194,70 @@ export function GlobalSearch() {
     return t('globalSearch.noResults');
   }, [activeDebouncedSearch, errorMessage, isLoading, trimmedSearch, t]);
 
-  const closeAndReset = () => {
+  const closeAndReset = useCallback(() => {
     setOpen(false);
     setSearchTerm('');
     setDebouncedSearch('');
+  }, []);
+
+  const navigateTo = (href: string) => {
+    closeAndReset();
+    router.push(href);
+    queueMicrotask(notifyUrlQueryChange);
   };
 
   const handleMemberSelect = (member: MemberSearchResult) => {
     const targetSearch = member.vehicleNumber || member.membershipNumber || member.name || trimmedSearch;
-    closeAndReset();
-    router.push(`/dashboard/members?search=${encodeURIComponent(targetSearch)}`);
+    navigateTo(`/dashboard/members?search=${encodeURIComponent(targetSearch)}`);
   };
 
   const handleBillingRuleSelect = (rule: BillingRuleSearchResult) => {
     const params = new URLSearchParams();
     params.set('search', rule.ruleName);
-    closeAndReset();
-    router.push(`/dashboard/billing-rules?${params.toString()}`);
+    navigateTo(`/dashboard/billing-rules?${params.toString()}`);
   };
 
   const handleReceiptSelect = (receipt: ReceiptSearchResult) => {
     const fallback = trimmedSearch || receipt.vehicleNumber || '';
     const target =
       receipt.receiptNumber || receipt.vehicleNumber || receipt.membershipNumber || fallback;
-    closeAndReset();
-    router.push(`/dashboard/receipts?search=${encodeURIComponent(target)}`);
+    navigateTo(`/dashboard/receipts?search=${encodeURIComponent(target)}`);
   };
 
   const handleOwnerSelect = (owner: OwnerSearchResult) => {
     const targetSearch = owner.phone || owner.name || owner.vehicles[0] || trimmedSearch;
-    closeAndReset();
-    router.push(`/dashboard/tqms-owner-directory?search=${encodeURIComponent(targetSearch)}`);
+    navigateTo(`/dashboard/tqms-owner-directory?search=${encodeURIComponent(targetSearch)}`);
   };
 
   const handleBranchSelect = (branch: BranchSearchResult) => {
     void branch;
-    closeAndReset();
-    router.push('/dashboard/branches');
+    navigateTo('/dashboard/branches');
   };
 
   const handleVehicleTypeSelect = (vehicleType: VehicleTypeSearchResult) => {
     void vehicleType;
-    closeAndReset();
-    router.push('/dashboard/vehicle-types');
+    navigateTo('/dashboard/vehicle-types');
   };
 
   const handlePageSelect = (page: PageSearchResult) => {
-    closeAndReset();
-    router.push(page.href);
+    navigateTo(page.href);
   };
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.key === 'k' || event.key === 'K') && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
-        setOpen((prev) => !prev);
+        if (openRef.current) {
+          closeAndReset();
+        } else {
+          setOpen(true);
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [closeAndReset]);
 
   return (
     <>
@@ -270,7 +290,12 @@ export function GlobalSearch() {
       >
         <CommandInput
           value={searchTerm}
-          onValueChange={setSearchTerm}
+          onValueChange={(value) => {
+            setSearchTerm(value);
+            if (value.trim().length < MIN_QUERY_LENGTH) {
+              setDebouncedSearch('');
+            }
+          }}
           placeholder={t('globalSearch.inputPlaceholder')}
         />
         <CommandList>
@@ -379,7 +404,7 @@ export function GlobalSearch() {
             </CommandGroup>
           ) : null}
 
-          {results.billingRules.length ? (
+          {canViewBillingRules && results.billingRules.length ? (
             <CommandGroup heading={t('globalSearch.billingRulesGroup')}>
               {results.billingRules.map((rule) => (
                 <CommandItem
@@ -405,7 +430,7 @@ export function GlobalSearch() {
             </CommandGroup>
           ) : null}
 
-          {results.branches.length ? (
+          {canViewBranches && results.branches.length ? (
             <CommandGroup heading={t('globalSearch.branchesGroup')}>
               {results.branches.map((branch) => (
                 <CommandItem
@@ -430,7 +455,7 @@ export function GlobalSearch() {
             </CommandGroup>
           ) : null}
 
-          {results.vehicleTypes.length ? (
+          {canViewVehicleTypes && results.vehicleTypes.length ? (
             <CommandGroup heading={t('globalSearch.vehicleTypesGroup')}>
               {results.vehicleTypes.map((vehicleType) => (
                 <CommandItem

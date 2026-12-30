@@ -62,7 +62,9 @@ export function PrintableBillReceipt({
   const [pdfState, setPdfState] = useState<PdfState>({ status: 'generating' });
   const [generationAttempt, setGenerationAttempt] = useState(0);
   const [isRecordingPrint, setIsRecordingPrint] = useState(false);
-  const [isVoided, setIsVoided] = useState(voided);
+  const [voidedBillId, setVoidedBillId] = useState<string | null>(null);
+  const isVoided = voided || voidedBillId === bill.id;
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelError, setCancelError] = useState('');
@@ -85,8 +87,9 @@ export function PrintableBillReceipt({
   const resolvedBranches = branches ?? organization.branches;
 
   useEffect(() => {
-    setIsVoided(voided);
-  }, [voided, bill.id]);
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const receiptProxy = useMemo<ReceiptRecord>(() => {
     const billingType = bill.content.billingType ?? (bill.content.customer ? 'GENERAL' : 'MEMBERSHIP');
@@ -137,9 +140,9 @@ export function PrintableBillReceipt({
     if (isVoided || !cancelWindow) return false;
     if (!cancelWindow.enabled) return true;
     const paidAt = Date.parse(bill.createdAt);
-    const elapsed = Date.now() - paidAt;
+    const elapsed = nowMs - paidAt;
     return Number.isFinite(paidAt) && elapsed >= 0 && elapsed <= cancelWindow.hours * 60 * 60 * 1000;
-  }, [bill.createdAt, cancelWindow, isVoided]);
+  }, [bill.createdAt, cancelWindow, isVoided, nowMs]);
 
   const cancelUnavailableReason = useMemo(() => {
     if (isVoided) return 'यो रसिद पहिले नै रद्द गरिएको छ';
@@ -243,7 +246,7 @@ export function PrintableBillReceipt({
     setIsCancelling(true);
     try {
       await cancelReceipt(receiptProxy, trimmed);
-      setIsVoided(true);
+      setVoidedBillId(bill.id);
       setCancelOpen(false);
       setCancelReason('');
       setPdfState({ status: 'generating' });

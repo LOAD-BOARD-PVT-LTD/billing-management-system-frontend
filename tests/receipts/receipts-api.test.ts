@@ -1,5 +1,6 @@
 import { test, describe, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { normalizeBillsListPayload } from '@/features/receipts/api/bills-list.api';
 import {
   buildReceiptRepairPayload,
   fetchReceipts,
@@ -10,6 +11,7 @@ import {
   type ReceiptBillItem,
   type ReceiptCorrection,
 } from '@/features/receipts/api/bill-resource.api';
+import { applyRepairedReceiptOverlay } from '@/features/receipts/utils/repaired-receipts-store';
 import { hasRepairChanges } from '@/features/receipts/components/ReceiptActions';
 import {
   formatBranchReceiptNumber,
@@ -763,9 +765,6 @@ describe('4. Bill API, Receipts, and Numbering', () => {
     });
 
     test('detects repaired receipts from auditHistory, bills/list metadata, and local overlay', () => {
-      const { normalizeBillsListPayload } = require('@/features/receipts/api/bills-list.api') as typeof import('@/features/receipts/api/bills-list.api');
-      const { applyRepairedReceiptOverlay } = require('@/features/receipts/utils/repaired-receipts-store') as typeof import('@/features/receipts/utils/repaired-receipts-store');
-
       const repairedFromResource = parseBillResource({
         id: 22,
         resource_name: 'BillResource',

@@ -3,10 +3,14 @@ import https from 'node:https';
 import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import { endpoints } from '@/lib/api/endpoints';
-import { extractStreamRows, parseStreamedPayload } from '@/lib/api/stream-resource';
+import { parseStreamedPayload } from '@/lib/api/stream-resource';
 import { parseBillResource } from '@/features/receipts/api/bill-resource.api';
 import { buildReceiptPdfFilename, createReceiptPdfBytes } from '@/features/receipts/services/receipt-pdf-generator';
-import { resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
+import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
+import {
+  extractBrandingEntities,
+  resolveBillBranding,
+} from '@/shared/document-generation/utils/resolve-bill-branding';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -165,55 +169,6 @@ async function fetchBackendJson(
   return { status: response.status, data };
 }
 
-function extractBrandingEntities(payload: unknown): Array<{
-  id: string;
-  entity: string;
-  address: string;
-  isDefault: boolean;
-  registrationNumber: string;
-  panNumber: string;
-}> {
-  const rows = extractStreamRows(payload);
-  if (rows.length === 0 && payload && typeof payload === 'object' && !Array.isArray(payload)) {
-    rows.push(payload);
-  }
-
-  const entities: Array<{
-    id: string;
-    entity: string;
-    address: string;
-    isDefault: boolean;
-    registrationNumber: string;
-    panNumber: string;
-  }> = [];
-  for (const row of rows) {
-    if (!row || typeof row !== 'object') continue;
-    const record = row as Record<string, unknown>;
-    const id = record.id !== undefined && record.id !== null ? String(record.id).trim() : '';
-    if (!id) continue;
-    const rawInner = record.inner_content ?? record.innerContent;
-    const inner = typeof rawInner === 'string'
-      ? (() => {
-        try {
-          return JSON.parse(rawInner) as Record<string, unknown>;
-        } catch {
-          return null;
-        }
-      })()
-      : rawInner && typeof rawInner === 'object'
-        ? rawInner as Record<string, unknown>
-        : null;
-    if (!inner) continue;
-    const entity = String(inner.entity ?? inner.name ?? '').trim();
-    const address = String(inner.address ?? '').trim();
-    const isDefault = Boolean(inner.isDefault ?? inner.is_default);
-    const registrationNumber = String(inner.registrationNumber ?? inner.registration_number ?? '').trim();
-    const panNumber = String(inner.panNumber ?? inner.pan_number ?? inner.pan ?? '').trim();
-    entities.push({ id, entity, address, isDefault, registrationNumber, panNumber });
-  }
-  return entities;
-}
-
 async function loadServerAsset(requestUrl: string, assetPath: string, name: string): Promise<Uint8Array> {
   try {
     const response = await fetch(new URL(assetPath, requestUrl));
@@ -322,14 +277,59 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
     let branding = {};
     try {
       const entityId = receipt.bill.content.items.find((item) => item.billingEntityId)?.billingEntityId;
-      const entityEndpoint = entityId
-        ? endpoints.resources.billingEntity.read(entityId)
-        : endpoints.resources.billingEntity.list();
-      const entityResponse = await fetchBackendJson(entityEndpoint, callerAuthHeader, forwardedHeaders);
-      if (entityResponse.status >= 200 && entityResponse.status < 300) {
-        const entities = extractBrandingEntities(entityResponse.data);
-        branding = resolveBillBranding(receipt.bill, entities);
+      const mergedEntities: ReturnType<typeof extractBrandingEntities> = [];
+      const seenEntityIds = new Set<string>();
+      const pushEntities = (items: ReturnType<typeof extractBrandingEntities>) => {
+        for (const item of items) {
+          if (seenEntityIds.has(item.id)) continue;
+          seenEntityIds.add(item.id);
+          mergedEntities.push(item);
+        }
+      };
+
+      if (entityId) {
+        const singleEntityResponse = await fetchBackendJson(
+          endpoints.resources.billingEntity.read(entityId),
+          callerAuthHeader,
+          forwardedHeaders,
+        );
+        if (singleEntityResponse.status >= 200 && singleEntityResponse.status < 300) {
+          pushEntities(extractBrandingEntities(singleEntityResponse.data));
+        }
       }
+
+      const needsFullListFallback = (
+        mergedEntities.length === 0
+        || !mergedEntities.some((item) => item.logoUrl || item.isDefault)
+      );
+      if (needsFullListFallback) {
+        const listResponse = await fetchBackendJson(
+          endpoints.resources.billingEntity.list(),
+          callerAuthHeader,
+          forwardedHeaders,
+        );
+        if (listResponse.status >= 200 && listResponse.status < 300) {
+          pushEntities(extractBrandingEntities(listResponse.data));
+        }
+      }
+
+      let receiptTemplate;
+      try {
+        const resolvedSettingsResponse = await fetchBackendJson(
+          endpoints.settings.resolved,
+          callerAuthHeader,
+          forwardedHeaders,
+        );
+        if (resolvedSettingsResponse.status >= 200 && resolvedSettingsResponse.status < 300 && resolvedSettingsResponse.data && typeof resolvedSettingsResponse.data === 'object') {
+          receiptTemplate = buildGroupedSettingsDocumentFromResolved(
+            resolvedSettingsResponse.data as Record<string, unknown>,
+          )?.settings.receiptTemplate;
+        }
+      } catch {
+        // Fall back to default receipt template if settings/resolved is unavailable.
+      }
+
+      branding = resolveBillBranding(receipt.bill, mergedEntities, undefined, receiptTemplate);
     } catch {
       // Fall back to default organization branding if BillingEntityResource is unavailable.
     }

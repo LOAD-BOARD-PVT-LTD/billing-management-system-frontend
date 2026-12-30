@@ -19,7 +19,7 @@ import type {
   RolePermissionPolicy,
   UserPermissionOverride,
 } from '@/features/permissions/types/permission.types';
-import { isStandardUserRole } from '@/features/permissions/utils/normalize-permissions';
+import { isAdminOrSuperAdminRole } from '@/features/permissions/utils/normalize-permissions';
 
 export const INVOICE_REPAIR_READ_ACTIONS = ['READ'] as const;
 export const INVOICE_REPAIR_UPDATE_ACTIONS = ['UPDATE', 'CORRECT', 'REPAIR_INVOICE'] as const;
@@ -42,7 +42,7 @@ export const DEFAULT_USER_PERMISSION_CATALOG: PermissionCatalogResource[] = [
   { resource: 'MemberResource', actions: ['CREATE', 'READ', 'UPDATE', 'DELETE'] },
   {
     resource: 'VehicleResource',
-    actions: ['CREATE', 'READ', 'UPDATE', 'DELETE', 'CONFIRM_NUMBER_CHANGE', 'BLACKLIST', 'UNBLACKLIST', 'SYNC'],
+    actions: ['CREATE', 'READ', 'UPDATE', 'DELETE', 'CONFIRM_NUMBER_CHANGE', 'RECONCILE', 'BLACKLIST', 'UNBLACKLIST', 'SYNC'],
   },
   { resource: 'ReportResource', actions: ['READ', 'EXPORT'] },
   { resource: 'BillingRuleResource', actions: ['CREATE', 'READ', 'UPDATE', 'DELETE'] },
@@ -92,6 +92,7 @@ export const EXTRA_PERMISSION_MODULES: ReadonlyArray<{
       { key: 'VehicleResource:CREATE', resource: 'VehicleResource', action: 'CREATE', label: 'नयाँ सवारी थप्ने' },
       { key: 'VehicleResource:UPDATE', resource: 'VehicleResource', action: 'UPDATE', label: 'सवारी विवरण सुधार' },
       { key: 'VehicleResource:DISPLACE', resource: 'VehicleResource', action: 'DISPLACE', label: 'विस्थापित व्यवस्थापन' },
+      { key: 'VehicleResource:RECONCILE', resource: 'VehicleResource', action: 'RECONCILE', label: 'सवारी विवरण मिलान (Reconcile)' },
     ],
   },
   {
@@ -324,10 +325,12 @@ export function buildPolicyInputFromAccessDraft(
   let deny = clonePermissionMap(existingPolicy?.deny);
   let requireAudit = existingPolicy ? [...existingPolicy.requireAudit] : [];
 
+  const isOrgScopeNonAdminViewOnly = !isAdminOrSuperAdminRole(context.role)
+    && draft.invoiceRepair.scope === 'organization';
   const effectiveRead = draft.invoiceRepair.read;
-  const effectiveUpdate = effectiveRead && draft.invoiceRepair.update;
-  const effectiveVoid = effectiveRead && draft.invoiceRepair.void;
-  const effectiveDelete = effectiveRead && draft.invoiceRepair.delete;
+  const effectiveUpdate = effectiveRead && !isOrgScopeNonAdminViewOnly && draft.invoiceRepair.update;
+  const effectiveVoid = effectiveRead && !isOrgScopeNonAdminViewOnly && draft.invoiceRepair.void;
+  const effectiveDelete = effectiveRead && !isOrgScopeNonAdminViewOnly && draft.invoiceRepair.delete;
 
   if (effectiveRead) {
     allow = updateMapActions(allow, 'BillResource', INVOICE_REPAIR_READ_ACTIONS, 'add');
@@ -374,6 +377,25 @@ export function buildPolicyInputFromAccessDraft(
     requireAudit = updateAuditEntries(requireAudit, [VEHICLE_CHANGE_AUDIT_ENTRY], 'remove');
   }
 
+  if (draft.extraActions || isOrgScopeNonAdminViewOnly) {
+    for (const mod of EXTRA_PERMISSION_MODULES) {
+      for (const item of mod.items) {
+        const forceDisabled = isOrgScopeNonAdminViewOnly && item.key === 'SettingResource:MANAGE_SMS';
+        if (!(item.key in (draft.extraActions ?? {})) && !forceDisabled) continue;
+        const desired = forceDisabled ? false : Boolean(draft.extraActions?.[item.key]);
+        if (desired) {
+          allow = updateMapActions(allow, item.resource, [item.action], 'add');
+          deny = updateMapActions(deny, item.resource, [item.action], 'remove');
+        } else {
+          allow = updateMapActions(allow, item.resource, [item.action], 'remove');
+          if (forceDisabled && isPolicyActionAllowed(existingPolicy, item.resource, [item.action])) {
+            deny = updateMapActions(deny, item.resource, [item.action], 'add');
+          }
+        }
+      }
+    }
+  }
+
   let branchIds: Array<string | number> = [];
   if (draft.invoiceRepair.scope === 'branch') {
     if (draft.invoiceRepair.preservedMultiBranchIds.length > 1) {
@@ -402,11 +424,15 @@ export function buildUserOverrideInputFromAccessDraft(
   draft: UserAccessPermissionsDraft,
   context: {
     assignedBranchId: string;
+    role?: string;
   },
 ): Required<UserPermissionOverrideInput> {
   let allow = clonePermissionMap(existingOverride?.allow);
   let deny = clonePermissionMap(existingOverride?.deny);
   let requireAudit = existingOverride ? [...existingOverride.requireAudit] : [];
+  const resolvedRole = context.role ?? existingOverride?.role ?? baselinePolicy?.role;
+  const isOrgScopeNonAdminViewOnly = !isAdminOrSuperAdminRole(resolvedRole)
+    && draft.invoiceRepair.scope === 'organization';
 
   const applyControlledActionGroup = (
     resource: string,
@@ -435,9 +461,9 @@ export function buildUserOverrideInputFromAccessDraft(
   };
 
   const effectiveRead = draft.invoiceRepair.read;
-  const effectiveUpdate = effectiveRead && draft.invoiceRepair.update;
-  const effectiveVoid = effectiveRead && draft.invoiceRepair.void;
-  const effectiveDelete = effectiveRead && draft.invoiceRepair.delete;
+  const effectiveUpdate = effectiveRead && !isOrgScopeNonAdminViewOnly && draft.invoiceRepair.update;
+  const effectiveVoid = effectiveRead && !isOrgScopeNonAdminViewOnly && draft.invoiceRepair.void;
+  const effectiveDelete = effectiveRead && !isOrgScopeNonAdminViewOnly && draft.invoiceRepair.delete;
 
   applyControlledActionGroup('BillResource', INVOICE_REPAIR_READ_ACTIONS, effectiveRead);
   applyControlledActionGroup(
@@ -465,11 +491,12 @@ export function buildUserOverrideInputFromAccessDraft(
     [VEHICLE_CHANGE_AUDIT_ENTRY],
   );
 
-  if (draft.extraActions) {
+  if (draft.extraActions || isOrgScopeNonAdminViewOnly) {
     for (const mod of EXTRA_PERMISSION_MODULES) {
       for (const item of mod.items) {
-        if (!(item.key in draft.extraActions)) continue;
-        const desired = Boolean(draft.extraActions[item.key]);
+        const forceDisabled = isOrgScopeNonAdminViewOnly && item.key === 'SettingResource:MANAGE_SMS';
+        if (!(item.key in (draft.extraActions ?? {})) && !forceDisabled) continue;
+        const desired = forceDisabled ? false : Boolean(draft.extraActions?.[item.key]);
         const baselineAllowed = isPolicyActionAllowed(baselinePolicy, item.resource, [item.action]);
         if (desired && !baselineAllowed) {
           allow = updateMapActions(allow, item.resource, [item.action], 'add');
@@ -641,15 +668,28 @@ export function UserPermissionConfigPanel({
   const resolvedBranchId = invoiceRepair.branchId || fallbackBranchId;
   const selectedBranch = branches.find((branch) => String(branch.id) === resolvedBranchId);
   const actionBranchLabel = selectedBranch?.name ?? 'तोकिएको';
+  const isOrgScopeNonAdminViewOnly = !isAdminOrSuperAdminRole(selectedRole)
+    && invoiceRepair.scope === 'organization';
 
   const updateInvoiceRepair = (patch: Partial<UserAccessPermissionsDraft['invoiceRepair']>) => {
+    const nextScope = patch.scope ?? draft.invoiceRepair.scope;
+    const forceViewOnly = !isAdminOrSuperAdminRole(selectedRole) && nextScope === 'organization';
     onChangeDraft({
       ...draft,
       dirty: true,
       invoiceRepair: {
         ...draft.invoiceRepair,
         ...patch,
+        ...(forceViewOnly ? { update: false, void: false, delete: false } : {}),
       },
+      ...(forceViewOnly
+        ? {
+            extraActions: {
+              ...(draft.extraActions ?? {}),
+              'SettingResource:MANAGE_SMS': false,
+            },
+          }
+        : {}),
     });
   };
 
@@ -674,6 +714,9 @@ export function UserPermissionConfigPanel({
       handleMasterRepairToggle(checked);
       return;
     }
+    if (isOrgScopeNonAdminViewOnly) {
+      return;
+    }
     updateInvoiceRepair({
       read: true,
       [key]: checked,
@@ -691,6 +734,9 @@ export function UserPermissionConfigPanel({
   };
 
   const handleExtraActionToggle = (key: string, checked: boolean) => {
+    if (isOrgScopeNonAdminViewOnly && key === 'SettingResource:MANAGE_SMS') {
+      return;
+    }
     onChangeDraft({
       ...draft,
       dirty: true,
@@ -704,7 +750,9 @@ export function UserPermissionConfigPanel({
   const isPerUserMode = hasUserOverride !== undefined || Boolean(targetUser?.id);
 
   const enabledRepairLabels = REPAIR_ACTION_META
-    .filter((option) => invoiceRepair[option.key])
+    .filter((option) => (
+      option.key !== 'read' && isOrgScopeNonAdminViewOnly ? false : invoiceRepair[option.key]
+    ))
     .map((option) => option.shortLabel);
 
   const policyStatusLabel = !existingPolicy
@@ -715,13 +763,14 @@ export function UserPermissionConfigPanel({
 
   const repairRiskBadge = !invoiceRepair.read
     ? { text: 'बन्द', className: 'border border-border text-muted-foreground' }
-    : invoiceRepair.delete
+    : !isOrgScopeNonAdminViewOnly && invoiceRepair.delete
       ? { text: 'उच्च जोखिम पहुँच', className: 'bg-destructive/15 text-destructive' }
-      : invoiceRepair.void
+      : !isOrgScopeNonAdminViewOnly && invoiceRepair.void
         ? { text: 'रद्द पहुँच', className: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' }
         : { text: 'सामान्य पहुँच', className: 'bg-secondary text-secondary-foreground' };
 
-  const auditRequiredForRepair = invoiceRepair.update || invoiceRepair.void || invoiceRepair.delete;
+  const auditRequiredForRepair = !isOrgScopeNonAdminViewOnly
+    && (invoiceRepair.update || invoiceRepair.void || invoiceRepair.delete);
   const scopeSummaryLabel = invoiceRepair.scope === 'organization'
     ? 'पूरै संस्था'
     : invoiceRepair.preservedMultiBranchIds.length > 1
@@ -836,7 +885,8 @@ export function UserPermissionConfigPanel({
 
             <div className="grid gap-2.5 sm:grid-cols-2">
               {REPAIR_ACTION_META.map((option) => {
-                const checked = invoiceRepair[option.key];
+                const isActionDisabled = !canManagePermissions || (option.key !== 'read' && isOrgScopeNonAdminViewOnly);
+                const checked = option.key !== 'read' && isOrgScopeNonAdminViewOnly ? false : invoiceRepair[option.key];
                 const inputId = `access-repair-${option.key}`;
                 return (
                   <label
@@ -846,12 +896,12 @@ export function UserPermissionConfigPanel({
                       checked
                         ? 'border-primary/40 bg-primary/5'
                         : 'border-border/80 bg-background hover:bg-muted/30'
-                    } ${!canManagePermissions ? 'cursor-not-allowed opacity-70' : ''}`}
+                    } ${isActionDisabled ? 'cursor-not-allowed opacity-60' : ''}`}
                   >
                     <Checkbox
                       id={inputId}
                       checked={checked}
-                      disabled={!canManagePermissions}
+                      disabled={isActionDisabled}
                       onCheckedChange={(value) => handleRepairActionToggle(option.key, value === true)}
                       className="mt-0.5"
                     />
@@ -953,6 +1003,12 @@ export function UserPermissionConfigPanel({
               </div>
             </div>
 
+            {isOrgScopeNonAdminViewOnly ? (
+              <p className="rounded-lg border border-amber-300/70 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900">
+                पूरै संस्था दायरा छान्दा यो भूमिकामा रसिद हेर्ने पहुँच मात्र उपलब्ध हुन्छ (सुधार, रद्द, हटाउने र SMS अधिकार स्वतः बन्द हुन्छन्)।
+              </p>
+            ) : null}
+
             {invoiceRepair.scope === 'branch' && invoiceRepair.preservedMultiBranchIds.length > 1 ? (
               <p className="text-[11px] text-muted-foreground">
                 नोट: हाल यस भूमिकामा {invoiceRepair.preservedMultiBranchIds.length} वटा शाखाको दायरा सुरक्षित छ (नयाँ शाखा वा पूरै संस्था नछानेसम्म यथावत् रहनेछ)।
@@ -1029,7 +1085,7 @@ export function UserPermissionConfigPanel({
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               {EXTRA_PERMISSION_MODULES
-                .filter((mod) => !isStandardUserRole(selectedRole) || mod.id !== 'billingRules')
+                .filter((mod) => isAdminOrSuperAdminRole(selectedRole) || mod.id !== 'billingRules')
                 .map((mod) => (
                 <div key={mod.id} className="space-y-2 rounded-lg border border-border/80 bg-muted/15 p-3">
                   <div>
@@ -1038,7 +1094,9 @@ export function UserPermissionConfigPanel({
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {mod.items.map((item) => {
-                      const checked = Boolean(draft.extraActions?.[item.key]);
+                      const isSmsBlockedByOrgScope = isOrgScopeNonAdminViewOnly && item.key === 'SettingResource:MANAGE_SMS';
+                      const checked = isSmsBlockedByOrgScope ? false : Boolean(draft.extraActions?.[item.key]);
+                      const isItemDisabled = !canManagePermissions || isSmsBlockedByOrgScope;
                       const inputId = `access-extra-${item.key.replace(/[^a-zA-Z0-9_-]/gu, '-')}`;
                       return (
                         <label
@@ -1048,12 +1106,12 @@ export function UserPermissionConfigPanel({
                             checked
                               ? 'border-primary/40 bg-primary/5 font-medium text-foreground'
                               : 'border-border/80 bg-background text-muted-foreground hover:bg-muted/30'
-                          } ${!canManagePermissions ? 'cursor-not-allowed opacity-70' : ''}`}
+                          } ${isItemDisabled ? 'cursor-not-allowed opacity-60' : ''}`}
                         >
                           <Checkbox
                             id={inputId}
                             checked={checked}
-                            disabled={!canManagePermissions}
+                            disabled={isItemDisabled}
                             onCheckedChange={(value) => handleExtraActionToggle(item.key, value === true)}
                           />
                           <span>{item.label}</span>

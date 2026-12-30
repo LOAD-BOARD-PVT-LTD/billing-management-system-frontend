@@ -6,12 +6,15 @@ import {
   type DehydratedState,
 } from '@tanstack/react-query';
 import { Provider as JotaiProvider } from 'jotai';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { Toaster } from '@/components/ui/toaster';
 import { AuthProvider, useAuth } from '@/contexts/auth-context';
 import { BootstrapProvider } from '@/contexts/bootstrap-context';
-import { OrganizationProvider } from '@/contexts/organization-context';
+import {
+  deriveOrganizationConfigFromTenantData,
+  OrganizationProvider,
+} from '@/contexts/organization-context';
 import { FontasyHimaliProvider } from '@/contexts/fontasy-himali-context';
 import { PermissionsProvider } from '@/contexts/permissions-context';
 import { TenantProvider, useTenantContext } from '@/contexts/tenant-context';
@@ -19,6 +22,8 @@ import type { OrganizationConfig } from '@/constants/organization';
 import { syncSessionCookie } from '@/features/auth/api/token-storage';
 import type { BootstrapPayload } from '@/features/bootstrap/api/bootstrap.api';
 import { seedBootstrapCaches } from '@/features/bootstrap/utils/seed-bootstrap-caches';
+import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
+import { asRecord } from '@/lib/api/resource-utils';
 import { createQueryClient } from '@/lib/query/query-client';
 import { registerCreateCacheInvalidation } from '@/lib/query/create-cache-invalidation';
 import { bootstrapKeys } from '@/lib/query/query-keys';
@@ -67,6 +72,46 @@ function TenantSessionCookieSync() {
   return null;
 }
 
+function readInitialSanghString(
+  record: Record<string, unknown> | null | undefined,
+  keys: readonly string[],
+): string | null {
+  if (!record) return null;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+  }
+  return null;
+}
+
+function extractInitialSanghName(
+  initialUser?: User | null,
+  initialBootstrap?: BootstrapPayload | null,
+): string | null {
+  const fromUser = initialUser?.sanghBranch?.trim();
+  if (fromUser) return fromUser;
+
+  const fromBootstrapUser = readInitialSanghString(
+    initialBootstrap?.user,
+    ['sanghBranch', 'SanghBranch', 'sangh_branch'],
+  );
+  if (fromBootstrapUser) return fromBootstrapUser;
+
+  const settingsResolved = asRecord(initialBootstrap?.settingsResolved);
+  const integrations = asRecord(settingsResolved?.integrations);
+  const tqms = asRecord(integrations?.tqms);
+  const fromTqms = readInitialSanghString(
+    tqms,
+    ['SanghBranch', 'sanghBranch', 'sangh_branch'],
+  );
+  if (fromTqms) return fromTqms;
+
+  const fromAccess = initialBootstrap?.access?.sthaniyaBranches?.[0]?.trim();
+  return fromAccess || null;
+}
+
 export function Providers({
   children,
   organization,
@@ -94,10 +139,46 @@ export function Providers({
     return client;
   });
 
+  const resolvedOrganizationState = useMemo<{
+    organizationId: string | null | undefined;
+    organization: Partial<OrganizationConfig> | undefined;
+  }>(() => {
+    if (!initialUser || organization) {
+      return { organizationId, organization };
+    }
+    const initialSanghName = extractInitialSanghName(initialUser, initialBootstrap);
+    const nextOrganizationId = (
+      organizationId
+      ?? initialUser.tenantId?.trim()
+      ?? initialSanghName
+      ?? null
+    );
+    const resolvedSettingsDoc = buildGroupedSettingsDocumentFromResolved(initialBootstrap?.settingsResolved);
+    const generalBillingEnabled = resolvedSettingsDoc?.settings.generalBilling.enabled === true;
+    const receiptTemplate = resolvedSettingsDoc?.settings.receiptTemplate;
+    return {
+      organizationId: nextOrganizationId,
+      organization: {
+        ...deriveOrganizationConfigFromTenantData(
+          nextOrganizationId,
+          initialBootstrap?.billingEntities ?? [],
+          initialBootstrap?.branches ?? [],
+        ),
+        featureFlags: {
+          generalBilling: generalBillingEnabled,
+        },
+        ...(receiptTemplate ? { receiptTemplate } : {}),
+      },
+    };
+  }, [initialBootstrap, initialUser, organization, organizationId]);
+
   useEffect(() => registerCreateCacheInvalidation(queryClient), [queryClient]);
 
   return (
-    <OrganizationProvider organization={organization} organizationId={organizationId}>
+    <OrganizationProvider
+      organization={resolvedOrganizationState.organization}
+      organizationId={resolvedOrganizationState.organizationId}
+    >
       <JotaiProvider>
         <ThemeProvider>
           <FontasyHimaliProvider>

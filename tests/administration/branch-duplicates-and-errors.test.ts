@@ -459,7 +459,8 @@ describe('Branch (Sakha) duplicate code/name prevention and backend error code h
     );
     assertContainsText(invalidFormHtml, 'role="alert"');
     assertContainsText(invalidFormHtml, 'aria-invalid="true"');
-    assertContainsText(invalidFormHtml, 'disabled=""');
+    // FE-30: Save stays clickable on phoneInlineError so submit validates, focuses, and scrolls to phone input
+    assertExcludesText(invalidFormHtml, 'disabled=""');
 
     const validFormHtml = renderComponentHtml(
       createElement(BranchForm, {

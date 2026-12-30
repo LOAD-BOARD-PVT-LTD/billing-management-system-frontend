@@ -47,9 +47,10 @@ export function BillingNewClient() {
           </TabsList>
         </Tabs>
       ) : null}
-      {billingMode === 'general' && generalBillingEnabled
-        ? <GeneralBillingWorkspace />
-        : <BillingWorkspace />}
+      {generalBillingEnabled && billingMode === 'general' ? <GeneralBillingWorkspace /> : null}
+      <div className={generalBillingEnabled && billingMode === 'general' ? 'hidden' : undefined}>
+        <BillingWorkspace />
+      </div>
     </div>
   );
 }

@@ -81,6 +81,8 @@ export function mapEvaluateResponseToLookupResult(
 		version: evaluation.version,
 		tqmsFingerprint: evaluation.tqmsFingerprint,
 		canConfirmNumberChange: evaluation.permissions.canConfirmNumberChange,
+		canReconcile: evaluation.permissions.canReconcile,
+		permissions: evaluation.permissions,
 		blacklist: evaluation.blacklist,
 		similarCandidates: evaluation.similarCandidates,
 		routePermit: evaluation.routePermit,

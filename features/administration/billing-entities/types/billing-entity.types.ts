@@ -10,6 +10,8 @@ export type BillingEntityFields = {
   hotlineNumber: string;
   website: string;
   address: string;
+  logoUrl?: string;
+  sanghBranch?: string;
   status: BillingEntityStatus;
   isDefault: boolean;
 };

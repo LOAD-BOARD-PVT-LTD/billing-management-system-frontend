@@ -1,6 +1,10 @@
-import { organizationConfig, type OrganizationConfig } from '@/constants/organization';
+import { organizationConfig, type OrganizationBranch, type OrganizationConfig } from '@/constants/organization';
+import { isValidBillingEntityLogoUrl } from '@/features/administration/billing-entities/schemas/billing-entity.schema';
 import type { SavedBill } from '@/features/billing/model/bill.types';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
+import type { ReceiptTemplateSettings } from '@/features/settings/api/grouped-settings.api';
+import { extractStreamRows } from '@/lib/api/stream-resource';
+import { resolvePublicFileUrl } from '@/shared/files';
 import type { CompanyBrandingOptions } from '../types/document.types';
 
 const frontendOrganization: OrganizationConfig = organizationConfig;
@@ -18,39 +22,172 @@ export const DEFAULT_COMPANY_BRANDING: CompanyBrandingOptions = {
 export type ResolvableBrandingEntity = Pick<
   BillingEntityRecord,
   'id' | 'registrationNumber' | 'panNumber'
-> & Partial<Pick<BillingEntityRecord, 'entity' | 'address' | 'isDefault' | 'status'>>;
+> & Partial<Pick<BillingEntityRecord, 'entity' | 'address' | 'isDefault' | 'status' | 'logoUrl'>>;
+
+function readBrandingText(record: Record<string, unknown>, keys: readonly string[]): string {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return '';
+}
+
+function readBrandingDefaultFlag(record: Record<string, unknown>): boolean {
+  for (const key of ['Default', 'isDefault', 'is_default', 'default']) {
+    const value = record[key];
+    if (value === true || value === 1 || value === 'true') return true;
+  }
+  return false;
+}
+
+export function extractBrandingEntities(payload: unknown): ResolvableBrandingEntity[] {
+  const rows = extractStreamRows(payload);
+  if (rows.length === 0 && payload && typeof payload === 'object' && !Array.isArray(payload)) {
+    rows.push(payload);
+  }
+
+  const entities: ResolvableBrandingEntity[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const record = row as Record<string, unknown>;
+    const id = record.id !== undefined && record.id !== null ? String(record.id).trim() : '';
+    if (!id) continue;
+    const rawInner = record.inner_content ?? record.innerContent;
+    const inner = typeof rawInner === 'string'
+      ? (() => {
+        try {
+          return JSON.parse(rawInner) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      })()
+      : rawInner && typeof rawInner === 'object'
+        ? rawInner as Record<string, unknown>
+        : null;
+    if (!inner) continue;
+
+    const entity = readBrandingText(inner, ['Entity', 'entity', 'name', 'organizationName']);
+    const address = readBrandingText(inner, ['Address', 'address']);
+    const isDefault = readBrandingDefaultFlag(inner);
+    const statusRaw = readBrandingText(inner, ['Status', 'status']).toUpperCase();
+    const status: BillingEntityRecord['status'] = statusRaw === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    const registrationNumber = readBrandingText(inner, [
+      'Registration Number',
+      'registrationNumber',
+      'registration_number',
+    ]);
+    const panNumber = readBrandingText(inner, ['PAN number', 'panNumber', 'pan_number', 'pan']);
+    const rawLogoUrl = readBrandingText(inner, ['logoUrl', 'logo_url', 'LogoUrl', 'logo']);
+    const logoUrl = rawLogoUrl && isValidBillingEntityLogoUrl(rawLogoUrl) ? rawLogoUrl : undefined;
+
+    entities.push({
+      id,
+      entity,
+      address,
+      isDefault,
+      status,
+      registrationNumber,
+      panNumber,
+      ...(logoUrl ? { logoUrl } : {}),
+    });
+  }
+  return entities;
+}
 
 export function resolveBillBranding(
   bill: SavedBill,
   entities: readonly ResolvableBrandingEntity[],
   organization?: Partial<OrganizationConfig>,
+  receiptTemplate?: ReceiptTemplateSettings,
 ): Partial<CompanyBrandingOptions> {
+  const activeTemplate = receiptTemplate ?? organization?.receiptTemplate;
   const entityId = bill.content.items.find((item) => item.billingEntityId)?.billingEntityId;
-  const entity = (entityId ? entities.find((record) => record.id === entityId) : undefined)
+  const defaultEntity = entities.find((record) => record.status !== 'INACTIVE' && record.isDefault)
     ?? entities.find((record) => record.isDefault);
+  const itemEntity = entityId ? entities.find((record) => record.id === entityId) : undefined;
+  const entity = itemEntity ?? defaultEntity;
 
-  const name = entity?.entity?.trim() || organization?.nameNepali?.trim() || DEFAULT_COMPANY_BRANDING.name;
-  const officeAddress = entity?.address?.trim() || organization?.officeAddress?.trim() || DEFAULT_COMPANY_BRANDING.officeAddress;
-  const regionalOfficeText = organization?.regionalOfficeText?.trim() || DEFAULT_COMPANY_BRANDING.regionalOfficeText;
-  const organizationPurpose = organization?.organizationPurpose?.trim() || DEFAULT_COMPANY_BRANDING.organizationPurpose;
+  const name = (
+    activeTemplate?.organizationNameOverride?.trim()
+    || itemEntity?.entity?.trim()
+    || defaultEntity?.entity?.trim()
+    || organization?.nameNepali?.trim()
+    || DEFAULT_COMPANY_BRANDING.name
+  );
+  const officeAddress = (
+    activeTemplate?.officeAddressOverride?.trim()
+    || itemEntity?.address?.trim()
+    || defaultEntity?.address?.trim()
+    || organization?.officeAddress?.trim()
+    || DEFAULT_COMPANY_BRANDING.officeAddress
+  );
+  const isDefaultNarayani = name === DEFAULT_COMPANY_BRANDING.name;
+  const regionalOfficeText = (
+    activeTemplate?.regionalOfficeText?.trim()
+    || organization?.regionalOfficeText?.trim()
+    || (isDefaultNarayani ? DEFAULT_COMPANY_BRANDING.regionalOfficeText : '')
+  );
+  const organizationPurpose = (
+    activeTemplate?.organizationPurpose?.trim()
+    || organization?.organizationPurpose?.trim()
+    || DEFAULT_COMPANY_BRANDING.organizationPurpose
+  );
   const billBranchName = bill.content.branch.name.trim().toLocaleLowerCase();
   const branchRegistrationNumber = organization?.branches
     ?.find((branch) => branch.name.trim().toLocaleLowerCase() === billBranchName)
     ?.registrationNumber?.trim();
-  const registrationNumber = branchRegistrationNumber
+  const registrationNumber = (
+    branchRegistrationNumber
     || entity?.registrationNumber?.trim()
+    || defaultEntity?.registrationNumber?.trim()
     || organization?.registrationNumber?.trim()
-    || DEFAULT_COMPANY_BRANDING.registrationNumber;
-  const panNumber = entity?.panNumber?.trim() || organization?.panNumber?.trim() || DEFAULT_COMPANY_BRANDING.panNumber;
-  const logoUrl = organization?.logoUrl?.trim() || DEFAULT_COMPANY_BRANDING.logoUrl;
+    || (isDefaultNarayani ? DEFAULT_COMPANY_BRANDING.registrationNumber : undefined)
+  );
+  const panNumber = (
+    entity?.panNumber?.trim()
+    || defaultEntity?.panNumber?.trim()
+    || organization?.panNumber?.trim()
+    || (isDefaultNarayani ? DEFAULT_COMPANY_BRANDING.panNumber : undefined)
+  );
+  const rawLogoUrl = (
+    itemEntity?.logoUrl?.trim()
+    || defaultEntity?.logoUrl?.trim()
+    || organization?.logoUrl?.trim()
+    || (isDefaultNarayani ? DEFAULT_COMPANY_BRANDING.logoUrl : undefined)
+  );
+  const logoUrl = rawLogoUrl ? resolvePublicFileUrl(rawLogoUrl) : undefined;
+  const contactBranches: OrganizationBranch[] | undefined = (
+    activeTemplate?.contactBranches && activeTemplate.contactBranches.length > 0
+      ? activeTemplate.contactBranches
+        .map((branch) => ({
+          name: branch.name.trim(),
+          phoneNumbers: branch.phones
+            .split(/[,/]+/u)
+            .map((phone) => phone.trim())
+            .filter(Boolean),
+        }))
+        .filter((branch) => branch.name.length > 0 && branch.phoneNumbers.length > 0)
+      : undefined
+  );
+  const receiptTitle = activeTemplate?.receiptTitle?.trim() || 'नगदी रसिद';
+  const footerNote = activeTemplate?.footerNote?.trim() || undefined;
 
   return {
     ...(name ? { name } : {}),
     ...(officeAddress ? { officeAddress } : {}),
-    ...(regionalOfficeText ? { regionalOfficeText } : {}),
+    ...(regionalOfficeText ? { regionalOfficeText } : { regionalOfficeText: '' }),
     ...(organizationPurpose ? { organizationPurpose } : {}),
     ...(registrationNumber ? { registrationNumber } : {}),
     ...(panNumber ? { panNumber } : {}),
     ...(logoUrl ? { logoUrl } : {}),
+    ...(receiptTitle ? { receiptTitle } : {}),
+    ...(activeTemplate?.layout ? { layout: activeTemplate.layout } : {}),
+    ...(activeTemplate?.showLogo !== undefined ? { showLogo: activeTemplate.showLogo } : {}),
+    ...(activeTemplate?.showPanNumber !== undefined ? { showPanNumber: activeTemplate.showPanNumber } : {}),
+    ...(activeTemplate?.showRegistrationNumber !== undefined ? { showRegistrationNumber: activeTemplate.showRegistrationNumber } : {}),
+    ...(activeTemplate?.showBranchContacts !== undefined ? { showBranchContacts: activeTemplate.showBranchContacts } : {}),
+    ...(contactBranches && contactBranches.length > 0 ? { contactBranches } : {}),
+    ...(footerNote ? { footerNote } : {}),
   };
 }

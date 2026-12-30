@@ -9,6 +9,7 @@ import {
 } from '@/constants/organization';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
 import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
+import { resolvePublicFileUrl } from '@/shared/files';
 
 export interface OrganizationContextValue {
   organizationId: string | null;
@@ -83,10 +84,11 @@ export function deriveOrganizationConfigFromTenantData(
   tenantId: string | null,
   entities: readonly BillingEntityRecord[],
   branches: readonly BranchRecord[],
+  fallbackSanghName?: string | null,
 ): Partial<OrganizationConfig> {
   const primaryEntity = entities.find((entity) => entity.status === 'ACTIVE' && entity.isDefault)
-    ?? entities.find((entity) => entity.status === 'ACTIVE')
-    ?? entities[0];
+    ?? entities.find((entity) => entity.isDefault)
+    ?? (entities.length === 1 ? entities[0] : undefined);
 
   const activeBranches = branches.filter((branch) => branch.status === 'ACTIVE');
   const sourceBranches = activeBranches.length > 0 ? activeBranches : branches;
@@ -111,9 +113,15 @@ export function deriveOrganizationConfigFromTenantData(
     ? `(शाखा कार्यालयहरू: ${mappedBranches.map((branch) => branch.name).join(', ')})`
     : undefined;
 
+  const resolvedOrgName = primaryEntity?.entity.trim() || fallbackSanghName?.trim() || '';
+  const resolvedLogoUrl = primaryEntity?.logoUrl?.trim()
+    ? resolvePublicFileUrl(primaryEntity.logoUrl.trim())
+    : '';
+
   return {
     organizationId: tenantId ?? undefined,
-    ...(primaryEntity?.entity.trim() ? { nameNepali: primaryEntity.entity.trim() } : {}),
+    ...(resolvedOrgName ? { nameNepali: resolvedOrgName } : {}),
+    ...(resolvedLogoUrl ? { logoUrl: resolvedLogoUrl } : {}),
     ...(primaryEntity?.address.trim() ? { officeAddress: primaryEntity.address.trim() } : {}),
     ...(primaryEntity?.panNumber.trim() ? { panNumber: primaryEntity.panNumber.trim() } : {}),
     ...(primaryEntity?.registrationNumber.trim() ? { registrationNumber: primaryEntity.registrationNumber.trim() } : {}),
@@ -178,6 +186,11 @@ export function resolveOrganizationConfiguration(
           ?? fallback.featureFlags?.generalBilling
           ?? false,
       },
+      ...(input.receiptTemplate
+        ? { receiptTemplate: input.receiptTemplate }
+        : fallback.receiptTemplate
+          ? { receiptTemplate: fallback.receiptTemplate }
+          : {}),
     },
   };
 }

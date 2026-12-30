@@ -7,8 +7,11 @@ export const MEMBER_COLUMN_OPTIONS = [
   { id: 'tags', label: 'ट्याग', defaultVisible: true, required: false },
   { id: 'lastPayment', label: 'समाप्ति मिति', defaultVisible: true, required: true },
   { id: 'phone', label: 'फोन नं.', defaultVisible: true, required: false },
+  { id: 'email', label: 'इमेल', defaultVisible: true, required: false },
   { id: 'address', label: 'ठेगाना', defaultVisible: true, required: false },
+  { id: 'branchName', label: 'शाखा', defaultVisible: true, required: false },
   { id: 'registrationDate', label: 'दर्ता मिति', defaultVisible: true, required: false },
+  { id: 'actions', label: 'कार्य', defaultVisible: true, required: false },
 ] as const;
 
 export type MemberColumnId = (typeof MEMBER_COLUMN_OPTIONS)[number]['id'];

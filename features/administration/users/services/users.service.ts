@@ -1,5 +1,6 @@
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { isApiError } from '@/lib/api/errors';
 import { fetchAllResourceRows } from '@/lib/api/stream-resource';
 import {
   parseUser,
@@ -9,6 +10,23 @@ import {
   toUserUpdateRequest,
 } from '../schemas/user.schema';
 import type { UserFields, UserRecord, UserUpdateFields } from '../types/user.types';
+
+export const DUPLICATE_USER_EMAIL_ERROR =
+  'यो इमेल ठेगाना पहिले नै दर्ता भइसकेको छ। कृपया फरक इमेल राख्नुहोस्।';
+
+function mapUserMutationError(error: unknown): Error {
+  if (isApiError(error)) {
+    const combined = `${error.code ?? ''} ${error.message}`.toLowerCase();
+    if (error.status === 409 || /duplicate|already\s*exists|unique|conflict/iu.test(combined)) {
+      return new Error(DUPLICATE_USER_EMAIL_ERROR);
+    }
+    return error;
+  }
+  if (error instanceof Error && /409|duplicate|already\s*exists|conflict/iu.test(error.message)) {
+    return new Error(DUPLICATE_USER_EMAIL_ERROR);
+  }
+  return error instanceof Error ? error : new Error('प्रयोगकर्ता सुरक्षित गर्न सकिएन।');
+}
 
 export async function fetchUsers(): Promise<UserRecord[]> {
   const rows = await fetchAllResourceRows(endpoints.resources.user);
@@ -23,7 +41,12 @@ export async function fetchUser(id: string): Promise<UserRecord> {
 
 export async function createUser(fields: UserFields): Promise<UserRecord | null> {
   const payload = toUserRequest(fields);
-  const response = await apiClient.post<unknown>(endpoints.resources.user.create(), payload);
+  let response: unknown;
+  try {
+    response = await apiClient.post<unknown>(endpoints.resources.user.create(), payload);
+  } catch (error) {
+    throw mapUserMutationError(error);
+  }
   try {
     return parseUser(response);
   } catch {
@@ -40,6 +63,7 @@ export async function createUser(fields: UserFields): Promise<UserRecord | null>
             id,
             name: fields.name,
             email: fields.email,
+            phone: fields.phone?.trim() || null,
             role: fields.role,
             status: fields.status,
             branchId: fields.branchId || null,
@@ -63,8 +87,12 @@ export async function updateUser(id: string, fields: UserUpdateFields): Promise<
   const password = fields.password || parseUserPassword(
     await apiClient.get<unknown>(endpoints.resources.user.read(normalizedId)),
   );
-  await apiClient.put<void>(
-    endpoints.resources.user.update(normalizedId),
-    toUserUpdateRequest({ ...fields, password }, normalizedId),
-  );
+  try {
+    await apiClient.put<void>(
+      endpoints.resources.user.update(normalizedId),
+      toUserUpdateRequest({ ...fields, password }, normalizedId),
+    );
+  } catch (error) {
+    throw mapUserMutationError(error);
+  }
 }

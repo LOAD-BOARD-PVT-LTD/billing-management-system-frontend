@@ -12,8 +12,10 @@ import { useToast } from '@/components/ui/use-toast';
 import { useAuth } from '@/contexts/auth-context';
 import { useTenantContext } from '@/contexts/tenant-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
+import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import { usePermissionResources } from '@/features/permissions/hooks/usePermissionResources';
 import { runBackendMigrations } from '@/features/platform/api/platform-migrations.api';
+import { ReceiptTemplateControl } from '@/features/platform/components/ReceiptTemplateControl';
 import {
   useGroupedSettingsQuery,
   useResolvedSettingsQuery,
@@ -27,7 +29,11 @@ export function PlatformSettingsConsole() {
   const { tenantId } = useTenantContext();
   const queryClient = useQueryClient();
   const { records: branches } = useBranches();
-  const groupedQuery = useGroupedSettingsQuery();
+  const { records: billingEntities } = useBillingEntities();
+  const groupedQuery = useGroupedSettingsQuery(undefined, {
+    requireLodbodIntegration: true,
+    requireReceiptTemplate: true,
+  });
   const resolvedQuery = useResolvedSettingsQuery();
   const permissionResources = usePermissionResources(tenantId ?? undefined);
   const { toast } = useToast();
@@ -35,6 +41,11 @@ export function PlatformSettingsConsole() {
 
   const isSuperAdmin = hasRole(Role.SuperAdmin) || user?.role === Role.SuperAdmin;
   const settings = groupedQuery.data?.settings;
+  const primaryOrganization = (
+    billingEntities.find((entity) => entity.status === 'ACTIVE' && entity.isDefault)
+    ?? billingEntities.find((entity) => entity.isDefault)
+    ?? billingEntities[0]
+  );
   const resolvedEntries = Object.entries(resolvedQuery.data ?? {});
   const isRefreshing = groupedQuery.isFetching || resolvedQuery.isFetching;
 
@@ -166,6 +177,19 @@ export function PlatformSettingsConsole() {
                   {settings?.receiptCancelWindow.enabled ? `${settings.receiptCancelWindow.hours} hours` : 'Disabled'}
                 </dd>
               </div>
+              <div className="rounded-lg bg-slate-50 p-3 sm:col-span-2">
+                <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Lodbod Online Payment Fee Heads</dt>
+                <dd className="mt-1 flex flex-wrap items-center justify-between gap-2 font-medium">
+                  <span>
+                    {settings?.lodbodIntegration.restrictFeeHeads
+                      ? `Restricted (${settings.lodbodIntegration.allowedFeeHeadIds.length} selected)`
+                      : 'All active fee heads'}
+                  </span>
+                  <Link href="/platform/integrations" className="text-[11px] font-medium text-[#EA5A29] hover:text-[#CE4522]">
+                    Configure →
+                  </Link>
+                </dd>
+              </div>
             </dl>
           </CardContent>
         </Card>
@@ -223,6 +247,15 @@ export function PlatformSettingsConsole() {
           </CardContent>
         </Card>
       </div>
+
+      <ReceiptTemplateControl
+        allowTenantSwitch
+        organizationName={primaryOrganization?.entity}
+        officeAddress={primaryOrganization?.address}
+        logoUrl={primaryOrganization?.logoUrl}
+        panNumber={primaryOrganization?.panNumber}
+        registrationNumber={primaryOrganization?.registrationNumber}
+      />
 
       <Card className="rounded-xl border-border/80 bg-white shadow-none">
         <CardContent className="space-y-3 p-5">

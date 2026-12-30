@@ -3,6 +3,7 @@
 import { useTranslations } from '@/utils/translations';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useOrganization } from '@/contexts/organization-context';
+import { TenantLogoAvatar } from '@/features/platform/components/TenantLogoAvatar';
 
 export function LoginHeader() {
   const { organization } = useOrganization();
@@ -20,6 +21,14 @@ export function LoginHeader() {
       <div className="absolute left-0 right-0 top-0 h-[3px] bg-gradient-to-r from-primary via-primary-hover to-primary" />
 
       <div className="flex items-center gap-4">
+        {organization.logoUrl ? (
+          <TenantLogoAvatar
+            logoUrl={organization.logoUrl}
+            name={organizationName}
+            size="lg"
+            tone="light"
+          />
+        ) : null}
         <div className="min-w-0 flex-1 space-y-1">
           <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 ring-1 ring-primary/20">
             <motion.div 

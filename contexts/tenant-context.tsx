@@ -202,24 +202,38 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     }
   }, [authReady, isAuthenticated]);
 
+  const sthaniyaBranches = useMemo(
+    () => (isAuthenticated ? (selectableBranches?.sthaniyaBranches ?? []) : []),
+    [isAuthenticated, selectableBranches?.sthaniyaBranches],
+  );
+
   const defaultSanghBranch = useMemo(() => {
     if (!isAuthenticated) return null;
-    return user?.sanghBranch?.trim() || bootstrapSanghBranch || null;
-  }, [bootstrapSanghBranch, isAuthenticated, user?.sanghBranch]);
+    return user?.sanghBranch?.trim()
+      || bootstrapSanghBranch
+      || sthaniyaBranches[0]?.trim()
+      || null;
+  }, [bootstrapSanghBranch, isAuthenticated, sthaniyaBranches, user?.sanghBranch]);
+
+  const isSuperAdmin = user?.role?.trim().toLowerCase() === 'superadmin';
 
   const sanghBranch = useMemo(() => {
     if (!isAuthenticated) return null;
-    return storedSanghBranch?.trim() || defaultSanghBranch || null;
-  }, [defaultSanghBranch, isAuthenticated, storedSanghBranch]);
+    const stored = storedSanghBranch?.trim() || null;
+    if (stored && (isSuperAdmin || !defaultSanghBranch)) {
+      return stored;
+    }
+    return defaultSanghBranch || stored || null;
+  }, [defaultSanghBranch, isAuthenticated, isSuperAdmin, storedSanghBranch]);
 
   const requestTenantHeaderValue = useMemo(() => {
     if (!isAuthenticated) return null;
     return resolveTenantHeaderValue({
-      sanghBranch: storedSanghBranch?.trim() || user?.sanghBranch,
+      sanghBranch,
       fallbackSanghBranch: bootstrapSanghBranch,
       tenantId,
     });
-  }, [bootstrapSanghBranch, isAuthenticated, storedSanghBranch, tenantId, user?.sanghBranch]);
+  }, [bootstrapSanghBranch, isAuthenticated, sanghBranch, tenantId]);
 
   const allowedBranches = useMemo(() => {
     if (!isAuthenticated) return [];
@@ -245,10 +259,6 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     return filterAllowedBranches(branches, permissions);
   }, [branches, isAuthenticated, permissions, selectableBranches]);
 
-  const sthaniyaBranches = useMemo(
-    () => (isAuthenticated ? (selectableBranches?.sthaniyaBranches ?? []) : []),
-    [isAuthenticated, selectableBranches?.sthaniyaBranches],
-  );
   const availableTenants = useMemo(
     () => (isAuthenticated
       ? mergeAvailableTenants({

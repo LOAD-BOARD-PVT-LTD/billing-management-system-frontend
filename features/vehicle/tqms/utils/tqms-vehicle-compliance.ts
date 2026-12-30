@@ -206,10 +206,36 @@ export function normalizeDocumentType(
 	return '';
 }
 
+function docTypeValue(doc: TqmsVehicleDocument): string {
+	return asText(doc.Type ?? doc.DocumentType ?? doc.type ?? doc.documentType);
+}
+
+function docIssuedDate(doc: TqmsVehicleDocument | undefined): { Bs?: string | number | null; Ad?: string | number | null } {
+	if (!doc) return {};
+	const rec = doc as Record<string, unknown>;
+	const issued = (doc.Issued ?? doc.issued) as Record<string, unknown> | null | undefined;
+	return {
+		Bs: (issued?.Bs ?? issued?.bs ?? rec.IssuedBs ?? rec.issuedBs ?? rec.StartBs ?? rec.startBs) as string | number | null | undefined,
+		Ad: (issued?.Ad ?? issued?.ad ?? rec.IssuedAd ?? rec.issuedAd ?? rec.IssuedDate ?? rec.issuedDate ?? rec.StartAd ?? rec.startAd) as string | number | null | undefined,
+	};
+}
+
+function docExpiresDate(doc: TqmsVehicleDocument | undefined): { Bs?: string | number | null; Ad?: string | number | null } {
+	if (!doc) return {};
+	const rec = doc as Record<string, unknown>;
+	const expires = (doc.Expires ?? doc.expires) as Record<string, unknown> | null | undefined;
+	return {
+		Bs: (expires?.Bs ?? expires?.bs ?? rec.ExpiresBs ?? rec.expiresBs ?? rec.ExpiryBs ?? rec.expiryBs) as string | number | null | undefined,
+		Ad: (expires?.Ad ?? expires?.ad ?? rec.ExpiresAd ?? rec.expiresAd ?? rec.ExpiryAd ?? rec.expiryAd ?? rec.ExpiryDate ?? rec.expiryDate ?? rec.ValidUntil ?? rec.validUntil) as string | number | null | undefined,
+	};
+}
+
 function documentSortKey(doc: TqmsVehicleDocument): string {
+	const expires = docExpiresDate(doc);
+	const issued = docIssuedDate(doc);
 	return (
-		resolveCanonicalBsDate(doc.Expires?.Bs, doc.Expires?.Ad)
-		|| resolveCanonicalBsDate(doc.Issued?.Bs, doc.Issued?.Ad)
+		resolveCanonicalBsDate(expires.Bs, expires.Ad)
+		|| resolveCanonicalBsDate(issued.Bs, issued.Ad)
 	);
 }
 
@@ -220,7 +246,7 @@ export function pickLatestDocumentByType(
 	let chosen: TqmsVehicleDocument | undefined;
 	let chosenKey = '';
 	for (const doc of documents) {
-		if (normalizeDocumentType(doc.Type) !== targetType) continue;
+		if (normalizeDocumentType(docTypeValue(doc)) !== targetType) continue;
 		const key = documentSortKey(doc);
 		if (!chosen || (key && key >= chosenKey) || (!key && !chosenKey)) {
 			chosen = doc;
@@ -248,22 +274,31 @@ function enrichPeriodWithDocument<T extends CompliancePeriodShape | null | undef
 ): (CompliancePeriodShape & Partial<NonNullable<T>>) | undefined {
 	if (!period && !doc) return undefined;
 
-	const startAd = readPeriodAliasText(period, ['StartAd', 'startAd', 'start_ad', 'IssuedAd', 'issuedAd', 'ValidFromAd', 'DateFromAd'])
-		|| asText(doc?.Issued?.Ad)
+	const periodIssued = (period?.Issued ?? period?.issued) as CompliancePeriodShape | null | undefined;
+	const periodExpires = (period?.Expires ?? period?.expires) as CompliancePeriodShape | null | undefined;
+	const docIssued = docIssuedDate(doc);
+	const docExpires = docExpiresDate(doc);
+
+	const startAd = readPeriodAliasText(period, ['StartAd', 'startAd', 'start_ad', 'IssuedAd', 'issuedAd', 'IssuedDate', 'issuedDate', 'ValidFromAd', 'DateFromAd'])
+		|| readPeriodAliasText(periodIssued, ['Ad', 'ad'])
+		|| asText(docIssued.Ad)
 		|| null;
-	const expiryAd = readPeriodAliasText(period, ['ExpiryAd', 'expiryAd', 'expiry_ad', 'ExpiresAd', 'expiresAd', 'ExpiryDate', 'expiryDate', 'ValidUntilAd', 'ValidUntil', 'validUntil', 'DateToAd'])
-		|| asText(doc?.Expires?.Ad)
+	const expiryAd = readPeriodAliasText(period, ['ExpiryAd', 'expiryAd', 'expiry_ad', 'ExpiresAd', 'expiresAd', 'ExpiryDate', 'expiryDate', 'expiry_date', 'ValidUntilAd', 'ValidUntil', 'validUntil', 'valid_until', 'DateToAd'])
+		|| readPeriodAliasText(periodExpires, ['Ad', 'ad'])
+		|| asText(docExpires.Ad)
 		|| null;
-	const rawStartBs = readPeriodAliasText(period, ['StartBs', 'startBs', 'start_bs', 'IssuedBs', 'issuedBs', 'ValidFromBs', 'DateFromBs']);
-	const rawExpiryBs = readPeriodAliasText(period, ['ExpiryBs', 'expiryBs', 'expiry_bs', 'ExpiresBs', 'expiresBs', 'ValidUntilBs', 'DateToBs']);
+	const rawStartBs = readPeriodAliasText(period, ['StartBs', 'startBs', 'start_bs', 'IssuedBs', 'issuedBs', 'ValidFromBs', 'DateFromBs'])
+		|| readPeriodAliasText(periodIssued, ['Bs', 'bs']);
+	const rawExpiryBs = readPeriodAliasText(period, ['ExpiryBs', 'expiryBs', 'expiry_bs', 'ExpiresBs', 'expiresBs', 'ValidUntilBs', 'DateToBs'])
+		|| readPeriodAliasText(periodExpires, ['Bs', 'bs']);
 	const startBs = resolveCanonicalBsDate(rawStartBs, startAd)
-		|| resolveCanonicalBsDate(doc?.Issued?.Bs, doc?.Issued?.Ad)
+		|| resolveCanonicalBsDate(docIssued.Bs, docIssued.Ad)
 		|| null;
 	const expiryBs = resolveCanonicalBsDate(rawExpiryBs, expiryAd)
-		|| resolveCanonicalBsDate(doc?.Expires?.Bs, doc?.Expires?.Ad)
+		|| resolveCanonicalBsDate(docExpires.Bs, docExpires.Ad)
 		|| null;
-	const downloadUrl = readPeriodAliasText(period, ['DownloadUrl', 'downloadUrl', 'download_url'])
-		|| asText(doc?.DownloadUrl)
+	const downloadUrl = readPeriodAliasText(period, ['DownloadUrl', 'downloadUrl', 'download_url', 'documentUrl'])
+		|| asText(doc?.DownloadUrl ?? doc?.downloadUrl)
 		|| null;
 
 	return {
@@ -280,31 +315,42 @@ export function mergeTqmsVehicleDetailsWithDocuments(
 	details: TqmsVehicleDetails,
 	documents: readonly TqmsVehicleDocument[],
 ): TqmsVehicleDetails {
+	const detailsRecord = details as Record<string, unknown>;
+	const rawDetailsDocuments = details.Documents
+		?? detailsRecord.documents
+		?? detailsRecord.vehicleDocuments
+		?? detailsRecord.VehicleDocuments;
 	const sourceDocuments = documents.length > 0
 		? documents
-		: (Array.isArray(details.Documents) ? details.Documents : []);
-	const enrichedDocuments = sourceDocuments.map((doc) => ({
-		...doc,
-		...(doc.Issued ? {
-			Issued: {
-				...doc.Issued,
-				Bs: resolveCanonicalBsDate(doc.Issued.Bs, doc.Issued.Ad) || null,
-			},
-		} : {}),
-		...(doc.Expires ? {
-			Expires: {
-				...doc.Expires,
-				Bs: resolveCanonicalBsDate(doc.Expires.Bs, doc.Expires.Ad) || null,
-			},
-		} : {}),
-	}));
+		: (Array.isArray(rawDetailsDocuments) ? rawDetailsDocuments as TqmsVehicleDocument[] : []);
+	const enrichedDocuments = sourceDocuments.map((doc) => {
+		const issued = doc.Issued ?? doc.issued;
+		const expires = doc.Expires ?? doc.expires;
+		return {
+			...doc,
+			...(issued ? {
+				Issued: {
+					...issued,
+					Bs: resolveCanonicalBsDate(issued.Bs ?? issued.bs, issued.Ad ?? issued.ad) || null,
+					Ad: issued.Ad ?? issued.ad ?? null,
+				},
+			} : {}),
+			...(expires ? {
+				Expires: {
+					...expires,
+					Bs: resolveCanonicalBsDate(expires.Bs ?? expires.bs, expires.Ad ?? expires.ad) || null,
+					Ad: expires.Ad ?? expires.ad ?? null,
+				},
+			} : {}),
+		};
+	});
 
 	const insuranceDoc = pickLatestDocumentByType(enrichedDocuments, 'INSURANCE_POLICY');
 	const checkPassDoc = pickLatestDocumentByType(enrichedDocuments, 'CHECK_PASS');
 	const routePermitDoc = pickLatestDocumentByType(enrichedDocuments, 'ROUTE_PERMIT');
 	const bluebookDoc = pickLatestDocumentByType(enrichedDocuments, 'BLUEBOOK');
 
-	const existingCompliance = (details.Compliance ?? {}) as Record<string, CompliancePeriodShape | null | undefined>;
+	const existingCompliance = (details.Compliance ?? detailsRecord.compliance ?? {}) as Record<string, CompliancePeriodShape | null | undefined>;
 	const existingInsurance = existingCompliance.Insurance ?? existingCompliance.insurance;
 	const existingCheckPass = existingCompliance.CheckPass ?? existingCompliance.checkPass ?? existingCompliance.check_pass;
 	const existingRoutePermit = existingCompliance.RoutePermit ?? existingCompliance.routePermit ?? existingCompliance.route_permit;

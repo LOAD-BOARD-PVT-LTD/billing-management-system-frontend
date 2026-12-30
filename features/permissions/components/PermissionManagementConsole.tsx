@@ -1,21 +1,13 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Check, Plus, RefreshCw, Shield, Sparkles, Wrench } from 'lucide-react';
+import { ArrowLeft, Check, Plus, RefreshCw, Shield, Sparkles, Wrench } from 'lucide-react';
 
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -115,7 +107,6 @@ export function PermissionManagementConsole() {
     }
   };
 
-  const [dialogOpen, setDialogOpen] = useState(false);
   const [draft, setDraft] = useState<PolicyDraft | null>(null);
 
   const catalogResources = useMemo(
@@ -123,7 +114,7 @@ export function PermissionManagementConsole() {
     [catalog.resources],
   );
 
-  const openCreateDialog = () => {
+  const openCreatePanel = () => {
     setDraft({
       tenantId: tenantFilter.trim() || defaultTenant || 'default',
       role: 'Cashier',
@@ -133,10 +124,9 @@ export function PermissionManagementConsole() {
       deny: {},
       requireAuditText: '',
     });
-    setDialogOpen(true);
   };
 
-  const openEditDialog = (policy: RolePermissionPolicy) => {
+  const openEditPanel = (policy: RolePermissionPolicy) => {
     setDraft({
       id: policy.id,
       tenantId: policy.tenantId,
@@ -147,7 +137,6 @@ export function PermissionManagementConsole() {
       deny: structuredClone(policy.deny),
       requireAuditText: policy.requireAudit.join(', '),
     });
-    setDialogOpen(true);
   };
 
   const toggleMatrixAction = (
@@ -207,7 +196,6 @@ export function PermissionManagementConsole() {
         });
         toast({ title: 'नयाँ अनुमति नीति सिर्जना गरियो' });
       }
-      setDialogOpen(false);
       setDraft(null);
     } catch (cause) {
       toast({
@@ -269,7 +257,7 @@ export function PermissionManagementConsole() {
             <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
             Repair Access
           </Button>
-          <Button type="button" size="sm" onClick={openCreateDialog} disabled={isMutating} className="gap-1.5">
+          <Button type="button" size="sm" onClick={openCreatePanel} disabled={isMutating} className="gap-1.5">
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             नयाँ नीति थप्नुहोस्
           </Button>
@@ -278,7 +266,138 @@ export function PermissionManagementConsole() {
 
       <SessionPermissionsSummary />
 
-      <Card className="border-border/80 shadow-sm">
+      {draft ? (
+        <Card className="border-border/80 shadow-sm">
+          <CardHeader className="flex flex-col gap-3 border-b bg-muted/30 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <CardTitle className="text-base font-semibold">
+                {draft.id ? 'अनुमति नीति सम्पादन गर्नुहोस्' : 'नयाँ अनुमति नीति सिर्जना गर्नुहोस्'}
+              </CardTitle>
+              <p className="mt-1 text-xs text-muted-foreground">
+                प्रत्येक स्रोत (Resource) र कार्य (Action) का लागि Allow / Deny नियम सेट गर्नुहोस्।
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5 self-start sm:self-auto"
+              onClick={() => setDraft(null)}
+              disabled={isMutating}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Back to Policies
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-5 p-5">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="policy-tenant-id">Tenant ID</Label>
+                <Input
+                  id="policy-tenant-id"
+                  value={draft.tenantId}
+                  onChange={(event) => setDraft({ ...draft, tenantId: event.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="policy-role">Role</Label>
+                <Input
+                  id="policy-role"
+                  value={draft.role}
+                  onChange={(event) => setDraft({ ...draft, role: event.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="policy-status">Status</Label>
+                <Select
+                  value={draft.status}
+                  onValueChange={(value) => setDraft({ ...draft, status: value === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE' })}
+                >
+                  <SelectTrigger id="policy-status"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ACTIVE">ACTIVE</SelectItem>
+                    <SelectItem value="INACTIVE">INACTIVE</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="policy-branches">Branch IDs (comma-separated, blank = all)</Label>
+                <Input
+                  id="policy-branches"
+                  value={draft.branchIdsText}
+                  onChange={(event) => setDraft({ ...draft, branchIdsText: event.target.value })}
+                  placeholder="उदा. 1, 2"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="policy-audit">Require Audit (comma-separated)</Label>
+                <Input
+                  id="policy-audit"
+                  value={draft.requireAuditText}
+                  onChange={(event) => setDraft({ ...draft, requireAuditText: event.target.value })}
+                  placeholder="उदा. BillResource:DELETE, BillResource:ROLLBACK"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-foreground">Resource &amp; Action Permissions</p>
+              <div className="overflow-x-auto rounded-md border border-border">
+                <Table stickyHeader={false} containerClassName="rounded-none border-0">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Resource</TableHead>
+                      <TableHead>Allowed Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {catalogResources.map((item) => (
+                      <TableRow key={item.resource}>
+                        <TableCell className="align-top text-xs font-medium">{item.label || item.resource}</TableCell>
+                        <TableCell>
+                          <div className="flex flex-wrap gap-3">
+                            {item.actions.map((action) => {
+                              const allowed = (draft.allow[item.resource] ?? []).includes(action);
+                              return (
+                                <label key={action} className="inline-flex items-center gap-1.5 text-xs">
+                                  <Checkbox
+                                    checked={allowed}
+                                    onCheckedChange={(checked) => toggleMatrixAction('allow', item.resource, action, checked === true)}
+                                  />
+                                  <span>{action}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
+              <Button type="button" variant="outline" onClick={() => setDraft(null)} disabled={isMutating}>
+                रद्द गर्नुहोस्
+              </Button>
+              <Button
+                type="button"
+                onClick={() => void handleSave()}
+                disabled={isMutating || !draft.tenantId.trim() || !draft.role.trim()}
+                className="gap-1.5"
+              >
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                {draft.id ? 'परिवर्तन सेभ गर्नुहोस्' : 'नीति सिर्जना गर्नुहोस्'}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card className="border-border/80 shadow-sm">
         <CardHeader className="flex flex-col gap-3 border-b bg-muted/30 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2">
             <Shield className="h-4 w-4 text-primary" aria-hidden="true" />
@@ -341,7 +460,7 @@ export function PermissionManagementConsole() {
                       <TableCell className="text-right tabular-nums">{summarizePermissionCount(policy.allow)}</TableCell>
                       <TableCell className="text-right tabular-nums">{summarizePermissionCount(policy.deny)}</TableCell>
                       <TableCell className="text-right">
-                        <Button type="button" variant="outline" size="xs" onClick={() => openEditDialog(policy)}>
+                        <Button type="button" variant="outline" size="xs" onClick={() => openEditPanel(policy)}>
                           सम्पादन
                         </Button>
                       </TableCell>
@@ -352,120 +471,8 @@ export function PermissionManagementConsole() {
             </Table>
           )}
         </CardContent>
-      </Card>
-
-      <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) setDraft(null); }}>
-        <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{draft?.id ? 'अनुमति नीति सम्पादन गर्नुहोस्' : 'नयाँ अनुमति नीति सिर्जना गर्नुहोस्'}</DialogTitle>
-            <DialogDescription>
-              प्रत्येक स्रोत (Resource) र कार्य (Action) का लागि Allow / Deny नियम सेट गर्नुहोस्।
-            </DialogDescription>
-          </DialogHeader>
-          {draft ? (
-            <div className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="policy-tenant-id">Tenant ID</Label>
-                  <Input
-                    id="policy-tenant-id"
-                    value={draft.tenantId}
-                    onChange={(event) => setDraft({ ...draft, tenantId: event.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="policy-role">Role</Label>
-                  <Input
-                    id="policy-role"
-                    value={draft.role}
-                    onChange={(event) => setDraft({ ...draft, role: event.target.value })}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="policy-status">Status</Label>
-                  <Select
-                    value={draft.status}
-                    onValueChange={(value) => setDraft({ ...draft, status: value === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE' })}
-                  >
-                    <SelectTrigger id="policy-status"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="ACTIVE">ACTIVE</SelectItem>
-                      <SelectItem value="INACTIVE">INACTIVE</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="policy-branches">Branch IDs (comma-separated, blank = all)</Label>
-                  <Input
-                    id="policy-branches"
-                    value={draft.branchIdsText}
-                    onChange={(event) => setDraft({ ...draft, branchIdsText: event.target.value })}
-                    placeholder="उदा. 1, 2"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="policy-audit">Require Audit (comma-separated)</Label>
-                  <Input
-                    id="policy-audit"
-                    value={draft.requireAuditText}
-                    onChange={(event) => setDraft({ ...draft, requireAuditText: event.target.value })}
-                    placeholder="उदा. BillResource:DELETE, BillResource:ROLLBACK"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <p className="text-xs font-semibold text-foreground">Resource & Action Permissions</p>
-                <div className="overflow-x-auto rounded-md border border-border">
-                  <Table stickyHeader={false} containerClassName="rounded-none border-0">
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Resource</TableHead>
-                        <TableHead>Allowed Actions</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {catalogResources.map((item) => (
-                        <TableRow key={item.resource}>
-                          <TableCell className="align-top font-medium text-xs">{item.label || item.resource}</TableCell>
-                          <TableCell>
-                            <div className="flex flex-wrap gap-3">
-                              {item.actions.map((action) => {
-                                const allowed = (draft.allow[item.resource] ?? []).includes(action);
-                                return (
-                                  <label key={action} className="inline-flex items-center gap-1.5 text-xs">
-                                    <Checkbox
-                                      checked={allowed}
-                                      onCheckedChange={(checked) => toggleMatrixAction('allow', item.resource, action, checked === true)}
-                                    />
-                                    <span>{action}</span>
-                                  </label>
-                                );
-                              })}
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              </div>
-            </div>
-          ) : null}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)} disabled={isMutating}>
-              रद्द गर्नुहोस्
-            </Button>
-            <Button type="button" onClick={() => void handleSave()} disabled={isMutating || !draft?.tenantId.trim() || !draft?.role.trim()} className="gap-1.5">
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-              {draft?.id ? 'परिवर्तन सेभ गर्नुहोस्' : 'नीति सिर्जना गर्नुहोस्'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </Card>
+      )}
     </div>
   );
 }

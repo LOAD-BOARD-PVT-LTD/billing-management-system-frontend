@@ -22,6 +22,7 @@ import {
 } from '@/features/members/utils/member-table-columns';
 import { apiClient } from '@/lib/api/client';
 import { endpoints } from '@/lib/api/endpoints';
+import { readWorkspaceFile } from '@/tests/helpers/source-assertions';
 import { assertContainsText, assertExcludesText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
 
 const originalGet = apiClient.get;
@@ -171,7 +172,7 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assert.equal(projected?.rows[0]?.billingStatus, 'ACTIVE');
   });
 
-  test('MEMBER_COLUMN_OPTIONS matches updated columns without शाखा and configures defaults cleanly', () => {
+  test('MEMBER_COLUMN_OPTIONS matches updated columns (including email, branchName, actions) and configures defaults cleanly', () => {
     assert.deepEqual(
       MEMBER_COLUMN_OPTIONS.map((column) => ({
         id: column.id,
@@ -188,8 +189,11 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
         { id: 'tags', label: 'ट्याग', defaultVisible: true, required: false },
         { id: 'lastPayment', label: 'समाप्ति मिति', defaultVisible: true, required: true },
         { id: 'phone', label: 'फोन नं.', defaultVisible: true, required: false },
+        { id: 'email', label: 'इमेल', defaultVisible: true, required: false },
         { id: 'address', label: 'ठेगाना', defaultVisible: true, required: false },
+        { id: 'branchName', label: 'शाखा', defaultVisible: true, required: false },
         { id: 'registrationDate', label: 'दर्ता मिति', defaultVisible: true, required: false },
+        { id: 'actions', label: 'कार्य', defaultVisible: true, required: false },
       ],
     );
 
@@ -202,8 +206,11 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
       'tags',
       'lastPayment',
       'phone',
+      'email',
       'address',
+      'branchName',
       'registrationDate',
+      'actions',
     ]);
     assert.deepEqual(REQUIRED_MEMBER_COLUMNS, [
       'vehicleId',
@@ -214,7 +221,7 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     ]);
   });
 
-  test('MemberColumnMenu & MembersTable keep कार्य visible beside the selectable member columns', () => {
+  test('MemberColumnMenu & MembersTable render selectable email, branchName, and actions columns cleanly', () => {
     const longMemberName = 'SindhuBikasBankLimitedWithoutSpaces';
     const menuHtml = renderComponentHtml(
       createElement(MemberColumnMenu, {
@@ -223,7 +230,8 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
       }),
     );
     assertContainsText(menuHtml, 'स्तम्भ');
-    assertExcludesText(menuHtml, 'इमेल');
+    const menuSource = readWorkspaceFile('features', 'members', 'components', 'MemberColumnMenu.tsx');
+    assert.ok(menuSource.includes('MEMBER_COLUMN_OPTIONS'));
 
     const tableHtml = renderComponentHtml(
       createElement(MembersTable, {
@@ -263,12 +271,15 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assertContainsText(tableHtml, 'VIP');
     assertContainsText(tableHtml, 'समाप्ति मिति');
     assertContainsText(tableHtml, 'फोन नं.');
+    assertContainsText(tableHtml, 'इमेल');
     assertContainsText(tableHtml, 'ठेगाना');
+    assertContainsText(tableHtml, '>शाखा<');
     assertContainsText(tableHtml, 'दर्ता मिति');
     assertContainsText(tableHtml, '>कार्य<');
     assertContainsText(tableHtml, 'सदस्य विवरण हेर्नुहोस्');
     assertContainsText(tableHtml, 'कालोसूची');
     assertContainsText(tableHtml, '9845000001');
+    assertContainsText(tableHtml, 'ram@example.org');
     assertContainsText(tableHtml, longMemberName);
     assertContainsText(tableHtml, 'Sanchalak Person');
     assertContainsText(tableHtml, 'Paper Owner Person');
@@ -278,9 +289,7 @@ describe('Members columns (स्तम्भ), branch removal & /api/v1/members
     assertContainsText(tableHtml, 'Hetauda-4');
     assertContainsText(tableHtml, 'break-words');
     assertContainsText(tableHtml, '[overflow-wrap:anywhere]');
-    assertExcludesText(tableHtml, 'इमेल');
-    assertExcludesText(tableHtml, 'ram@example.org');
-    assertExcludesText(tableHtml, '>शाखा<');
+    assertExcludesText(tableHtml, 'शाखा: Main Branch');
     assertExcludesText(tableHtml, '>अन्तिम बिल<');
   });
 

@@ -56,8 +56,22 @@ export function FeeHeadManager({
     setSelectedFiscalYear(null);
   }, [fiscalYear]);
 
-  const resolveFiscalYearIdentity = buildFiscalYearIdentityResolver(fiscalYears);
-  const fiscalYearNames = new Map(fiscalYears.map((year) => [year.id, formatFiscalYearForDisplay(year.name)]));
+  const resolveFiscalYearIdentity = useMemo(
+    () => buildFiscalYearIdentityResolver(fiscalYears),
+    [fiscalYears],
+  );
+  const fiscalYearNames = useMemo(
+    () => new Map(
+      fiscalYears.flatMap((year) => {
+        const label = formatFiscalYearForDisplay(year.name);
+        const identity = resolveFiscalYearIdentity(year.id);
+        return identity && identity !== year.id
+          ? [[year.id, label] as const, [identity, label] as const]
+          : [[year.id, label] as const];
+      }),
+    ),
+    [fiscalYears, resolveFiscalYearIdentity],
+  );
   const defaultFiscalYear = fiscalYears.find((year) => year.id === fiscalYear)?.id
     ?? fiscalYears.find((year) => year.status === 'ACTIVE' && year.isDefault)?.id
     ?? fiscalYears.find((year) => year.status === 'ACTIVE')?.id
@@ -65,8 +79,13 @@ export function FeeHeadManager({
     ?? null;
   const activeFiscalYear = selectedFiscalYear ?? fiscalYear ?? defaultFiscalYear ?? 'all';
   const allOrderedFeeHeads = sortFeeHeadsByDisplayOrder(feeHeads);
+  const activeFiscalYearIdentity = activeFiscalYear !== 'all'
+    ? resolveFiscalYearIdentity(activeFiscalYear)
+    : '';
   const orderedFeeHeads = activeFiscalYear !== 'all'
-    ? allOrderedFeeHeads.filter((feeHead) => feeHead.fiscalYear === activeFiscalYear)
+    ? allOrderedFeeHeads.filter(
+        (feeHead) => resolveFiscalYearIdentity(feeHead.fiscalYear) === activeFiscalYearIdentity,
+      )
     : allOrderedFeeHeads;
   const effectiveInlineFiscalYear = inlineFiscalYear
     ?? (activeFiscalYear !== 'all' ? activeFiscalYear : defaultFiscalYear);
@@ -291,7 +310,7 @@ export function FeeHeadManager({
                 <span className="min-w-0 font-medium">
                   {feeHead.name}
                   <span className="ml-1 font-normal text-muted-foreground">
-                    ({fiscalYearNames.get(feeHead.fiscalYear ?? '') ?? 'तोकिएको छैन'})
+                    ({fiscalYearNames.get(feeHead.fiscalYear ?? '') ?? fiscalYearNames.get(resolveFiscalYearIdentity(feeHead.fiscalYear)) ?? 'तोकिएको छैन'})
                   </span>
                   {feeHead.status === 'INACTIVE' ? (
                     <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 font-normal text-muted-foreground">निष्क्रिय</span>

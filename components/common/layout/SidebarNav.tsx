@@ -429,7 +429,7 @@ function SidebarSearchParamsReader({ onChange }: { onChange: (query: string) => 
 
 function useBaseSidebarNavData(searchQuery: string) {
   const { user, logout, hasRole } = useAuth();
-  const { canAny } = usePermissions();
+  const { canAny, isLoading: permissionsLoading } = usePermissions();
   const pathname = usePathname();
   const { t } = useTranslations();
 
@@ -442,7 +442,7 @@ function useBaseSidebarNavData(searchQuery: string) {
   const hideAdminSection = isStandardUser || !isAdminOrSuperAdmin;
 
   const permissionNav = buildPermissionNav(t, canAny, { hideAdminSection, isSuperAdmin });
-  const fallbackUserNav = isStandardUser ? buildPrimaryNav(t, false) : null;
+  const fallbackUserNav = isStandardUser && !permissionsLoading ? buildPrimaryNav(t, false) : null;
   const mainNavItems =
     permissionNav.main.length > 0
       ? permissionNav.main

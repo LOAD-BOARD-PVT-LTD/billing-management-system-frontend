@@ -26,6 +26,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/use-toast';
 import { useTenantContext } from '@/contexts/tenant-context';
+import { buildVehicleMemberReportHref } from '@/features/billing/components/membership/MembershipHistory';
 import { useTqmsVehicleDetails } from '@/features/billing/hooks/useTqmsVehicleDetails';
 import type { VehicleDocumentPeriod } from '@/features/members/api/member-vehicle.api';
 import {
@@ -44,9 +45,11 @@ import {
   getArrearsOwnerDisplayLines,
   getDocumentComplianceStatus,
   resolveDocumentDownloadUrl,
+  tqmsDetailsToVehicleCompliance,
 } from '@/features/vehicle/compliance/utils/arrears-table-helpers';
 import { asRecord, parseJsonIfString } from '@/lib/api/resource-utils';
 import { smsKeys } from '@/lib/query/query-keys';
+import { isValidPhoneNumber } from '@/lib/validation/phone';
 import { formatCurrency, toNepaliDigits } from '@/utils/numbers';
 
 function extractArrearsSummaryFields(payload: unknown): Array<[string, string]> {
@@ -70,42 +73,29 @@ function extractArrearsSummaryFields(payload: unknown): Array<[string, string]> 
   return entries.slice(0, 10);
 }
 
-function asTrimmedText(value: string | number | null | undefined): string {
-  if (value === null || value === undefined) return '';
-  return String(value).trim();
-}
-
 function mergeDetailDocumentPeriod(
   rowPeriod: VehicleDocumentPeriod | undefined,
-  livePeriod: {
-    StartBs?: string | number | null;
-    StartAd?: string | number | null;
-    ExpiryBs?: string | number | null;
-    ExpiryAd?: string | number | null;
-    DownloadUrl?: string | null;
-    Company?: string | null;
-    PolicyNumber?: string | null;
-    PolicyType?: string | null;
-    Route?: string | null;
-  } | null | undefined,
+  livePeriod: VehicleDocumentPeriod | null | undefined,
 ): VehicleDocumentPeriod {
-  const company = asTrimmedText(livePeriod?.Company) || rowPeriod?.company || '';
-  const policyNumber = asTrimmedText(livePeriod?.PolicyNumber) || rowPeriod?.policyNumber || '';
-  const policyType = asTrimmedText(livePeriod?.PolicyType) || rowPeriod?.policyType || '';
-  const route = asTrimmedText(livePeriod?.Route) || rowPeriod?.route || '';
+  const company = livePeriod?.company?.trim() || rowPeriod?.company || '';
+  const policyNumber = livePeriod?.policyNumber?.trim() || rowPeriod?.policyNumber || '';
+  const policyType = livePeriod?.policyType?.trim() || rowPeriod?.policyType || '';
+  const route = livePeriod?.route?.trim() || rowPeriod?.route || '';
+  const documentId = livePeriod?.documentId?.trim() || rowPeriod?.documentId || '';
   const downloadUrl = resolveDocumentDownloadUrl(
-    asTrimmedText(livePeriod?.DownloadUrl) || rowPeriod?.downloadUrl,
+    livePeriod?.downloadUrl?.trim() || rowPeriod?.downloadUrl,
   ) ?? '';
 
   return {
-    startBs: asTrimmedText(livePeriod?.StartBs) || rowPeriod?.startBs || '',
-    startAd: asTrimmedText(livePeriod?.StartAd) || rowPeriod?.startAd || '',
-    expiryBs: asTrimmedText(livePeriod?.ExpiryBs) || rowPeriod?.expiryBs || '',
-    expiryAd: asTrimmedText(livePeriod?.ExpiryAd) || rowPeriod?.expiryAd || '',
+    startBs: livePeriod?.startBs?.trim() || rowPeriod?.startBs || '',
+    startAd: livePeriod?.startAd?.trim() || rowPeriod?.startAd || '',
+    expiryBs: livePeriod?.expiryBs?.trim() || rowPeriod?.expiryBs || '',
+    expiryAd: livePeriod?.expiryAd?.trim() || rowPeriod?.expiryAd || '',
     ...(company ? { company } : {}),
     ...(policyNumber ? { policyNumber } : {}),
     ...(policyType ? { policyType } : {}),
     ...(route ? { route } : {}),
+    ...(documentId ? { documentId } : {}),
     ...(downloadUrl ? { downloadUrl } : {}),
   };
 }
@@ -132,16 +122,15 @@ export function ArrearsDetailDialog({
   const ownerLines = getArrearsOwnerDisplayLines(row.ownerName, row.operatorName);
   const evaluationFields = extractArrearsSummaryFields(evaluationQuery.data);
   const compliance = row.vehicle?.compliance;
-  const liveCompliance = tqmsQuery.details?.Compliance;
+  const liveCompliance = tqmsQuery.details
+    ? tqmsDetailsToVehicleCompliance(tqmsQuery.details)
+    : null;
 
-  const insurancePeriod = mergeDetailDocumentPeriod(compliance?.insurance, liveCompliance?.Insurance);
-  const bluebookPeriod = mergeDetailDocumentPeriod(
-    compliance?.bluebook,
-    liveCompliance?.Bluebook ?? liveCompliance?.BlueBook ?? tqmsQuery.details?.Bluebook ?? tqmsQuery.details?.BlueBook,
-  );
-  const checkPassPeriod = mergeDetailDocumentPeriod(compliance?.checkPass, liveCompliance?.CheckPass);
-  const routePermitPeriod = mergeDetailDocumentPeriod(compliance?.routePermit, liveCompliance?.RoutePermit);
-  const hasAnyCompliance = Boolean(compliance || liveCompliance);
+  const insurancePeriod = mergeDetailDocumentPeriod(compliance?.insurance, liveCompliance?.insurance);
+  const bluebookPeriod = mergeDetailDocumentPeriod(compliance?.bluebook, liveCompliance?.bluebook);
+  const checkPassPeriod = mergeDetailDocumentPeriod(compliance?.checkPass, liveCompliance?.checkPass);
+  const routePermitPeriod = mergeDetailDocumentPeriod(compliance?.routePermit, liveCompliance?.routePermit);
+  const isComplianceLoading = tqmsQuery.isLoading && !liveCompliance && !compliance;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -222,9 +211,18 @@ export function ArrearsDetailDialog({
             </div>
           </dl>
 
-          {hasAnyCompliance ? (
-            <div className="space-y-2">
-              <p className="text-xs font-semibold text-muted-foreground">कागजात म्याद विवरण</p>
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-muted-foreground">कागजात म्याद विवरण</p>
+            {isComplianceLoading ? (
+              <div className="grid gap-3 rounded-lg border border-border p-3 text-xs sm:grid-cols-2" aria-busy="true">
+                {['बीमा म्याद', 'ब्लुबुक म्याद', 'जाँचपास म्याद', 'रुट परमिट म्याद'].map((label) => (
+                  <div key={label} className="space-y-1.5">
+                    <p className="text-muted-foreground">{label}</p>
+                    <span className="inline-block h-4 w-28 animate-pulse rounded bg-muted" aria-hidden="true" />
+                  </div>
+                ))}
+              </div>
+            ) : (
               <dl className="grid gap-3 rounded-lg border border-border p-3 text-xs sm:grid-cols-2">
                 <div className="space-y-0.5">
                   <dt className="text-muted-foreground">
@@ -319,8 +317,8 @@ export function ArrearsDetailDialog({
                   ) : null}
                 </div>
               </dl>
-            </div>
-          ) : null}
+            )}
+          </div>
 
           {evaluationFields.length > 0 ? (
             <div className="space-y-2">
@@ -339,7 +337,7 @@ export function ArrearsDetailDialog({
 
         <DialogFooter className="gap-2">
           <Button asChild type="button" variant="outline" size="sm">
-            <Link href="/dashboard/member-transaction-report">
+            <Link href={buildVehicleMemberReportHref(row.vehicleNumber, row.vehicleId)}>
               कारोबार रिपोर्ट हेर्नुहोस्
               <ExternalLink className="ml-1.5 h-3.5 w-3.5" aria-hidden="true" />
             </Link>
@@ -459,7 +457,7 @@ export function ArrearsSmsDialog({
     retry: false,
   });
 
-  const recipients = rows.filter((row) => Boolean(row.phone.trim()));
+  const recipients = rows.filter((row) => isValidPhoneNumber(row.phone));
   const primaryRow = recipients[0] ?? rows[0] ?? null;
   const defaultMessage = rows.length === 1 && primaryRow
     ? `नमस्कार, सवारी नम्बर ${primaryRow.vehicleNumber} को सदस्यता/शुल्क म्याद ${formatArrearsDateBs(primaryRow.expiryDate)} रहेको छ। कृपया समयमै नवीकरण गर्नुहोस्।`
@@ -491,7 +489,7 @@ export function ArrearsSmsDialog({
     const selected = templates.find((template) => template.id === templateId);
     if (!selected) return;
 
-    if (primaryRow && primaryRow.phone.trim()) {
+    if (primaryRow && isValidPhoneNumber(primaryRow.phone)) {
       setIsPreviewing(true);
       try {
         const preview = await previewSmsV1({

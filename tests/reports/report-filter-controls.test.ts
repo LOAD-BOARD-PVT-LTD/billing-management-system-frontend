@@ -66,14 +66,14 @@ describe('report filter controls', () => {
     assertExcludesText(html, 'प्रयोगकर्ता');
   });
 
-  it('ignores legacy user filter values in report URLs', () => {
+  it('reads and updates user filter values in report URLs (FE-23)', () => {
     const params = new URLSearchParams('user=Other%20Branch%20User');
     const filters = readIncomeReportFilters(params, new Date(2026, 10, 28));
     const updated = buildUpdatedIncomeReportSearchParams(params, 'user', 'Other Branch User');
 
-    assert.equal(filters.user, 'all');
-    assert.equal(isIncomeReportFiltered(params, new Date(2026, 10, 28)), false);
-    assert.equal(updated.has('user'), false);
+    assert.equal(filters.user, 'Other Branch User');
+    assert.equal(isIncomeReportFiltered(params, new Date(2026, 10, 28)), true);
+    assert.equal(updated.get('user'), 'Other Branch User');
   });
 
   it('uses full-width flexbox rows for report filters so fewer filters fill the container', () => {

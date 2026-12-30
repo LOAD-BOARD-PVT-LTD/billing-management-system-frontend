@@ -92,12 +92,13 @@ describe('Header Global Search (Sadasya No., Bill No., Owners, Branches, Vehicle
       assert.equal(nepaliBillResults.receipts[0]?.receiptNumber, 'LB-01.472');
       assert.ok(requestedUrls.some((url) => url.includes('search=472')));
 
-      // Formatted prefixed Bill No. (e.g. २०८३/८४-LB-01.४७२) resolves trailing ID & matches
+      // Formatted prefixed Bill No. (e.g. २०८३/८४-LB-01.४७२) normalizes to LB-01.472 via bills/list (FE-20 drops broken search/BillResource/id)
       requestedUrls.length = 0;
       const prefixedBillResults = await executeGlobalSearch('२०८३/८४-LB-01.४७२', { queryClient });
       assert.equal(prefixedBillResults.receipts.length, 1);
       assert.equal(prefixedBillResults.receipts[0]?.receiptNumber, 'LB-01.472');
-      assert.ok(requestedUrls.some((url) => url.includes('search/BillResource/id/472/8')));
+      assert.ok(requestedUrls.some((url) => url.includes('bills/list') && url.includes('search=LB-01.472')));
+      assert.equal(requestedUrls.some((url) => url.includes('search/BillResource/id/')), false);
     } finally {
       queryClient.clear();
     }

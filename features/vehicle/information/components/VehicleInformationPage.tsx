@@ -40,6 +40,7 @@ import type {
 } from '@/features/vehicle/information/model/vehicle-information';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useUrlQueryState } from '@/hooks/use-url-query-state';
+import { resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 import { formatDocumentNepaliDate } from '@/shared/document-generation/utils/format-date';
 import { exportReportExcel, type ReportExportTemplate } from '@/shared/report-export';
 import { Role } from '@/types/auth';
@@ -86,6 +87,14 @@ function exportVehicleInformation(rows: VehicleInformationRow[], organizationNam
     columns: [
       { id: 'serial', label: 'सि.नं.', width: 30, align: 'center', pdfValue: (_r, i) => toNepaliDigits(i + 1), excelValue: (_r, i) => i + 1 },
       { id: 'vehicleNumber', label: 'सवारी नं.', width: 78, pdfValue: (r) => r.vehicleNumber || '-' },
+      {
+        id: 'finalDigits',
+        label: 'अन्तिम अंक',
+        width: 44,
+        align: 'center',
+        pdfValue: (r) => resolveVehicleFinalDigits(r.vehicleNumber) || '-',
+        excelValue: (r) => resolveVehicleFinalDigits(r.vehicleNumber) || '-',
+      },
       { id: 'vehicleType', label: 'प्रकार', width: 65, pdfValue: (r) => r.vehicleType || '-' },
       { id: 'ownerName', label: 'सवारी धनी', width: 85, pdfValue: (r) => r.ownerName || '-' },
       { id: 'sanchalakName', label: 'संचालक', width: 85, pdfValue: (r) => r.sanchalakName || '-' },
@@ -186,8 +195,13 @@ export function VehicleInformationPage() {
     if (!pendingAction) return;
     const { kind, row } = pendingAction;
     const trimmed = actionReason.trim();
-    if (kind !== 'undisplace' && (!trimmed || trimmed.length > 300)) {
+    const requiresReason = kind === 'blacklist' || kind === 'unblacklist';
+    if (requiresReason && (!trimmed || trimmed.length > 300)) {
       setActionError('कारण अनिवार्य छ (१–३०० अक्षर)।');
+      return;
+    }
+    if (kind === 'displace' && trimmed.length > 300) {
+      setActionError('कारण ३०० अक्षरभन्दा बढी हुनु हुँदैन।');
       return;
     }
     setActionError(null);
@@ -216,7 +230,7 @@ export function VehicleInformationPage() {
           vehicleId: row.vehicleId,
           vehicleNumber: row.vehicleNumber,
           vehicleResourceId: row.vehicleResourceId || undefined,
-          reason: trimmed,
+          reason: trimmed || 'प्रयोगकर्ताद्वारा विस्थापित',
           taggedAt: new Date().toISOString(),
           performedBy: user?.email ?? null,
         });
@@ -575,19 +589,31 @@ export function VehicleInformationPage() {
           {pendingAction && pendingAction.kind !== 'undisplace' ? (
             <div className="space-y-1.5">
               <label htmlFor="vehicle-info-action-reason" className="text-sm font-medium">
-                कारण <span className="text-destructive" aria-hidden="true">*</span>
+                {pendingAction.kind === 'displace' ? (
+                  'कारण (ऐच्छिक)'
+                ) : (
+                  <>
+                    कारण <span className="text-destructive" aria-hidden="true">*</span>
+                  </>
+                )}
               </label>
               <Textarea
                 id="vehicle-info-action-reason"
                 value={actionReason}
                 maxLength={300}
-                required
-                aria-required="true"
+                required={pendingAction.kind !== 'displace'}
+                aria-required={pendingAction.kind !== 'displace'}
                 onChange={(event) => {
                   setActionReason(event.target.value);
-                  if (actionError && event.target.value.trim()) setActionError(null);
+                  if (actionError && (pendingAction.kind === 'displace' || event.target.value.trim())) {
+                    setActionError(null);
+                  }
                 }}
-                placeholder="कारण लेख्नुहोस् (१–३०० अक्षर)"
+                placeholder={
+                  pendingAction.kind === 'displace'
+                    ? 'कारण लेख्नुहोस् (ऐच्छिक, अधिकतम ३०० अक्षर)'
+                    : 'कारण लेख्नुहोस् (१–३०० अक्षर)'
+                }
               />
             </div>
           ) : (
@@ -604,7 +630,14 @@ export function VehicleInformationPage() {
               type="button"
               variant={pendingAction?.kind === 'blacklist' || pendingAction?.kind === 'unblacklist' || pendingAction?.kind === 'undisplace' ? 'destructive' : 'default'}
               loading={isSaving}
-              disabled={isSaving || (pendingAction !== null && pendingAction.kind !== 'undisplace' && !actionReason.trim())}
+              disabled={
+                isSaving
+                || (
+                  pendingAction !== null
+                  && (pendingAction.kind === 'blacklist' || pendingAction.kind === 'unblacklist')
+                  && !actionReason.trim()
+                )
+              }
               onClick={() => void submitAction()}
             >
               पुष्टि गर्नुहोस्

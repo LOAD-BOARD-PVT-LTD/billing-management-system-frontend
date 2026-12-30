@@ -83,7 +83,7 @@ export function VehicleComplianceFilters({
 	const isCustomDatePreset = filters.datePreset === 'custom';
 
 	const updateDate = (key: 'dateFrom' | 'dateTo', date: Date | undefined) => {
-		if (!isCustomDatePreset) return;
+		if (!isDocumentView && !isCustomDatePreset) return;
 		onUpdate(key, fromLocalDateValue(date));
 	};
 
@@ -141,22 +141,24 @@ export function VehicleComplianceFilters({
 				</Select>
 			</div>
 
-			<div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-				<Select value={filters.datePreset} onValueChange={(value) => updateDatePreset(value as DatePreset)}>
-					<SelectTrigger className="h-9 min-w-0" aria-label={isDocumentView ? 'म्याद मिति अवधि' : 'भुक्तानी मिति अवधि'}>
-						<SelectValue />
-					</SelectTrigger>
-					<SelectContent>
-						{DATE_PRESETS.map((preset) => (
-							<SelectItem key={preset.value} value={preset.value}>{preset.label}</SelectItem>
-						))}
-					</SelectContent>
-				</Select>
+			<div className={`grid gap-2 sm:grid-cols-2 ${isDocumentView ? '' : 'xl:grid-cols-3'}`}>
+				{!isDocumentView ? (
+					<Select value={filters.datePreset} onValueChange={(value) => updateDatePreset(value as DatePreset)}>
+						<SelectTrigger className="h-9 min-w-0" aria-label="भुक्तानी मिति अवधि">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							{DATE_PRESETS.map((preset) => (
+								<SelectItem key={preset.value} value={preset.value}>{preset.label}</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				) : null}
 				<NepaliDatePicker
 					id="compliance-payment-date-from"
 					value={toLocalDateValue(filters.dateFrom)}
 					onChange={(date) => updateDate('dateFrom', date)}
-					isDisabled={!isCustomDatePreset}
+					isDisabled={!isDocumentView && !isCustomDatePreset}
 					placeholder="देखि मिति"
 					aria-label="देखि मिति"
 					className="h-9 min-w-0"
@@ -165,7 +167,7 @@ export function VehicleComplianceFilters({
 					id="compliance-payment-date-to"
 					value={toLocalDateValue(filters.dateTo)}
 					onChange={(date) => updateDate('dateTo', date)}
-					isDisabled={!isCustomDatePreset}
+					isDisabled={!isDocumentView && !isCustomDatePreset}
 					placeholder="सम्म मिति"
 					aria-label="सम्म मिति"
 					className="h-9 min-w-0"

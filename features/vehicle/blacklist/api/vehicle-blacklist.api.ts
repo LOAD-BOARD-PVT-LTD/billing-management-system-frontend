@@ -129,7 +129,6 @@ export function mapMemberBlacklistRowToRecord(value: unknown): VehicleBlacklistR
     ?? metadata?.updatedBy
     ?? row.createdBy
     ?? row.created_by
-    ?? row.billIssuer
     ?? row.userName
     ?? row.user_name,
   ) || null;

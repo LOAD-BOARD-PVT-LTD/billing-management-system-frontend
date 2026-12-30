@@ -245,13 +245,15 @@ function extractFilenameFromDisposition(headerValue: string | null): string | nu
 
 export async function fetchReportFilterOptions(
   signal?: AbortSignal,
-  options?: { reportType?: string; fiscalYear?: string },
+  options?: { reportType?: string; fiscalYear?: string; branch?: string },
 ): Promise<ServerReportFilterOptions> {
   const query = new URLSearchParams();
   const reportType = options?.reportType?.trim();
   const fiscalYear = options?.fiscalYear?.trim();
+  const branch = options?.branch?.trim();
   if (reportType) query.set('reportType', reportType);
   if (fiscalYear) query.set('fiscalYear', fiscalYear);
+  if (branch && branch !== 'all') query.set('branch', branch);
   const qs = query.toString();
   const path = qs ? `${endpoints.reports.filterOptions}?${qs}` : endpoints.reports.filterOptions;
   const payload = await apiClient.get<unknown>(path, { signal });

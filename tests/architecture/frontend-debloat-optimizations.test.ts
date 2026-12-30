@@ -151,7 +151,7 @@ describe('Frontend Debloat & Optimization Regressions', () => {
     assert.ok(billingEntitiesHook.includes('useBootstrapContext'));
   });
 
-  test('parseTqmsVehicleSearchMatches returns strictly tqms_results and never surfaces cache-only entries alongside or without TQMS results', () => {
+  test('parseTqmsVehicleSearchMatches synthesizes cache_results when tqms_results is empty and never leaks unlinked cache entries alongside TQMS results', () => {
     const emptyTqmsResult = parseTqmsVehicleSearchMatches({
       Data: {
         tqms_results: [],
@@ -182,7 +182,10 @@ describe('Frontend Debloat & Optimization Regressions', () => {
       },
     }, 'JHA');
 
-    assert.deepEqual(emptyTqmsResult, []);
+    assert.equal(emptyTqmsResult.length, 2);
+    assert.equal(emptyTqmsResult[0]?.cacheId, '9396');
+    assert.equal(emptyTqmsResult[0]?.isInTqms, false);
+    assert.equal(emptyTqmsResult[1]?.cacheId, '9999');
 
     const mixedResult = parseTqmsVehicleSearchMatches({
       Data: {
@@ -293,7 +296,7 @@ describe('Frontend Debloat & Optimization Regressions', () => {
 
     const tqmsSearchHook = readWorkspaceFile('features', 'billing', 'hooks', 'useTqmsVehicleSearch.ts');
     assert.ok(tqmsSearchHook.includes('const MIN_QUERY_LENGTH = 1;'));
-    assert.equal(tqmsSearchHook.includes('staleTime:'), false);
+    assert.ok(tqmsSearchHook.includes('staleTime: 60_000'));
 
     const generalBilling = readWorkspaceFile('features', 'billing', 'components', 'create-bill', 'GeneralBillingWorkspace.tsx');
     assert.equal(generalBilling.includes('useReceipts('), false);

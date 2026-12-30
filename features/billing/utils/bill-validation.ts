@@ -89,10 +89,10 @@ export function isPeriodicValidityItem(item: {
   isManual?: boolean;
 }): boolean {
   if (item.isManual) return false;
+  if (item.frequency === 'ONE_TIME') return false;
   if (item.frequency === 'PERIODIC') return true;
   if (item.period === 'MONTH') return true;
   if (typeof item.billingMonths === 'number' && item.billingMonths > 0) return true;
-  if (item.frequency === 'ONE_TIME') return false;
   if (item.validity === 'END_OF_MONTH') return true;
   return false;
 }
@@ -130,6 +130,10 @@ function pickLatestComparableDate(candidates: Array<ComparableDate | null>): Com
   return latest;
 }
 
+function normalizeFeeHeadId(value: string | null | undefined): string {
+  return String(value ?? '').trim().toLocaleLowerCase();
+}
+
 export function findValidityPeriodOverlaps(input: {
   vehicle: Pick<BillingVehicle, 'tqmsVehicleId' | 'vehicleNumber'> | null;
   details: Pick<BillDetails, 'periodStart' | 'periodEnd'> | null;
@@ -159,35 +163,54 @@ export function findValidityPeriodOverlaps(input: {
     if (billingType === 'GENERAL') continue;
 
     const existingItems = Array.isArray(content?.items) ? content.items : [];
-    let existingValidUntil: ComparableDate | null = null;
+    const existingPeriodicItems = existingItems.filter((item) => isPeriodicValidityItem(item));
+    const hasLegacyPeriodicMonths = existingItems.length > 0
+      && existingPeriodicItems.length === 0
+      && existingItems.every((item) => !item.frequency && !item.period && !item.validity)
+      && typeof content?.billingMonths === 'number'
+      && content.billingMonths > 0;
+    if (existingItems.length > 0 && existingPeriodicItems.length === 0 && !hasLegacyPeriodicMonths) continue;
 
-    if (existingItems.length > 0) {
-      const existingPeriodicItems = existingItems.filter((item) => isPeriodicValidityItem(item));
-      const hasLegacyPeriodicMonths = existingPeriodicItems.length === 0
-        && existingItems.every((item) => !item.frequency && !item.period && !item.validity)
-        && typeof content?.billingMonths === 'number'
-        && content.billingMonths > 0;
-      if (existingPeriodicItems.length === 0 && !hasLegacyPeriodicMonths) continue;
-
-      const itemValidUntils = existingPeriodicItems
-        .map((item) => normalizeComparableValidityDate(item.validUntil))
-        .filter((date): date is ComparableDate => date !== null);
-      existingValidUntil = itemValidUntils.length > 0
-        ? pickLatestComparableDate(itemValidUntils)
-        : pickLatestComparableDate([
-            normalizeComparableValidityDate(content?.periodEnd),
-            normalizeComparableValidityDate(bill.validUntil),
-          ]);
-    } else {
-      existingValidUntil = pickLatestComparableDate([
-        normalizeComparableValidityDate(content?.periodEnd),
-        normalizeComparableValidityDate(bill.validUntil),
-      ]);
-    }
-
-    if (!existingValidUntil) continue;
+    const billFallbackValidUntil = pickLatestComparableDate([
+      normalizeComparableValidityDate(content?.periodEnd),
+      normalizeComparableValidityDate(bill.validUntil),
+    ]);
 
     for (const newItem of periodicItems) {
+      const newFeeHeadId = normalizeFeeHeadId(newItem.feeHeadId);
+      let existingValidUntil: ComparableDate | null = null;
+
+      if (existingPeriodicItems.length > 0) {
+        const matchingExistingPeriodicItems = existingPeriodicItems.filter((item) => {
+          const existFeeHeadId = normalizeFeeHeadId(item.feeHeadId);
+          return !newFeeHeadId || !existFeeHeadId || existFeeHeadId === newFeeHeadId;
+        });
+        if (matchingExistingPeriodicItems.length === 0) continue;
+
+        const itemValidUntils = matchingExistingPeriodicItems
+          .map((item) => normalizeComparableValidityDate(item.validUntil))
+          .filter((date): date is ComparableDate => date !== null);
+        existingValidUntil = itemValidUntils.length > 0
+          ? pickLatestComparableDate(itemValidUntils)
+          : billFallbackValidUntil;
+      } else if (hasLegacyPeriodicMonths) {
+        const existingFeeHeadIds = existingItems
+          .map((item) => normalizeFeeHeadId(item.feeHeadId))
+          .filter(Boolean);
+        if (
+          newFeeHeadId
+          && existingFeeHeadIds.length === existingItems.length
+          && !existingFeeHeadIds.includes(newFeeHeadId)
+        ) {
+          continue;
+        }
+        existingValidUntil = billFallbackValidUntil;
+      } else {
+        existingValidUntil = billFallbackValidUntil;
+      }
+
+      if (!existingValidUntil) continue;
+
       const newPeriodEnd = normalizeComparableValidityDate(newItem.validUntil || details.periodEnd);
       if (!newPeriodEnd || newPeriodEnd.kind !== existingValidUntil.kind) continue;
 

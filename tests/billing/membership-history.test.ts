@@ -144,8 +144,25 @@ test('membership history shows bills matched by vehicleNumber and linked rename-
     buildLinkedBill('999', '05.999', '2026-12-08', '2026-12-08T10:00:00.000Z', 'BA-1-KHA-9999', '99999', '88888'),
   ];
 
-  const html = renderComponentHtml(createElement(MembershipHistory, {
+  // C6 (FE-01): distinct non-empty vehicleId ('36151' vs '36129') on a reused plate must NOT show old vehicle's bills
+  const isolatedHtml = renderComponentHtml(createElement(MembershipHistory, {
     vehicleId: '36151',
+    vehicleNumber: 'KA-9-BA-0204',
+    records,
+    isLoading: false,
+    error: null,
+    onReload: () => {},
+    onDownloadReceipt: () => {},
+    downloadingReceiptId: null,
+  }));
+  assertContainsText(isolatedHtml, 'यस सवारीको अघिल्लो बिल भेटिएन।');
+  for (const receiptNo of ['05.441', '05.440', '05.414', '05.413', '05.377']) {
+    assertExcludesText(isolatedHtml, receiptNo);
+  }
+
+  // Same vehicleId ('36129') across linked rename chain displays all 5 latest bills
+  const html = renderComponentHtml(createElement(MembershipHistory, {
+    vehicleId: '36129',
     vehicleNumber: 'KA-9-BA-0204',
     records,
     isLoading: false,
@@ -353,10 +370,34 @@ test('KA-09-PHA-9010 by-vehicle payload preserves currentVehicleNumber, recovers
   assert.equal(record168?.currentVehicleNumber, 'KA-09-PHA-9010');
   assert.equal(record168?.billingDate, '2026-11-19');
 
-  const html = renderComponentHtml(createElement(MembershipHistory, {
+  // C6 (FE-01): vehicleId '36059' does not inherit active bills owned by distinct vehicleIds ('36039', '36040')
+  const isolated36059Html = renderComponentHtml(createElement(MembershipHistory, {
     vehicleId: '36059',
     vehicleNumber: 'KA-09-PHA-9010',
     records,
+    isLoading: false,
+    error: null,
+    onReload: () => {},
+    onDownloadReceipt: () => {},
+    downloadingReceiptId: null,
+  }));
+  assertContainsText(isolated36059Html, 'यस सवारीको अघिल्लो बिल भेटिएन।');
+
+  // Same vehicleId ('36059') across renamed plates preserves latest 5 active bills and excludes cancelled/older ones
+  const sameVehicleRecords = rawByVehicleRows.map((row) => parseBillResource({
+    ...row,
+    inner_content: {
+      ...row.inner_content,
+      vehicle: {
+        ...row.inner_content.vehicle,
+        id: '36059',
+      },
+    },
+  }));
+  const html = renderComponentHtml(createElement(MembershipHistory, {
+    vehicleId: '36059',
+    vehicleNumber: 'KA-09-PHA-9010',
+    records: sameVehicleRecords,
     isLoading: false,
     error: null,
     onReload: () => {},

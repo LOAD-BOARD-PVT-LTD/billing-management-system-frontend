@@ -2,21 +2,13 @@
 
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
-import { Building2, RefreshCw, Search, ShieldCheck, UserPlus, Users } from 'lucide-react';
+import { ArrowLeft, Building2, RefreshCw, Search, ShieldCheck, UserPlus, Users } from 'lucide-react';
 
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -60,7 +52,7 @@ export function PlatformUsersDirectory() {
     [assignedTenants, availableTenants],
   );
 
-  const openSanghAccessDialog = async (targetUser: UserRecord) => {
+  const openSanghAccessPanel = async (targetUser: UserRecord) => {
     setEditingAccessUser(targetUser);
     setAccessError(null);
     setCustomSanghInput('');
@@ -221,7 +213,130 @@ export function PlatformUsersDirectory() {
         </div>
       ) : null}
 
-      <Card className="overflow-hidden rounded-xl border-border/80 bg-white shadow-none">
+      {editingAccessUser ? (
+        <Card className="rounded-xl border-[#EA5A29]/30 bg-white shadow-none">
+          <CardContent className="space-y-4 p-5">
+            <div className="flex flex-col justify-between gap-3 border-b border-border/70 pb-4 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#FFF6F0] text-[#EA5A29]">
+                  <Building2 className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-semibold text-[#111215]">Manage Sangh Tenant Access</h2>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Assign which Sangh / Sthaniya branches{' '}
+                    <span className="font-semibold text-foreground">{editingAccessUser.email}</span> can operate on via{' '}
+                    <code className="font-mono text-[11px]">/api/v1/access/user/{editingAccessUser.id}/branches</code>.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5 self-start sm:self-auto"
+                disabled={isSavingAccess}
+                onClick={() => setEditingAccessUser(null)}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                Back to Users
+              </Button>
+            </div>
+
+            {accessError ? (
+              <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                {accessError}
+              </p>
+            ) : null}
+
+            {isLoadingAccess ? (
+              <div className="py-6 text-center text-xs text-muted-foreground">Loading assigned Sangh branches...</div>
+            ) : (
+              <div className="space-y-4">
+                {canSelectAllBranches ? (
+                  <label className="flex cursor-pointer items-center justify-between rounded-lg border border-[#EA5A29]/30 bg-[#FFF6F0] px-3 py-2.5 text-xs">
+                    <div>
+                      <p className="font-semibold text-[#111215]">All Sangh Branches Access (SuperAdmin)</p>
+                      <p className="text-[11px] text-neutral-600">Grants access across every registered Sangh tenant.</p>
+                    </div>
+                    <Checkbox
+                      checked={allBranchesAccess}
+                      onCheckedChange={(checked) => setAllBranchesAccess(checked === true)}
+                    />
+                  </label>
+                ) : null}
+
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold">Selectable Sangh Branches ({assignedTenants.length} assigned)</Label>
+                  <div className="grid gap-1.5 rounded-lg border border-border p-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {selectableTenantList.length === 0 ? (
+                      <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-3">
+                        No known Sangh branches yet. Add one below.
+                      </p>
+                    ) : (
+                      selectableTenantList.map((tenant) => {
+                        const isChecked = assignedTenants.some(
+                          (item) => item.trim().toLocaleLowerCase() === tenant.toLocaleLowerCase(),
+                        );
+                        return (
+                          <label
+                            key={tenant}
+                            className="flex cursor-pointer items-center gap-2 rounded-md border border-border/60 px-2.5 py-1.5 text-xs hover:bg-slate-50"
+                          >
+                            <Checkbox
+                              checked={isChecked}
+                              onCheckedChange={(checked) => toggleTenantAccess(tenant, checked === true)}
+                            />
+                            <span className="truncate">{tenant}</span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <Input
+                    value={customSanghInput}
+                    onChange={(event) => setCustomSanghInput(event.target.value)}
+                    placeholder="Add Sangh branch name..."
+                    className="h-8 text-xs sm:max-w-sm"
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        handleAddCustomSangh();
+                      }
+                    }}
+                  />
+                  <Button type="button" size="xs" variant="outline" onClick={handleAddCustomSangh}>
+                    Add Sangh
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/70 pt-4">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditingAccessUser(null)}
+                disabled={isSavingAccess}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                className="bg-[#EA5A29] text-white hover:bg-[#CE4522]"
+                disabled={isLoadingAccess || isSavingAccess}
+                onClick={() => void handleSaveSanghAccess()}
+              >
+                {isSavingAccess ? 'Saving...' : 'Save Sangh Access'}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card className="overflow-hidden rounded-xl border-border/80 bg-white shadow-none">
         <div className="flex flex-col gap-2 border-b border-border p-3 sm:flex-row sm:items-center">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -312,7 +427,7 @@ export function PlatformUsersDirectory() {
                           size="xs"
                           variant="outline"
                           className="gap-1 hover:border-[#EA5A29]/50 hover:bg-[#FFF6F0]"
-                          onClick={() => void openSanghAccessDialog(user)}
+                          onClick={() => void openSanghAccessPanel(user)}
                         >
                           <Building2 className="h-3 w-3 text-[#EA5A29]" aria-hidden="true" />
                           <span>Sangh Access</span>
@@ -347,114 +462,8 @@ export function PlatformUsersDirectory() {
             lastPage: 'Last',
           }}
         />
-      </Card>
-
-      <Dialog
-        open={Boolean(editingAccessUser)}
-        onOpenChange={(open) => {
-          if (!open && !isSavingAccess) setEditingAccessUser(null);
-        }}
-      >
-        <DialogContent className="max-w-lg" showCloseButton={!isSavingAccess}>
-          <DialogHeader>
-            <DialogTitle>Manage Sangh Tenant Access</DialogTitle>
-            <DialogDescription>
-              Assign which Sangh / Sthaniya branches{' '}
-              <span className="font-semibold text-foreground">{editingAccessUser?.email}</span> can operate on via{' '}
-              <code className="font-mono text-xs">/api/v1/access/user/{editingAccessUser?.id}/branches</code>.
-            </DialogDescription>
-          </DialogHeader>
-
-          {accessError ? (
-            <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-              {accessError}
-            </p>
-          ) : null}
-
-          {isLoadingAccess ? (
-            <div className="py-6 text-center text-xs text-muted-foreground">Loading assigned Sangh branches...</div>
-          ) : (
-            <div className="space-y-4">
-              {canSelectAllBranches ? (
-                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-[#EA5A29]/30 bg-[#FFF6F0] px-3 py-2.5 text-xs">
-                  <div>
-                    <p className="font-semibold text-[#111215]">All Sangh Branches Access (SuperAdmin)</p>
-                    <p className="text-[11px] text-neutral-600">Grants access across every registered Sangh tenant.</p>
-                  </div>
-                  <Checkbox
-                    checked={allBranchesAccess}
-                    onCheckedChange={(checked) => setAllBranchesAccess(checked === true)}
-                  />
-                </label>
-              ) : null}
-
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold">Selectable Sangh Branches ({assignedTenants.length} assigned)</Label>
-                <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-lg border border-border p-2.5">
-                  {selectableTenantList.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">No known Sangh branches yet. Add one below.</p>
-                  ) : (
-                    selectableTenantList.map((tenant) => {
-                      const isChecked = assignedTenants.some(
-                        (item) => item.trim().toLocaleLowerCase() === tenant.toLocaleLowerCase(),
-                      );
-                      return (
-                        <label
-                          key={tenant}
-                          className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs hover:bg-slate-50"
-                        >
-                          <Checkbox
-                            checked={isChecked}
-                            onCheckedChange={(checked) => toggleTenantAccess(tenant, checked === true)}
-                          />
-                          <span className="truncate">{tenant}</span>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <Input
-                  value={customSanghInput}
-                  onChange={(event) => setCustomSanghInput(event.target.value)}
-                  placeholder="Add Sangh branch name..."
-                  className="h-8 text-xs"
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      handleAddCustomSangh();
-                    }
-                  }}
-                />
-                <Button type="button" size="xs" variant="outline" onClick={handleAddCustomSangh}>
-                  Add Sangh
-                </Button>
-              </div>
-            </div>
-          )}
-
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setEditingAccessUser(null)}
-              disabled={isSavingAccess}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              className="bg-[#EA5A29] text-white hover:bg-[#CE4522]"
-              disabled={isLoadingAccess || isSavingAccess}
-              onClick={() => void handleSaveSanghAccess()}
-            >
-              {isSavingAccess ? 'Saving...' : 'Save Sangh Access'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </Card>
+      )}
     </div>
   );
 }

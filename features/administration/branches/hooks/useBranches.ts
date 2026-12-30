@@ -76,12 +76,8 @@ export function useBranches(options?: {
       : (query.error instanceof Error ? query.error.message : bootstrapError?.message ?? null);
 
   const reload = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: BRANCHES_QUERY_KEY }),
-      queryClient.invalidateQueries({ queryKey: ALL_BRANCHES_QUERY_KEY }),
-      queryClient.invalidateQueries({ queryKey: bootstrapKeys.all }),
-    ]);
     if (includeAll) {
+      await queryClient.invalidateQueries({ queryKey: BRANCHES_QUERY_KEY });
       const [branchResult] = await Promise.all([
         query.refetch(),
         refetchBootstrap(),
@@ -89,15 +85,21 @@ export function useBranches(options?: {
       return branchResult;
     }
     if (hasBootstrapBranches) {
-      const [bootstrapResult] = await Promise.all([
+      await queryClient.invalidateQueries({ queryKey: ALL_BRANCHES_QUERY_KEY });
+      const [bootstrapResult, branchResult] = await Promise.all([
         refetchBootstrap(),
         queryClient.fetchQuery({
           queryKey: BRANCHES_QUERY_KEY,
           queryFn: fetchBranches,
+          staleTime: 0,
         }).then(() => ({ error: null })).catch((err: unknown) => ({ error: err })),
       ]);
-      return bootstrapResult;
+      return {
+        ...bootstrapResult,
+        error: branchResult.error ?? bootstrapResult.error,
+      };
     }
+    await queryClient.invalidateQueries({ queryKey: ALL_BRANCHES_QUERY_KEY });
     return query.refetch();
   };
 

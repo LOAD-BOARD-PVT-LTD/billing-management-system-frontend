@@ -111,9 +111,10 @@ function makeReceipt(
 }
 
 describe('Reconciliation membership history', () => {
-	it('matches historical membership bills by TQMS ID or vehicle number after identifiers change', () => {
+	it('matches historical membership bills by matching TQMS IDs across billing/TQMS records while isolating unrelated IDs (C6)', () => {
 		const billingVehicle = makeVehicle();
 		const billingResource = makeResource();
+		const tqmsVehicle = makeVehicle({ tqmsVehicleId: 'tqms-new' });
 		const receipts = [
 			makeReceipt('old-bill', 'tqms-old', 'Ba 1 Ja 1234'),
 			makeReceipt('new-bill', 'tqms-new', 'Ba 1 Ja 1234'),
@@ -121,17 +122,21 @@ describe('Reconciliation membership history', () => {
 		];
 
 		assert.deepEqual(
-			getRelatedMembershipBills(receipts, billingVehicle, billingResource).map((receipt) => receipt.id),
+			getRelatedMembershipBills(receipts, billingVehicle, billingResource, tqmsVehicle).map((receipt) => receipt.id),
 			['old-bill', 'new-bill'],
+		);
+		assert.deepEqual(
+			getRelatedMembershipBills(receipts, billingVehicle, billingResource).map((receipt) => receipt.id),
+			['old-bill'],
 		);
 		assert.equal(hasReconciliationHistory(billingVehicle, billingResource, receipts), true);
 	});
 
-	it('matches history by vehicle number even when the bill has a nonmatching vehicle ID', () => {
+	it('rejects plate fallback when the bill carries a differing non-empty vehicle ID (C6)', () => {
 		const receipt = makeReceipt('changed-id', 'older-id', 'Ba 1 Ja 1234');
 		assert.deepEqual(
 			getRelatedMembershipBills([receipt], makeVehicle(), makeResource()).map((item) => item.id),
-			['changed-id'],
+			[],
 		);
 	});
 
@@ -208,19 +213,27 @@ describe('Reconciliation membership history', () => {
 		);
 	});
 
-	it('matches receipts whose currentVehicleNumber reflects the updated TQMS plate number', () => {
+	it('matches receipts whose currentVehicleNumber reflects the updated TQMS plate number when vehicleId matches or is blank', () => {
 		const vehicle = makeVehicle({ tqmsVehicleId: '36059', vehicleNumber: 'KA-09-PHA-9010' });
-		const receipt: ReceiptRecord = {
-			...makeReceipt('bill-168', '36039', 'KA-09-PHA-9009'),
+		const sameIdReceipt: ReceiptRecord = {
+			...makeReceipt('bill-168', '36059', 'KA-09-PHA-9009'),
+			currentVehicleNumber: 'KA-09-PHA-9010',
+		};
+		const differingIdReceipt: ReceiptRecord = {
+			...makeReceipt('bill-169', '36039', 'KA-09-PHA-9009'),
 			currentVehicleNumber: 'KA-09-PHA-9010',
 		};
 		assert.deepEqual(
-			getRelatedMembershipBills([receipt], vehicle, makeResource()).map((item) => item.id),
+			getRelatedMembershipBills([sameIdReceipt, differingIdReceipt], vehicle, makeResource({ VehicleId: '36059' })).map((item) => item.id),
 			['bill-168'],
 		);
 		assert.equal(
-			hasVehicleBillingHistory([receipt], ['36059'], ['KA-09-PHA-9010']),
+			hasVehicleBillingHistory([sameIdReceipt], ['36059'], ['KA-09-PHA-9010']),
 			true,
+		);
+		assert.equal(
+			hasVehicleBillingHistory([differingIdReceipt], ['36059'], ['KA-09-PHA-9010']),
+			false,
 		);
 	});
 });

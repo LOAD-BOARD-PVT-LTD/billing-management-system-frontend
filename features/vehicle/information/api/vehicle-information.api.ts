@@ -105,6 +105,7 @@ export async function fetchVehicleInformationPage(
     };
   }
 
+  const isNonMembersFilter = filter === 'non-members';
   const [vehiclesPage, memberEnrichment] = await Promise.all([
     fetchProjectedTqmsMemberRegistry(
       {
@@ -112,23 +113,23 @@ export async function fetchVehicleInformationPage(
         pageSize,
         ...(branch ? { branch } : {}),
         ...(search ? { search } : {}),
+        ...(isNonMembersFilter ? { membership: 'non_members' } : {}),
       },
       signal,
     ),
-    fetchMembersForEnrichment({ fiscalYear, search }, signal).catch(() => [] as MemberListRecord[]),
+    isNonMembersFilter
+      ? Promise.resolve([] as MemberListRecord[])
+      : fetchMembersForEnrichment({ fiscalYear, search }, signal).catch(() => [] as MemberListRecord[]),
   ]);
 
   const vehicleRows = vehiclesPage?.rows ?? [];
-  const merged = mergeVehicleInformationRows(vehicleRows, memberEnrichment, {
+  const finalRows = mergeVehicleInformationRows(vehicleRows, memberEnrichment, {
     includeUnmatchedMembers: false,
   });
-  const finalRows = filter === 'non-members'
-    ? merged.filter((row) => row.membershipStatus === 'NON_MEMBER' || !row.memberNumber)
-    : merged;
 
   return {
     rows: finalRows,
-    total: filter === 'non-members' ? finalRows.length : (vehiclesPage?.total ?? finalRows.length),
+    total: vehiclesPage?.total ?? finalRows.length,
     page: vehiclesPage?.page ?? page,
     pageSize: vehiclesPage?.pageSize ?? pageSize,
     filter,

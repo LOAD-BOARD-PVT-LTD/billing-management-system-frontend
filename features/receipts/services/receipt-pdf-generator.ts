@@ -238,12 +238,13 @@ export function formatReceiptCombinedRemarks(
   note?: string | null,
 ): string {
   const paymentLabel = formatReceiptPaymentMethod(paymentMethod);
+  const formattedPayment = paymentLabel ? `भुक्तानी प्रकार (${paymentLabel})` : '';
   const rawNote = formatReceiptRemarks(note);
   const notePart = rawNote === '—' ? '' : rawNote;
-  if (paymentLabel && notePart) {
-    return paymentLabel === notePart ? paymentLabel : `${paymentLabel} | ${notePart}`;
+  if (formattedPayment && notePart) {
+    return paymentLabel === notePart ? formattedPayment : `${formattedPayment} | ${notePart}`;
   }
-  return paymentLabel || notePart || '—';
+  return formattedPayment || notePart || '—';
 }
 
 const PAGE_WIDTH = 841.89;
@@ -454,22 +455,43 @@ function isPngBytes(bytes: Uint8Array): boolean {
     && bytes[3] === 0x47;
 }
 
+function isJpegBytes(bytes: Uint8Array): boolean {
+  return bytes.length >= 3
+    && bytes[0] === 0xff
+    && bytes[1] === 0xd8
+    && bytes[2] === 0xff;
+}
+
+async function embedLogoBytes(pdf: PDFDocument, bytes: Uint8Array): Promise<PDFImage> {
+  if (isPngBytes(bytes)) return pdf.embedPng(bytes);
+  if (isJpegBytes(bytes)) return pdf.embedJpg(bytes);
+  throw new Error('Unsupported logo image format for PDF embedding.');
+}
+
 async function loadLogo(
   pdf: PDFDocument,
   loadAsset: ReceiptAssetLoader,
   logoUrl?: string,
-): Promise<PDFImage> {
-  const candidate = logoUrl?.trim() || '/narayani-logo.jpeg';
-  let bytes: Uint8Array;
+  allowNarayaniFallback = true,
+): Promise<PDFImage | null> {
+  const trimmedUrl = logoUrl?.trim();
+  const candidate = trimmedUrl || (allowNarayaniFallback ? '/narayani-logo.jpeg' : '');
+  if (!candidate) {
+    return null;
+  }
   try {
-    bytes = await loadAsset(candidate, 'receipt logo');
+    const bytes = await loadAsset(candidate, 'receipt logo');
+    return await embedLogoBytes(pdf, bytes);
   } catch (err) {
+    if (!allowNarayaniFallback) {
+      return null;
+    }
     if (candidate === '/narayani-logo.jpeg') {
       throw err;
     }
-    bytes = await loadAsset('/narayani-logo.jpeg', 'receipt logo');
+    const fallbackBytes = await loadAsset('/narayani-logo.jpeg', 'receipt logo');
+    return embedLogoBytes(pdf, fallbackBytes);
   }
-  return isPngBytes(bytes) ? pdf.embedPng(bytes) : pdf.embedJpg(bytes);
 }
 
 function drawRule(page: PDFPage, yFromTop: number, color = LINE_COLOR, thickness = SUBHEADER_RULE_THICKNESS): void {
@@ -741,7 +763,7 @@ function receiptLayout(bill: SavedBill, fonts: ReceiptFonts) {
     + (bill.content.discount > 0 ? 23 : 0)
     + totalRowHeight;
   const amountWordsText = `अक्षरेपी: ${formatAmountInNepaliWords(bill.content.total)} ।`;
-  const remarksLabelText = `कैफियत: ${formatReceiptCombinedRemarks(bill.content.paymentMethod, bill.content.note)}`;
+  const remarksLabelText = `कैफियत: ${formatReceiptCombinedRemarks(bill.content.paymentMethod, isGeneralBill ? '' : bill.content.note)}`;
   const remarkRows = [
     Math.max(20, wrapText(amountWordsText, innerWidth - 12, 10, fonts, true).length * 14 + 6),
     Math.max(20, wrapText(remarksLabelText, innerWidth - 12, 10, fonts).length * 14 + 6),
@@ -771,6 +793,7 @@ function drawReceiptFooter(
   fonts: ReceiptFonts,
   signatureTop: number,
   viewedAt: string,
+  footerNote?: string,
 ): void {
   const centerX = PAGE_WIDTH / 2;
   const sideInset = 10;
@@ -799,13 +822,16 @@ function drawReceiptFooter(
   drawLineText(page, details.date, leftSignatureX, detailsTop, 9, fonts);
   drawCenteredText(page, details.time, centerX, detailsTop, 9, fonts);
   drawRightText(page, details.issuedBy, rightEdge, detailsTop, 9, fonts);
+  if (footerNote?.trim()) {
+    drawCenteredText(page, footerNote.trim(), centerX, signatureTop + 34, 8.5, fonts);
+  }
 }
 
 function drawReceipt(
   page: PDFPage,
   bill: SavedBill,
   fonts: ReceiptFonts,
-  logo: PDFImage,
+  logo: PDFImage | null,
   copyNumber: number,
   copyCount: number,
   voided: boolean,
@@ -819,13 +845,45 @@ function drawReceipt(
   const layout = receiptLayout(bill, fonts);
   const centerX = PAGE_WIDTH / 2;
   const brand = { ...DEFAULT_COMPANY_BRANDING, ...brandingOverrides };
+  const isDefaultNarayani = brand.name === DEFAULT_COMPANY_BRANDING.name;
+  const layoutPreset = brand.layout ?? 'classic_standard';
   const branch = resolveOrganizationBranch(content.branch.name, branches);
   const branchName = branch?.name || content.branch.name.trim();
-  if (brand.registrationNumber) drawLineText(page, `द.नं. ${brand.registrationNumber}`, MARGIN, 24, 9.5, fonts);
-  drawLogo(page, logo, MARGIN + 40, 43, 62);
 
-  const contactBranches = getReceiptConstantContacts();
-  const contactX = PAGE_WIDTH - MARGIN - 138;
+  if (layoutPreset === 'modern_bordered') {
+    page.drawRectangle({
+      x: MARGIN,
+      y: page.getHeight() - 120,
+      width: innerWidth,
+      height: 108,
+      borderColor: LINE_COLOR,
+      borderWidth: 1.2,
+    });
+  }
+
+  if (brand.showRegistrationNumber !== false && brand.registrationNumber) {
+    drawLineText(page, `द.नं. ${brand.registrationNumber}`, MARGIN + (layoutPreset === 'modern_bordered' ? 8 : 0), 24, 9.5, fonts);
+  }
+  if (brand.showLogo !== false && logo) {
+    drawLogo(page, logo, MARGIN + 40, 43, 62);
+  }
+
+  const templateContacts = (brand.contactBranches ?? []).filter(
+    (entry) => entry.name.trim().length > 0 && entry.phoneNumbers.length > 0,
+  );
+  const tenantBranchContacts = branches.filter(
+    (entry) => entry.name.trim().length > 0 && entry.phoneNumbers.length > 0,
+  );
+  const contactBranches = brand.showBranchContacts === false
+    ? []
+    : templateContacts.length > 0
+      ? templateContacts
+      : tenantBranchContacts.length > 0
+        ? tenantBranchContacts
+        : isDefaultNarayani
+          ? getReceiptConstantContacts()
+          : [];
+  const contactX = PAGE_WIDTH - MARGIN - (layoutPreset === 'modern_bordered' ? 144 : 138);
   const contactWidth = 136;
   if (contactBranches.length > 0) {
     drawLineText(page, 'सम्पर्क नम्बरहरू:', contactX, 28, 9, fonts, true);
@@ -837,12 +895,22 @@ function drawReceipt(
     }
   }
 
-  drawCenteredText(page, brand.name, centerX, 22, 19, fonts, true);
+  drawCenteredText(page, brand.name, centerX, 22, layoutPreset === 'compact_thermal' ? 17.5 : 19, fonts, true);
   drawCenteredText(page, brand.officeAddress, centerX, 46, 11, fonts, true);
-  drawCenteredText(page, branchName ? `(क्षेत्रीय तथा शाखा कार्यालयहरू: चितवन, बीरगंज, काठमाडौं, पथलैया)` : '', centerX, 62, 9.5, fonts);
+  const regionalLine = branchName ? (brand.regionalOfficeText?.trim() || '') : '';
+  if (regionalLine) {
+    drawCenteredText(page, regionalLine, centerX, 62, 9.5, fonts);
+  }
   drawCenteredText(page, brand.organizationPurpose, centerX, 78, 11, fonts);
-  drawCenteredText(page, 'नगदी रसिद', centerX, 96, 14, fonts, true);
-  drawRule(page, 120, LINE_COLOR, HEADER_RULE_THICKNESS);
+  drawCenteredText(page, brand.receiptTitle?.trim() || 'नगदी रसिद', centerX, layoutPreset === 'compact_thermal' ? 93 : 96, 14, fonts, true);
+  if (layoutPreset === 'modern_bordered') {
+    drawRule(page, 120, LINE_COLOR, HEADER_RULE_THICKNESS);
+    drawRule(page, 123, LINE_COLOR, 0.7);
+  } else if (layoutPreset === 'compact_thermal') {
+    drawRule(page, 114, LINE_COLOR, HEADER_RULE_THICKNESS);
+  } else {
+    drawRule(page, 120, LINE_COLOR, HEADER_RULE_THICKNESS);
+  }
 
   const receiptRowTop = 126;
   const formattedBillNumber = formatReceiptBillNumber(bill.receiptNumber, content.branch.BranchCode);
@@ -852,7 +920,7 @@ function drawReceipt(
     ? `मिति ${formatDocumentNepaliDate(content.billingDate)} (${formattedTime})`
     : `मिति ${formatDocumentNepaliDate(content.billingDate)}`;
   drawLineText(page, receiptLabel, MARGIN + 8, receiptRowTop, 10.5, fonts, true);
-  if (brand.panNumber) {
+  if (brand.showPanNumber !== false && brand.panNumber) {
     drawCenteredText(page, `पान नं. ${toNepaliDigits(brand.panNumber)}`, centerX, receiptRowTop, 10, fonts, true);
   }
   drawRightText(page, receiptDate, PAGE_WIDTH - MARGIN - 8, receiptRowTop, 10, fonts, true);
@@ -927,7 +995,7 @@ function drawReceipt(
   });
   drawCellText(page, layout.remarksLabelText, MARGIN, top, innerWidth, secondRowHeight, 10, fonts, 'left', false);
 
-  drawReceiptFooter(page, bill, fonts, layout.signatureTop, viewedAt);
+  drawReceiptFooter(page, bill, fonts, layout.signatureTop, viewedAt, brand.footerNote);
   if (voided) {
     const watermark = 'रद्द';
     const fontasyWatermark = fontasyFromUnicode(watermark);
@@ -956,7 +1024,11 @@ export async function createReceiptPdfBytes(
 
   const pdf = await PDFDocument.create();
   const fonts = await loadFonts(pdf, options.loadAsset);
-  const logo = await loadLogo(pdf, options.loadAsset, options.branding?.logoUrl);
+  const resolvedBrandName = (options.branding?.name ?? '').trim();
+  const allowNarayaniFallback = !resolvedBrandName || resolvedBrandName === DEFAULT_COMPANY_BRANDING.name;
+  const logo = options.branding?.showLogo === false
+    ? null
+    : await loadLogo(pdf, options.loadAsset, options.branding?.logoUrl, allowNarayaniFallback);
   const layout = receiptLayout(bill, fonts);
   const viewedAt = new Date().toISOString();
   for (let copy = 0; copy < copyCount; copy += 1) {

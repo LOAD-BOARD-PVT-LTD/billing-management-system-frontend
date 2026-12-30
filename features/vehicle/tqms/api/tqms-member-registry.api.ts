@@ -13,6 +13,7 @@ export interface ProjectedTqmsMemberRegistryParams extends QueryParamsRecord {
   branch?: string;
   search?: string;
   status?: string;
+  membership?: 'all' | 'members' | 'non_members';
 }
 
 export interface ProjectedTqmsMemberRegistryPage {

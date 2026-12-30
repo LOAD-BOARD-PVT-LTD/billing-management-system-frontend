@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createElement } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 
@@ -79,7 +81,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
   };
   const kathmanduReceipt = makeBranchReceipt('102', '2', 'Kathmandu', '05');
 
-  it('allows org-wide viewing when ALL_BRANCHES is explicitly granted while locking User mutations to their assigned branch', () => {
+  it('locks ALL_BRANCHES overrides to view-only for non-admin User while keeping mutations strictly disabled (C1)', () => {
     const orgWideUserPermissions = normalizePermissionsResponse(
       {
         schemaVersion: '1.0',
@@ -105,6 +107,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
     assert.equal(canMutateReceiptInBranch(lalitpurReceipt, orgWideUserPermissions, lalitpurUser, BRANCHES), true);
     assert.equal(canMutateReceiptInBranch(kathmanduReceipt, orgWideUserPermissions, lalitpurUser, BRANCHES), false);
 
+    // C1 (FE-18): ALL_BRANCHES override for non-admin strips update/void/delete/SMS (strictly view-only)
     assert.deepEqual(
       resolveReceiptActionPermissions({
         receipt: lalitpurReceipt,
@@ -112,7 +115,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         user: lalitpurUser,
         branches: BRANCHES,
       }),
-      { canRead: true, canUpdate: true, canVoid: true, canDelete: true, canSendSms: false, inActionBranch: true },
+      { canRead: true, canUpdate: false, canVoid: false, canDelete: false, canSendSms: false, inActionBranch: true },
     );
 
     assert.deepEqual(
@@ -126,13 +129,36 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
     );
   });
 
-  it('locks viewing and mutations to the configured branch when यो शाखा (single branch) is active', () => {
+  it('locks viewing and mutations to the configured branch when hasUserOverride narrows to यो शाखा (single branch), while default User reads tenant-wide (C1)', () => {
+    const defaultUserPermissions = normalizePermissionsResponse(
+      {
+        schemaVersion: '1.0',
+        scopeType: 'EFFECTIVE',
+        tenantId: 'loadboard-sthaniya',
+        role: 'User',
+        status: 'ACTIVE',
+        hasUserOverride: false,
+        branchScope: 'OWN_BRANCH',
+        branchIds: ['6'],
+        allow: {
+          BillResource: ['CREATE', 'READ'],
+        },
+        deny: {},
+      },
+      lalitpurUser,
+    );
+    assert.equal(resolveLockedReceiptBranchName(defaultUserPermissions, BRANCHES), undefined);
+    assert.equal(canViewReceiptByScope(lalitpurReceipt, defaultUserPermissions, BRANCHES), true);
+    assert.equal(canViewReceiptByScope(kathmanduReceipt, defaultUserPermissions, BRANCHES), true);
+
     const branchScopedPermissions = normalizePermissionsResponse(
       {
         schemaVersion: '1.0',
         tenantId: 'loadboard-sthaniya',
         role: 'User',
         status: 'ACTIVE',
+        hasUserOverride: true,
+        branchScope: 'OWN_BRANCH',
         branchIds: ['6'],
         allow: {
           BillResource: ['CREATE', 'READ', 'REPAIR_INVOICE', 'VOID'],
@@ -148,7 +174,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
     assert.equal(canViewReceiptByScope(lalitpurReceipt, branchScopedPermissions, BRANCHES), true);
     assert.equal(canViewReceiptByScope(kathmanduReceipt, branchScopedPermissions, BRANCHES), false);
 
-    // Empty branchIds WITHOUT ALL_BRANCHES must NEVER expose other branches for a standard User
+    // Empty branchIds WITHOUT ALL_BRANCHES under explicit override must NEVER expose other branches for a standard User
     const emptyBranchIdsOwnScope = normalizePermissionsResponse(
       {
         schemaVersion: '1.0',
@@ -156,6 +182,8 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         tenantId: 'loadboard-sthaniya',
         role: 'User',
         status: 'ACTIVE',
+        hasUserOverride: true,
+        branchScope: 'OWN_BRANCH',
         branchIds: [],
         allow: {
           BillResource: ['CREATE', 'READ'],
@@ -430,8 +458,8 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
         role: 'User',
         status: 'ACTIVE',
         assignedBranchId: '6',
-        branchScope: 'ALL_BRANCHES',
-        branchIds: ['*'],
+        branchScope: 'OWN_BRANCH',
+        branchIds: ['6'],
         allow: {
           BillResource: ['CREATE', 'READ'],
           SettingResource: ['READ', 'MANAGE_SMS'],
@@ -448,6 +476,35 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
       branches: BRANCHES,
     });
     assert.equal(ownBranchSmsAccess.canSendSms, true);
+
+    // C1 (FE-18): ALL_BRANCHES view-only override strips MANAGE_SMS even if present in allow
+    const allBranchesWithSms = normalizePermissionsResponse(
+      {
+        schemaVersion: '1.0',
+        scopeType: 'EFFECTIVE',
+        tenantId: 'loadboard-sthaniya',
+        role: 'User',
+        status: 'ACTIVE',
+        assignedBranchId: '6',
+        branchScope: 'ALL_BRANCHES',
+        branchIds: ['*'],
+        allow: {
+          BillResource: ['CREATE', 'READ'],
+          SettingResource: ['READ', 'MANAGE_SMS'],
+        },
+        deny: {},
+      },
+      lalitpurUser,
+    );
+    assert.equal(
+      resolveReceiptActionPermissions({
+        receipt: lalitpurReceipt,
+        permissions: allBranchesWithSms,
+        user: lalitpurUser,
+        branches: BRANCHES,
+      }).canSendSms,
+      false,
+    );
 
     const otherBranchSmsAccess = resolveReceiptActionPermissions({
       receipt: kathmanduReceipt,
@@ -491,8 +548,6 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
   });
 
   it('renders receipt repair inline on-page with optional टिप्पणी and compulsory कारण fields', () => {
-    const fs = require('node:fs') as typeof import('node:fs');
-    const path = require('node:path') as typeof import('node:path');
     const repairSource = fs.readFileSync(
       path.join(process.cwd(), 'features', 'receipts', 'components', 'ReceiptRepairView.tsx'),
       'utf8',

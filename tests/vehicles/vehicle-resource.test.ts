@@ -72,23 +72,46 @@ describe('VehicleResource identity lookup', () => {
     assert.equal(result.innerContent.VehicleId, '774');
   });
 
-  test('reads and updates the exact reconciled cache resource when its ID is supplied', async () => {
+  test('patches exact reconciled cache resource tags when ID is supplied and falls back to PUT only when PATCH is unsupported (FE-28)', async () => {
     const calls: string[] = [];
-    apiClient.get = async <T>(path: string): Promise<T> => {
+    const patchBodies: unknown[] = [];
+    apiClient.patch = async <T>(path: string, body?: unknown): Promise<T> => {
       calls.push(String(path));
+      patchBodies.push(body);
+      return undefined as T;
+    };
+
+    const result = await updateVehicleTags('new-tqms-id', 'BA-09-KHA-5555', {
+      managementTags: ['sangh'],
+      customTags: ['VIP'],
+    }, 'cache-774');
+
+    assert.deepEqual(calls, ['vehicles/cache-774/tags']);
+    assert.deepEqual(patchBodies, [{ managementTag: 'sangh', customTags: ['VIP'] }]);
+    assert.deepEqual(result.allTags, ['sangh', 'VIP']);
+
+    // Fallback to PUT when PATCH returns 404/405
+    const fallbackCalls: string[] = [];
+    apiClient.patch = async <T>(path: string): Promise<T> => {
+      fallbackCalls.push(`PATCH:${String(path)}`);
+      throw new Error('Request failed (405): Method Not Allowed');
+    };
+    apiClient.get = async <T>(path: string): Promise<T> => {
+      fallbackCalls.push(String(path));
       return resource('cache-774', 'new-tqms-id', 'BA-09-KHA-5555') as T;
     };
     apiClient.put = async <T>(path: string): Promise<T> => {
-      calls.push(String(path));
+      fallbackCalls.push(String(path));
       return undefined as T;
     };
 
     await updateVehicleTags('new-tqms-id', 'BA-09-KHA-5555', {
-      managementTags: ['sangh'],
+      managementTags: [],
       customTags: [],
     }, 'cache-774');
 
-    assert.deepEqual(calls, [
+    assert.deepEqual(fallbackCalls, [
+      'PATCH:vehicles/cache-774/tags',
       'read/VehicleResource/cache-774',
       'update/VehicleResource/cache-774',
     ]);

@@ -1,13 +1,15 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import { DEFAULT_PAGE_SIZE, DataTablePagination } from '@/components/data-tables/DataTablePagination';
 import { DataTableColumnHeader } from '@/components/data-tables/DataTableColumnHeader';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/components/ui/use-toast';
+import { useAuth } from '@/contexts/auth-context';
 import { useBranches } from '@/features/administration/branches/hooks/useBranches';
+import { useUsers } from '@/features/administration/users/hooks/useUsers';
 import { IncomeReportFilters } from '@/features/reports/components/IncomeReportFilters';
 import { FeeHeadWiseReportColumnMenu } from '@/features/reports/components/FeeHeadWiseReportColumnMenu';
 import { ReportExportActions } from '@/features/reports/components/ReportExportActions';
@@ -18,10 +20,11 @@ import { matchReportRow } from '@/features/reports/utils/report-search';
 import { useFeeHeadWiseReportColumns } from '@/features/reports/hooks/use-fee-head-report-columns';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { useCan } from '@/features/permissions';
+import { useFilterVisibility } from '@/features/permissions/hooks/useFilterVisibility';
 import { useIncomeReportFilters } from '@/features/reports/hooks/use-income-report-filters';
 import { useReportHeaderDetails } from '@/features/reports/hooks/use-report-header-details';
 import { useReportBranchScope } from '@/features/reports/hooks/useReportBranchScope';
-import { useServerFeeHeadReport } from '@/features/reports/hooks/useServerReports';
+import { useReportFilterOptions, useServerFeeHeadReport } from '@/features/reports/hooks/useServerReports';
 import type { ServerReportQueryParams } from '@/features/reports/api/reports-v1.api';
 import {
   extractServerConfiguredFeeHeads,
@@ -39,9 +42,15 @@ import {
   isFeeHeadWiseBillExcluded,
 } from '@/features/reports/templates/report-templates';
 import { exportReportExcel, exportReportPdf } from '@/shared/report-export';
-import { filterIncomeReportRows, hasValidIncomeReportDateRange } from '@/features/reports/utils/income-report-filters';
 import {
+  filterIncomeReportRows,
+  hasValidIncomeReportDateRange,
+  resolveIncomeReportSortOnDateFilterChange,
+} from '@/features/reports/utils/income-report-filters';
+import {
+  buildReportBranchOptions,
   buildReportFiscalYearOptions,
+  buildReportUserOptions,
 } from '@/features/reports/utils/report-filter-options';
 import { formatReportAmount, formatReportDate, resolveVehicleFinalDigits } from '@/features/reports/utils/report-format';
 import {
@@ -165,32 +174,78 @@ function FeeHeadList({ feeHeads, allFeeHeads }: { feeHeads: FeeHead[]; allFeeHea
 
 export function FeeHeadWiseReportPage() {
   const { toast } = useToast();
+  const { user: authUser } = useAuth();
   const { bootstrap, isLoading: bootstrapLoading, isProjectedApiEnabled } = useBootstrapContext();
   const canReadReceipts = useCan('BillResource', 'READ');
   const canReadBillingRules = useCan('BillingRuleResource', 'READ');
   const branchesQuery = useBranches({ requireCompleteDetails: false });
+  const { showBranchFilter, showUserFilter } = useFilterVisibility();
   const branchScope = useReportBranchScope();
   const { filters, updateFilter, clearFilters, isFiltered } = useIncomeReportFilters();
+  const canShowBranchFilter = !branchScope.isAssignedBranchUser && showBranchFilter;
+  const canShowUserFilter = !branchScope.isAssignedBranchUser && showUserFilter;
+  const effectiveBranch = branchScope.isAssignedBranchUser ? 'all' : filters.branch;
+  const effectiveUser = canShowUserFilter ? filters.user : 'all';
   const reportFilters = useMemo(() => ({
     ...filters,
-    branch: 'all',
-    user: 'all',
+    branch: effectiveBranch,
+    user: effectiveUser,
     feeHead: 'all',
-  }), [filters]);
+  }), [effectiveBranch, effectiveUser, filters]);
+  const apiBranch = branchScope.isAssignedBranchUser
+    ? (branchScope.branchName || branchScope.branchId || undefined)
+    : (effectiveBranch !== 'all' ? effectiveBranch : undefined);
   const validDateRange = hasValidIncomeReportDateRange(filters);
-  const [receiptNumberSort, setReceiptNumberSort] = useState<'asc' | 'desc'>('desc');
+  const hasDateFilter = Boolean(filters.dateFrom || filters.dateTo);
+  const [receiptSortState, setReceiptSortState] = useState<{
+    direction: 'asc' | 'desc';
+    manualReceiptSort: boolean;
+  }>(() => ({
+    direction: hasDateFilter ? 'asc' : 'desc',
+    manualReceiptSort: false,
+  }));
+  const receiptNumberSort = receiptSortState.direction;
+  const prevHasDateFilterRef = useRef(hasDateFilter);
+
+  useEffect(() => {
+    const prevHasDateFilter = prevHasDateFilterRef.current;
+    if (prevHasDateFilter === hasDateFilter) return;
+    prevHasDateFilterRef.current = hasDateFilter;
+    setReceiptSortState((prev) => {
+      const next = resolveIncomeReportSortOnDateFilterChange(
+        {
+          column: 'receiptNumber',
+          direction: prev.direction,
+          manualOverride: prev.manualReceiptSort,
+        },
+        prevHasDateFilter,
+        hasDateFilter,
+        'receiptNumber',
+      );
+      return {
+        direction: next.direction ?? (hasDateFilter ? 'asc' : 'desc'),
+        manualReceiptSort: next.manualOverride,
+      };
+    });
+  }, [hasDateFilter]);
+
   const serverQueryParams: ServerReportQueryParams = useMemo(() => ({
     page: 1,
     pageSize: 500,
     fiscalYear: filters.fiscalYear !== 'all' ? filters.fiscalYear : undefined,
-    branch: branchScope.isAssignedBranchUser
-      ? (branchScope.branchName || branchScope.branchId || undefined)
-      : undefined,
+    branch: apiBranch,
+    user: effectiveUser !== 'all' ? effectiveUser : undefined,
     billType: filters.billType !== 'all' ? filters.billType : undefined,
     dateFrom: filters.dateFrom || undefined,
     dateTo: filters.dateTo || undefined,
     dateBasis: filters.dateBasis,
-  }), [branchScope.branchId, branchScope.branchName, branchScope.isAssignedBranchUser, filters]);
+  }), [apiBranch, effectiveUser, filters]);
+  const filterOptionsQuery = useReportFilterOptions(
+    isProjectedApiEnabled,
+    undefined,
+    filters.fiscalYear,
+    apiBranch,
+  );
   const serverQuery = useServerFeeHeadReport(
     serverQueryParams,
     isProjectedApiEnabled && validDateRange && branchScope.status === 'ready',
@@ -205,6 +260,7 @@ export function FeeHeadWiseReportPage() {
     !isProjectedApiEnabled
     || (!serverQuery.isLoading && (!serverQuery.data || serverQuery.isError))
   );
+  const usersQuery = useUsers({ enabled: shouldRunLegacy });
   const shouldLoadBillingRules = shouldRunLegacy && canReadBillingRules;
   const billingRules = useBillingRules({ enabled: shouldLoadBillingRules });
   const receiptsQuery = useReceipts({
@@ -214,7 +270,9 @@ export function FeeHeadWiseReportPage() {
     'शीर्षक अनुसार रिपोर्ट',
     filters.dateFrom,
     filters.dateTo,
-    branchScope.isAssignedBranchUser ? branchScope.branchName ?? '' : '',
+    branchScope.isAssignedBranchUser
+      ? branchScope.branchName ?? ''
+      : (effectiveBranch === 'all' ? '' : effectiveBranch),
   );
   const [includeHeader, setIncludeHeader] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -222,7 +280,10 @@ export function FeeHeadWiseReportPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const handleReceiptNumberSortChange = (next: FeeHeadReceiptSortDirection) => {
-    setReceiptNumberSort(next ?? 'asc');
+    setReceiptSortState({
+      direction: next ?? 'asc',
+      manualReceiptSort: true,
+    });
     setPage(1);
   };
   const { visibleColumns, applyColumns } = useFeeHeadWiseReportColumns();
@@ -254,6 +315,44 @@ export function FeeHeadWiseReportPage() {
     bootstrap?.fiscalYears?.selectableYears,
     scopedReceipts,
   ]);
+
+  const optionBranches = useMemo(
+    () => (branchScope.isAssignedBranchUser
+      ? (branchScope.branchName ? [branchScope.branchName] : [])
+      : buildReportBranchOptions({
+          receipts: scopedReceipts,
+          systemBranches: branchesQuery.records,
+          serverBranches: filterOptionsQuery.data?.branches,
+          authUser,
+          systemUsers: usersQuery.records,
+          includeAllBranches: !branchScope.isAssignedBranchUser,
+        })),
+    [
+      authUser,
+      branchScope.branchName,
+      branchScope.isAssignedBranchUser,
+      branchesQuery.records,
+      filterOptionsQuery.data?.branches,
+      scopedReceipts,
+      usersQuery.records,
+    ],
+  );
+  const optionUsers = useMemo(
+    () => buildReportUserOptions({
+      receipts: scopedReceipts,
+      systemUsers: usersQuery.records,
+      serverUsers: filterOptionsQuery.data?.users,
+      systemBranches: branchesQuery.records,
+      selectedBranch: effectiveBranch,
+    }),
+    [
+      branchesQuery.records,
+      effectiveBranch,
+      filterOptionsQuery.data?.users,
+      scopedReceipts,
+      usersQuery.records,
+    ],
+  );
 
   const selectedFiscalYear = resolveFiscalYear(billingRules.config.fiscalYears, filters.fiscalYear);
   const legacyConfiguredFeeHeads = useMemo(() => {
@@ -290,7 +389,7 @@ export function FeeHeadWiseReportPage() {
   const filteredReceipts = useMemo(() => {
     if (!validDateRange) return [];
     const matchingReceiptIds = new Set(
-      filterIncomeReportRows(rawRows, reportFilters).map((row) => row.receiptId),
+      filterIncomeReportRows(rawRows, reportFilters, usersQuery.records).map((row) => row.receiptId),
     );
     return scopedReceipts
       .filter((receipt) => !isFeeHeadWiseHardExcluded(receipt))
@@ -301,7 +400,7 @@ export function FeeHeadWiseReportPage() {
         || receipt.bill.content.fiscalYearName === selectedFiscalYear.name
         || receipt.fiscalYear === selectedFiscalYear.name
       ));
-  }, [rawRows, reportFilters, scopedReceipts, selectedFiscalYear, validDateRange]);
+  }, [rawRows, reportFilters, scopedReceipts, selectedFiscalYear, usersQuery.records, validDateRange]);
 
   const branchNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -358,8 +457,9 @@ export function FeeHeadWiseReportPage() {
     () => sortFeeHeadReportRows(
       canUseServerRows ? serverRows : legacyRows,
       receiptNumberSort,
+      { manualReceiptSort: receiptSortState.manualReceiptSort },
     ).map((row, index) => ({ ...row, rowNumber: index + 1 })),
-    [canUseServerRows, legacyRows, receiptNumberSort, serverRows],
+    [canUseServerRows, legacyRows, receiptNumberSort, receiptSortState.manualReceiptSort, serverRows],
   );
   const { searchedRows, exactMatchRowIds } = useMemo(() => {
     if (!tableSearch.trim()) {
@@ -473,6 +573,7 @@ export function FeeHeadWiseReportPage() {
     try {
       await Promise.allSettled([
         isProjectedApiEnabled ? serverQuery.refetch() : Promise.resolve(),
+        isProjectedApiEnabled ? filterOptionsQuery.refetch() : Promise.resolve(),
         shouldRunLegacy && canReadReceipts ? receiptsQuery.reload() : Promise.resolve(),
         shouldLoadBillingRules ? billingRules.load() : Promise.resolve(),
       ]);
@@ -555,22 +656,27 @@ export function FeeHeadWiseReportPage() {
       <IncomeReportFilters
         filters={reportFilters}
         fiscalYears={optionFiscalYears}
-        branches={[]}
-        users={[]}
+        branches={optionBranches}
+        users={optionUsers}
         feeHeads={[]}
         isFiltered={isFiltered}
-        showBranchFilter={false}
-        showUserFilter={false}
+        showBranchFilter={canShowBranchFilter}
+        showUserFilter={canShowUserFilter}
         showFeeHeadFilter={false}
         onUpdate={updateReportFilter}
-        onClear={() => { clearFilters(); setTableSearch(''); setReceiptNumberSort('desc'); setPage(1); }}
+        onClear={() => {
+          clearFilters();
+          setTableSearch('');
+          setReceiptSortState({ direction: 'desc', manualReceiptSort: false });
+          setPage(1);
+        }}
         actions={(
           <ReportExportActions
             onRefresh={() => void retry()}
             isRefreshing={isRefreshing}
             onExportCsv={exportCsv}
             onExportPdf={() => void exportPdf()}
-            exportDisabled={isLoading || Boolean(error) || allRows.length === 0}
+            exportDisabled={isLoading || Boolean(error) || searchedRows.length === 0}
             isExportingPdf={isExportingPdf}
           />
         )}
@@ -652,14 +758,17 @@ export function FeeHeadWiseReportPage() {
                 {showFinalDigits ? <TableHead className="min-w-24 text-center">अन्तिम अंक</TableHead> : null}
                 {showVehicleType ? <TableHead className="min-w-28">सवारी प्रकार</TableHead> : null}
                 {showOwnerName ? <TableHead className="min-w-44">धनीको नाम</TableHead> : null}
-                {showFeeHeadAmounts ? visibleFeeHeads.map((feeHead, visibleIndex) => (
-                  <TableHead key={feeHead.id} className="min-w-28 text-right">
-                    <span className="block text-[10px] text-muted-foreground">
-                      {toNepaliDigits(getFeeHeadNumber(visibleIndex))}
-                    </span>
-                    {feeHead.name}
-                  </TableHead>
-                )) : null}
+                {showFeeHeadAmounts ? visibleFeeHeads.map((feeHead, visibleIndex) => {
+                  const legendIndex = configuredFeeHeads.findIndex((configuredHead) => configuredHead.id === feeHead.id);
+                  return (
+                    <TableHead key={feeHead.id} className="min-w-28 text-right">
+                      <span className="block text-[10px] text-muted-foreground">
+                        {toNepaliDigits(getFeeHeadNumber(legendIndex >= 0 ? legendIndex : visibleIndex))}
+                      </span>
+                      {feeHead.name}
+                    </TableHead>
+                  );
+                }) : null}
                 {showTotal ? <TableHead className="min-w-28 text-right">जम्मा</TableHead> : null}
                 {showNote ? <TableHead className="min-w-36">कैफियत</TableHead> : null}
               </TableRow>
@@ -673,7 +782,7 @@ export function FeeHeadWiseReportPage() {
                 <TableRow><TableCell colSpan={headerColumns} className="py-10 text-center text-sm text-muted-foreground">छानिएका फिल्टरसँग मिल्ने विवरण भेटिएन।</TableCell></TableRow>
               ) : (
                 (() => {
-                  const dateGroups = groupFeeHeadReportRowsByDate(pageRows, false);
+                  const dateGroups = groupFeeHeadReportRowsByDate(pageRows, true);
                   return dateGroups.map(({ date, rows: dateRows }, groupIndex) => {
                     const dateTotals = totalsForRows(dateRows, visibleFeeHeads);
                     return [

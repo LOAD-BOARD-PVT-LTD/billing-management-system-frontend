@@ -30,6 +30,7 @@ export function useTqmsVehicleSearch(query: string, enabled = true) {
 			activeSanghBranch ? { sanghBranch: activeSanghBranch } : undefined,
 		),
 		enabled: debouncedQuery.length >= MIN_QUERY_LENGTH && canSearch && !isDebouncing,
+		staleTime: 60_000,
 		placeholderData: keepPreviousData,
 	});
 	const matches = canSearch ? (searchQuery.data ?? []) : [];

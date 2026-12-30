@@ -715,7 +715,8 @@ describe('Bakyauta Myad table formatting, multi-owner logic, and API contract', 
 
     const pageSource = readWorkspaceFile('features', 'vehicle', 'compliance', 'components', 'VehicleCompliancePage.tsx');
     assert.ok(pageSource.includes("const isRuleDrivenView = viewType === 'paidExpired' || viewType === 'monthlyPaid';"));
-    assert.ok(pageSource.includes('isProjectedApiEnabled && !isRuleDrivenView'));
+    assert.ok(pageSource.includes('isProjectedApiEnabled && !(isRuleDrivenView && !arrearsSettingsQuery.isLoading && listRuleDisabled)'));
+    assert.equal(pageSource.includes('isProjectedApiEnabled && !isRuleDrivenView'), false);
   });
 
   test('hydrates alias compliance date keys and Owners from TQMS details, and enforces checkPass/bluebook/routePermit UI contracts (#26, #27, #42, #62)', () => {
@@ -777,7 +778,7 @@ describe('Bakyauta Myad table formatting, multi-owner logic, and API contract', 
     const pageSource = readWorkspaceFile('features', 'vehicle', 'compliance', 'components', 'VehicleCompliancePage.tsx');
     assert.ok(pageSource.includes("documentKey !== 'bluebook' && documentKey !== 'checkPass'"));
     assert.ok(pageSource.includes("!['bluebook', 'checkPass', 'routePermit'].includes(viewType)"));
-    assert.ok(pageSource.includes('धनीको नाम: '));
+    assert.equal(pageSource.includes('धनीको नाम: '), false);
     assert.ok(pageSource.includes("downloadArrearsReport('pdf'"));
   });
 });

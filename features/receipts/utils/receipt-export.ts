@@ -213,16 +213,9 @@ export function createReceiptsExportTemplate(
           };
         }
       : undefined,
-    summaryFooter: (rows) => {
-      const total = rows.reduce((sum, r) => {
-        if (r.status === 'CANCELLED') return sum;
-        return sum + (Number.isFinite(r.totalAmount) ? r.totalAmount : 0);
-      }, 0);
-      return [
-        { label: `जम्मा रसिद: ${toNepaliDigits(rows.length)} वटा` },
-        { label: 'कुल रकम', value: `रु ${formatCurrency(total)}` },
-      ];
-    },
+    summaryFooter: (rows) => [
+      { label: `जम्मा रसिद: ${toNepaliDigits(rows.length)} वटा` },
+    ],
   };
 }
 

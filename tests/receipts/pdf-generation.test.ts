@@ -507,7 +507,7 @@ describe('5. PDF and Document Output', () => {
       assert.ok(generatorSource.includes('measureLabeledDetailHeight(leftEntry, leftWidth - 20, 10, fonts, leftLabelOffset)'));
       assert.ok(generatorSource.includes('drawLabeledDetail(page, leftEntry, MARGIN + 10, detailTop, leftWidth - 20, 10, fonts, layout.leftLabelOffset)'));
       assert.ok(generatorSource.includes('अक्षरेपी: ${formatAmountInNepaliWords(bill.content.total)} ।'));
-      assert.ok(generatorSource.includes('formatReceiptCombinedRemarks(bill.content.paymentMethod, bill.content.note)'));
+      assert.ok(generatorSource.includes("formatReceiptCombinedRemarks(bill.content.paymentMethod, isGeneralBill ? '' : bill.content.note)"));
       assert.equal(generatorSource.includes('मू.अ.कर'), false);
       assert.equal(generatorSource.includes('vatLabel'), false);
       assert.equal(generatorSource.includes('vatAmount'), false);
@@ -646,15 +646,18 @@ describe('5. PDF and Document Output', () => {
       assert.equal(splitFyRows[1].remarks, '२०८३/८४');
     });
 
-    test('formats bottom remarks as "<paymentMethod> | <note>" matching sample and avoids duplicates', () => {
+    test('formats bottom remarks as "भुक्तानी प्रकार (<paymentMethod>) | <note>" matching sample and avoids duplicates', () => {
       assert.equal(
         formatReceiptCombinedRemarks('नगद', 'बा.प्र०१।००६ख १९०२ बाट नं परिवर्तन भएको ।'),
-        'नगद | बा.प्र०१।००६ख १९०२ बाट नं परिवर्तन भएको ।',
+        'भुक्तानी प्रकार (नगद) | बा.प्र०१।००६ख १९०२ बाट नं परिवर्तन भएको ।',
       );
-      assert.equal(formatReceiptCombinedRemarks('Cash', 'Plate updated'), 'नगद | Plate updated');
-      assert.equal(formatReceiptCombinedRemarks('Cash', ''), 'नगद');
-      assert.equal(formatReceiptCombinedRemarks('Cash', 'Cash'), 'नगद');
-      assert.equal(formatReceiptCombinedRemarks('बैंक', '   '), 'बैंक');
+      assert.equal(
+        formatReceiptCombinedRemarks('Cash', 'Plate updated'),
+        'भुक्तानी प्रकार (नगद) | Plate updated',
+      );
+      assert.equal(formatReceiptCombinedRemarks('Cash', ''), 'भुक्तानी प्रकार (नगद)');
+      assert.equal(formatReceiptCombinedRemarks('Cash', 'Cash'), 'भुक्तानी प्रकार (नगद)');
+      assert.equal(formatReceiptCombinedRemarks('बैंक', '   '), 'भुक्तानी प्रकार (बैंक)');
     });
 
     test('omits VAT row and renders consolidated table into valid PDF bytes even when vatAmount > 0', async () => {

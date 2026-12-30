@@ -17,6 +17,7 @@ export interface BillsListPage {
   total: number;
   page: number;
   pageSize: number;
+  totalPages?: number;
   filterOptions: BillsListFilterOptions;
 }
 
@@ -133,7 +134,16 @@ function readOwnerNames(row: JsonRecord): string[] {
 
 function normalizeStatus(raw: string): ReceiptStatus {
   const upper = raw.trim().toUpperCase();
-  if (upper === 'CANCELLED' || upper === 'CANCELED') return 'CANCELLED';
+  if (
+    upper === 'CANCELLED'
+    || upper === 'CANCELED'
+    || upper === 'VOID'
+    || upper === 'DELETED'
+    || upper === 'AMENDED'
+    || upper === 'ROLLED_BACK'
+  ) {
+    return 'CANCELLED';
+  }
   if (upper === 'PENDING' || upper === 'UNPAID') return 'PENDING';
   return 'PAID';
 }
@@ -329,6 +339,7 @@ export function normalizeBillsListPayload(
       : rawRows.length;
   const page = readNumber(data, ['page'], params?.page ?? 1);
   const pageSize = readNumber(data, ['pageSize', 'page_size'], params?.pageSize ?? 50);
+  const rawTotalPages = readNumber(data, ['totalPages', 'total_pages'], 0);
   const filterOptionsRecord = asRecord(parseJsonIfString(data.filterOptions ?? data.filter_options));
 
   return {
@@ -340,6 +351,7 @@ export function normalizeBillsListPayload(
     total,
     page,
     pageSize,
+    ...(rawTotalPages > 0 ? { totalPages: rawTotalPages } : {}),
     filterOptions: {
       fiscalYears: readStringArray(filterOptionsRecord?.fiscalYears ?? filterOptionsRecord?.fiscal_years),
       branches: readStringArray(filterOptionsRecord?.branches),
@@ -400,9 +412,13 @@ export async function fetchAllBillsList(
       added += 1;
     }
 
+    const totalPages = pageData.totalPages && pageData.totalPages > 0
+      ? pageData.totalPages
+      : Math.max(1, Math.ceil(pageData.total / Math.max(1, pageData.pageSize)));
+
     if (
       collected.length >= pageData.total
-      || pageData.rows.length < pageData.pageSize
+      || page >= totalPages
       || added === 0
     ) {
       break;

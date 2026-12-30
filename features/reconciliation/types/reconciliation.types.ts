@@ -9,6 +9,13 @@ export type ReconciliationV2LookupMetadata = {
 	version?: number | null;
 	tqmsFingerprint?: string | null;
 	canConfirmNumberChange?: boolean;
+	canReconcile?: boolean;
+	permissions?: {
+		canConfirmNumberChange?: boolean;
+		canReconcile?: boolean;
+		canChangeOwner?: boolean;
+		missingPermissions?: string[];
+	};
 	blacklist?: {
 		isBlacklisted: boolean;
 		reason: string | null;

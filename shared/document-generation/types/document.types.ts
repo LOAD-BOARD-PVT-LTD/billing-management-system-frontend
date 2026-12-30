@@ -1,3 +1,6 @@
+import type { OrganizationBranch } from '@/constants/organization';
+import type { ReceiptTemplatePreset } from '@/features/settings/api/grouped-settings.api';
+
 export type DocumentOrientation = 'portrait' | 'landscape';
 
 export type DocumentOptions = {
@@ -16,4 +19,12 @@ export type CompanyBrandingOptions = {
   logoUrl?: string;
   panNumber?: string;
   registrationNumber?: string;
+  receiptTitle?: string;
+  layout?: ReceiptTemplatePreset;
+  showLogo?: boolean;
+  showPanNumber?: boolean;
+  showRegistrationNumber?: boolean;
+  showBranchContacts?: boolean;
+  contactBranches?: readonly OrganizationBranch[];
+  footerNote?: string;
 };

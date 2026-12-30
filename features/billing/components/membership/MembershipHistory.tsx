@@ -66,6 +66,9 @@ function directlyMatchesVehicle(receipt: ReceiptRecord, vehicleId: string, vehic
 	if (normalizedTargetId && normalizedBillVehicleId && normalizedBillVehicleId === normalizedTargetId) {
 		return true;
 	}
+	if (normalizedTargetId && normalizedBillVehicleId && normalizedTargetId !== normalizedBillVehicleId) {
+		return false;
+	}
 
 	const normalizedTargetNumber = normalizeVehicleNumberKey(vehicleNumber);
 	const candidateNumbers = [

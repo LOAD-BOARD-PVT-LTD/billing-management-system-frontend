@@ -94,11 +94,8 @@ export function GeneralBillingWorkspace() {
       ? selectedBranchId
       : defaultBranch?.id ?? '';
   const selectedBranch = billingBranches.find((branch) => branch.id === effectiveBranchId);
-  const branchMatchedEntities = selectedBranch?.billingEntityIds.length
+  const availableEntities = selectedBranch?.billingEntityIds.length
     ? activeEntities.filter((entity) => selectedBranch.billingEntityIds.includes(entity.id))
-    : [];
-  const availableEntities = branchMatchedEntities.length > 0
-    ? branchMatchedEntities
     : activeEntities;
   const resolvedEntityId = availableEntities.some((entity) => entity.id === selectedEntityId)
     ? selectedEntityId
@@ -378,7 +375,20 @@ export function GeneralBillingWorkspace() {
                   onChange={(event) => updateCharge(charge.id, { amount: event.target.value })}
                   placeholder="रकम लेख्नुहोस्"
                 />
-                <Button type="button" variant="outline" size="icon" aria-label="शुल्क हटाउनुहोस्" disabled={charges.length === 1} onClick={() => setCharges((current) => current.filter((item) => item.id !== charge.id))}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label="शुल्क हटाउनुहोस्"
+                  onClick={() => {
+                    setCharges((current) => (
+                      current.length <= 1
+                        ? [{ id: current[0]?.id ?? 'general-charge-1', description: '', amount: '' }]
+                        : current.filter((item) => item.id !== charge.id)
+                    ));
+                    setFormError(null);
+                  }}
+                >
                   <Trash2 aria-hidden="true" className="size-4" />
                 </Button>
               </div>
@@ -394,8 +404,8 @@ export function GeneralBillingWorkspace() {
 
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(12rem,0.4fr)]">
           <label className="space-y-1 text-sm font-medium">
-            कैफियत
-            <Input value={note} onChange={(event) => setNote(event.target.value)} placeholder="कैफियत (ऐच्छिक)" maxLength={500} />
+            टिप्पणी
+            <Input value={note} onChange={(event) => setNote(event.target.value)} placeholder="टिप्पणी (ऐच्छिक)" maxLength={500} />
           </label>
           <label className="space-y-1 text-sm font-medium">
             भुक्तानी विधि

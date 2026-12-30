@@ -78,11 +78,6 @@ export function ReceiptTable({ rows, visibleColumns, sortColumn, sortDirection, 
 								हाल: {currentPlate}
 							</span>
 						) : null}
-						{receipt.billingType === 'MEMBERSHIP' && receipt.bill.content.vehicle.route ? (
-							<span className="block break-words text-xs text-muted-foreground">
-								रुट: {receipt.bill.content.vehicle.route}
-							</span>
-						) : null}
 					</div>
 				);
 			},

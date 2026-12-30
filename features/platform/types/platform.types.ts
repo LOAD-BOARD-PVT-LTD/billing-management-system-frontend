@@ -51,6 +51,8 @@ export interface PlatformOrganizationSummary {
   hotlineNumber: string;
   website: string;
   address: string;
+  logoUrl: string;
+  sanghBranch?: string;
   branches: BranchRecord[];
   branchCount: number;
   activeBranchCount: number;

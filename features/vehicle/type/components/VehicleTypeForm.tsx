@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ArrowRightLeft } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -44,6 +44,7 @@ export function VehicleTypeForm({
 }) {
   const [form, setForm] = useState<VehicleTypeDraft>(() => initialValue);
   const [formError, setFormError] = useState<string | null>(null);
+  const isSubmittingRef = useRef(false);
 
   const matchedExistingCategory = useMemo(() => {
     if (mode === 'create') {
@@ -66,6 +67,8 @@ export function VehicleTypeForm({
   }, [form, initialValue, onDirtyChange]);
 
   const handleSubmit = async () => {
+    if (isSubmittingRef.current || isSubmitting) return;
+
     const validation = validateVehicleTypeForm(form);
     if (!validation.isValid) {
       setFormError(
@@ -81,6 +84,7 @@ export function VehicleTypeForm({
       return;
     }
 
+    isSubmittingRef.current = true;
     try {
       setFormError(null);
       await onSubmit({
@@ -89,6 +93,8 @@ export function VehicleTypeForm({
       });
     } catch (error) {
       setFormError(error instanceof Error ? error.message : 'सवारी श्रेणी सुरक्षित गर्न सकिएन।');
+    } finally {
+      isSubmittingRef.current = false;
     }
   };
 

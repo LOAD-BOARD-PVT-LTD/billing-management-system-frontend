@@ -56,8 +56,8 @@ describe('arrears filters', () => {
 
 		const filtersSource = readWorkspaceFile('features', 'vehicle', 'compliance', 'components', 'VehicleComplianceFilters.tsx');
 		assert.ok(filtersSource.includes('VehicleTypeMultiSelect'));
-		assert.ok(filtersSource.includes('isDisabled={!isCustomDatePreset}'));
-		assert.equal(filtersSource.includes("label: 'सबै मिति'"), true); // only in DATE_PRESETS
+		assert.ok(filtersSource.includes('isDisabled={!isDocumentView && !isCustomDatePreset}'));
+		assert.equal(filtersSource.includes("label: 'सबै मिति'"), true); // only in DATE_PRESETS (hidden on document views)
 		assert.equal(filtersSource.includes("label: 'सबै अवस्था'"), true); // STATUS_OPTIONS replaced 'सबै मिति'
 	});
 });

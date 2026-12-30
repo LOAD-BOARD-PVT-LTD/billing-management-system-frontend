@@ -60,7 +60,7 @@ export function readIncomeReportFilters(
   return {
     fiscalYear: searchParams.get('fiscalYear') || getNepaliFiscalYear(referenceDate),
     branch: searchParams.get('branch') || 'all',
-    user: 'all',
+    user: searchParams.get('user') || 'all',
     billType: normalizeBillTypeFilter(searchParams.get('billType')),
     feeHead: searchParams.get('billingTitle') || searchParams.get('feeHead') || 'all',
     dateFrom: resolveDateFilterParam(searchParams.get('dateFrom'), today),
@@ -78,11 +78,6 @@ export function buildUpdatedIncomeReportSearchParams(
 ): URLSearchParams {
   const next = new URLSearchParams(currentParams.toString());
   const normalizedValue = value.trim();
-
-  if (key === 'user') {
-    next.delete('user');
-    return next;
-  }
 
   if (key === 'fiscalYear') {
     const defaultDate = getDefaultReportDate(referenceDate);
@@ -124,6 +119,17 @@ export function buildUpdatedIncomeReportSearchParams(
     } else {
       next.set(key, normalizedValue);
     }
+    if (normalizedValue && isValidDateFilter(normalizedValue)) {
+      const currentFiscalYearParam = currentParams.get('fiscalYear');
+      const activeFiscalYear = currentFiscalYearParam || getNepaliFiscalYear(referenceDate);
+      if (activeFiscalYear !== 'all') {
+        const [year, month, day] = normalizedValue.split('-').map(Number);
+        const dateFiscalYear = getNepaliFiscalYear(new Date(Date.UTC(year, month - 1, day, 6, 0, 0)));
+        if (canonicalizeReportFiscalYear(dateFiscalYear) !== canonicalizeReportFiscalYear(activeFiscalYear)) {
+          next.set('fiscalYear', 'all');
+        }
+      }
+    }
     return next;
   }
 
@@ -151,7 +157,6 @@ export function isIncomeReportFiltered(
     if (key === 'dateBasis') return value !== 'paymentDate';
     if (key === 'fiscalYear') return value !== defaultFiscalYear;
     if (key === 'billType') return normalizeBillTypeFilter(value) !== 'all';
-    if (key === 'user') return false;
     return value !== 'all';
   });
 }
@@ -206,7 +211,7 @@ export function sortIncomeReportRows(
   rows: readonly IncomeReportRow[],
   sortColumn: keyof Pick<
     IncomeReportRow,
-    'vehicleNumber' | 'vehicleType' | 'customerName' | 'customerPhone' | 'receiptNumber' | 'membershipIncome' | 'otherIncome' | 'receiptTotal' | 'billingMonths' | 'paymentMethod' | 'paymentDate' | 'periodStart' | 'periodEnd'
+    'vehicleNumber' | 'vehicleType' | 'customerName' | 'customerPhone' | 'receiptNumber' | 'membershipIncome' | 'otherIncome' | 'receiptTotal' | 'billingMonths' | 'paymentMethod' | 'paymentDate' | 'billingDate' | 'periodStart' | 'periodEnd'
   >,
   sortDirection: 'asc' | 'desc' | null,
 ): IncomeReportRow[] {

@@ -33,6 +33,7 @@ export type VehicleReconciliationViewProps = {
 	receiptsError: string | null;
 	isSubmitting: boolean;
 	canConfirmNumberChange?: boolean;
+	canReconcile?: boolean;
 	conflictMessage?: string | null;
 	onCancel: () => void;
 	onConfirm: (option: ReconciliationOption | null, ownerChangeType: OwnerChangeType | null, reason: string) => Promise<void> | void;
@@ -48,6 +49,7 @@ export function VehicleReconciliationView({
 	receiptsError,
 	isSubmitting,
 	canConfirmNumberChange = true,
+	canReconcile = true,
 	conflictMessage = null,
 	onCancel,
 	onConfirm,
@@ -70,10 +72,15 @@ export function VehicleReconciliationView({
 	const changedDiffs = diffs.filter((diff) => diff.isChanged);
 	const hasVehicleNumberChange = diffs.some((diff) => diff.key === 'vehicleNumber' && diff.isChanged);
 	const isNumberChangeBlocked = hasVehicleNumberChange && !canConfirmNumberChange;
+	const isUpdateTqmsBlocked = selectedOption === 'UPDATE_TQMS' && !canReconcile;
 	const showHistory = hasReconciliationHistory(billingVehicle, billingResource, receipts, tqmsVehicle);
 	const showHistoryStatus = isLoadingReceipts || Boolean(receiptsError);
 
 	const handleSelectOption = (option: ReconciliationOption) => {
+		if (option === 'UPDATE_TQMS' && !canReconcile) {
+			setValidationError('TQMS विवरण अद्यावधिक गर्न सवारी विवरण मिलान (VehicleResource:RECONCILE) अनुमति आवश्यक छ। कृपया "पुरानो बिलिङ कायम" छान्नुहोस् वा प्रशासक (Admin) सँग सम्पर्क गर्नुहोस्।');
+			return;
+		}
 		setSelectedOption(option);
 		setValidationError(null);
 	};
@@ -86,6 +93,10 @@ export function VehicleReconciliationView({
 	const handleSubmit = async () => {
 		if (isNumberChangeBlocked) {
 			setValidationError('सवारी नम्बर परिवर्तन पुष्टि गर्ने अधिकार तपाईंलाई छैन। कृपया प्रशासक (Admin) सँग सम्पर्क गर्नुहोस्।');
+			return;
+		}
+		if (isUpdateTqmsBlocked) {
+			setValidationError('TQMS विवरण अद्यावधिक गर्न सवारी विवरण मिलान (VehicleResource:RECONCILE) अनुमति आवश्यक छ। कृपया "पुरानो बिलिङ कायम" छान्नुहोस् वा प्रशासक (Admin) सँग सम्पर्क गर्नुहोस्।');
 			return;
 		}
 		if (changedTableDetails && !selectedOption) {
@@ -150,10 +161,19 @@ export function VehicleReconciliationView({
 			{changedTableDetails ? (
 				<ReconciliationDecisionOptions
 					selectedOption={selectedOption}
+					canReconcile={canReconcile}
 					onSelect={handleSelectOption}
 				/>
 			) : null}
-			{selectedOption === 'UPDATE_TQMS' && (
+			{!canReconcile ? (
+				<p
+					role="alert"
+					className="rounded-lg border border-amber-300/80 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+				>
+					TQMS विवरण अद्यावधिक गर्न सवारी विवरण मिलान (VehicleResource:RECONCILE) अनुमति आवश्यक छ। कृपया &ldquo;पुरानो बिलिङ कायम&rdquo; प्रयोग गर्नुहोस् वा प्रशासक (Admin) सँग सम्पर्क गर्नुहोस्।
+				</p>
+			) : null}
+			{selectedOption === 'UPDATE_TQMS' && canReconcile && (
 				<ReconciliationReasonField reason={reason} onReasonChange={handleReasonChange} />
 			)}
 			<ReconciliationValidationMessage message={validationError} />
@@ -168,7 +188,12 @@ export function VehicleReconciliationView({
 			{changedTableDetails ? (
 				<ReconciliationActions
 					isSubmitting={isSubmitting}
-					canConfirm={Boolean(selectedOption && (!changedOwnerIdentity || ownerChangeType) && !isNumberChangeBlocked)}
+					canConfirm={Boolean(
+						selectedOption
+						&& !isUpdateTqmsBlocked
+						&& (!changedOwnerIdentity || ownerChangeType)
+						&& !isNumberChangeBlocked,
+					)}
 					onCancel={onCancel}
 					onConfirm={() => void handleSubmit()}
 				/>
@@ -183,7 +208,11 @@ export function VehicleReconciliationView({
 					changedOwnerDiffs={ownerDiffs.filter((diff) => diff.isChanged)}
 					value={ownerChangeType}
 					isSubmitting={isSubmitting}
-					errorMessage={!changedTableDetails ? validationError : null}
+					errorMessage={!changedTableDetails
+						? (validationError || (!canReconcile
+							? 'TQMS विवरण अद्यावधिक गर्न सवारी विवरण मिलान (VehicleResource:RECONCILE) अनुमति आवश्यक छ। कृपया प्रशासक (Admin) सँग सम्पर्क गर्नुहोस्।'
+							: null))
+						: null}
 					onChange={(value) => {
 						setOwnerChangeType(value);
 						setValidationError(null);
@@ -194,6 +223,10 @@ export function VehicleReconciliationView({
 						setValidationError(null);
 						if (changedTableDetails) {
 							setIsOwnerDecisionOpen(false);
+							return;
+						}
+						if (!canReconcile) {
+							setValidationError('TQMS विवरण अद्यावधिक गर्न सवारी विवरण मिलान (VehicleResource:RECONCILE) अनुमति आवश्यक छ। कृपया प्रशासक (Admin) सँग सम्पर्क गर्नुहोस्।');
 							return;
 						}
 						void (async () => {

@@ -56,7 +56,7 @@ export function normalizeReceiptApiSearchQuery(query: string): string {
     .replace(ZERO_WIDTH_CHARS_RE, '')
     .replace(/\s+/gu, ' ')
     .trim()
-    .replace(/^\d{4}\/\d{2,4}\s*[-–—]\s*(?=[A-Za-z0-9])/u, '')
+    .replace(/^\d{4}\/\d{2,4}\s*[-–—]\s*(?=\S)/u, '')
     .replace(/\s*\(\s*\d{4}\/\d{2,4}\s*\)$/u, '')
     .trim();
 }
@@ -413,12 +413,15 @@ function buildLinkedVehiclePlateIndex(
     if (record.billingType === 'GENERAL') continue;
     const uid = normalizeReceiptSearchText(record.vehicleUid ?? '');
     if (uid) linkKey(`uid:${uid}`, i);
+    const vid = normalizeReceiptSearchText(record.bill?.content?.vehicle?.id ?? '');
+    if (vid) linkKey(`vid:${vid}`, i);
+    const plateBucketPrefix = `plate:${vid || 'no-vid'}`;
     const currentPlate = toCompactSearchForm(normalizeReceiptSearchText(record.currentVehicleNumber ?? ''));
-    if (currentPlate) linkKey(`plate:${currentPlate}`, i);
+    if (currentPlate) linkKey(`${plateBucketPrefix}:${currentPlate}`, i);
     if (Array.isArray(record.linkedVehicleNumbers)) {
       for (const linked of record.linkedVehicleNumbers) {
         const linkedCompact = toCompactSearchForm(normalizeReceiptSearchText(linked));
-        if (linkedCompact) linkKey(`plate:${linkedCompact}`, i);
+        if (linkedCompact) linkKey(`${plateBucketPrefix}:${linkedCompact}`, i);
       }
     }
   }

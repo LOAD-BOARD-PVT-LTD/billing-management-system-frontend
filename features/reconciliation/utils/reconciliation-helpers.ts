@@ -581,27 +581,10 @@ export function isOwnerReconciliationDiff(diff: ReconciliationFieldDiff): boolea
 	].includes(diff.key);
 }
 
-export function isOwnerIdentityReconciliationDiff(
-	diff: ReconciliationFieldDiff,
-	billingVehicle?: BillingVehicle | null,
-	tqmsVehicle?: BillingVehicle | null,
+function hasOwnerIdentityDivergence(
+	billingVehicle: BillingVehicle,
+	tqmsVehicle: BillingVehicle,
 ): boolean {
-	if (
-		diff.key === 'ownerName'
-		|| diff.key === 'operatorName'
-		|| diff.key === 'sanchalak'
-		|| diff.key === 'ownerIdentity'
-		|| diff.key === 'paperOwner'
-	) {
-		return true;
-	}
-	if (diff.key !== 'owners') {
-		return false;
-	}
-	if (!billingVehicle || !tqmsVehicle) {
-		return true;
-	}
-
 	const rawBillingOwners = billingVehicle.resourceContent?.Owners ?? billingVehicle.resourceContent?.owners;
 	const rawTqmsOwners = tqmsVehicle.resourceContent?.Owners ?? tqmsVehicle.resourceContent?.owners;
 	const bOwners = Array.isArray(rawBillingOwners)
@@ -640,6 +623,39 @@ export function isOwnerIdentityReconciliationDiff(
 	const bSorted = sortPairs(bPairs);
 	const tSorted = sortPairs(tPairs);
 	return !bSorted.every((pair, index) => pairsMatch(pair, tSorted[index]));
+}
+
+export function isOwnerIdentityReconciliationDiff(
+	diff: ReconciliationFieldDiff,
+	billingVehicle?: BillingVehicle | null,
+	tqmsVehicle?: BillingVehicle | null,
+): boolean {
+	if (diff.key === 'ownerName' || diff.key === 'operatorName') {
+		return normalizeReconciliationText(diff.billingValue) !== normalizeReconciliationText(diff.tqmsValue);
+	}
+	if (
+		diff.key === 'sanchalak'
+		|| diff.key === 'ownerIdentity'
+		|| diff.key === 'paperOwner'
+	) {
+		if (billingVehicle && tqmsVehicle) {
+			return hasOwnerIdentityDivergence(billingVehicle, tqmsVehicle);
+		}
+		const bVal = normalizeReconciliationText(diff.billingValue);
+		const tVal = normalizeReconciliationText(diff.tqmsValue);
+		if (diff.key === 'ownerIdentity') {
+			return Boolean(bVal && tVal && bVal !== tVal);
+		}
+		return bVal !== tVal;
+	}
+	if (diff.key !== 'owners') {
+		return false;
+	}
+	if (!billingVehicle || !tqmsVehicle) {
+		return true;
+	}
+
+	return hasOwnerIdentityDivergence(billingVehicle, tqmsVehicle);
 }
 
 export function vehicleResourceToBillingVehicle(

@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/auth-context';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
 import { deriveOrganizationConfigFromTenantData, useOrganization } from '@/contexts/organization-context';
+import { useOptionalTenantContext } from '@/contexts/tenant-context';
 import { fetchBillingEntities } from '@/features/administration/billing-entities/api/billing-entities.api';
 import { fetchBranches } from '@/features/administration/branches/api/branches.api';
 import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
@@ -15,6 +16,7 @@ export function TenantOrganizationSync() {
   const { isAuthenticated, user } = useAuth();
   const { bootstrap, isLoading: bootstrapLoading } = useBootstrapContext();
   const { setActiveOrganization } = useOrganization();
+  const tenant = useOptionalTenantContext();
   const lastSignatureRef = useRef<string>('');
   const wasAuthenticatedRef = useRef(false);
   const hasBootstrapBillingEntities = Boolean(bootstrap?.hasBillingEntities);
@@ -32,11 +34,14 @@ export function TenantOrganizationSync() {
     enabled: isAuthenticated && !bootstrapLoading && !hasBootstrapBranches,
   });
 
-  const tenantId = user?.tenantId?.trim() || null;
-  const generalBillingEnabled = useMemo(
-    () => buildGroupedSettingsDocumentFromResolved(bootstrap?.settingsResolved)?.settings.generalBilling.enabled === true,
+  const activeSanghBranch = tenant?.sanghBranch?.trim() || user?.sanghBranch?.trim() || null;
+  const tenantId = tenant?.tenantId?.trim() || user?.tenantId?.trim() || activeSanghBranch || null;
+  const resolvedSettingsDoc = useMemo(
+    () => buildGroupedSettingsDocumentFromResolved(bootstrap?.settingsResolved),
     [bootstrap?.settingsResolved],
   );
+  const generalBillingEnabled = resolvedSettingsDoc?.settings.generalBilling.enabled === true;
+  const receiptTemplate = resolvedSettingsDoc?.settings.receiptTemplate;
 
   const derivedConfig = useMemo(() => {
     const billingEntities = hasBootstrapBillingEntities
@@ -55,6 +60,7 @@ export function TenantOrganizationSync() {
       featureFlags: {
         generalBilling: generalBillingEnabled,
       },
+      ...(receiptTemplate ? { receiptTemplate } : {}),
     };
   }, [
     bootstrap?.billingEntities,
@@ -64,6 +70,7 @@ export function TenantOrganizationSync() {
     generalBillingEnabled,
     hasBootstrapBillingEntities,
     hasBootstrapBranches,
+    receiptTemplate,
     tenantId,
   ]);
 
@@ -81,6 +88,7 @@ export function TenantOrganizationSync() {
     const signature = JSON.stringify({
       userKey: user?.id ?? null,
       tenantId,
+      activeSanghBranch,
       derivedConfig,
     });
     if (lastSignatureRef.current === signature) {
@@ -89,7 +97,7 @@ export function TenantOrganizationSync() {
 
     lastSignatureRef.current = signature;
     setActiveOrganization(tenantId, derivedConfig);
-  }, [derivedConfig, isAuthenticated, setActiveOrganization, tenantId, user?.id]);
+  }, [activeSanghBranch, derivedConfig, isAuthenticated, setActiveOrganization, tenantId, user?.id]);
 
   return null;
 }

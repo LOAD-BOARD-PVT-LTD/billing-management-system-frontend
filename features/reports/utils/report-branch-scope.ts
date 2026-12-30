@@ -1,7 +1,7 @@
 import type { BranchRecord } from '@/features/administration/branches/types/branch.types';
 import type { NormalizedPermissions } from '@/features/permissions/types/permission.types';
 import { hasBranchAccess } from '@/features/permissions/utils/permission-helpers';
-import { isStandardUserRole } from '@/features/permissions/utils/normalize-permissions';
+import { isAdminOrSuperAdminRole } from '@/features/permissions/utils/normalize-permissions';
 import { hasReceiptScopeAccess, resolveReceiptBranchTokens } from '@/features/receipts/utils/receipt-permissions';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import type { User } from '@/types/auth';
@@ -94,7 +94,7 @@ export function resolveReportBranchScope(params: {
   isReady: boolean;
 }): ReportBranchScope {
   const { user, permissions, branches, isReady } = params;
-  const isAssignedBranchUser = isStandardUserRole(user?.role);
+  const isAssignedBranchUser = !isAdminOrSuperAdminRole(user?.role);
   if (!isReady || !user || !permissions?.loaded) {
     return createScope('loading', isAssignedBranchUser, undefined, undefined, new Set(), permissions, branches);
   }

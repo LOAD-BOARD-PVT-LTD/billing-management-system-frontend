@@ -44,7 +44,11 @@ export function usePlatformOverview(auditLimit = 12) {
   const branchesQuery = useBranches();
   const usersQuery = useUsers();
   const permissionsQuery = usePermissionResources();
-  const settingsQuery = useGroupedSettingsQuery(undefined, { requireGeneralBilling: true });
+  const settingsQuery = useGroupedSettingsQuery(undefined, {
+    requireGeneralBilling: true,
+    requireLodbodIntegration: true,
+    requireReceiptTemplate: true,
+  });
   const auditTrailQuery = useAuditTrail(auditLimit, 0, canReadAudit);
   const auditSummaryQuery = useAuditSummary(canReadAudit);
   const statsQuery = useDashboardStatistics(undefined, !overviewQuery.data);

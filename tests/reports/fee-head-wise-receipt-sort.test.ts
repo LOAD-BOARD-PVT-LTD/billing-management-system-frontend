@@ -104,11 +104,11 @@ describe('FeeHeadWiseReport receipt number sorting', () => {
     );
   });
 
-  it('wires FeeHeadWiseReportPage to default descending sort and merged date grouping without sort refetches', () => {
+  it('wires FeeHeadWiseReportPage to FIFO date-filter sort, manual receipt sort, and date grouping without sort refetches', () => {
     const pageSource = readWorkspaceFile('features', 'reports', 'components', 'FeeHeadWiseReportPage.tsx');
-    assert.ok(pageSource.includes("useState<'asc' | 'desc'>('desc')"));
-    assert.ok(pageSource.includes('groupFeeHeadReportRowsByDate(pageRows, false)'));
-    assert.ok(pageSource.includes("setReceiptNumberSort('desc')"));
+    assert.ok(pageSource.includes("direction: hasDateFilter ? 'asc' : 'desc'"));
+    assert.ok(pageSource.includes('groupFeeHeadReportRowsByDate(pageRows, true)'));
+    assert.ok(pageSource.includes('manualReceiptSort'));
     assert.equal(pageSource.includes("sortBy: 'receiptNumber'"), false);
   });
 });

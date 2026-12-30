@@ -119,7 +119,7 @@ function normalizeBatchItemDetails(
 		...(bluebookPeriod ? { Bluebook: bluebookPeriod } : {}),
 	};
 
-	const rawDocs = data.Documents ?? data.documents;
+	const rawDocs = data.Documents ?? data.documents ?? data.vehicleDocuments ?? data.VehicleDocuments;
 	const documents = rawDocs ? parseTqmsVehicleDocumentsResponse(rawDocs) : [];
 	return {
 		vehicleNumber,
@@ -236,7 +236,12 @@ export async function getTqmsVehicleDetails(
 
 	const details = parseTqmsVehicleDetailsResponse(detailsResult.value);
 	const fetchedDocs = documentsResult.status === 'fulfilled' ? documentsResult.value : [];
-	const embeddedDocs = Array.isArray(details.Documents) ? details.Documents : [];
+	const detailsRec = details as Record<string, unknown>;
+	const rawEmbeddedDocs = details.Documents
+		?? detailsRec.documents
+		?? detailsRec.vehicleDocuments
+		?? detailsRec.VehicleDocuments;
+	const embeddedDocs = rawEmbeddedDocs ? parseTqmsVehicleDocumentsResponse(rawEmbeddedDocs) : [];
 	const documents = fetchedDocs.length > 0 ? fetchedDocs : embeddedDocs;
 	return mergeTqmsVehicleDetailsWithDocuments(details, documents);
 }

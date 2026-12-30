@@ -45,7 +45,7 @@ export function isAdminOrSuperAdminRole(role: string | null | undefined): boolea
 }
 
 export const DEFAULT_USER_ALLOW: PermissionMap = Object.freeze({
-  BillResource: ['CREATE', 'PRINT', 'REPRINT'],
+  BillResource: ['CREATE', 'READ', 'PRINT', 'REPRINT'],
   MemberResource: ['READ'],
   VehicleResource: ['READ'],
   ReportResource: ['READ', 'EXPORT'],

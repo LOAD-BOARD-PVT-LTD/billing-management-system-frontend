@@ -336,7 +336,7 @@ describe('3. General Billing & Feature Flags', () => {
       assert.equal(generalSource.includes('SearchableCombobox'), false);
       assert.equal(generalSource.includes('<span>टिप्पणी</span>'), false);
       assert.equal(generalSource.includes('aria-label="टिप्पणी"'), false);
-      assert.ok(generalSource.includes('कैफियत'));
+      assert.ok(generalSource.includes('टिप्पणी (ऐच्छिक)'));
 
       const payload = buildBillResourceContent({
         billingType: 'GENERAL',
@@ -470,7 +470,8 @@ describe('3. General Billing & Feature Flags', () => {
       assert.ok(groupedSettingsHook.includes('!hasResolvedGeneralBillingSetting(bootstrap?.settingsResolved)'));
       assert.ok(billingNewClient.includes('useGroupedSettingsQuery(undefined, { requireGeneralBilling: true })'));
       assert.ok(featureManagement.includes('useGroupedSettingsQuery(undefined, { requireGeneralBilling: true })'));
-      assert.ok(platformOverview.includes('useGroupedSettingsQuery(undefined, { requireGeneralBilling: true })'));
+      assert.ok(platformOverview.includes('useGroupedSettingsQuery(undefined, {'));
+      assert.ok(platformOverview.includes('requireGeneralBilling: true'));
     });
 
     test('renders सदस्य विवरण and सदस्यको नाम in GeneralBillingWorkspace and बिलिङ महिना input + defaultPeriodEndStrategy in VehicleBilling', () => {

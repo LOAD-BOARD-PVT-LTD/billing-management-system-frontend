@@ -162,7 +162,7 @@ export function MemberTransactionReportPage() {
     queryKey: [...reportsKeys.memberSearch(activeDebouncedSearch), branchScope.branchId ?? 'all'],
     queryFn: async ({ signal }): Promise<MemberTransactionCandidate[]> => {
       const mergedByKey = new Map<string, MemberTransactionCandidate>();
-      const registerCandidate = (candidate: MemberTransactionCandidate) => {
+      const registerCandidate = (candidate: MemberTransactionCandidate, preferIncoming = false) => {
         const key = normalizeReportKey(toEnglishDigits(candidate.vehicleNumber));
         if (!key) return;
         const existing = mergedByKey.get(key);
@@ -173,11 +173,21 @@ export function MemberTransactionReportPage() {
         mergedByKey.set(key, {
           ...existing,
           memberNumber: existing.memberNumber || candidate.memberNumber,
-          ownerName: existing.ownerName || candidate.ownerName,
-          phone: existing.phone || candidate.phone,
-          address: existing.address || candidate.address,
-          vehicleType: existing.vehicleType || candidate.vehicleType,
-          branchName: existing.branchName || candidate.branchName,
+          ownerName: preferIncoming
+            ? (candidate.ownerName || existing.ownerName)
+            : (existing.ownerName || candidate.ownerName),
+          phone: preferIncoming
+            ? (candidate.phone || existing.phone)
+            : (existing.phone || candidate.phone),
+          address: preferIncoming
+            ? (candidate.address || existing.address)
+            : (existing.address || candidate.address),
+          vehicleType: preferIncoming
+            ? (candidate.vehicleType || existing.vehicleType)
+            : (existing.vehicleType || candidate.vehicleType),
+          branchName: preferIncoming
+            ? (candidate.branchName || existing.branchName)
+            : (existing.branchName || candidate.branchName),
         });
       };
 
@@ -203,7 +213,7 @@ export function MemberTransactionReportPage() {
               vehicleType: match.vehicleType || '',
               branchName: match.branch || '',
               transactions: [],
-            });
+            }, false);
           }
         }
 
@@ -224,7 +234,7 @@ export function MemberTransactionReportPage() {
               vehicleType: vehicle.tqmsVehicleType || '',
               branchName: vehicle.branch || '',
               transactions: [],
-            });
+            }, true);
           }
         }
 
@@ -287,11 +297,11 @@ export function MemberTransactionReportPage() {
     if (!selectedVehicle) return selectedCandidateInfo;
     return {
       ...selectedCandidateInfo,
-      ownerName: selectedCandidateInfo.ownerName || selectedVehicle.sawariDhaniName || selectedVehicle.sanchalakName || '',
-      phone: selectedCandidateInfo.phone || toEnglishDigits(selectedVehicle.phone || ''),
-      address: selectedCandidateInfo.address || selectedVehicle.address || '',
-      vehicleType: selectedCandidateInfo.vehicleType || selectedVehicle.tqmsVehicleType || '',
-      branchName: selectedCandidateInfo.branchName || selectedVehicle.branch || '',
+      ownerName: selectedVehicle.sawariDhaniName || selectedVehicle.sanchalakName || selectedCandidateInfo.ownerName,
+      phone: toEnglishDigits(selectedVehicle.phone || '') || selectedCandidateInfo.phone,
+      address: selectedVehicle.address || selectedCandidateInfo.address,
+      vehicleType: selectedVehicle.tqmsVehicleType || selectedCandidateInfo.vehicleType,
+      branchName: selectedVehicle.branch || selectedCandidateInfo.branchName,
     };
   }, [selectedCandidateInfo, selectedVehicle]);
   const memberVehiclesError = selectedVehicleQuery.error instanceof Error
@@ -304,18 +314,6 @@ export function MemberTransactionReportPage() {
     || vehicleReceiptsQuery.isFetching
     || selectedVehicleQuery.isFetching;
 
-  const handleRefresh = async () => {
-    if (!selectedCandidate || isRefreshing) return;
-    setIsManualRefreshing(true);
-    try {
-      await Promise.allSettled([
-        vehicleReceiptsQuery.reload(),
-        selectedVehicleQuery.refetch(),
-      ]);
-    } finally {
-      setIsManualRefreshing(false);
-    }
-  };
   const error = branchScope.message ?? vehicleReceiptsQuery.error
     ?? (candidateSearchQuery.error instanceof Error ? candidateSearchQuery.error.message : null);
 
@@ -347,7 +345,21 @@ export function MemberTransactionReportPage() {
   const selectedCandidate: MemberTransactionCandidate | undefined = selectedCandidateInScope && enrichedSelectedCandidateInfo
     ? { ...enrichedSelectedCandidateInfo, transactions: selectedRows }
     : undefined;
-  const { details: tqmsVehicle, error: tqmsVehicleError } = useTqmsVehicleDetails(selectedCandidate?.vehicleNumber ?? '');
+  const { details: tqmsVehicle, error: tqmsVehicleError, reload: tqmsVehicleReload } = useTqmsVehicleDetails(selectedCandidate?.vehicleNumber ?? '');
+
+  const handleRefresh = async () => {
+    if (!selectedCandidate || isRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      await Promise.allSettled([
+        vehicleReceiptsQuery.reload(),
+        selectedVehicleQuery.refetch(),
+        tqmsVehicleReload(),
+      ]);
+    } finally {
+      setIsManualRefreshing(false);
+    }
+  };
   const insurance = tqmsVehicle?.Compliance?.Insurance;
   const checkPass = tqmsVehicle?.Compliance?.CheckPass;
   const bluebook = tqmsVehicle?.Compliance?.Bluebook ?? tqmsVehicle?.Compliance?.BlueBook

@@ -14,7 +14,12 @@ function parseIsoDate(value: string): Date | null {
 }
 
 export function formatDocumentNepaliDate(value: string): string {
-  const date = parseIsoDate(value);
+  const trimmed = value.trim();
+  const bsMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/u.exec(trimmed);
+  if (bsMatch && Number(bsMatch[1]) >= 2050) {
+    return toNepaliDigits(trimmed.replaceAll('-', '/'));
+  }
+  const date = parseIsoDate(trimmed);
   if (!date) return toNepaliDigits(value.replaceAll('-', '/'));
   try {
     return toNepaliDigits(convertADtoBS(date).replaceAll('-', '/'));

@@ -4,6 +4,7 @@ import type { ReconciliationOption } from '../types/reconciliation.types';
 
 export type ReconciliationDecisionOptionsProps = {
 	selectedOption: ReconciliationOption | null;
+	canReconcile?: boolean;
 	onSelect: (option: ReconciliationOption) => void;
 };
 
@@ -38,6 +39,7 @@ const decisionOptions: Array<{
 
 export function ReconciliationDecisionOptions({
 	selectedOption,
+	canReconcile = true,
 	onSelect,
 }: ReconciliationDecisionOptionsProps) {
 	return (
@@ -47,22 +49,32 @@ export function ReconciliationDecisionOptions({
 			</p>
 			<div className="grid gap-2.5 sm:grid-cols-2">
 				{decisionOptions.map(({ value, title, description, Icon, iconClass, selectedClass, hoverClass }) => {
-					const isSelected = selectedOption === value;
+					const isDisabled = value === 'UPDATE_TQMS' && !canReconcile;
+					const isSelected = selectedOption === value && !isDisabled;
 					return (
 						<Card
 							key={value}
 							role="button"
-							tabIndex={0}
+							tabIndex={isDisabled ? -1 : 0}
+							aria-disabled={isDisabled}
 							aria-pressed={isSelected}
-							onClick={() => onSelect(value)}
+							onClick={() => {
+								if (isDisabled) return;
+								onSelect(value);
+							}}
 							onKeyDown={(event) => {
+								if (isDisabled) return;
 								if (event.key === 'Enter' || event.key === ' ') {
 									event.preventDefault();
 									onSelect(value);
 								}
 							}}
-							className={`relative cursor-pointer p-3 transition-all ${
-								isSelected ? selectedClass : `border-border/80 ${hoverClass}`
+							className={`relative p-3 transition-all ${
+								isDisabled
+									? 'cursor-not-allowed border-border/60 bg-muted/40 opacity-60'
+									: isSelected
+										? `cursor-pointer ${selectedClass}`
+										: `cursor-pointer border-border/80 ${hoverClass}`
 							}`}
 						>
 							<div className="flex items-start justify-between gap-2">
@@ -87,6 +99,11 @@ export function ReconciliationDecisionOptions({
 							<p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
 								{description}
 							</p>
+							{isDisabled ? (
+								<p className="mt-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+									TQMS विवरण अद्यावधिक गर्न सवारी विवरण मिलान (VehicleResource:RECONCILE) अनुमति आवश्यक छ।
+								</p>
+							) : null}
 						</Card>
 					);
 				})}

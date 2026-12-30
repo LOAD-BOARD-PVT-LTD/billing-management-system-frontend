@@ -76,6 +76,7 @@ export interface VehicleComplianceQueryParams extends QueryParamsRecord {
   overdueAge?: string;
   phoneFilter?: string;
   vehicleType?: string;
+  vehicleTypes?: string;
   dateFrom?: string;
   dateTo?: string;
   search?: string;
@@ -391,7 +392,7 @@ export function normalizeVehicleCompliancePayload(
       const overdueDays = Number.isFinite(rawOverdueDays) ? rawOverdueDays : undefined;
 
       const complianceRec = asRecord(parseJsonIfString(row.compliance ?? row.Compliance));
-      const rawDocuments = row.documents ?? row.Documents;
+      const rawDocuments = row.documents ?? row.Documents ?? row.vehicleDocuments ?? row.VehicleDocuments;
       const parsedDocuments: TqmsVehicleDocument[] = Array.isArray(rawDocuments)
         ? rawDocuments.flatMap((entry) => {
             const parsed = tqmsVehicleDocumentSchema.safeParse(entry);

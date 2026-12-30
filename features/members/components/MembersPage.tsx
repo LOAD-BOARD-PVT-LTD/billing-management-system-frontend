@@ -366,7 +366,7 @@ export function MembersPage() {
     if (useProjectedMembers && projectedListQuery.data) {
       return projectedListQuery.data.rows
         .filter((row) => tab !== 'active' || isActiveMemberRecord(row))
-        .filter((row) => tab !== 'inactive' || (!row.isBlacklisted && !row.isDisplaced))
+        .filter((row) => tab !== 'inactive' || !row.isBlacklisted)
         .map((row) => {
           const isUnresolvedStatus = (row.isBlacklisted && row.billingStatus === 'BLACKLISTED')
             || (row.isDisplaced && row.billingStatus === 'DISPLACED');
