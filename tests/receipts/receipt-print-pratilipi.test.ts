@@ -295,10 +295,9 @@ describe('Client-Side Receipt Pratilipi Printing & Single Source of Truth', () =
     );
 
     const pdfGeneratorSource = readWorkspaceFile('features', 'receipts', 'services', 'receipt-pdf-generator.ts');
-    assert.ok(
-      pdfGeneratorSource.includes('options.branches ?? (allowNarayaniFallback ? organizationConfig.branches : [])'),
-      'createReceiptPdfBytes must gate organizationConfig.branches fallback on allowNarayaniFallback',
-    );
+    assert.equal(pdfGeneratorSource.includes('organizationConfig.branches'), false);
+    assert.equal(pdfGeneratorSource.includes('getReceiptConstantContacts'), false);
+    assert.equal(pdfGeneratorSource.includes('tenantBranchContacts'), false);
 
     // Check raw PDF content streams (decompressed via pdf-lib) do not contain Narayani branch contact strings
     const parsedDoc = await PDFDocument.load(bytes);

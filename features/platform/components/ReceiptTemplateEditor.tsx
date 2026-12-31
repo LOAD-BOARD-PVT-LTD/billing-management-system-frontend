@@ -44,7 +44,7 @@ export const RECEIPT_TEMPLATE_PRESETS: ReadonlyArray<{
   {
     value: 'classic_standard',
     label: 'Classic Standard',
-    description: 'Clean header rule matching the standard A4 landscape receipt format.',
+    description: 'Clean header rule sized precisely for ISO A5 landscape (210 × 148 mm) receipt paper.',
   },
   {
     value: 'modern_bordered',
@@ -187,7 +187,7 @@ function parseTemplateContacts(template: ReceiptTemplateSettings): OrganizationB
         .map((phone) => phone.trim())
         .filter(Boolean),
     }))
-    .filter((entry) => entry.name.length > 0 && entry.phoneNumbers.length > 0);
+    .filter((entry) => entry.phoneNumbers.length > 0);
 }
 
 function formatLumbiniPreviewContactLines(contacts: readonly OrganizationBranch[]): string[] {
@@ -197,9 +197,10 @@ function formatLumbiniPreviewContactLines(contacts: readonly OrganizationBranch[
       `${index === 0 ? 'फोन' : '"'} : ${toNepaliDigits(phone)}`
     ));
   }
-  return contacts.map((entry) => (
-    `${entry.name}: ${entry.phoneNumbers.map((phone) => toNepaliDigits(phone)).join(', ')}`
-  ));
+  return contacts.map((entry) => {
+    const phones = entry.phoneNumbers.map((phone) => toNepaliDigits(phone)).join(', ');
+    return entry.name ? `${entry.name}: ${phones}` : phones;
+  });
 }
 
 export interface ReceiptTemplateEditorProps {
@@ -301,7 +302,7 @@ export function ReceiptTemplateEditor({
       const output = await createBillPreviewPdf(SAMPLE_PREVIEW_BILL, {
         copies: 1,
         branding,
-        branches: parsedContacts,
+        branches: [],
         showCopyLabel: false,
       });
 
@@ -422,9 +423,7 @@ export function ReceiptTemplateEditor({
                   ))}
                 </div>
               </>
-            ) : (
-              <p className="text-[8.5px] text-slate-400">कार्यालय सम्पर्क</p>
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -858,7 +857,7 @@ export function ReceiptTemplateEditor({
             <div>
               <Label className="text-xs font-semibold text-[#111215]">Contact Branches (Header Right)</Label>
               <p className="text-[11px] text-muted-foreground">
-                Leave empty to use the tenant&apos;s active branch phone numbers automatically.
+                Only contacts configured here by SuperAdmin are shown in the receipt header top-right. Leave empty to hide contacts.
               </p>
             </div>
             <Button
@@ -878,7 +877,7 @@ export function ReceiptTemplateEditor({
           </div>
           {template.contactBranches.length === 0 ? (
             <p className="rounded-lg border border-dashed border-border/80 bg-slate-50/60 px-3 py-2.5 text-[11px] text-muted-foreground">
-              No custom contact lines configured.
+              No receipt contacts configured. Top-right contacts will not be shown on bills.
             </p>
           ) : (
             <div className="space-y-2">
@@ -999,7 +998,12 @@ export function ReceiptTemplateEditor({
 
       <aside aria-label="Full bill live preview" className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-semibold text-[#111215]">Live Full Bill Preview</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold text-[#111215]">Live Full Bill Preview</p>
+            <Badge variant="outline" size="sm" className="border-slate-200 bg-white text-[10px] font-medium text-slate-600">
+              ISO A5 · 210 × 148 mm
+            </Badge>
+          </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
               type="button"

@@ -21,6 +21,8 @@ import {
   BOX_BORDER_THICKNESS,
   HEADER_RULE_THICKNESS,
   RECEIPT_CONTACTS_RIGHT_BORDER_MARGIN_PT,
+  RECEIPT_PAGE_HEIGHT_PT,
+  RECEIPT_PAGE_WIDTH_PT,
   SIGNATURE_LINE_THICKNESS,
   SUBHEADER_RULE_THICKNESS,
   consolidateReceiptItems,
@@ -30,7 +32,7 @@ import {
   formatReceiptFiscalYear,
   formatReceiptPaymentMethod,
   formatReceiptRemarks,
-  getReceiptConstantContacts,
+  resolveReceiptContacts,
 } from '@/features/receipts/services/receipt-pdf-generator';
 import { NextRequest } from 'next/server';
 import { GET as getReceiptPdfRoute } from '@/app/receipts/[receiptId]/pdf/route';
@@ -513,28 +515,47 @@ describe('5. PDF and Document Output', () => {
 
       const generatorSource = readWorkspaceFile('features', 'receipts', 'services', 'receipt-pdf-generator.ts');
       assert.ok(generatorSource.includes('const branchName = branch?.name || content.branch.name.trim();'));
-      assert.ok(generatorSource.includes('getReceiptConstantContacts()'));
-      assert.ok(generatorSource.includes('organizationConfig.branches'));
+      assert.equal(generatorSource.includes('getReceiptConstantContacts'), false);
+      assert.equal(generatorSource.includes('organizationConfig.branches'), false);
+      assert.equal(generatorSource.includes('tenantBranchContacts'), false);
       assert.ok(generatorSource.includes('सम्पर्क नम्बरहरू:'));
     });
 
-    test('aligns left-column labels vertically, formats fiscal year in Nepali digits, and includes constant organization contacts', async () => {
+    test('aligns left-column labels vertically, formats fiscal year in Nepali digits, and uses only SuperAdmin receipt contacts', async () => {
       assert.equal(formatReceiptFiscalYear('2083/84'), '२०८३/८४');
       assert.equal(formatReceiptFiscalYear('', '2082/83'), '२०८२/८३');
       assert.equal(formatReceiptFiscalYear('२०८३/८४'), '२०८३/८४');
 
-      const constantContacts = getReceiptConstantContacts();
+      assert.deepEqual(resolveReceiptContacts({}), []);
+      assert.deepEqual(resolveReceiptContacts({ contactBranches: [] }), []);
       assert.deepEqual(
-        constantContacts.map((branch) => branch.name),
-        ['हेटौंडा', 'चितवन', 'बीरगंज', 'काठमाडौं', 'पथलैया'],
+        resolveReceiptContacts({
+          showBranchContacts: false,
+          contactBranches: [{ name: 'भैरहवा', phoneNumbers: ['071-570088'] }],
+        }),
+        [],
+      );
+      assert.deepEqual(
+        resolveReceiptContacts({
+          showBranchContacts: true,
+          contactBranches: [
+            { name: 'भैरहवा', phoneNumbers: ['071-570088', '  '] },
+            { name: '', phoneNumbers: ['071-570386'] },
+            { name: 'खाली', phoneNumbers: [] },
+          ],
+        }),
+        [
+          { name: 'भैरहवा', phoneNumbers: ['071-570088'] },
+          { name: '', phoneNumbers: ['071-570386'] },
+        ],
       );
 
       const generatorSource = readWorkspaceFile('features', 'receipts', 'services', 'receipt-pdf-generator.ts');
       assert.equal(RECEIPT_CONTACTS_RIGHT_BORDER_MARGIN_PT, 108);
       assert.ok(generatorSource.includes('const contactX = PAGE_WIDTH - MARGIN - RECEIPT_CONTACTS_RIGHT_BORDER_MARGIN_PT;'));
       assert.ok(generatorSource.includes('const leftLabelOffset = Math.max('));
-      assert.ok(generatorSource.includes('measureLabeledDetailHeight(leftEntry, leftWidth - 20, 10, fonts, leftLabelOffset)'));
-      assert.ok(generatorSource.includes('drawLabeledDetail(page, leftEntry, MARGIN + 10, detailTop, leftWidth - 20, 10, fonts, layout.leftLabelOffset)'));
+      assert.ok(generatorSource.includes('measureLabeledDetailHeight(leftEntry, leftWidth - 16, DETAIL_FONT_SIZE, fonts, leftLabelOffset)'));
+      assert.ok(generatorSource.includes('drawLabeledDetail(page, leftEntry, MARGIN + 8, detailTop, leftWidth - 16, DETAIL_FONT_SIZE, fonts, layout.leftLabelOffset)'));
       assert.ok(generatorSource.includes('अक्षरेपी: ${formatAmountInNepaliWords(bill.content.total)} ।'));
       assert.ok(generatorSource.includes("formatReceiptCombinedRemarks(bill.content.paymentMethod, isGeneralBill ? '' : bill.content.note)"));
       assert.equal(generatorSource.includes('मू.अ.कर'), false);
@@ -565,10 +586,16 @@ describe('5. PDF and Document Output', () => {
       };
 
       const bytes = await createReceiptPdfBytes(noPhoneBranchBill, 1, {
-        branches: [{ name: 'sakha karyalaye', phoneNumbers: [] }],
+        branches: [{ name: 'sakha karyalaye', phoneNumbers: ['057-520670'] }],
         loadAsset,
       });
       assert.equal(new TextDecoder().decode(bytes.slice(0, 5)), '%PDF-');
+      const standardDoc = await PDFDocument.load(bytes);
+      assert.equal(RECEIPT_PAGE_WIDTH_PT, 595.28);
+      assert.equal(RECEIPT_PAGE_HEIGHT_PT, 419.53);
+      assert.ok(Math.abs(standardDoc.getPage(0).getWidth() - 595.28) < 0.01);
+      assert.ok(Math.abs(standardDoc.getPage(0).getHeight() - 419.53) < 0.01);
+      assert.equal(Buffer.from(bytes).toString('latin1').includes('057-520670'), false);
     });
 
     test('consolidates duplicate fee-head items matching sample receipt layout and splits on different rate or fiscal year', () => {
@@ -993,7 +1020,13 @@ describe('5. PDF and Document Output', () => {
         },
       );
       assert.equal(new TextDecoder().decode(membershipBytes.slice(0, 5)), '%PDF-');
-      assert.equal((await PDFDocument.load(membershipBytes)).getPageCount(), 1);
+      const lumbiniDoc = await PDFDocument.load(membershipBytes);
+      assert.equal(lumbiniDoc.getPageCount(), 1);
+      assert.ok(Math.abs(lumbiniDoc.getPage(0).getWidth() - 595.28) < 0.01);
+      assert.ok(
+        Math.abs(lumbiniDoc.getPage(0).getHeight() - 419.53) < 0.01,
+        `Expected exact A5 height 419.53, got ${lumbiniDoc.getPage(0).getHeight()}`,
+      );
 
       const generalBytes = await createReceiptPdfBytes(
         {

@@ -46,13 +46,7 @@ export const organizationConfig = {
   logoUrl: process.env.NEXT_PUBLIC_ORG_LOGO_URL?.trim() || undefined,
   ...organizationThemeDefaults,
   currencySymbol: 'Rs.',
-  branches: [
-    { name: 'हेटौंडा', phoneNumbers: ['०५७ ५२०६७०'] },
-    { name: 'चितवन', phoneNumbers: ['०५६ ५९५२०८'] },
-    { name: 'बीरगंज', phoneNumbers: ['०५१ ४१९१०१'] },
-    { name: 'काठमाडौं', phoneNumbers: ['०१ ५१९५४७७'] },
-    { name: 'पथलैया', phoneNumbers: ['९८४५०५९४७५'] },
-  ],
+  branches: [] as readonly OrganizationBranch[],
   featureFlags: {
     generalBilling: false,
   },

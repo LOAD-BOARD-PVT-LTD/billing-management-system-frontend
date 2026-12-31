@@ -178,7 +178,7 @@ export function resolveBillBranding(
             .map((phone) => phone.trim())
             .filter(Boolean),
         }))
-        .filter((branch) => branch.name.length > 0 && branch.phoneNumbers.length > 0)
+        .filter((branch) => branch.phoneNumbers.length > 0)
       : undefined
   );
   const email = (

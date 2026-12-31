@@ -705,9 +705,10 @@ describe('Lodbod Integration Fee Heads SuperAdmin Configuration', () => {
 
     const generatorSource = readWorkspaceFile('features', 'receipts', 'services', 'receipt-pdf-generator.ts');
     assert.ok(generatorSource.includes('isJpegBytes'));
-    assert.ok(generatorSource.includes('tenantBranchContacts'));
+    assert.equal(generatorSource.includes('tenantBranchContacts'), false);
     assert.ok(generatorSource.includes('brand.regionalOfficeText'));
-    assert.ok(generatorSource.includes('getReceiptConstantContacts()'));
+    assert.equal(generatorSource.includes('getReceiptConstantContacts'), false);
+    assert.ok(generatorSource.includes('resolveReceiptContacts'));
 
     const routeSource = readWorkspaceFile('app', 'receipts', '[receiptId]', 'pdf', 'route.ts');
     assert.ok(routeSource.includes('extractBrandingEntities'));
