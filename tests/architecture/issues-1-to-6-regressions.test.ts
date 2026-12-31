@@ -399,6 +399,7 @@ describe('Issues 1-6 & Frontend Optimization Regressions', () => {
 
     const nextConfigSource = readWorkspaceFile('next.config.ts');
     assert.ok(nextConfigSource.includes("output: 'standalone'"));
+    assert.ok(nextConfigSource.includes('process.env.VERCEL'));
     assert.ok(nextConfigSource.includes('poweredByHeader: false'));
     assert.ok(nextConfigSource.includes("allowedDevOrigins: ['13.140.58.43']"));
 
