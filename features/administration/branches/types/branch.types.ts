@@ -9,6 +9,7 @@ export type BranchFields = {
   contactPerson: string;
   billingEntityIds: string[];
   allowManualReceiptAmountOverride: boolean;
+  receiptStartNumber?: number;
   status: BranchStatus;
 };
 

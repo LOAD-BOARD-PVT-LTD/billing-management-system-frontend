@@ -1,5 +1,5 @@
 import type { OrganizationBranch } from '@/constants/organization';
-import type { ReceiptTemplatePreset } from '@/features/settings/api/grouped-settings.api';
+import type { ReceiptPageSize, ReceiptTemplatePreset } from '@/features/settings/api/grouped-settings.api';
 
 export type DocumentOrientation = 'portrait' | 'landscape';
 
@@ -23,6 +23,7 @@ export type CompanyBrandingOptions = {
   registrationNumber?: string;
   receiptTitle?: string;
   layout?: ReceiptTemplatePreset;
+  pageSize?: ReceiptPageSize;
   showLogo?: boolean;
   showPanNumber?: boolean;
   showRegistrationNumber?: boolean;

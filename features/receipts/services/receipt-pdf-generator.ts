@@ -6,6 +6,7 @@ import { fontasyFromUnicode } from '@/utils/fontasy-himali/fromUnicode';
 import { formatAmountInNepaliWords, formatDocumentCurrency, formatReceiptSerialNumber } from '@/shared/document-generation/utils/format-currency';
 import { DEFAULT_COMPANY_BRANDING } from '@/shared/document-generation/utils/resolve-bill-branding';
 import type { CompanyBrandingOptions } from '@/shared/document-generation/types/document.types';
+import { getDefaultReceiptPageSize, type ReceiptPageSize } from '@/features/settings/api/grouped-settings.api';
 import type { OrganizationBranch } from '@/constants/organization';
 import { formatDocumentNepaliDate, formatDocumentTime } from '@/shared/document-generation/utils/format-date';
 import { BILL_FOOTER_LABELS, getBillFooterDetails } from '@/shared/document-generation/utils/bill-footer';
@@ -254,6 +255,8 @@ export function formatReceiptCombinedRemarks(
 
 export const RECEIPT_PAGE_WIDTH_PT = 595.28;
 export const RECEIPT_PAGE_HEIGHT_PT = 419.53;
+export const RECEIPT_A4_PAGE_WIDTH_PT = 841.89;
+export const RECEIPT_A4_PAGE_HEIGHT_PT = 595.28;
 const PAGE_WIDTH = RECEIPT_PAGE_WIDTH_PT;
 const PAGE_HEIGHT = RECEIPT_PAGE_HEIGHT_PT;
 const MARGIN = 20;
@@ -888,27 +891,27 @@ function lumbiniReceiptLayout(
   const innerWidth = PAGE_WIDTH - LUMBINI_MARGIN * 2;
   const isGeneralBill = content.billingType === 'GENERAL';
   const frameTop = 14;
-  const logoCellWidth = 86;
-  const contactCellWidth = 128;
+  const logoCellWidth = 92;
+  const contactCellWidth = 148;
   const centerCellWidth = innerWidth - logoCellWidth - contactCellWidth;
 
   const englishLines = brand.organizationNameEnglish?.trim()
-    ? wrapText(brand.organizationNameEnglish.trim(), centerCellWidth - 14, 8.2, fonts)
+    ? wrapText(brand.organizationNameEnglish.trim(), centerCellWidth - 14, 9.2, fonts)
     : [];
   const addressLines = brand.officeAddress?.trim()
-    ? wrapText(brand.officeAddress.trim(), centerCellWidth - 14, 7.8, fonts)
+    ? wrapText(brand.officeAddress.trim(), centerCellWidth - 14, 8.8, fonts)
     : [];
   const emailLine = brand.email?.trim() ? `Email: ${brand.email.trim()}` : '';
   const contactLines = formatLumbiniContactLines(resolveReceiptContacts(brand));
 
   const centerTextHeight = 8
     + (brand.showRegistrationNumber !== false && brand.registrationNumber ? 10.5 : 0)
-    + 17
-    + englishLines.length * 11
-    + addressLines.length * 10.5
-    + (emailLine ? 10 : 0)
+    + 20
+    + englishLines.length * 12
+    + addressLines.length * 11.5
+    + (emailLine ? 10.5 : 0)
     + 8;
-  const contactTextHeight = contactLines.length > 0 ? 8 + 12 + contactLines.length * 10.5 + 8 : 0;
+  const contactTextHeight = contactLines.length > 0 ? 8 + 13 + contactLines.length * 11.5 + 8 : 0;
   const headerHeight = Math.max(76, centerTextHeight, contactTextHeight);
 
   const metaStripTop = frameTop + headerHeight;
@@ -1136,29 +1139,29 @@ function drawLumbiniReceipt(
       false,
       BODY_COLOR,
     );
-    headerCursor += 10.5;
+    headerCursor += 20;
   }
   drawLineText(page, brand.name, centerTextX, headerCursor, 13.5, fonts, true, LUMBINI_PRIMARY);
-  headerCursor += 17;
+  headerCursor += 20;
   for (const line of layout.englishLines) {
-    drawLineText(page, line, centerTextX, headerCursor, 8.2, fonts, false, BODY_COLOR);
-    headerCursor += 11;
+    drawLineText(page, line, centerTextX, headerCursor, 9.2, fonts, false, BODY_COLOR);
+    headerCursor += 12;
   }
   for (const line of layout.addressLines) {
-    drawLineText(page, line, centerTextX, headerCursor, 7.8, fonts, false, BODY_COLOR);
-    headerCursor += 10.5;
+    drawLineText(page, line, centerX, headerCursor, 8.8, fonts, false, BODY_COLOR);
+    headerCursor += 11.5;
   }
   if (layout.emailLine) {
-    drawLineText(page, layout.emailLine, centerTextX, headerCursor, 7.4, fonts, false, BODY_COLOR);
+    drawLineText(page, layout.emailLine, centerTextX, headerCursor, 8.2, fonts, false, BODY_COLOR);
   }
 
   if (layout.contactLines.length > 0) {
     let contactCursor = layout.frameTop + 8;
     drawLineText(page, 'कार्यालय सम्पर्क :', contactCellX + 8, contactCursor, 8, fonts, true, LUMBINI_PRIMARY);
-    contactCursor += 12;
+    contactCursor += 13;
     for (const line of layout.contactLines) {
-      drawLineText(page, line, contactCellX + 8, contactCursor, 7.4, fonts, false, BODY_COLOR);
-      contactCursor += 10.5;
+      drawLineText(page, line, contactCellX + 8, contactCursor, 8.4, fonts, false, BODY_COLOR);
+      contactCursor += 11.5;
     }
   }
 
@@ -1625,12 +1628,13 @@ export async function createReceiptPdfBytes(
   const resolvedBranches = options.branches ?? [];
   const resolvedBrand: CompanyBrandingOptions = { ...DEFAULT_COMPANY_BRANDING, ...(options.branding ?? {}) };
   const isLumbiniLayout = resolvedBrand.layout === 'lumbini_official';
-  const pageHeight = isLumbiniLayout
+  const resolvedPageSize: ReceiptPageSize = resolvedBrand.pageSize ?? getDefaultReceiptPageSize(resolvedBrand.layout ?? 'classic_standard');
+  const basePageHeight = isLumbiniLayout
     ? lumbiniReceiptLayout(bill, fonts, resolvedBrand).pageHeight
     : receiptLayout(bill, fonts).pageHeight;
   const viewedAt = new Date().toISOString();
   for (let copy = 0; copy < copyCount; copy += 1) {
-    const page = pdf.addPage([PAGE_WIDTH, pageHeight]);
+    const page = pdf.addPage([PAGE_WIDTH, basePageHeight]);
     if (isLumbiniLayout) {
       drawLumbiniReceipt(
         page,
@@ -1659,6 +1663,16 @@ export async function createReceiptPdfBytes(
         options.showCopyLabel !== false,
         viewedAt,
       );
+    }
+    if (resolvedPageSize === 'A4') {
+      const a4Scale = RECEIPT_A4_PAGE_WIDTH_PT / PAGE_WIDTH;
+      page.scaleContent(a4Scale, a4Scale);
+      const scaledHeight = basePageHeight * a4Scale;
+      const targetHeight = Math.max(RECEIPT_A4_PAGE_HEIGHT_PT, scaledHeight);
+      page.setSize(RECEIPT_A4_PAGE_WIDTH_PT, targetHeight);
+      if (targetHeight > scaledHeight) {
+        page.translateContent(0, targetHeight - scaledHeight);
+      }
     }
   }
 

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Building2,
@@ -27,13 +27,19 @@ import { OrganizationFormPanel } from '@/features/platform/components/Organizati
 import { LodbodFeeHeadsControl } from '@/features/platform/components/LodbodFeeHeadsControl';
 import { PlatformFeatureManagement } from '@/features/platform/components/PlatformFeatureManagement';
 import { ReceiptTemplateControl } from '@/features/platform/components/ReceiptTemplateControl';
+import { TenantSanghCodeControl } from '@/features/platform/components/TenantSanghCodeControl';
 import { TenantLogoAvatar } from '@/features/platform/components/TenantLogoAvatar';
 import { usePlatformOverview } from '@/features/platform/hooks/usePlatformOverview';
 import type {
   PlatformFeatureFlag,
   PlatformOrganizationSummary,
 } from '@/features/platform/types/platform.types';
-import type { GroupedSettingsContent } from '@/features/settings/api/grouped-settings.api';
+import {
+  normalizeScopedSanghBranch,
+  type GroupedSettingsContent,
+} from '@/features/settings/api/grouped-settings.api';
+import { useGroupedSettingsQuery } from '@/features/settings/hooks/useGroupedSettings';
+import { derivePlatformFeatures } from '@/features/platform/utils/derive-platform-tenants';
 import { resolvePublicFileUrl } from '@/shared/files';
 import { cn } from '@/utils/cn';
 
@@ -341,6 +347,10 @@ function OrganizationConfigSection({ settings }: { settings?: GroupedSettingsCon
           <dd className="mt-1 text-sm font-medium">{settings?.SanghBranch || 'Not scoped'}</dd>
         </div>
         <div className="rounded-lg bg-slate-50 p-3">
+          <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Sangh Code</dt>
+          <dd className="mt-1 font-mono text-sm font-medium">{settings?.sanghCode || 'Not configured'}</dd>
+        </div>
+        <div className="rounded-lg bg-slate-50 p-3">
           <dt className="text-[10px] uppercase tracking-wide text-muted-foreground">VAT Configuration</dt>
           <dd className="mt-1 text-sm font-medium">
             {settings?.vat.enabled ? `Enabled (${settings.vat.rate}%)` : 'Disabled'}
@@ -458,13 +468,25 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
   const organization = organizations.find((item) => item.id === organizationId);
   const organizationBranch = organization
     ? (
-      organization.sanghBranch?.trim()
-      || groupedSettings?.settings.SanghBranch?.trim()
-      || organization.branches.find((b) => b.status === 'ACTIVE')?.name?.trim()
-      || organization.branches[0]?.name?.trim()
+      normalizeScopedSanghBranch(organization.sanghBranch)
+      || normalizeScopedSanghBranch(groupedSettings?.settings.SanghBranch)
+      || normalizeScopedSanghBranch(organization.branches.find((b) => b.status === 'ACTIVE')?.name)
+      || normalizeScopedSanghBranch(organization.branches[0]?.name)
       || undefined
     )
     : undefined;
+
+  const organizationSettingsQuery = useGroupedSettingsQuery(undefined, {
+    sanghBranch: organizationBranch,
+    enabled: Boolean(organizationBranch),
+    requireFullDocument: true,
+  });
+
+  const effectiveSettings = organizationBranch ? organizationSettingsQuery.data?.settings : groupedSettings?.settings;
+  const effectiveFeatures = useMemo(
+    () => (organizationBranch ? derivePlatformFeatures(effectiveSettings) : features),
+    [effectiveSettings, features, organizationBranch],
+  );
 
   if (isLoading) {
     return (
@@ -553,10 +575,15 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
               variant="outline"
               size="sm"
               className="gap-1.5"
-              onClick={() => void reloadAll()}
-              disabled={isRefreshing}
+              onClick={() => {
+                void reloadAll();
+                if (organizationBranch) {
+                  void organizationSettingsQuery.refetch();
+                }
+              }}
+              disabled={isRefreshing || organizationSettingsQuery.isFetching}
             >
-              <RefreshCw className={cn('h-3.5 w-3.5', isRefreshing && 'animate-spin')} aria-hidden="true" />
+              <RefreshCw className={cn('h-3.5 w-3.5', (isRefreshing || organizationSettingsQuery.isFetching) && 'animate-spin')} aria-hidden="true" />
               Refresh
             </Button>
             <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={handleApplyContext}>
@@ -608,14 +635,24 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
           {view === 'overview' ? (
             <OrganizationOverview
               organization={organization}
-              features={features}
-              settings={groupedSettings?.settings}
+              features={effectiveFeatures}
+              settings={effectiveSettings}
             />
           ) : null}
-          {view === 'features' ? <PlatformFeatureManagement compact /> : null}
+          {view === 'features' ? (
+            <PlatformFeatureManagement
+              compact
+              sanghBranch={organizationBranch}
+              organizationName={organization.name}
+            />
+          ) : null}
           {view === 'configuration' ? (
             <div className="space-y-4">
-              <OrganizationConfigSection settings={groupedSettings?.settings} />
+              <OrganizationConfigSection settings={effectiveSettings} />
+              <TenantSanghCodeControl
+                sanghBranch={organizationBranch}
+                organizationName={organization.name}
+              />
               <ReceiptTemplateControl
                 organizationName={organization.name}
                 officeAddress={organization.address}
@@ -645,21 +682,21 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
                 <div className="mt-4 grid gap-3 sm:grid-cols-3">
                   <div className="rounded-lg bg-slate-50 p-3">
                     <p className="text-[11px] text-muted-foreground">TQMS Sangh Branch</p>
-                    <p className="mt-1 text-sm font-medium">{groupedSettings?.settings.SanghBranch || 'All branches'}</p>
+                    <p className="mt-1 text-sm font-medium">{effectiveSettings?.SanghBranch || 'All branches'}</p>
                   </div>
                   <div className="rounded-lg bg-slate-50 p-3">
                     <p className="text-[11px] text-muted-foreground">SMS Notification Gateway</p>
                     <p className="mt-1 text-sm font-medium">
-                      {groupedSettings?.settings.smsSettings.enabled
-                        ? `${groupedSettings.settings.smsSettings.provider.toUpperCase()} · Active`
+                      {effectiveSettings?.smsSettings.enabled
+                        ? `${effectiveSettings.smsSettings.provider.toUpperCase()} · Active`
                         : 'Disabled'}
                     </p>
                   </div>
                   <div className="rounded-lg bg-slate-50 p-3">
                     <p className="text-[11px] text-muted-foreground">Lodbod API Fee Heads</p>
                     <p className="mt-1 text-sm font-medium">
-                      {groupedSettings?.settings.lodbodIntegration.restrictFeeHeads
-                        ? `Restricted (${groupedSettings.settings.lodbodIntegration.allowedFeeHeadIds.length} selected)`
+                      {effectiveSettings?.lodbodIntegration.restrictFeeHeads
+                        ? `Restricted (${effectiveSettings.lodbodIntegration.allowedFeeHeadIds.length} selected)`
                         : 'All active fee heads'}
                     </p>
                   </div>
@@ -673,7 +710,7 @@ export function OrganizationWorkspace({ view }: { view: OrganizationView }) {
             </div>
           ) : null}
           {view === 'security' ? (
-            <OrganizationSecuritySection organization={organization} settings={groupedSettings?.settings} />
+            <OrganizationSecuritySection organization={organization} settings={effectiveSettings} />
           ) : null}
           {view === 'audit-logs' ? <AuditLogsConsole branch={organizationBranch} /> : null}
         </>

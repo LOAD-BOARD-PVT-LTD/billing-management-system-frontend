@@ -27,8 +27,14 @@ import {
   uploadTenantSanghLogo,
 } from '@/features/platform/api/platform-logo.api';
 import { ReceiptTemplateEditor } from '@/features/platform/components/ReceiptTemplateEditor';
-import type { ReceiptTemplateSettings } from '@/features/settings/api/grouped-settings.api';
+import {
+  normalizeSanghCode,
+  sanitizeSanghCodeInput,
+  validateSanghCode,
+  type ReceiptTemplateSettings,
+} from '@/features/settings/api/grouped-settings.api';
 import { validateReceiptTemplateSettings } from '@/features/settings/api/receipt-template.api';
+import { useGroupedSettingsQuery } from '@/features/settings/hooks/useGroupedSettings';
 import { useReceiptTemplateSettings } from '@/features/settings/hooks/useReceiptTemplateSettings';
 import { bootstrapKeys, settingsKeys } from '@/lib/query/query-keys';
 import {
@@ -134,6 +140,35 @@ export function OrganizationFormPanel({
     enabled: canEditReceiptTemplate,
     sanghBranch: effectiveSanghBranch || undefined,
   });
+  const sanghCodeQuery = useGroupedSettingsQuery(
+    (doc) => doc.settings.sanghCode ?? '',
+    {
+      enabled: canEditReceiptTemplate,
+      sanghBranch: effectiveSanghBranch || undefined,
+    },
+  );
+  const [sanghCodeDraftState, setSanghCodeDraftState] = useState<{
+    tenantKey: string;
+    value: string;
+  } | null>(null);
+  const savedSanghCode = normalizeSanghCode(sanghCodeQuery.data ?? '');
+  const activeSanghCode = (
+    sanghCodeDraftState && sanghCodeDraftState.tenantKey === templateTenantKey
+      ? sanghCodeDraftState.value
+      : savedSanghCode
+  );
+  const normalizedActiveSanghCode = normalizeSanghCode(activeSanghCode);
+  const hasUnsavedSanghCodeChange = Boolean(
+    canEditReceiptTemplate
+    && sanghCodeDraftState
+    && sanghCodeDraftState.tenantKey === templateTenantKey
+    && normalizedActiveSanghCode !== savedSanghCode,
+  );
+  const sanghCodeInlineError = (
+    canEditReceiptTemplate && (hasUnsavedSanghCodeChange || activeSanghCode.length > 0)
+      ? validateSanghCode(activeSanghCode)
+      : null
+  );
   const [templateDraftState, setTemplateDraftState] = useState<{
     tenantKey: string;
     value: ReceiptTemplateSettings;
@@ -257,6 +292,13 @@ export function OrganizationFormPanel({
     }
 
     if (canEditReceiptTemplate) {
+      if (hasUnsavedSanghCodeChange || activeSanghCode.length > 0) {
+        const codeError = validateSanghCode(activeSanghCode);
+        if (codeError) {
+          setFormError(codeError);
+          return;
+        }
+      }
       const templateValidationError = validateReceiptTemplateSettings(activeTemplate);
       if (templateValidationError) {
         setFormError(templateValidationError);
@@ -321,9 +363,14 @@ export function OrganizationFormPanel({
 
       if (canEditReceiptTemplate) {
         const shouldClearSettingsLogo = !resolvedLogoUrl && (logoRemoved || Boolean(initialLogoUrl));
+        const nextSanghCode = normalizedActiveSanghCode || undefined;
         try {
-          await templateQuery.save(activeTemplate, { clearLogoUrl: shouldClearSettingsLogo });
+          await templateQuery.save(activeTemplate, {
+            clearLogoUrl: shouldClearSettingsLogo,
+            ...(nextSanghCode ? { sanghCode: nextSanghCode } : {}),
+          });
           setTemplateDraftState(null);
+          setSanghCodeDraftState(null);
         } catch (templateError) {
           const message = templateError instanceof Error ? templateError.message : 'Unable to save receipt template.';
           setFormError(`Organization details saved, but receipt template save failed: ${message}`);
@@ -534,6 +581,49 @@ export function OrganizationFormPanel({
                 Links this primary organization&apos;s logo, name, and address to the matching tenant login and receipts.
               </p>
             </div>
+
+            {mode === 'edit' && canEditReceiptTemplate ? (
+              <div className="space-y-1.5 sm:col-span-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Label htmlFor="platform-org-sangh-code">Tenant Sangh Code (sanghCode)</Label>
+                  {savedSanghCode ? (
+                    <Badge variant="outline" size="sm" className="border-emerald-200 bg-emerald-50 text-[10px] text-emerald-800">
+                      Configured: {savedSanghCode}
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" size="sm" className="border-amber-200 bg-amber-50 text-[10px] text-amber-900">
+                      Not set
+                    </Badge>
+                  )}
+                </div>
+                <Input
+                  id="platform-org-sangh-code"
+                  value={activeSanghCode}
+                  disabled={isBusy}
+                  maxLength={16}
+                  aria-invalid={Boolean(sanghCodeInlineError)}
+                  onChange={(event) => {
+                    if (formError) setFormError(null);
+                    setSanghCodeDraftState({
+                      tenantKey: templateTenantKey,
+                      value: sanitizeSanghCodeInput(event.target.value),
+                    });
+                  }}
+                  placeholder="e.g. NRB, LMB, PKR"
+                  className="max-w-xs font-mono text-xs uppercase tracking-wider"
+                />
+                {sanghCodeInlineError ? (
+                  <p role="alert" className="text-xs text-destructive">{sanghCodeInlineError}</p>
+                ) : (
+                  <p className="text-[11px] text-muted-foreground">
+                    Saved in <code className="font-mono text-[10px]">SettingResource.inner_content.sanghCode</code> for member creation. Preview:{' '}
+                    <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px]">
+                      {(normalizedActiveSanghCode && !validateSanghCode(activeSanghCode) ? normalizedActiveSanghCode : 'CODE')}-BRANCH-1
+                    </code>
+                  </p>
+                )}
+              </div>
+            ) : null}
 
             <div className="space-y-1.5">
               <Label htmlFor="platform-org-pan">PAN Number</Label>

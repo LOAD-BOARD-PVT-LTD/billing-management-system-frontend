@@ -1,29 +1,38 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createElement } from 'react';
+import { createElement, type ComponentProps, type ComponentType } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NextRequest } from 'next/server';
 
 import { GET as getReceiptPdfRoute } from '@/app/receipts/[receiptId]/pdf/route';
+import { AuthProvider } from '@/contexts/auth-context';
+import { TenantProvider } from '@/contexts/tenant-context';
 import { extractResolvedLogoUrl } from '@/features/bootstrap/api/bootstrap.api';
 import {
   TENANT_LOGO_MAX_SIZE_BYTES,
   uploadTenantSanghLogo,
 } from '@/features/platform/api/platform-logo.api';
 import { OrganizationFormPanel } from '@/features/platform/components/OrganizationFormPanel';
+import { PlatformFeatureManagement } from '@/features/platform/components/PlatformFeatureManagement';
 import { ReceiptTemplateEditor } from '@/features/platform/components/ReceiptTemplateEditor';
+import { TenantSanghCodeControl } from '@/features/platform/components/TenantSanghCodeControl';
 import {
   DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
   LUMBINI_DEFAULT_NOTICE_LINES,
   fetchGroupedSettingsDocument,
   normalizeReceiptTemplateRecord,
+  normalizeSanghCode,
+  sanitizeSanghCodeInput,
+  saveTenantSanghCode,
   updateGroupedSettingsSection,
+  validateSanghCode,
 } from '@/features/settings/api/grouped-settings.api';
 import {
   saveReceiptTemplateSettings,
   validateReceiptTemplateSettings,
 } from '@/features/settings/api/receipt-template.api';
 import { clearInFlightGetRequests } from '@/lib/api/request';
+import { Role } from '@/types/auth';
 import { assertNoForbiddenPatterns, readWorkspaceFile } from '@/tests/helpers/source-assertions';
 import { assertContainsText, assertExcludesText, renderComponentHtml } from '@/tests/helpers/ui-test-utils';
 
@@ -298,6 +307,7 @@ describe('Milestone 2: SuperAdmin Edit Tenant, Tenant Sangh Logo Upload & Embedd
     );
 
     assertContainsText(assignedEditHtml, 'Billing Receipt Template');
+    assertContainsText(assignedEditHtml, 'Tenant Sangh Code');
     assertContainsText(assignedEditHtml, 'Live Full Bill Preview');
     assertExcludesText(assignedEditHtml, 'Assign a Sangh tenant');
 
@@ -343,6 +353,10 @@ describe('Milestone 2: SuperAdmin Edit Tenant, Tenant Sangh Logo Upload & Embedd
       noticeLines: [...LUMBINI_DEFAULT_NOTICE_LINES, '   ', 'Extra line'],
     });
     assert.equal(normalized.layout, 'lumbini_official');
+    assert.equal(normalized.pageSize, 'A4');
+    assert.equal(normalizeReceiptTemplateRecord({ layout: 'classic_standard' }).pageSize, 'A5');
+    assert.equal(normalizeReceiptTemplateRecord({ layout: 'lumbini_official', pageSize: 'A5' }).pageSize, 'A5');
+    assert.equal(normalizeReceiptTemplateRecord({ layout: 'classic_standard', pageSize: 'A4' }).pageSize, 'A4');
     assert.equal(normalized.organizationNameEnglish, 'Lumbini Truck Transport Entrepreneurs Association');
     assert.equal(normalized.emailOverride, 'lumbiniyatayat@gmail.com');
     assert.equal(normalized.showWatermark, true);
@@ -391,6 +405,7 @@ describe('Milestone 2: SuperAdmin Edit Tenant, Tenant Sangh Logo Upload & Embedd
         {
           ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
           layout: 'lumbini_official',
+          pageSize: 'A4',
           organizationNameEnglish: 'Lumbini Truck Transport Entrepreneurs Association',
           emailOverride: 'lumbiniyatayat@gmail.com',
           showWatermark: true,
@@ -401,12 +416,14 @@ describe('Milestone 2: SuperAdmin Edit Tenant, Tenant Sangh Logo Upload & Embedd
         'Lumbini-sangh',
       );
       assert.equal(saved.settings.layout, 'lumbini_official');
+      assert.equal(saved.settings.pageSize, 'A4');
       assert.equal(saved.settings.noticeLines.length, 4);
       const putRequest = requests.find((entry) => entry.method === 'PUT');
       const putPayload = JSON.parse(putRequest?.body ?? '{}') as {
         inner_content?: { receipts?: { template?: Record<string, unknown> } };
       };
       assert.equal(putPayload.inner_content?.receipts?.template?.layout, 'lumbini_official');
+      assert.equal(putPayload.inner_content?.receipts?.template?.pageSize, 'A4');
       assert.equal(
         putPayload.inner_content?.receipts?.template?.organizationNameEnglish,
         'Lumbini Truck Transport Entrepreneurs Association',
@@ -428,6 +445,7 @@ describe('Milestone 2: SuperAdmin Edit Tenant, Tenant Sangh Logo Upload & Embedd
         template: {
           ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
           layout: 'lumbini_official',
+          pageSize: 'A4',
           organizationNameEnglish: 'Lumbini Truck Transport Entrepreneurs Association',
           emailOverride: 'lumbiniyatayat@gmail.com',
           showWatermark: true,
@@ -445,6 +463,8 @@ describe('Milestone 2: SuperAdmin Edit Tenant, Tenant Sangh Logo Upload & Embedd
     );
 
     assertContainsText(lumbiniPreviewHtml, 'Live Full Bill Preview');
+    assertContainsText(lumbiniPreviewHtml, 'Default Page Size');
+    assertContainsText(lumbiniPreviewHtml, 'ISO A4 · 297 × 210 mm');
     assertContainsText(lumbiniPreviewHtml, 'Lumbini Official');
     assertContainsText(lumbiniPreviewHtml, 'Preview Real PDF');
     assertContainsText(lumbiniPreviewHtml, 'Lumbini Truck Transport Entrepreneurs Association');
@@ -459,14 +479,29 @@ describe('Milestone 2: SuperAdmin Edit Tenant, Tenant Sangh Logo Upload & Embedd
     assertContainsText(lumbiniPreviewHtml, 'दस्तखत गर्ने');
     assertContainsText(lumbiniPreviewHtml, 'शुल्क विवरण');
     assertContainsText(lumbiniPreviewHtml, 'अवधि');
+
+    const a5PreviewHtml = renderComponentHtml(
+      createElement(ReceiptTemplateEditor, {
+        template: {
+          ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
+          layout: 'classic_standard',
+          pageSize: 'A5',
+        },
+        onChange: () => {},
+        organizationName: 'नारायणी यातायात व्यवसायी संघ',
+      }),
+    );
+    assertContainsText(a5PreviewHtml, 'ISO A5 · 210 × 148 mm');
   });
 
   it('enforces Platform UI invariants, deferred upload, partial-failure handling, and Workspace sanghBranch wiring', () => {
     for (const file of [
       ['features', 'platform', 'components', 'ReceiptTemplateEditor.tsx'],
       ['features', 'platform', 'components', 'ReceiptTemplateControl.tsx'],
+      ['features', 'platform', 'components', 'TenantSanghCodeControl.tsx'],
       ['features', 'platform', 'components', 'OrganizationFormPanel.tsx'],
       ['features', 'platform', 'components', 'OrganizationWorkspace.tsx'],
+      ['features', 'platform', 'components', 'PlatformSettingsConsole.tsx'],
     ] as const) {
       const source = readWorkspaceFile(...file);
       assertNoForbiddenPatterns(
@@ -509,6 +544,124 @@ describe('Milestone 2: SuperAdmin Edit Tenant, Tenant Sangh Logo Upload & Embedd
 
     const groupedHookSource = readWorkspaceFile('features', 'settings', 'hooks', 'useGroupedSettings.ts');
     assert.ok(groupedHookSource.includes('bypassBootstrapCache'), 'Explicit sanghBranch must bypass active bootstrap cache');
+  });
+
+  it('normalizes, validates, preserves across sibling saves, and renders TenantSanghCodeControl cleanly', async () => {
+    assert.equal(normalizeSanghCode('  lmb  '), 'LMB');
+    assert.equal(sanitizeSanghCodeInput('pkr-01!@#extra12345'), 'PKR-01EXTRA12345');
+    assert.equal(validateSanghCode('NRB'), null);
+    assert.equal(validateSanghCode('LMB'), null);
+    assert.equal(validateSanghCode('PKR-01'), null);
+    assert.match(validateSanghCode('') ?? '', /required/iu);
+    assert.match(validateSanghCode('A') ?? '', /2–16/iu);
+
+    const requests: Array<{ method: string; sanghHeader: string; tenantHeader: string; body?: string }> = [];
+    const restore = setupMockFetch(async (_input, init) => {
+      const method = init?.method ?? 'GET';
+      requests.push({
+        method,
+        sanghHeader: readHeader(init?.headers, 'x-sangh-branch'),
+        tenantHeader: readHeader(init?.headers, 'x-tenant-id'),
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      if (method === 'GET') {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 92,
+              resource_name: 'SettingResource',
+              inner_content: {
+                schemaVersion: 1,
+                sanghCode: 'lmb',
+                logoUrl: '/files/lumbini-logo.png',
+                integrations: { tqms: { SanghBranch: 'Lumbini-sangh' } },
+                billing: { generalBilling: { enabled: false } },
+                receipts: { template: { ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS, layout: 'lumbini_official', pageSize: 'A4' } },
+              },
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('', { status: 200 });
+    });
+
+    try {
+      const doc = await fetchGroupedSettingsDocument('Lumbini-sangh');
+      assert.equal(doc.settings.sanghCode, 'LMB');
+
+      // Sibling General Billing update must preserve inner_content.sanghCode on PUT
+      await updateGroupedSettingsSection(
+        (current) => ({ ...current, generalBilling: { enabled: true } }),
+        { sanghBranch: 'Lumbini-sangh' },
+      );
+      const siblingPut = requests.find((entry) => entry.method === 'PUT');
+      const siblingBody = JSON.parse(siblingPut?.body ?? '{}') as {
+        inner_content?: {
+          sanghCode?: string;
+          billing?: { generalBilling?: { enabled?: boolean } };
+          logoUrl?: string;
+        };
+      };
+      assert.equal(siblingBody.inner_content?.sanghCode, 'LMB');
+      assert.equal(siblingBody.inner_content?.billing?.generalBilling?.enabled, true);
+      assert.equal(siblingBody.inner_content?.logoUrl, '/files/lumbini-logo.png');
+
+      // saveTenantSanghCode updates sanghCode with tenant headers and preserves sibling sections
+      const updated = await saveTenantSanghCode('lmb-01', 'Lumbini-sangh');
+      assert.equal(updated.sanghCode, 'LMB-01');
+      const codePuts = requests.filter((entry) => entry.method === 'PUT');
+      const lastPut = codePuts[codePuts.length - 1];
+      const lastBody = JSON.parse(lastPut?.body ?? '{}') as {
+        inner_content?: {
+          sanghCode?: string;
+          logoUrl?: string;
+          receipts?: { template?: { layout?: string } };
+        };
+      };
+      assert.equal(lastPut?.sanghHeader, 'Lumbini-sangh');
+      assert.equal(lastPut?.tenantHeader, 'Lumbini-sangh');
+      assert.equal(lastBody.inner_content?.sanghCode, 'LMB-01');
+      assert.equal(lastBody.inner_content?.logoUrl, '/files/lumbini-logo.png');
+      assert.equal(lastBody.inner_content?.receipts?.template?.layout, 'lumbini_official');
+    } finally {
+      restore();
+    }
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const controlHtml = renderComponentHtml(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(
+          AuthProvider as ComponentType<Omit<ComponentProps<typeof AuthProvider>, 'children'>>,
+          {
+            initialUser: {
+              id: 'sa-1',
+              email: 'superadmin@lodbod.com',
+              name: 'SuperAdmin',
+              role: Role.SuperAdmin,
+            },
+          },
+          createElement(
+            TenantProvider,
+            null,
+            createElement(TenantSanghCodeControl, {
+              sanghBranch: 'Lumbini-sangh',
+              organizationName: 'लुम्बिनी ट्रक यातायात व्यवसायी संघ',
+            }),
+          ),
+        ),
+      ),
+    );
+    assertContainsText(controlHtml, 'Tenant Sangh Code (sanghCode)');
+    assertContainsText(controlHtml, 'Save Sangh Code');
+    assertContainsText(controlHtml, 'Member number format preview:');
+
+    const workspaceSource = readWorkspaceFile('features', 'platform', 'components', 'OrganizationWorkspace.tsx');
+    assert.ok(workspaceSource.includes('<TenantSanghCodeControl'));
+    const settingsSource = readWorkspaceFile('features', 'platform', 'components', 'PlatformSettingsConsole.tsx');
+    assert.ok(settingsSource.includes('<TenantSanghCodeControl'));
   });
 
   it('GET /receipts/[receiptId]/pdf reads settingsResolved.logoUrl fallback alongside receipts.template', async () => {
@@ -622,5 +775,132 @@ describe('Milestone 2: SuperAdmin Edit Tenant, Tenant Sangh Logo Upload & Embedd
         process.env.API_PROXY_TARGET = originalApiTarget;
       }
     }
+  });
+
+  it('scopes feature entitlements and multi-tenant SettingResource saves away from global "all" context', async () => {
+    const requests: Array<{ method: string; url: string; sanghHeader: string; tenantHeader: string; body?: string }> = [];
+    const multiTenantRows = [
+      {
+        id: 13,
+        resource_name: 'SettingResource',
+        sanghBranch: 'Loadboard sthaniya',
+        inner_content: {
+          schemaVersion: 1,
+          sanghCode: 'ORG',
+          sanghBranch: 'Loadboard sthaniya',
+          integrations: { tqms: { SanghBranch: 'Loadboard sthaniya' } },
+          billing: {
+            vat: { enabled: true, rate: 13, billingEntityIds: ['10'] },
+            generalBilling: { enabled: true },
+          },
+          receipts: { template: { ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS, layout: 'compact_thermal' } },
+        },
+      },
+      {
+        id: 14,
+        resource_name: 'SettingResource',
+        sanghBranch: 'Lumbini Truck Yatayat Byawasayi Sangh',
+        inner_content: {
+          schemaVersion: 1,
+          sanghCode: 'LB',
+          sanghBranch: 'Lumbini Truck Yatayat Byawasayi Sangh',
+          integrations: { tqms: { SanghBranch: 'Lumbini Truck Yatayat Byawasayi Sangh' } },
+          billing: {
+            vat: { enabled: false, rate: 13, billingEntityIds: ['14'] },
+            generalBilling: { enabled: false },
+          },
+        },
+      },
+    ];
+
+    const restore = setupMockFetch(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      requests.push({
+        method,
+        url,
+        sanghHeader: readHeader(init?.headers, 'x-sangh-branch'),
+        tenantHeader: readHeader(init?.headers, 'x-tenant-id'),
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      if (method === 'GET') {
+        return new Response(JSON.stringify(multiTenantRows), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('', { status: 200 });
+    });
+
+    try {
+      // Unscoped "all" must never treat "all" as a literal tenant name or drop grouped rows
+      const allDoc = await fetchGroupedSettingsDocument('all');
+      assert.equal(allDoc.resourceId, '13');
+      assert.equal(allDoc.settings.SanghBranch, 'Loadboard sthaniya');
+      assert.notEqual(allDoc.settings.SanghBranch.toLowerCase(), 'all');
+      assert.equal(allDoc.settings.sanghCode, 'ORG');
+
+      // Scoped General Billing toggle for Loadboard sthaniya must PUT id 13 (never POST) and preserve sanghCode
+      await updateGroupedSettingsSection(
+        (current) => ({ ...current, generalBilling: { enabled: false } }),
+        { sanghBranch: 'Loadboard sthaniya' },
+      );
+      assert.equal(
+        requests.some((entry) => entry.method === 'POST'),
+        false,
+        'Must not POST create/SettingResource when grouped row 13 exists',
+      );
+      const putReq = requests.find((entry) => entry.method === 'PUT');
+      assert.ok(putReq, 'Expected PUT update request for SettingResource');
+      assert.ok(putReq.url.includes('/update/SettingResource/13'), `Unexpected PUT URL: ${putReq.url}`);
+      assert.equal(putReq.sanghHeader, 'Loadboard sthaniya');
+      assert.equal(putReq.tenantHeader, 'Loadboard sthaniya');
+      const putBody = JSON.parse(putReq.body ?? '{}') as {
+        id?: number;
+        inner_content?: {
+          sanghCode?: string;
+          billing?: { generalBilling?: { enabled?: boolean } };
+          receipts?: { template?: { layout?: string } };
+        };
+      };
+      assert.equal(putBody.id, 13);
+      assert.equal(putBody.inner_content?.sanghCode, 'ORG');
+      assert.equal(putBody.inner_content?.billing?.generalBilling?.enabled, false);
+      assert.equal(putBody.inner_content?.receipts?.template?.layout, 'compact_thermal');
+    } finally {
+      restore();
+    }
+
+    const workspaceSource = readWorkspaceFile('features', 'platform', 'components', 'OrganizationWorkspace.tsx');
+    assert.ok(workspaceSource.includes('sanghBranch={organizationBranch}'));
+    assert.ok(workspaceSource.includes('organizationName={organization.name}'));
+    assert.ok(workspaceSource.includes('useGroupedSettingsQuery(undefined, {'));
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const allContextHtml = renderComponentHtml(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(
+          AuthProvider as ComponentType<Omit<ComponentProps<typeof AuthProvider>, 'children'>>,
+          {
+            initialUser: {
+              id: 'sa-1',
+              email: 'superadmin@lodbod.com',
+              name: 'SuperAdmin',
+              role: Role.SuperAdmin,
+              sanghBranch: 'all',
+            },
+          },
+          createElement(
+            TenantProvider,
+            null,
+            createElement(PlatformFeatureManagement, { compact: true }),
+          ),
+        ),
+      ),
+    );
+    assertContainsText(allContextHtml, 'Select a specific Sangh tenant to view or modify feature entitlements.');
+    assert.ok(allContextHtml.includes('disabled=""'), 'Feature switches must be disabled in unscoped "all" context');
   });
 });

@@ -12,8 +12,22 @@ const branchContentSchema = z.object({
   contactPerson: z.string().trim(),
   billingEntityIds: z.array(z.union([z.number(), z.string()])).default([]),
   allowManualReceiptAmountOverride: z.boolean().default(false),
+  receiptStartNumber: z.number().int().min(1).default(1),
   status: z.enum(['ACTIVE', 'INACTIVE']),
 });
+
+export function parseReceiptStartNumberInput(raw: unknown): number | undefined {
+  if (typeof raw === 'number') {
+    return Number.isInteger(raw) && raw >= 1 ? raw : undefined;
+  }
+  if (typeof raw === 'string') {
+    const normalized = toEnglishDigits(raw).trim();
+    if (!normalized || !/^\d+$/u.test(normalized)) return undefined;
+    const parsed = Number.parseInt(normalized, 10);
+    return Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined;
+  }
+  return undefined;
+}
 
 function parseJson(value: unknown): unknown {
   if (typeof value !== 'string') return value;
@@ -89,6 +103,13 @@ function normalizeBranchReadContent(raw: unknown): unknown {
     allowManualReceiptAmountOverride: Boolean(
       record.allowManualReceiptAmountOverride ?? record.allow_manual_receipt_amount_override,
     ),
+    receiptStartNumber: parseReceiptStartNumberInput(
+      record.receiptStartNumber
+      ?? record.receipt_start_number
+      ?? record.startingReceiptNumber
+      ?? record.starting_receipt_number
+      ?? record.startReceiptNumber,
+    ) ?? 1,
     status: isInactive ? 'INACTIVE' : 'ACTIVE',
   };
 }
@@ -129,6 +150,7 @@ export function toBranchRequest(fields: BranchFields, id?: string) {
       contactPerson: fields.contactPerson.trim(),
       billingEntityIds: fields.billingEntityIds.map((id) => /^\d+$/u.test(id) ? Number(id) : id),
       allowManualReceiptAmountOverride: fields.allowManualReceiptAmountOverride,
+      receiptStartNumber: fields.receiptStartNumber !== undefined ? fields.receiptStartNumber : 1,
       status: fields.status,
     },
     external_content: null,
@@ -162,6 +184,7 @@ export function parseBranch(value: unknown): BranchRecord {
     contactPerson: content.contactPerson,
     billingEntityIds: content.billingEntityIds.map(String),
     allowManualReceiptAmountOverride: content.allowManualReceiptAmountOverride,
+    receiptStartNumber: content.receiptStartNumber,
     status: content.status,
   };
 }
@@ -266,7 +289,7 @@ export function findDuplicateBranchByName<T extends Pick<BranchRecord, 'id' | 'n
 }
 
 export type BranchValidationIssue = {
-  field?: 'name' | 'code' | 'phone' | 'billingEntityIds';
+  field?: 'name' | 'code' | 'phone' | 'billingEntityIds' | 'receiptStartNumber';
   code?: string;
   message: string;
 };
@@ -289,6 +312,17 @@ export function validateBranch(
       field: 'phone',
       code: 'INVALID_PHONE',
       message: phoneError,
+    };
+  }
+
+  if (
+    fields.receiptStartNumber !== undefined
+    && (!Number.isInteger(fields.receiptStartNumber) || fields.receiptStartNumber < 1)
+  ) {
+    return {
+      field: 'receiptStartNumber',
+      code: 'INVALID_RECEIPT_START_NUMBER',
+      message: 'सुरु रसिद नम्बर १ वा सोभन्दा बढी पूर्ण संख्या हुनुपर्छ।',
     };
   }
 
@@ -322,7 +356,7 @@ export function validateBranch(
 }
 
 export type ParsedBranchMutationError = {
-  field?: 'name' | 'code' | 'phone';
+  field?: 'name' | 'code' | 'phone' | 'receiptStartNumber';
   code?: string;
   status?: number;
   message: string;

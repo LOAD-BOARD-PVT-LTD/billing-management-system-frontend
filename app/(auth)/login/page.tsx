@@ -4,16 +4,19 @@ import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { useTranslations } from '@/utils/translations';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useRouter } from 'next/navigation';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { LoginFooter } from '@/features/auth/components/LoginFooter';
 import { LoginForm } from '@/features/auth/components/LoginForm';
 import { LoginHeader } from '@/features/auth/components/LoginHeader';
+import { useLoginTenantBranding } from '@/features/auth/hooks/useLoginTenantBranding';
 
 export default function LoginPage() {
   const { isAuthenticated, isLoading, authReady } = useAuth();
   const router = useRouter();
   const { t } = useTranslations();
   const reduceMotion = useReducedMotion();
+  const [email, setEmail] = useState('');
+  const { branding, isLookingUp } = useLoginTenantBranding(email);
 
   useEffect(() => {
     if (authReady && !isLoading && isAuthenticated) {
@@ -64,15 +67,15 @@ export default function LoginPage() {
           aria-label={t('auth.login')}
         >
           <div className="border-b border-slate-100 bg-gradient-to-b from-white to-slate-50/30 px-6 py-6 sm:px-8 sm:py-7">
-            <LoginHeader />
+            <LoginHeader tenantBranding={branding} isResolvingTenant={isLookingUp} />
           </div>
 
           <div className="px-6 py-6 sm:px-8 sm:py-7">
-            <LoginForm />
+            <LoginForm onEmailChange={setEmail} />
           </div>
 
-          <div className="border-t border-slate-100 bg-slate-50/40 px-6 py-4 sm:px-8">
-            <LoginFooter />
+          <div className="flex h-12 items-center justify-center border-t border-slate-100 bg-slate-50/40 px-6 sm:px-8">
+            <LoginFooter tenantBranding={branding} />
           </div>
         </motion.section>
       </div>

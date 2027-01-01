@@ -20,6 +20,8 @@ import {
 import {
   BOX_BORDER_THICKNESS,
   HEADER_RULE_THICKNESS,
+  RECEIPT_A4_PAGE_HEIGHT_PT,
+  RECEIPT_A4_PAGE_WIDTH_PT,
   RECEIPT_CONTACTS_RIGHT_BORDER_MARGIN_PT,
   RECEIPT_PAGE_HEIGHT_PT,
   RECEIPT_PAGE_WIDTH_PT,
@@ -593,9 +595,20 @@ describe('5. PDF and Document Output', () => {
       const standardDoc = await PDFDocument.load(bytes);
       assert.equal(RECEIPT_PAGE_WIDTH_PT, 595.28);
       assert.equal(RECEIPT_PAGE_HEIGHT_PT, 419.53);
+      assert.equal(RECEIPT_A4_PAGE_WIDTH_PT, 841.89);
+      assert.equal(RECEIPT_A4_PAGE_HEIGHT_PT, 595.28);
       assert.ok(Math.abs(standardDoc.getPage(0).getWidth() - 595.28) < 0.01);
       assert.ok(Math.abs(standardDoc.getPage(0).getHeight() - 419.53) < 0.01);
       assert.equal(Buffer.from(bytes).toString('latin1').includes('057-520670'), false);
+
+      const standardA4Bytes = await createReceiptPdfBytes(noPhoneBranchBill, 1, {
+        branding: { layout: 'classic_standard', pageSize: 'A4' },
+        branches: [{ name: 'sakha karyalaye', phoneNumbers: [] }],
+        loadAsset,
+      });
+      const standardA4Doc = await PDFDocument.load(standardA4Bytes);
+      assert.ok(Math.abs(standardA4Doc.getPage(0).getWidth() - 841.89) < 0.01);
+      assert.ok(Math.abs(standardA4Doc.getPage(0).getHeight() - 595.28) < 0.01);
     });
 
     test('consolidates duplicate fee-head items matching sample receipt layout and splits on different rate or fiscal year', () => {
@@ -975,6 +988,7 @@ describe('5. PDF and Document Output', () => {
         {
           ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
           layout: 'lumbini_official',
+          pageSize: 'A4',
           organizationNameEnglish: 'Lumbini Truck Transport Entrepreneurs Association',
           showWatermark: true,
           noticeTitle: 'नोट:',
@@ -983,6 +997,23 @@ describe('5. PDF and Document Output', () => {
         },
       );
       assert.equal(resolvedBranding.layout, 'lumbini_official');
+      assert.equal(resolvedBranding.pageSize, 'A4');
+      assert.equal(
+        resolveBillBranding(validBill, extracted, undefined, {
+          ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
+          layout: 'classic_standard',
+          pageSize: 'A5',
+        }).pageSize,
+        'A5',
+      );
+      assert.equal(
+        resolveBillBranding(validBill, extracted, undefined, {
+          ...DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
+          layout: 'classic_standard',
+          pageSize: 'A4',
+        }).pageSize,
+        'A4',
+      );
       assert.equal(resolvedBranding.email, 'lumbiniyatayat@gmail.com');
       assert.equal(
         resolvedBranding.organizationNameEnglish,
@@ -990,25 +1021,27 @@ describe('5. PDF and Document Output', () => {
       );
       assert.equal(resolvedBranding.noticeLines?.length, 4);
 
-      const membershipBytes = await createReceiptPdfBytes(
-        {
-          ...validBill,
-          receiptNumber: '1.4237',
-          content: {
-            ...validContent,
-            fiscalYear: '2083/84',
-            fiscalYearName: '2083/84',
-            billingDate: '2083-01-14',
-            periodStart: '2083-10-01',
-            periodEnd: '2083-10-29',
-            paymentMethod: 'अनलाइन',
-            note: 'सिटिजन बैंक',
-            items: [{ ...validContent.items[0], title: 'मासिक दुर्घटना शुल्क', amount: 2500, billingMonths: 1, period: 'MONTH' }],
-            subtotal: 2500,
-            discount: 0,
-            total: 2500,
-          },
+      const lumbiniMembershipBill: SavedBill = {
+        ...validBill,
+        receiptNumber: '1.4237',
+        content: {
+          ...validContent,
+          fiscalYear: '2083/84',
+          fiscalYearName: '2083/84',
+          billingDate: '2083-01-14',
+          periodStart: '2083-10-01',
+          periodEnd: '2083-10-29',
+          paymentMethod: 'अनलाइन',
+          note: 'सिटिजन बैंक',
+          items: [{ ...validContent.items[0], title: 'मासिक दुर्घटना शुल्क', amount: 2500, billingMonths: 1, period: 'MONTH' }],
+          subtotal: 2500,
+          discount: 0,
+          total: 2500,
         },
+      };
+
+      const membershipBytes = await createReceiptPdfBytes(
+        lumbiniMembershipBill,
         1,
         {
           loadAsset,
@@ -1022,10 +1055,30 @@ describe('5. PDF and Document Output', () => {
       assert.equal(new TextDecoder().decode(membershipBytes.slice(0, 5)), '%PDF-');
       const lumbiniDoc = await PDFDocument.load(membershipBytes);
       assert.equal(lumbiniDoc.getPageCount(), 1);
-      assert.ok(Math.abs(lumbiniDoc.getPage(0).getWidth() - 595.28) < 0.01);
+      assert.ok(Math.abs(lumbiniDoc.getPage(0).getWidth() - 841.89) < 0.01);
       assert.ok(
-        Math.abs(lumbiniDoc.getPage(0).getHeight() - 419.53) < 0.01,
-        `Expected exact A5 height 419.53, got ${lumbiniDoc.getPage(0).getHeight()}`,
+        Math.abs(lumbiniDoc.getPage(0).getHeight() - 595.28) < 0.01,
+        `Expected exact A4 height 595.28, got ${lumbiniDoc.getPage(0).getHeight()}`,
+      );
+
+      const lumbiniA5Bytes = await createReceiptPdfBytes(
+        lumbiniMembershipBill,
+        1,
+        {
+          loadAsset,
+          branding: {
+            ...resolvedBranding,
+            pageSize: 'A5',
+            logoUrl: '/custom-lumbini-logo.png',
+          },
+          showCopyLabel: false,
+        },
+      );
+      const lumbiniA5Doc = await PDFDocument.load(lumbiniA5Bytes);
+      assert.ok(Math.abs(lumbiniA5Doc.getPage(0).getWidth() - 595.28) < 0.01);
+      assert.ok(
+        Math.abs(lumbiniA5Doc.getPage(0).getHeight() - 419.53) < 0.01,
+        `Expected exact A5 height 419.53, got ${lumbiniA5Doc.getPage(0).getHeight()}`,
       );
 
       const generalBytes = await createReceiptPdfBytes(

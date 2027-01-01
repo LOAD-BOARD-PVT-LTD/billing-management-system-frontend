@@ -48,6 +48,24 @@ export interface LodbodIntegrationSettings {
 
 export type ReceiptTemplatePreset = 'classic_standard' | 'modern_bordered' | 'compact_thermal' | 'lumbini_official';
 
+export type ReceiptPageSize = 'A5' | 'A4';
+
+export function getDefaultReceiptPageSize(layout: ReceiptTemplatePreset): ReceiptPageSize {
+  return layout === 'lumbini_official' ? 'A4' : 'A5';
+}
+
+export function normalizeReceiptPageSize(
+  value: unknown,
+  layout: ReceiptTemplatePreset = 'classic_standard',
+): ReceiptPageSize {
+  if (typeof value === 'string') {
+    const upper = value.trim().toUpperCase();
+    if (upper === 'A4') return 'A4';
+    if (upper === 'A5') return 'A5';
+  }
+  return getDefaultReceiptPageSize(layout);
+}
+
 export const LUMBINI_DEFAULT_NOTICE_LINES: readonly string[] = [
   'संघबाट दुर्घटना सुविधा प्राप्त गर्न दर्ता, मासिक शुल्क तथा तेश्रो पक्ष बीमा अनिवार्य गरिएको छ।',
   'मासिक शुल्कको म्याद समाप्त हुनासाथ पुनः मासिक शुल्क काट्नुहोला अन्यथा संघ जवाफदेही हुने छैन।',
@@ -62,6 +80,7 @@ export interface ReceiptTemplateContactBranch {
 
 export interface ReceiptTemplateSettings {
   layout: ReceiptTemplatePreset;
+  pageSize: ReceiptPageSize;
   organizationNameOverride: string;
   organizationNameEnglish: string;
   officeAddressOverride: string;
@@ -82,6 +101,7 @@ export interface ReceiptTemplateSettings {
 
 export const DEFAULT_RECEIPT_TEMPLATE_SETTINGS: ReceiptTemplateSettings = {
   layout: 'classic_standard',
+  pageSize: 'A5',
   organizationNameOverride: '',
   organizationNameEnglish: '',
   officeAddressOverride: '',
@@ -100,8 +120,30 @@ export const DEFAULT_RECEIPT_TEMPLATE_SETTINGS: ReceiptTemplateSettings = {
   footerNote: '',
 };
 
+export const SANGH_CODE_PATTERN = /^[A-Z0-9-]{2,16}$/u;
+
+export function normalizeSanghCode(value: unknown): string {
+  return typeof value === 'string' ? value.trim().toUpperCase() : '';
+}
+
+export function sanitizeSanghCodeInput(value: string): string {
+  return value.toUpperCase().replace(/[^A-Z0-9-]/gu, '').slice(0, 16);
+}
+
+export function validateSanghCode(value: string): string | null {
+  const normalized = normalizeSanghCode(value);
+  if (!normalized) {
+    return 'Sangh code is required (e.g. NRB, LMB, PKR).';
+  }
+  if (!SANGH_CODE_PATTERN.test(normalized)) {
+    return 'Sangh code must be 2–16 uppercase letters, numbers, or hyphens (e.g. NRB, LMB, PKR).';
+  }
+  return null;
+}
+
 export interface GroupedSettingsContent {
   SanghBranch: string;
+  sanghCode?: string;
   schemaVersion: 1;
   logoUrl?: string;
   fiscalYear: GroupedFiscalYearPreferences;
@@ -242,6 +284,11 @@ export function extractResponseResourceId(value: unknown): string | null {
 
 function normalizeBranch(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+export function normalizeScopedSanghBranch(value: unknown): string {
+  const trimmed = normalizeBranch(value);
+  return trimmed && trimmed.toLowerCase() !== 'all' ? trimmed : '';
 }
 
 function normalizeBranchKey(value: unknown): string {
@@ -388,8 +435,10 @@ export function normalizeReceiptTemplateRecord(raw: unknown): ReceiptTemplateSet
   const readBool = (key: string, fallback: boolean) => (
     typeof rec[key] === 'boolean' ? (rec[key] as boolean) : fallback
   );
+  const layout = normalizeReceiptTemplatePreset(rec.layout);
   return {
-    layout: normalizeReceiptTemplatePreset(rec.layout),
+    layout,
+    pageSize: normalizeReceiptPageSize(rec.pageSize, layout),
     organizationNameOverride: readStr('organizationNameOverride', ''),
     organizationNameEnglish: readStr('organizationNameEnglish', ''),
     officeAddressOverride: readStr('officeAddressOverride', ''),
@@ -415,6 +464,8 @@ function isGroupedSettingContent(content: JsonRecord | null): content is JsonRec
   return (
     typeof content.schemaVersion === 'number'
     || typeof content.SanghBranch === 'string'
+    || typeof content.sanghCode === 'string'
+    || typeof content.sangh_code === 'string'
     || content.integrations !== undefined
     || content.fiscalYear !== undefined
     || content.billing !== undefined
@@ -437,7 +488,7 @@ function isGroupedSettingContent(content: JsonRecord | null): content is JsonRec
   );
 }
 
-function mergeGroupedContent(content: JsonRecord): GroupedSettingsContent {
+function mergeGroupedContent(content: JsonRecord, record?: JsonRecord): GroupedSettingsContent {
   const integrationsRaw = asSettingRecord(content.integrations);
   const tqmsRaw = asSettingRecord(integrationsRaw?.tqms);
   const lodbodRaw = asSettingRecord(integrationsRaw?.lodbod) ?? asSettingRecord(content.lodbodIntegration);
@@ -492,8 +543,20 @@ function mergeGroupedContent(content: JsonRecord): GroupedSettingsContent {
       ? content.logo_url.trim()
       : '';
 
+  const rawSanghCode = normalizeSanghCode(
+    content.sanghCode ?? content.sangh_code ?? tqmsRaw?.sanghCode ?? tqmsRaw?.sangh_code,
+  );
+
   return {
-    SanghBranch: normalizeBranch(tqmsRaw?.SanghBranch ?? content.SanghBranch),
+    SanghBranch: normalizeScopedSanghBranch(
+      tqmsRaw?.SanghBranch
+      || tqmsRaw?.sanghBranch
+      || content.SanghBranch
+      || content.sanghBranch
+      || record?.sanghBranch
+      || record?.SanghBranch,
+    ),
+    ...(rawSanghCode ? { sanghCode: rawSanghCode } : {}),
     schemaVersion: 1,
     ...(hasLogoUrl ? { logoUrl: rawLogoUrl } : {}),
     fiscalYear: {
@@ -763,13 +826,13 @@ export function findGroupedSettingRecord(
       const content = asSettingRecord(parseSettingJson(record.inner_content ?? record.innerContent));
       if (!isGroupedSettingContent(content)) return null;
       const resourceId = getSettingResourceId(record);
-      return { resourceId, content, settings: mergeGroupedContent(content) };
+      return { resourceId, content, settings: mergeGroupedContent(content, record) };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
 
   if (grouped.length === 0) return null;
 
-  const targetBranch = normalizeBranchKey(sanghBranch);
+  const targetBranch = normalizeBranchKey(normalizeScopedSanghBranch(sanghBranch));
   if (targetBranch) {
     const exactMatch = grouped.find((item) => normalizeBranchKey(item.settings.SanghBranch) === targetBranch);
     if (exactMatch) {
@@ -851,8 +914,9 @@ export async function fetchGroupedSettingsDocument(
   sanghBranch?: string,
   options?: { headers?: HeadersInit },
 ): Promise<GroupedSettingsDocument> {
-  const rawRecords = await fetchSettingRows({ sanghBranch, headers: options?.headers });
-  const match = findGroupedSettingRecord(rawRecords, sanghBranch);
+  const scopedBranch = normalizeScopedSanghBranch(sanghBranch);
+  const rawRecords = await fetchSettingRows({ sanghBranch: scopedBranch || undefined, headers: options?.headers });
+  const match = findGroupedSettingRecord(rawRecords, scopedBranch || undefined);
   if (match) {
     return {
       resourceId: match.resourceId,
@@ -862,7 +926,7 @@ export async function fetchGroupedSettingsDocument(
     };
   }
 
-  const migrated = buildMigratedSettingsFromLegacyRows(rawRecords, sanghBranch);
+  const migrated = buildMigratedSettingsFromLegacyRows(rawRecords, scopedBranch || undefined);
   const hasLegacyRecords = rawRecords.some((record) => {
     const content = asSettingRecord(parseSettingJson(record.inner_content ?? record.innerContent));
     return typeof content?.key === 'string' && content.key !== 'billing-sms-phone';
@@ -881,7 +945,7 @@ export async function fetchGroupedSettingsDocument(
     resourceId: null,
     settings: {
       ...DEFAULT_GROUPED_SETTINGS,
-      SanghBranch: normalizeBranch(sanghBranch),
+      SanghBranch: scopedBranch,
     },
     rawRecords,
     needsMigration: false,
@@ -889,8 +953,10 @@ export async function fetchGroupedSettingsDocument(
 }
 
 function serializeGroupedInnerContent(settings: GroupedSettingsContent): JsonRecord {
+  const normalizedSanghCode = normalizeSanghCode(settings.sanghCode);
   return {
     schemaVersion: 1,
+    ...(normalizedSanghCode ? { sanghCode: normalizedSanghCode } : {}),
     ...(settings.logoUrl !== undefined ? { logoUrl: settings.logoUrl.trim() } : {}),
     integrations: {
       tqms: {
@@ -970,9 +1036,12 @@ export async function saveGroupedSettingsDocument(
   currentResourceId: string | null,
   options?: { sanghBranch?: string; headers?: HeadersInit },
 ): Promise<{ resourceId: string; settings: GroupedSettingsContent }> {
+  const scopedOptionBranch = normalizeScopedSanghBranch(options?.sanghBranch);
+  const scopedSettingsBranch = normalizeScopedSanghBranch(nextSettings.SanghBranch);
   const normalizedSettings: GroupedSettingsContent = {
     ...nextSettings,
-    SanghBranch: nextSettings.SanghBranch.trim(),
+    SanghBranch: scopedSettingsBranch || scopedOptionBranch,
+    ...(nextSettings.sanghCode !== undefined ? { sanghCode: normalizeSanghCode(nextSettings.sanghCode) } : {}),
     schemaVersion: 1,
     ...(nextSettings.logoUrl !== undefined ? { logoUrl: nextSettings.logoUrl.trim() } : {}),
     receiptTemplate: normalizeReceiptTemplateRecord(nextSettings.receiptTemplate),
@@ -992,7 +1061,7 @@ export async function saveGroupedSettingsDocument(
   };
 
   const headers = buildSanghHeaders(
-    options?.sanghBranch ?? normalizedSettings.SanghBranch,
+    scopedOptionBranch || normalizedSettings.SanghBranch || undefined,
     options?.headers,
   );
   const requestInit = headers ? { headers } : undefined;
@@ -1021,16 +1090,39 @@ export async function updateGroupedSettingsSection(
   update: (current: GroupedSettingsContent) => GroupedSettingsContent,
   options?: { sanghBranch?: string; resourceIdHint?: string | null; headers?: HeadersInit },
 ): Promise<{ resourceId: string; settings: GroupedSettingsContent }> {
-  const doc = await fetchGroupedSettingsDocument(options?.sanghBranch, { headers: options?.headers });
-  const existingGrouped = findGroupedSettingRecord(doc.rawRecords, options?.sanghBranch ?? doc.settings.SanghBranch);
+  const scopedOptionBranch = normalizeScopedSanghBranch(options?.sanghBranch);
+  const doc = await fetchGroupedSettingsDocument(scopedOptionBranch || undefined, { headers: options?.headers });
+  const existingGrouped = findGroupedSettingRecord(doc.rawRecords, scopedOptionBranch || doc.settings.SanghBranch);
   const targetResourceId = existingGrouped?.resourceId ?? doc.resourceId ?? options?.resourceIdHint ?? null;
   const updated = update(doc.settings);
   const nextSettings: GroupedSettingsContent =
-    options?.sanghBranch && !updated.SanghBranch.trim()
-      ? { ...updated, SanghBranch: normalizeBranch(options.sanghBranch) }
+    scopedOptionBranch && !normalizeScopedSanghBranch(updated.SanghBranch)
+      ? { ...updated, SanghBranch: scopedOptionBranch }
       : updated;
   return saveGroupedSettingsDocument(nextSettings, targetResourceId, {
-    sanghBranch: options?.sanghBranch ?? nextSettings.SanghBranch,
+    sanghBranch: scopedOptionBranch || normalizeScopedSanghBranch(nextSettings.SanghBranch) || undefined,
     headers: options?.headers,
   });
+}
+
+export async function saveTenantSanghCode(
+  sanghCode: string,
+  sanghBranch?: string,
+): Promise<{ resourceId: string; sanghCode: string }> {
+  const normalized = normalizeSanghCode(sanghCode);
+  const validationError = validateSanghCode(normalized);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+  const result = await updateGroupedSettingsSection(
+    (current) => ({
+      ...current,
+      sanghCode: normalized,
+    }),
+    sanghBranch ? { sanghBranch } : undefined,
+  );
+  return {
+    resourceId: result.resourceId,
+    sanghCode: result.settings.sanghCode ?? normalized,
+  };
 }

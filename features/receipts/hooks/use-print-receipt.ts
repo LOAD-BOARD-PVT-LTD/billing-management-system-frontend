@@ -11,6 +11,7 @@ import { useBillingEntities } from '@/features/administration/billing-entities/h
 import { recordReceiptPrint } from '@/features/receipts/api/bill-resource.api';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { createBillPrintPdf } from '@/features/receipts/services/receipt-document.service';
+import type { ReceiptPageSize } from '@/features/settings/api/grouped-settings.api';
 import { administrationKeys, receiptsKeys } from '@/lib/query/query-keys';
 import { extractResolvedLogoUrl, resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 
@@ -22,7 +23,7 @@ export function usePrintReceipt() {
 	const { toast } = useToast();
 	const { organization } = useOrganization();
 
-	const printReceipt = async (receipt: ReceiptRecord, copies: number) => {
+	const printReceipt = async (receipt: ReceiptRecord, copies: number, pageSize?: ReceiptPageSize) => {
 		if (printingReceiptId) return;
 		const printWindow = window.open('', '_blank');
 		if (!printWindow) {
@@ -50,16 +51,17 @@ export function usePrintReceipt() {
 						.catch(() => billingEntities)
 			);
 			const settingsLogoUrl = extractResolvedLogoUrl(bootstrap?.settingsResolved);
+			const baseBranding = resolveBillBranding(
+				receipt.bill,
+				resolvedBillingEntities,
+				organization,
+				organization.receiptTemplate,
+				settingsLogoUrl,
+			);
 			const output = await createBillPrintPdf(receipt.bill, {
 				copies,
 				voided: receipt.status === 'CANCELLED',
-				branding: resolveBillBranding(
-					receipt.bill,
-					resolvedBillingEntities,
-					organization,
-					organization.receiptTemplate,
-					settingsLogoUrl,
-				),
+				branding: pageSize ? { ...baseBranding, pageSize } : baseBranding,
 				branches: organization.branches,
 				copyNumberStart: receipt.printedCopyCount + 1,
 			});

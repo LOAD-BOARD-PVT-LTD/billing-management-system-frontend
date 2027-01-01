@@ -7,7 +7,12 @@ import { ArrowLeft, Ban, Download, ExternalLink, Eye, LoaderCircle, Plus, Printe
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/components/ui/use-toast';
+import {
+  getDefaultReceiptPageSize,
+  type ReceiptPageSize,
+} from '@/features/settings/api/grouped-settings.api';
 import type { OrganizationBranch } from '@/constants/organization';
 import { useAuth } from '@/contexts/auth-context';
 import { useBootstrapContext } from '@/contexts/bootstrap-context';
@@ -93,6 +98,16 @@ export function PrintableBillReceipt({
     ),
     [bill, billingEntities, branding, organization, settingsLogoUrl],
   );
+  const defaultPageSize: ReceiptPageSize = (
+    resolvedBranding.pageSize
+    ?? getDefaultReceiptPageSize(resolvedBranding.layout ?? 'classic_standard')
+  );
+  const [pageSizeOverride, setPageSizeOverride] = useState<ReceiptPageSize | null>(null);
+  const selectedPageSize: ReceiptPageSize = pageSizeOverride ?? defaultPageSize;
+  const effectiveBranding = useMemo(
+    () => ({ ...resolvedBranding, pageSize: selectedPageSize }),
+    [resolvedBranding, selectedPageSize],
+  );
   const resolvedBranches = branches ?? organization.branches;
 
   useEffect(() => {
@@ -167,7 +182,7 @@ export function PrintableBillReceipt({
       const { url } = await createBillPreviewPdf(bill, {
         copies: copyCount,
         voided: isVoided,
-        branding: resolvedBranding,
+        branding: effectiveBranding,
         branches: resolvedBranches,
       });
       setPdfState({ status: 'ready', url });
@@ -177,7 +192,7 @@ export function PrintableBillReceipt({
         message: error instanceof Error ? error.message : 'रसिदको PDF बनाउन सकिएन।',
       });
     }
-  }, [bill, copyCount, isVoided, resolvedBranding, resolvedBranches]);
+  }, [bill, copyCount, effectiveBranding, isVoided, resolvedBranches]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => void generatePdf(), 0);
@@ -196,7 +211,7 @@ export function PrintableBillReceipt({
     try {
       await downloadBillPdf(bill, {
         voided: isVoided,
-        branding: resolvedBranding,
+        branding: effectiveBranding,
         branches: resolvedBranches,
       });
     } catch (error) {
@@ -296,7 +311,26 @@ export function PrintableBillReceipt({
           )}
           {backLabel}
         </Button>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex h-9 items-center gap-2 rounded-md border border-input bg-background px-2">
+            <label htmlFor={`printable-page-size-${bill.id}`} className="text-[11px] text-muted-foreground">कागज</label>
+            <Select
+              value={selectedPageSize}
+              onValueChange={(value) => {
+                const next = value === 'A4' ? 'A4' : 'A5';
+                setPageSizeOverride(next);
+                setPdfState({ status: 'generating' });
+              }}
+            >
+              <SelectTrigger id={`printable-page-size-${bill.id}`} className="h-7 w-16 border-0 px-1 text-xs shadow-none">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="A5">A5</SelectItem>
+                <SelectItem value="A4">A4</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <Button type="button" variant="outline" onClick={openPreview} disabled={pdfState.status !== 'ready'}>
             <Eye aria-hidden="true" className="mr-2 size-4" />Preview receipt
           </Button>

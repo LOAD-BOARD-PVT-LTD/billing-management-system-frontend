@@ -13,6 +13,7 @@ import {
   hasResolvedGeneralBillingSetting,
   hasResolvedLodbodIntegrationSetting,
   hasResolvedReceiptTemplateSetting,
+  normalizeScopedSanghBranch,
   type GroupedSettingsDocument,
 } from '@/features/settings/api/grouped-settings.api';
 import { bootstrapKeys, settingsKeys } from '@/lib/query/query-keys';
@@ -39,13 +40,8 @@ export function useGroupedSettingsQuery<TSelected = GroupedSettingsDocument>(
     refetch: refetchBootstrap,
   } = useBootstrapContext();
   const tenantContext = useOptionalTenantContext();
-  const rawExplicitBranch = options?.sanghBranch?.trim() ?? '';
-  const explicitSanghBranch = (
-    rawExplicitBranch && rawExplicitBranch.toLowerCase() !== 'all'
-      ? rawExplicitBranch
-      : undefined
-  );
-  const contextSanghBranch = tenantContext?.sanghBranch?.trim() || undefined;
+  const explicitSanghBranch = normalizeScopedSanghBranch(options?.sanghBranch) || undefined;
+  const contextSanghBranch = normalizeScopedSanghBranch(tenantContext?.sanghBranch) || undefined;
   const sanghBranch = explicitSanghBranch ?? contextSanghBranch;
   const tenantKey = explicitSanghBranch || contextSanghBranch || tenantContext?.tenantId?.trim() || null;
   const bypassBootstrapCache = Boolean(explicitSanghBranch);

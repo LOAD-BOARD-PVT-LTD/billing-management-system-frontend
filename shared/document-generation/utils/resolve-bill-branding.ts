@@ -3,7 +3,10 @@ import { isValidBillingEntityLogoUrl } from '@/features/administration/billing-e
 import type { SavedBill } from '@/features/billing/model/bill.types';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
 import { extractResolvedLogoUrl } from '@/features/bootstrap/api/bootstrap.api';
-import type { ReceiptTemplateSettings } from '@/features/settings/api/grouped-settings.api';
+import {
+  getDefaultReceiptPageSize,
+  type ReceiptTemplateSettings,
+} from '@/features/settings/api/grouped-settings.api';
 import { extractStreamRows } from '@/lib/api/stream-resource';
 import { resolvePublicFileUrl } from '@/shared/files';
 import type { CompanyBrandingOptions } from '../types/document.types';
@@ -192,6 +195,8 @@ export function resolveBillBranding(
   const noticeLines = (activeTemplate?.noticeLines ?? [])
     .map((line) => line.trim())
     .filter(Boolean);
+  const layout = activeTemplate?.layout;
+  const pageSize = activeTemplate?.pageSize ?? getDefaultReceiptPageSize(layout ?? 'classic_standard');
   const receiptTitle = activeTemplate?.receiptTitle?.trim() || 'नगदी रसिद';
   const footerNote = activeTemplate?.footerNote?.trim() || undefined;
 
@@ -206,7 +211,8 @@ export function resolveBillBranding(
     ...(panNumber ? { panNumber } : {}),
     ...(logoUrl ? { logoUrl } : {}),
     ...(receiptTitle ? { receiptTitle } : {}),
-    ...(activeTemplate?.layout ? { layout: activeTemplate.layout } : {}),
+    ...(layout ? { layout } : {}),
+    pageSize,
     ...(activeTemplate?.showLogo !== undefined ? { showLogo: activeTemplate.showLogo } : {}),
     ...(activeTemplate?.showPanNumber !== undefined ? { showPanNumber: activeTemplate.showPanNumber } : {}),
     ...(activeTemplate?.showRegistrationNumber !== undefined ? { showRegistrationNumber: activeTemplate.showRegistrationNumber } : {}),

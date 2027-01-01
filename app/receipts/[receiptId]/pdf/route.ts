@@ -219,6 +219,8 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
   const showCopyLabel = showCopyLabelParam === null
     ? !download
     : showCopyLabelParam !== '0' && showCopyLabelParam !== 'false';
+  const rawPageSize = searchParams.get('pageSize')?.trim().toUpperCase();
+  const requestedPageSize = rawPageSize === 'A4' || rawPageSize === 'A5' ? rawPageSize : undefined;
 
   const callerAuthHeader = request.headers.get('authorization');
   const forwardedHeaders: Record<string, string> = {};
@@ -355,9 +357,12 @@ export async function GET(request: NextRequest, context: RouteContext): Promise<
       // Fall back to default organization branding if BillingEntityResource is unavailable.
     }
 
+    const effectiveBranding = requestedPageSize
+      ? { ...(branding ?? {}), pageSize: requestedPageSize }
+      : branding;
     const pdfBytes = await createReceiptPdfBytes(receipt.bill, copies, {
       voided: receipt.status === 'CANCELLED',
-      branding,
+      branding: effectiveBranding,
       showCopyLabel,
       copyNumberStart: copyStart,
       loadAsset: (assetPath, name) => loadServerAsset(request.url, assetPath, name),

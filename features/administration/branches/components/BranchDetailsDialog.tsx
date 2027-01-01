@@ -42,6 +42,7 @@ export function BranchDetailsDialog({
               <div><dt className="text-xs text-muted-foreground">सम्पर्क व्यक्ति</dt><dd className="mt-1 text-sm">{record.contactPerson || '—'}</dd></div>
               <div><dt className="text-xs text-muted-foreground">फोन नम्बर</dt><dd className="mt-1 text-sm">{record.phone || '—'}</dd></div>
               <div><dt className="text-xs text-muted-foreground">रसिद रकम परिवर्तन</dt><dd className="mt-1 text-sm">{record.allowManualReceiptAmountOverride ? 'अनुमति छ' : 'अनुमति छैन'}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">सुरु रसिद नम्बर</dt><dd className="mt-1 text-sm font-medium">{record.code}.{record.receiptStartNumber ?? 1}</dd></div>
               <div className="sm:col-span-2">
                 <dt className="text-xs text-muted-foreground">सम्बन्धित बिलिङ इकाइ</dt>
                 <dd className="mt-1 text-sm">{linkedEntities.length ? linkedEntities.join(', ') : 'बिलिङ इकाइ जोडिएको छैन'}</dd>

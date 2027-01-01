@@ -57,6 +57,10 @@ import {
 } from '@/features/receipts/api/receipt-sms.api';
 import { useDownloadReceipt } from '@/features/receipts/hooks/use-download-receipt';
 import { usePrintReceipt } from '@/features/receipts/hooks/use-print-receipt';
+import {
+  getDefaultReceiptPageSize,
+  type ReceiptPageSize,
+} from '@/features/settings/api/grouped-settings.api';
 import { useFiscalYearManagement } from '@/features/settings/hooks/useFiscalYearManagement';
 import { useReceiptCancelWindow } from '@/features/settings/hooks/useReceiptCancelWindow';
 import { createReceiptsExportTemplate } from '@/features/receipts/utils/receipt-export';
@@ -121,6 +125,12 @@ export function ReceiptList() {
 	const hasActiveSort = Boolean(sortColumn && sortDirection);
 
 	const [copyCount, setCopyCount] = useState(1);
+	const defaultReceiptPageSize: ReceiptPageSize = (
+		organization.receiptTemplate?.pageSize
+		?? getDefaultReceiptPageSize(organization.receiptTemplate?.layout ?? 'classic_standard')
+	);
+	const [pageSizeOverride, setPageSizeOverride] = useState<ReceiptPageSize | null>(null);
+	const selectedPageSize: ReceiptPageSize = pageSizeOverride ?? defaultReceiptPageSize;
 	const [isManualRefreshing, setIsManualRefreshing] = useState(false);
 	const [isExportingExcel, setIsExportingExcel] = useState(false);
 	const [repairingReceipt, setRepairingReceipt] = useState<ReceiptRecord | null>(null);
@@ -394,11 +404,12 @@ export function ReceiptList() {
 				systemUsers: users,
 			});
 		}
-		return candidateRows.filter((receipt) => canViewReceiptByScope(receipt, permissions, branches));
+		return candidateRows.filter((receipt) => canViewReceiptByScope(receipt, permissions, branches, fallbackAssignedBranchId));
 	}, [
 		baseFilteredRecords,
 		branches,
 		debouncedSearch,
+		fallbackAssignedBranchId,
 		filters,
 		fiscalYear,
 		hasPunctuationOnlySearch,
@@ -467,7 +478,7 @@ export function ReceiptList() {
 	};
 	const printSelectedReceipt = async (receipt: ReceiptRecord) => {
 		const fullReceipt = await ensureFullReceipt(receipt);
-		return printReceipt(fullReceipt, copyCount);
+		return printReceipt(fullReceipt, copyCount, selectedPageSize);
 	};
 	const handleSort = (column: string, direction: ReceiptSortDirection) => {
 		setQueryValues({
@@ -478,7 +489,7 @@ export function ReceiptList() {
 	};
 	const downloadReceipt = async (receipt: ReceiptRecord) => {
 		const fullReceipt = await ensureFullReceipt(receipt);
-		return downloadReceiptFile(fullReceipt);
+		return downloadReceiptFile(fullReceipt, selectedPageSize);
 	};
 	const sendReceiptSms = async (receipt: ReceiptRecord) => {
 		try {
@@ -767,6 +778,8 @@ export function ReceiptList() {
 				onFiscalYearChange={setFiscalYear}
 				copyCount={copyCount}
 				onCopyCountChange={setCopyCount}
+				pageSize={selectedPageSize}
+				onPageSizeChange={setPageSizeOverride}
 				onExport={() => void handleExportExcel()}
 				isExporting={isExportingExcel}
 				onRefresh={() => void handleRefresh()}

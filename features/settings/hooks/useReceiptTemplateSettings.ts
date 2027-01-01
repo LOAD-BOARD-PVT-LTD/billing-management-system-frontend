@@ -5,6 +5,7 @@ import { useMutation } from '@tanstack/react-query';
 import {
   DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
   normalizeReceiptTemplateRecord,
+  normalizeSanghCode,
   updateGroupedSettingsSection,
   type ReceiptTemplateSettings,
 } from '@/features/settings/api/grouped-settings.api';
@@ -25,11 +26,13 @@ export interface UseReceiptTemplateSettingsOptions {
 
 export interface SaveReceiptTemplateOptions {
   clearLogoUrl?: boolean;
+  sanghCode?: string;
 }
 
 interface SaveReceiptTemplateMutationInput {
   template: ReceiptTemplateSettings;
   clearLogoUrl?: boolean;
+  sanghCode?: string;
 }
 
 export function useReceiptTemplateSettings(
@@ -49,7 +52,8 @@ export function useReceiptTemplateSettings(
 
   const saveMutation = useMutation({
     mutationFn: async (input: SaveReceiptTemplateMutationInput) => {
-      if (input.clearLogoUrl) {
+      const hasSanghCodeUpdate = input.sanghCode !== undefined;
+      if (input.clearLogoUrl || hasSanghCodeUpdate) {
         const normalized = normalizeReceiptTemplateRecord(input.template);
         const validationError = validateReceiptTemplateSettings(normalized);
         if (validationError) {
@@ -59,7 +63,8 @@ export function useReceiptTemplateSettings(
           (current) => ({
             ...current,
             receiptTemplate: normalized,
-            logoUrl: '',
+            ...(input.clearLogoUrl ? { logoUrl: '' } : {}),
+            ...(hasSanghCodeUpdate ? { sanghCode: normalizeSanghCode(input.sanghCode) } : {}),
           }),
           explicitSanghBranch ? { sanghBranch: explicitSanghBranch } : undefined,
         );
@@ -92,6 +97,7 @@ export function useReceiptTemplateSettings(
       saveMutation.mutateAsync({
         template: nextTemplate,
         clearLogoUrl: saveOptions?.clearLogoUrl,
+        sanghCode: saveOptions?.sanghCode,
       })
     ),
     reload: query.refetch,

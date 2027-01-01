@@ -7,6 +7,7 @@ import { Download, Plus, RefreshCw, Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { FiscalYearSelect } from '@/components/common/filters/FiscalYearSelect';
+import type { ReceiptPageSize } from '@/features/settings/api/grouped-settings.api';
 import { toNepaliDigits } from '@/utils/numbers';
 
 interface ReceiptHeaderProps {
@@ -15,6 +16,8 @@ interface ReceiptHeaderProps {
 	onFiscalYearChange: (value: string) => void;
 	copyCount: number;
 	onCopyCountChange: (value: number) => void;
+	pageSize?: ReceiptPageSize;
+	onPageSizeChange?: (value: ReceiptPageSize) => void;
 	onExport: () => void;
 	isExporting?: boolean;
 	onRefresh?: () => void;
@@ -23,7 +26,7 @@ interface ReceiptHeaderProps {
 	resultCount: number;
 }
 
-export function ReceiptHeader({ fiscalYear, fiscalYears, onFiscalYearChange, copyCount, onCopyCountChange, onExport, isExporting = false, onRefresh, isRefreshing = false, columnsMenu, resultCount }: ReceiptHeaderProps) {
+export function ReceiptHeader({ fiscalYear, fiscalYears, onFiscalYearChange, copyCount, onCopyCountChange, pageSize, onPageSizeChange, onExport, isExporting = false, onRefresh, isRefreshing = false, columnsMenu, resultCount }: ReceiptHeaderProps) {
 	const optionsOverride = fiscalYears.map((value) => ({ value, label: toNepaliDigits(value) }));
 
 	return (
@@ -49,6 +52,18 @@ export function ReceiptHeader({ fiscalYear, fiscalYears, onFiscalYearChange, cop
 								<SelectContent>{[1, 2, 3, 4, 5].map((count) => <SelectItem key={count} value={String(count)}>{toNepaliDigits(count)}</SelectItem>)}</SelectContent>
 							</Select>
 						</div>
+						{pageSize && onPageSizeChange ? (
+							<div className="flex h-9 items-center gap-2 rounded-md border border-input bg-background px-2">
+								<label htmlFor="receipt-page-size" className="text-[11px] text-muted-foreground">कागज साइज</label>
+								<Select value={pageSize} onValueChange={(value) => onPageSizeChange(value === 'A4' ? 'A4' : 'A5')}>
+									<SelectTrigger id="receipt-page-size" className="h-7 w-16 border-0 px-1 text-xs shadow-none"><SelectValue /></SelectTrigger>
+									<SelectContent>
+										<SelectItem value="A5">A5</SelectItem>
+										<SelectItem value="A4">A4</SelectItem>
+									</SelectContent>
+								</Select>
+							</div>
+						) : null}
 						<Button type="button" variant="outline" size="sm" className="h-9 gap-2 text-xs" onClick={onExport} disabled={resultCount === 0 || isExporting} loading={isExporting}>
 							<Download className="h-4 w-4" aria-hidden="true" />Excel निकाल्नुहोस्
 						</Button>

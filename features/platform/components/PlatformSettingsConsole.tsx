@@ -16,6 +16,7 @@ import { useBillingEntities } from '@/features/administration/billing-entities/h
 import { usePermissionResources } from '@/features/permissions/hooks/usePermissionResources';
 import { runBackendMigrations } from '@/features/platform/api/platform-migrations.api';
 import { ReceiptTemplateControl } from '@/features/platform/components/ReceiptTemplateControl';
+import { TenantSanghCodeControl } from '@/features/platform/components/TenantSanghCodeControl';
 import {
   useGroupedSettingsQuery,
   useResolvedSettingsQuery,
@@ -247,6 +248,11 @@ export function PlatformSettingsConsole() {
           </CardContent>
         </Card>
       </div>
+
+      <TenantSanghCodeControl
+        allowTenantSwitch
+        organizationName={primaryOrganization?.entity}
+      />
 
       <ReceiptTemplateControl
         allowTenantSwitch

@@ -131,6 +131,7 @@ export const endpoints = {
     logout: 'auth/logout',
     forgotPassword: 'auth/forgot-password',
     resetPassword: 'auth/reset-password',
+    tenantBranding: (email: string) => `auth/tenant-branding${buildQueryString({ email: email.trim().toLowerCase() })}`,
   },
   access: {
     me: 'access/me',

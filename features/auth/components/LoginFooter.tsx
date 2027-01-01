@@ -1,23 +1,31 @@
 'use client';
 
+import { motion } from 'framer-motion';
+
+import type { LoginTenantBranding } from '@/features/auth/api/login-tenant-branding';
 import { getNepaliDateParts } from '@/utils/nepali-calender-dates/nepali-fiscal-year';
 import { toNepaliDigits } from '@/utils/numbers';
-import { motion } from 'framer-motion';
-import { useOrganization } from '@/contexts/organization-context';
 
-export function LoginFooter() {
-  const { organization } = useOrganization();
+export interface LoginFooterProps {
+  tenantBranding?: LoginTenantBranding | null;
+}
+
+export function LoginFooter({ tenantBranding = null }: LoginFooterProps) {
+  if (!tenantBranding) {
+    return null;
+  }
+
   const currentYear = toNepaliDigits(getNepaliDateParts(new Date()).year);
 
   return (
     <motion.div
-      className="space-y-1.5 text-center"
+      className="min-w-0 w-full text-center"
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: 0.5, duration: 0.4 }}
+      transition={{ delay: 0.2, duration: 0.35 }}
     >
-      <p className="text-xs text-muted-foreground font-medium">
-        © {currentYear} {organization.nameNepali}
+      <p className="truncate text-xs font-medium text-muted-foreground" title={tenantBranding.name}>
+        © {currentYear} {tenantBranding.name}
       </p>
     </motion.div>
   );

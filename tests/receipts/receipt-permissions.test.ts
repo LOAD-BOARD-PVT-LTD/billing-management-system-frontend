@@ -129,7 +129,7 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
     );
   });
 
-  it('locks viewing and mutations to the configured branch when hasUserOverride narrows to यो शाखा (single branch), while default User reads tenant-wide (C1)', () => {
+  it('locks default branch User (hasUserOverride: false) and explicit single-branch override to their assigned branch', () => {
     const defaultUserPermissions = normalizePermissionsResponse(
       {
         schemaVersion: '1.0',
@@ -147,9 +147,31 @@ describe('Receipt branch scope and admin-configured User action permissions', ()
       },
       lalitpurUser,
     );
-    assert.equal(resolveLockedReceiptBranchName(defaultUserPermissions, BRANCHES), undefined);
+    assert.equal(resolveLockedReceiptBranchName(defaultUserPermissions, BRANCHES), 'Lalitpur');
     assert.equal(canViewReceiptByScope(lalitpurReceipt, defaultUserPermissions, BRANCHES), true);
-    assert.equal(canViewReceiptByScope(kathmanduReceipt, defaultUserPermissions, BRANCHES), true);
+    assert.equal(canViewReceiptByScope(kathmanduReceipt, defaultUserPermissions, BRANCHES), false);
+
+    // Default User with empty branchIds falls back to assigned user branchId
+    const defaultUserEmptyIds = normalizePermissionsResponse(
+      {
+        schemaVersion: '1.0',
+        scopeType: 'EFFECTIVE',
+        tenantId: 'loadboard-sthaniya',
+        role: 'User',
+        status: 'ACTIVE',
+        hasUserOverride: false,
+        branchScope: 'OWN_BRANCH',
+        branchIds: [],
+        allow: {
+          BillResource: ['CREATE', 'READ'],
+        },
+        deny: {},
+      },
+      { ...lalitpurUser, branchIds: undefined },
+    );
+    assert.equal(resolveLockedReceiptBranchName(defaultUserEmptyIds, BRANCHES, lalitpurUser.branchId), 'Lalitpur');
+    assert.equal(canViewReceiptByScope(lalitpurReceipt, defaultUserEmptyIds, BRANCHES, lalitpurUser.branchId), true);
+    assert.equal(canViewReceiptByScope(kathmanduReceipt, defaultUserEmptyIds, BRANCHES, lalitpurUser.branchId), false);
 
     const branchScopedPermissions = normalizePermissionsResponse(
       {

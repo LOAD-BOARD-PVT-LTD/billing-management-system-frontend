@@ -469,7 +469,8 @@ describe('3. General Billing & Feature Flags', () => {
       assert.ok(groupedSettingsHook.includes('options?.requireGeneralBilling === true'));
       assert.ok(groupedSettingsHook.includes('!hasResolvedGeneralBillingSetting(bootstrap?.settingsResolved)'));
       assert.ok(billingNewClient.includes('useGroupedSettingsQuery(undefined, { requireGeneralBilling: true })'));
-      assert.ok(featureManagement.includes('useGroupedSettingsQuery(undefined, { requireGeneralBilling: true })'));
+      assert.ok(featureManagement.includes('useGroupedSettingsQuery(undefined, {'));
+      assert.ok(featureManagement.includes('requireGeneralBilling: true'));
       assert.ok(platformOverview.includes('useGroupedSettingsQuery(undefined, {'));
       assert.ok(platformOverview.includes('requireGeneralBilling: true'));
     });

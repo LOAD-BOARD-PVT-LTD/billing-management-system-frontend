@@ -7,12 +7,14 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { BillingEntityRecord } from '@/features/administration/billing-entities/types/billing-entity.types';
 import { sanitizePhoneNumberInput, validatePhoneNumber } from '@/lib/validation/phone';
+import { toEnglishDigits } from '@/utils/numbers';
 import {
   DUPLICATE_BRANCH_CODE_ERROR,
   DUPLICATE_BRANCH_NAME_ERROR,
   findDuplicateBranchByCode,
   findDuplicateBranchByName,
   parseBranchMutationError,
+  parseReceiptStartNumberInput,
   validateBranch,
 } from '../schemas/branch.schema';
 import type { BranchFields, BranchRecord } from '../types/branch.types';
@@ -39,16 +41,23 @@ export function BranchForm({
   );
   const hasActiveEntity = selectableEntities.some((entity) => entity.status === 'ACTIVE');
   const [form, setForm] = useState<BranchFields>(() => {
-    if (!editingId && initialValue.billingEntityIds.length === 0) {
+    const base: BranchFields = {
+      ...initialValue,
+      receiptStartNumber: initialValue.receiptStartNumber ?? 1,
+    };
+    if (!editingId && base.billingEntityIds.length === 0) {
       const defaultActiveEntity = selectableEntities.find((entity) => entity.status === 'ACTIVE');
       if (defaultActiveEntity) {
-        return { ...initialValue, billingEntityIds: [defaultActiveEntity.id] };
+        return { ...base, billingEntityIds: [defaultActiveEntity.id] };
       }
     }
-    return initialValue;
+    return base;
   });
+  const [receiptStartNumberDraft, setReceiptStartNumberDraft] = useState<string>(
+    () => String(initialValue.receiptStartNumber ?? 1),
+  );
   const [formError, setFormError] = useState<string | null>(null);
-  const [serverFieldError, setServerFieldError] = useState<{ field?: 'name' | 'code' | 'phone' | 'billingEntityIds'; message: string } | null>(null);
+  const [serverFieldError, setServerFieldError] = useState<{ field?: 'name' | 'code' | 'phone' | 'billingEntityIds' | 'receiptStartNumber'; message: string } | null>(null);
   const isSubmittingRef = useRef(false);
   const phoneInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -71,6 +80,15 @@ export function BranchForm({
   const billingEntityInlineError = serverFieldError?.field === 'billingEntityIds'
     ? serverFieldError.message
     : null;
+  const parsedReceiptStartNumber = parseReceiptStartNumberInput(receiptStartNumberDraft);
+  const receiptStartNumberInlineError = (
+    receiptStartNumberDraft.trim() === '' || parsedReceiptStartNumber === undefined
+      ? 'सुरु रसिद नम्बर १ वा सोभन्दा बढी पूर्ण संख्या हुनुपर्छ।'
+      : serverFieldError?.field === 'receiptStartNumber'
+        ? serverFieldError.message
+        : null
+  );
+  const previewStartNumber = parsedReceiptStartNumber ?? 1;
 
   const update = <K extends keyof BranchFields>(key: K, value: BranchFields[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -81,7 +99,11 @@ export function BranchForm({
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isSubmittingRef.current || isSaving) return;
-    const issue = validateBranch(form, {
+    const candidateForm: BranchFields = {
+      ...form,
+      receiptStartNumber: parsedReceiptStartNumber ?? 0,
+    };
+    const issue = validateBranch(candidateForm, {
       existingBranches,
       excludeId: editingId,
       requireBillingEntity: hasActiveEntity,
@@ -98,7 +120,7 @@ export function BranchForm({
     isSubmittingRef.current = true;
     try {
       await onSubmit({
-        ...form,
+        ...candidateForm,
         name: form.name.trim(),
         code: form.code.trim(),
         address: form.address.trim(),
@@ -203,6 +225,30 @@ export function BranchForm({
               </p>
             ) : null}
           </fieldset>
+          <label className="space-y-1.5 text-sm font-medium">सुरु रसिद नम्बर
+            <Input
+              type="text"
+              inputMode="numeric"
+              value={receiptStartNumberDraft}
+              aria-invalid={Boolean(receiptStartNumberInlineError)}
+              onChange={(event) => {
+                const raw = toEnglishDigits(event.target.value);
+                setReceiptStartNumberDraft(raw);
+                const parsed = parseReceiptStartNumberInput(raw);
+                update('receiptStartNumber', parsed ?? 0);
+              }}
+              placeholder="1"
+            />
+            {receiptStartNumberInlineError ? (
+              <p role="alert" className="text-xs font-normal text-destructive">
+                {receiptStartNumberInlineError}
+              </p>
+            ) : (
+              <p className="text-xs font-normal text-muted-foreground">
+                पहिलो रसिद नम्बर: {form.code.trim() || '0'}.{previewStartNumber}
+              </p>
+            )}
+          </label>
           <label className="space-y-1.5 text-sm font-medium">
             अवस्था
             <Select value={form.status} onValueChange={(value) => update('status', value === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE')}>

@@ -1,11 +1,16 @@
 'use client';
 
+import { useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { LoginActions } from './LoginActions';
 import { LoginFields } from './LoginFields';
 import { useLoginForm } from '@/features/auth/hooks/useLoginForm';
 
-export function LoginForm() {
+export interface LoginFormProps {
+  onEmailChange?: (email: string) => void;
+}
+
+export function LoginForm({ onEmailChange }: LoginFormProps = {}) {
   const {
     formData,
     errors,
@@ -19,6 +24,16 @@ export function LoginForm() {
     setShowPassword,
     handleSubmit,
   } = useLoginForm();
+
+  const onFieldChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      handleInputChange(e);
+      if (e.target.name === 'email') {
+        onEmailChange?.(e.target.value);
+      }
+    },
+    [handleInputChange, onEmailChange],
+  );
 
   return (
     <motion.form
@@ -37,7 +52,7 @@ export function LoginForm() {
         capsLockWarning={capsLockWarning}
         hasValidEmail={hasValidEmail}
         hasValidPassword={hasValidPassword}
-        handleInputChange={handleInputChange}
+        handleInputChange={onFieldChange}
         handleKeyDown={handleKeyDown}
         setShowPassword={setShowPassword}
         isSubmitting={isSubmitting}

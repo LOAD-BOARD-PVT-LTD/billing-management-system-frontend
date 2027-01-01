@@ -18,6 +18,7 @@ import {
   findDuplicateBranchByName,
   normalizeBranchCode,
   normalizeBranchName,
+  parseBranch,
   parseBranchList,
   parseBranchMutationError,
   toBranchRequest,
@@ -577,5 +578,70 @@ describe('Branch (Sakha) duplicate code/name prevention and backend error code h
     );
     assertContainsText(tableHtml, 'म्यानुअल रकम परिवर्तन');
     assertExcludesText(tableHtml, 'Manual Amount Override');
+  });
+
+  test('parseBranch, toBranchRequest, validateBranch, and BranchForm support receiptStartNumber starting sequence', () => {
+    const defaultBranch = parseBranch({
+      id: 1,
+      resource_name: 'BranchResource',
+      inner_content: { name: 'Main Branch', code: '0', status: 'ACTIVE', address: '', phone: '', contactPerson: '' },
+    });
+    assert.equal(defaultBranch.receiptStartNumber, 1);
+
+    const snakeCaseBranch = parseBranch({
+      id: 2,
+      resource_name: 'BranchResource',
+      inner_content: {
+        name: 'East Branch',
+        code: 'EB',
+        status: 'ACTIVE',
+        address: '',
+        phone: '',
+        contactPerson: '',
+        receipt_start_number: 100,
+      },
+    });
+    assert.equal(snakeCaseBranch.receiptStartNumber, 100);
+
+    const camelCaseBranch = parseBranch({
+      id: 3,
+      resource_name: 'BranchResource',
+      inner_content: {
+        name: 'West Branch',
+        code: 'WB',
+        status: 'ACTIVE',
+        address: '',
+        phone: '',
+        contactPerson: '',
+        receiptStartNumber: '२५',
+      },
+    });
+    assert.equal(camelCaseBranch.receiptStartNumber, 25);
+
+    assert.equal(toBranchRequest(makeBranchFields({ code: '0', receiptStartNumber: 5 })).inner_content.receiptStartNumber, 5);
+    assert.equal(toBranchRequest(makeBranchFields({ code: '0' })).inner_content.receiptStartNumber, 1);
+
+    for (const invalidStart of [0, -5, 1.5]) {
+      const issue = validateBranch(makeBranchFields({ receiptStartNumber: invalidStart }));
+      assert.ok(issue, `Expected ${invalidStart} to be rejected`);
+      assert.equal(issue.field, 'receiptStartNumber');
+      assert.equal(issue.code, 'INVALID_RECEIPT_START_NUMBER');
+    }
+
+    assert.equal(validateBranch(makeBranchFields({ receiptStartNumber: 1 })), null);
+    assert.equal(validateBranch(makeBranchFields({ receiptStartNumber: 100 })), null);
+
+    const formHtml = renderComponentHtml(
+      createElement(BranchForm, {
+        initialValue: makeBranchFields({ code: '0', receiptStartNumber: 1 }),
+        existingBranches: [],
+        entities: [],
+        isSaving: false,
+        onSubmit: async () => {},
+        onCancel: () => {},
+      }),
+    );
+    assertContainsText(formHtml, 'सुरु रसिद नम्बर');
+    assertContainsText(formHtml, 'पहिलो रसिद नम्बर: 0.1');
   });
 });

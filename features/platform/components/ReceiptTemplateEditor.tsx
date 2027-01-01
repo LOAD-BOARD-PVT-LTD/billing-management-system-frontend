@@ -27,6 +27,8 @@ import { createBillPreviewPdf } from '@/features/receipts/services/receipt-docum
 import {
   DEFAULT_RECEIPT_TEMPLATE_SETTINGS,
   LUMBINI_DEFAULT_NOTICE_LINES,
+  getDefaultReceiptPageSize,
+  type ReceiptPageSize,
   type ReceiptTemplatePreset,
   type ReceiptTemplateSettings,
 } from '@/features/settings/api/grouped-settings.api';
@@ -288,6 +290,7 @@ export function ReceiptTemplateEditor({
         ...(registrationNumber?.trim() ? { registrationNumber: registrationNumber.trim() } : {}),
         receiptTitle: previewTitle,
         layout: template.layout,
+        pageSize: template.pageSize,
         showLogo: template.showLogo,
         showPanNumber: template.showPanNumber,
         showRegistrationNumber: template.showRegistrationNumber,
@@ -700,7 +703,11 @@ export function ReceiptTemplateEditor({
                   role="radio"
                   aria-checked={selected}
                   disabled={disabled}
-                  onClick={() => onChange((current) => ({ ...current, layout: preset.value }))}
+                  onClick={() => onChange((current) => ({
+                    ...current,
+                    layout: preset.value,
+                    pageSize: getDefaultReceiptPageSize(preset.value),
+                  }))}
                   className={cn(
                     'rounded-lg border p-3 text-left transition-colors',
                     selected
@@ -722,6 +729,49 @@ export function ReceiptTemplateEditor({
                   </div>
                   <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{preset.description}</p>
                   <PresetThumbnail preset={preset.value} />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <Label className="text-xs font-semibold text-[#111215]">Default Page Size</Label>
+          <div className="grid gap-2.5 sm:grid-cols-2" role="radiogroup" aria-label="Default receipt page size">
+            {([
+              {
+                value: 'A5' as ReceiptPageSize,
+                label: 'A5 (210 × 148 mm)',
+                description: 'Default for Narayani & standard receipts. Users can still switch to A4 when printing or downloading.',
+              },
+              {
+                value: 'A4' as ReceiptPageSize,
+                label: 'A4 (297 × 210 mm)',
+                description: 'Default for Lumbini Official receipts. Users can still switch to A5 when printing or downloading.',
+              },
+            ]).map((option) => {
+              const selected = template.pageSize === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={disabled}
+                  onClick={() => onChange((current) => ({ ...current, pageSize: option.value }))}
+                  className={cn(
+                    'rounded-lg border p-3 text-left transition-colors',
+                    selected
+                      ? 'border-[#EA5A29] bg-[#FFF6F0]'
+                      : 'border-border/80 bg-white hover:bg-slate-50',
+                    disabled && 'cursor-not-allowed opacity-60',
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#111215]">{option.label}</span>
+                    {selected ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#EA5A29]" aria-hidden="true" /> : null}
+                  </div>
+                  <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{option.description}</p>
                 </button>
               );
             })}
@@ -1001,7 +1051,7 @@ export function ReceiptTemplateEditor({
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-xs font-semibold text-[#111215]">Live Full Bill Preview</p>
             <Badge variant="outline" size="sm" className="border-slate-200 bg-white text-[10px] font-medium text-slate-600">
-              ISO A5 · 210 × 148 mm
+              {template.pageSize === 'A4' ? 'ISO A4 · 297 × 210 mm' : 'ISO A5 · 210 × 148 mm'}
             </Badge>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">

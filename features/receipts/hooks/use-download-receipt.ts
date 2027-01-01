@@ -9,6 +9,7 @@ import { fetchBillingEntities } from '@/features/administration/billing-entities
 import { useBillingEntities } from '@/features/administration/billing-entities/hooks/useBillingEntities';
 import type { ReceiptRecord } from '@/features/receipts/model/receipt';
 import { downloadBillPdf } from '@/features/receipts/services/receipt-document.service';
+import type { ReceiptPageSize } from '@/features/settings/api/grouped-settings.api';
 import { administrationKeys } from '@/lib/query/query-keys';
 import { extractResolvedLogoUrl, resolveBillBranding } from '@/shared/document-generation/utils/resolve-bill-branding';
 
@@ -20,7 +21,7 @@ export function useDownloadReceipt() {
 	const { toast } = useToast();
 	const { organization } = useOrganization();
 
-	const downloadReceipt = async (receipt: ReceiptRecord) => {
+	const downloadReceipt = async (receipt: ReceiptRecord, pageSize?: ReceiptPageSize) => {
 		if (downloadingReceiptId) return;
 		setDownloadingReceiptId(receipt.id);
 		try {
@@ -35,15 +36,16 @@ export function useDownloadReceipt() {
 						.catch(() => billingEntities)
 			);
 			const settingsLogoUrl = extractResolvedLogoUrl(bootstrap?.settingsResolved);
+			const baseBranding = resolveBillBranding(
+				receipt.bill,
+				resolvedBillingEntities,
+				organization,
+				organization.receiptTemplate,
+				settingsLogoUrl,
+			);
 			await downloadBillPdf(receipt.bill, {
 				voided: receipt.status === 'CANCELLED',
-				branding: resolveBillBranding(
-					receipt.bill,
-					resolvedBillingEntities,
-					organization,
-					organization.receiptTemplate,
-					settingsLogoUrl,
-				),
+				branding: pageSize ? { ...baseBranding, pageSize } : baseBranding,
 				branches: organization.branches,
 			});
 		} catch (cause) {

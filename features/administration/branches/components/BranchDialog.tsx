@@ -13,6 +13,7 @@ const EMPTY_BRANCH: BranchFields = {
   contactPerson: '',
   billingEntityIds: [],
   allowManualReceiptAmountOverride: false,
+  receiptStartNumber: 1,
   status: 'ACTIVE',
 };
 

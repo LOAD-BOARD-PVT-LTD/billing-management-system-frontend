@@ -13,10 +13,12 @@ import {
 import { useOptionalTenantContext } from '@/contexts/tenant-context';
 import { fetchBillingEntities } from '@/features/administration/billing-entities/api/billing-entities.api';
 import { fetchBranches } from '@/features/administration/branches/api/branches.api';
+import { writeCachedLoginTenantBranding } from '@/features/auth/api/login-tenant-branding';
 import { buildGroupedSettingsDocumentFromResolved } from '@/features/settings/api/grouped-settings.api';
 import { selectReceiptTemplateSettings } from '@/features/settings/api/receipt-template.api';
 import { useGroupedSettingsQuery } from '@/features/settings/hooks/useGroupedSettings';
 import { administrationKeys } from '@/lib/query/query-keys';
+import { Role } from '@/types/auth';
 
 export function TenantOrganizationSync() {
   const { isAuthenticated, user } = useAuth();
@@ -115,7 +117,21 @@ export function TenantOrganizationSync() {
 
     lastSignatureRef.current = signature;
     setActiveOrganization(tenantId, derivedConfig);
-  }, [activeSanghBranch, derivedConfig, isAuthenticated, setActiveOrganization, tenantId, user?.id]);
+
+    const isSuperAdmin = user?.role === Role.SuperAdmin || user?.role?.trim().toLowerCase() === 'superadmin';
+    const isUnscopedSuperAdmin = (
+      isSuperAdmin
+      && (!activeSanghBranch || activeSanghBranch.toLowerCase() === 'all')
+    );
+    if (user?.email && !isUnscopedSuperAdmin && derivedConfig.nameNepali) {
+      writeCachedLoginTenantBranding(user.email, {
+        name: derivedConfig.nameNepali,
+        nameEnglish: derivedConfig.nameEnglish,
+        sanghBranch: activeSanghBranch,
+        logoUrl: derivedConfig.logoUrl,
+      });
+    }
+  }, [activeSanghBranch, derivedConfig, isAuthenticated, setActiveOrganization, tenantId, user?.email, user?.id, user?.role]);
 
   return null;
 }

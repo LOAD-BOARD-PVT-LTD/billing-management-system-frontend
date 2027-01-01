@@ -107,6 +107,7 @@ export function hasReceiptScopeAccess(
   receipt: ReceiptRecord,
   permissions: NormalizedPermissions | null | undefined,
   branches: readonly BranchLookupEntry[] = [],
+  fallbackBranchId?: string | null,
 ): boolean {
   if (!permissions || !permissions.loaded || permissions.status !== 'ACTIVE') {
     return false;
@@ -114,12 +115,12 @@ export function hasReceiptScopeAccess(
   if (isOrgWideBranchScope(permissions)) {
     return true;
   }
-  if (!isAdminOrSuperAdminRole(permissions.role) && permissions.hasUserOverride !== true) {
-    return true;
-  }
+  const fallbackId = typeof fallbackBranchId === 'string' ? fallbackBranchId.trim() : '';
   const effectiveBranchIds = permissions.branchIds.length > 0
     ? permissions.branchIds
-    : (permissions.assignedBranchId ? [permissions.assignedBranchId] : []);
+    : (permissions.assignedBranchId
+      ? [permissions.assignedBranchId]
+      : (fallbackId ? [fallbackId] : []));
   if (effectiveBranchIds.length === 0) {
     return false;
   }
@@ -137,11 +138,12 @@ export function canViewReceiptByScope(
   receipt: ReceiptRecord,
   permissions: NormalizedPermissions | null | undefined,
   branches: readonly BranchLookupEntry[] = [],
+  fallbackBranchId?: string | null,
 ): boolean {
   if (!evaluatePermission(permissions, { resource: 'BillResource', action: 'READ' })) {
     return false;
   }
-  return hasReceiptScopeAccess(receipt, permissions, branches);
+  return hasReceiptScopeAccess(receipt, permissions, branches, fallbackBranchId);
 }
 
 /**
@@ -156,9 +158,6 @@ export function resolveLockedReceiptBranchName(
     return undefined;
   }
   if (isOrgWideBranchScope(permissions)) {
-    return undefined;
-  }
-  if (!isAdminOrSuperAdminRole(permissions.role) && permissions.hasUserOverride !== true) {
     return undefined;
   }
   const fallbackId = typeof fallbackBranchId === 'string' ? fallbackBranchId.trim() : '';

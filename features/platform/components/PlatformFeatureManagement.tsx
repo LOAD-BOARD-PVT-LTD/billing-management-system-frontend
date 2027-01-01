@@ -2,15 +2,24 @@
 
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, Layers3, RefreshCw, Settings2 } from 'lucide-react';
+import { AlertCircle, ArrowRight, CheckCircle2, Layers3, RefreshCw, Settings2 } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { useToast } from '@/components/ui/use-toast';
+import { useOptionalTenantContext } from '@/contexts/tenant-context';
 import { derivePlatformFeatures } from '@/features/platform/utils/derive-platform-tenants';
 import type { PlatformSettingKey } from '@/features/platform/types/platform.types';
 import {
+  normalizeScopedSanghBranch,
   updateGroupedSettingsSection,
   type GroupedSettingsContent,
 } from '@/features/settings/api/grouped-settings.api';
@@ -62,8 +71,40 @@ function applyFeatureToggle(
   }
 }
 
-export function PlatformFeatureManagement({ compact = false }: { compact?: boolean }) {
-  const settingsQuery = useGroupedSettingsQuery(undefined, { requireGeneralBilling: true });
+export interface PlatformFeatureManagementProps {
+  compact?: boolean;
+  sanghBranch?: string;
+  organizationName?: string;
+}
+
+export function PlatformFeatureManagement({
+  compact = false,
+  sanghBranch,
+  organizationName,
+}: PlatformFeatureManagementProps) {
+  const tenantContext = useOptionalTenantContext();
+  const isOrganizationScoped = Boolean(organizationName);
+  const explicitSanghBranch = normalizeScopedSanghBranch(sanghBranch) || undefined;
+  const contextSanghBranch = normalizeScopedSanghBranch(tenantContext?.sanghBranch) || undefined;
+  const activeSanghBranch = isOrganizationScoped
+    ? explicitSanghBranch
+    : (explicitSanghBranch ?? contextSanghBranch);
+  const missingOrganizationScope = isOrganizationScoped && !activeSanghBranch;
+  const isAllTenantsView = (
+    !isOrganizationScoped
+    && !activeSanghBranch
+    && tenantContext?.sanghBranch?.trim().toLowerCase() === 'all'
+  );
+  const availableScopedTenants = useMemo(
+    () => (tenantContext?.availableTenants ?? []).filter((tenant) => Boolean(normalizeScopedSanghBranch(tenant))),
+    [tenantContext?.availableTenants],
+  );
+
+  const settingsQuery = useGroupedSettingsQuery(undefined, {
+    requireGeneralBilling: true,
+    sanghBranch: activeSanghBranch,
+    enabled: !missingOrganizationScope && !isAllTenantsView,
+  });
   const invalidateSettings = useInvalidateSettingsCache();
   const { toast } = useToast();
   const [savingKey, setSavingKey] = useState<string | null>(null);
@@ -75,15 +116,18 @@ export function PlatformFeatureManagement({ compact = false }: { compact?: boole
     [groupedSettings],
   );
   const enabledCount = features.filter((feature) => feature.enabled).length;
+  const isToggleBlocked = missingOrganizationScope || isAllTenantsView;
 
   const handleToggle = async (key: PlatformSettingKey, label: string, currentEnabled: boolean) => {
-    if (!BOOLEAN_TOGGLE_KEYS.has(key) || savingKey) return;
+    if (!BOOLEAN_TOGGLE_KEYS.has(key) || savingKey || isToggleBlocked) return;
     const nextEnabled = !currentEnabled;
+    const resolvedBranch = activeSanghBranch
+      ?? (normalizeScopedSanghBranch(groupedSettings?.SanghBranch) || undefined);
     setSavingKey(key);
     try {
       await updateGroupedSettingsSection(
         (current) => applyFeatureToggle(current, key as BooleanToggleKey, nextEnabled),
-        { sanghBranch: groupedSettings?.SanghBranch, resourceIdHint },
+        { sanghBranch: resolvedBranch, resourceIdHint },
       );
       await invalidateSettings();
       toast({
@@ -91,9 +135,13 @@ export function PlatformFeatureManagement({ compact = false }: { compact?: boole
         description: 'Updated SettingResource successfully.',
       });
     } catch (error) {
+      const rawMessage = error instanceof Error ? error.message : 'Please try again.';
+      const description = /sanghcode/iu.test(rawMessage)
+        ? `${rawMessage} Configure Tenant Sangh Code (sanghCode) under Configuration first.`
+        : rawMessage;
       toast({
         title: `Failed to update ${label}`,
-        description: error instanceof Error ? error.message : 'Please try again.',
+        description,
         variant: 'destructive',
       });
     } finally {
@@ -125,7 +173,7 @@ export function PlatformFeatureManagement({ compact = false }: { compact?: boole
               size="sm"
               className="gap-1.5"
               onClick={() => void settingsQuery.refetch()}
-              disabled={settingsQuery.isFetching}
+              disabled={settingsQuery.isFetching || isToggleBlocked}
             >
               <RefreshCw className={cn('h-3.5 w-3.5', settingsQuery.isFetching && 'animate-spin')} aria-hidden="true" />
               Refresh
@@ -137,6 +185,47 @@ export function PlatformFeatureManagement({ compact = false }: { compact?: boole
               </Link>
             </Button>
           </div>
+        </div>
+      ) : null}
+
+      {missingOrganizationScope ? (
+        <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            {organizationName} has no linked <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[10px]">sanghBranch</code> tenant scope yet. Edit the organization to link a tenant before updating feature entitlements.
+          </span>
+        </div>
+      ) : null}
+
+      {isAllTenantsView ? (
+        <div role="alert" className="flex flex-col justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Select a specific Sangh tenant to view or modify feature entitlements.</span>
+          </div>
+          {availableScopedTenants.length > 0 ? (
+            <Select onValueChange={(value) => tenantContext?.setActiveSanghBranch(value)}>
+              <SelectTrigger className="h-8 w-56 bg-white text-xs text-foreground" aria-label="Select Sangh tenant">
+                <SelectValue placeholder="Choose Sangh tenant" />
+              </SelectTrigger>
+              <SelectContent>
+                {availableScopedTenants.map((tenant) => (
+                  <SelectItem key={tenant} value={tenant}>
+                    {tenant}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
+        </div>
+      ) : null}
+
+      {!isToggleBlocked && settingsQuery.isSuccess && activeSanghBranch && !groupedSettings?.sanghCode ? (
+        <div role="status" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-[10px]">sanghCode</code> is not configured for <strong>{activeSanghBranch}</strong> yet. Configure <strong>Tenant Sangh Code (sanghCode)</strong> under Configuration before saving new SettingResource changes.
+          </span>
         </div>
       ) : null}
 
@@ -173,7 +262,7 @@ export function PlatformFeatureManagement({ compact = false }: { compact?: boole
                         role="switch"
                         aria-checked={feature.enabled}
                         aria-label={`Toggle ${feature.label}`}
-                        disabled={settingsQuery.isLoading || Boolean(savingKey)}
+                        disabled={settingsQuery.isLoading || Boolean(savingKey) || isToggleBlocked}
                         onClick={() => void handleToggle(feature.settingKey, feature.label, feature.enabled)}
                         className={cn(
                           'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA5A29] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
